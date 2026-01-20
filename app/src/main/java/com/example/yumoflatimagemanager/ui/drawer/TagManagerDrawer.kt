@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -189,11 +190,39 @@ private fun TagManagerContent(
     // Snackbar状态
     val snackbarHostState = remember { SnackbarHostState() }
     
+    // 教程弹窗状态
+    var showTutorialDialog by rememberSaveable { mutableStateOf(false) }
+    var showTutorialAgain by rememberSaveable { mutableStateOf(true) }
+    
     // 重置确认对话框状态
     var showResetConfirmationDialog by remember { mutableStateOf(false) }
     
     // 双击检测状态
     var lastClickTime by remember { mutableStateOf(0L) }
+    
+    // 显示提示信息
+    fun showCreateTagHint() {
+        coroutineScope.launch {
+            snackbarHostState.showSnackbar(
+                message = "请输入标签名称",
+                duration = SnackbarDuration.Short
+            )
+        }
+    }
+    
+    // 处理创建标签按钮点击
+    fun handleCreateTag() {
+        if (searchQuery.isNotBlank()) {
+            viewModel.addTag(searchQuery.trim())
+            searchQuery = ""
+        } else {
+            if (showTutorialAgain) {
+                showTutorialDialog = true
+            } else {
+                showCreateTagHint()
+            }
+        }
+    }
 
    
     // 异步更新标签统计信息 - 智能缓存版本
@@ -322,20 +351,7 @@ private fun TagManagerContent(
                 
                 // 创建标签按钮
                 IconButton(
-                    onClick = {
-                        if (searchQuery.isNotBlank()) {
-                            viewModel.addTag(searchQuery.trim())
-                            searchQuery = ""
-                        } else {
-                            // 显示提示信息
-                            coroutineScope.launch {
-                                snackbarHostState.showSnackbar(
-                                    message = "请输入标签名称",
-                                    duration = SnackbarDuration.Short
-                                )
-                            }
-                        }
-                    },
+                    onClick = { handleCreateTag() },
                     modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
@@ -363,5 +379,39 @@ private fun TagManagerContent(
                 .padding(16.dp)
                 .zIndex(20f)
         )
+        
+        // 教程弹窗
+        if (showTutorialDialog) {
+            AlertDialog(
+                onDismissRequest = {
+                    showTutorialDialog = false
+                    showCreateTagHint()
+                },
+                title = { Text(text = "创建标签教程") },
+                text = {
+                    Column {
+                        Text(text = "请在搜索框中输入标签名称，然后点击加号按钮创建标签")
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = !showTutorialAgain,
+                                onCheckedChange = { showTutorialAgain = !it }
+                            )
+                            Text(text = "不再显示此教程")
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showTutorialDialog = false
+                            showCreateTagHint()
+                        }
+                    ) {
+                        Text(text = "我知道了")
+                    }
+                }
+            )
+        }
     }
 }

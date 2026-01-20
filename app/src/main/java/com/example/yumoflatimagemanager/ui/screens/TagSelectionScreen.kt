@@ -16,6 +16,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,6 +88,35 @@ fun TagSelectionScreen(
         }
     }
     
+    // 教程弹窗状态
+    var showTutorialDialog by rememberSaveable { mutableStateOf(false) }
+    var showTutorialAgain by rememberSaveable { mutableStateOf(true) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+    
+    // 显示提示信息
+    fun showCreateTagHint() {
+        coroutineScope.launch {
+            snackbarHostState.showSnackbar(
+                message = "请输入标签名称",
+                duration = SnackbarDuration.Short
+            )
+        }
+    }
+    
+    // 处理创建标签按钮点击
+    fun handleCreateTag() {
+        if (searchQuery.isNotBlank()) {
+            onCreateTag()
+        } else {
+            if (showTutorialAgain) {
+                showTutorialDialog = true
+            } else {
+                showCreateTagHint()
+            }
+        }
+    }
+    
     // 使用Box确保层级正确，避免被其他UI元素挡住
     Box(
         modifier = modifier
@@ -112,30 +143,39 @@ fun TagSelectionScreen(
                         )
                     }
                 },
-                actions = {
-                    IconButton(onClick = onCreateTag) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = "新建标签"
-                        )
-                    }
-                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
                     titleContentColor = MaterialTheme.colorScheme.onSurface
                 )
             )
             
-            // 搜索框
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
+            // 搜索框和创建标签按钮
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
-                placeholder = { Text("搜索标签…") },
-                singleLine = true
-            )
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("搜索标签…") },
+                    singleLine = true
+                )
+                
+                // 创建标签按钮
+                IconButton(
+                    onClick = { handleCreateTag() },
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "创建标签"
+                    )
+                }
+            }
             
             // 标签列表
             if (tags.isEmpty()) {
@@ -341,6 +381,49 @@ fun TagSelectionScreen(
                     }
                 }
             }
+        }
+        
+        // Snackbar显示
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(16.dp)
+                .zIndex(20f)
+        )
+        
+        // 教程弹窗
+        if (showTutorialDialog) {
+            AlertDialog(
+                onDismissRequest = {
+                    showTutorialDialog = false
+                    showCreateTagHint()
+                },
+                title = { Text(text = "创建标签教程") },
+                text = {
+                    Column {
+                        Text(text = "请在搜索框中输入标签名称，然后点击加号按钮创建标签")
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = !showTutorialAgain,
+                                onCheckedChange = { showTutorialAgain = !it }
+                            )
+                            Text(text = "不再显示此教程")
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showTutorialDialog = false
+                            showCreateTagHint()
+                        }
+                    ) {
+                        Text(text = "我知道了")
+                    }
+                }
+            )
         }
     }
 }
