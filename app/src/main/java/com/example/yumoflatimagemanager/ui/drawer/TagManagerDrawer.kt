@@ -59,7 +59,6 @@ import com.example.yumoflatimagemanager.ui.drawer.components.AddTagReferenceDial
 import com.example.yumoflatimagemanager.ui.drawer.components.TagManagerHeader
 import com.example.yumoflatimagemanager.ui.drawer.components.TagGroupNavigationBar
 import com.example.yumoflatimagemanager.ui.drawer.components.UntaggedTagItem
-import com.example.yumoflatimagemanager.ui.drawer.components.CreateTagButton
 import com.example.yumoflatimagemanager.ui.drawer.components.TagDialogsContainer
 import com.example.yumoflatimagemanager.ui.drawer.components.TagListContent
 import kotlin.math.roundToInt
@@ -187,6 +186,9 @@ private fun TagManagerContent(
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     
+    // Snackbar状态
+    val snackbarHostState = remember { SnackbarHostState() }
+    
     // 重置确认对话框状态
     var showResetConfirmationDialog by remember { mutableStateOf(false) }
     
@@ -247,7 +249,8 @@ private fun TagManagerContent(
             }
         }
         
-    Column(
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
             modifier = Modifier
             .fillMaxSize()
             .padding(16.dp)
@@ -274,49 +277,91 @@ private fun TagManagerContent(
                     }
                 )
             }
-    ) {
-        // 标题栏，集成搜索功能
-        TagManagerHeader(
-            onResetClick = { showResetConfirmationDialog = true },
-            searchQuery = searchQuery,
-            onSearchQueryChange = { searchQuery = it }
+        ) {
+            // 标题栏
+            TagManagerHeader(
+                onResetClick = { showResetConfirmationDialog = true }
+            )
+            
+            // 标签组导航栏
+            TagGroupNavigationBar(viewModel = viewModel)
+            
+            Spacer(modifier = Modifier.height(16.dp))
+            
+            // 未分类标签（虚拟标签）
+            UntaggedTagItem(
+                viewModel = viewModel,
+                lastClickTime = lastClickTime,
+                onClickTimeUpdate = { lastClickTime = it }
+            )
+            
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            
+            // 标签列表 - 根据当前选中的标签组和搜索关键词过滤
+            TagListContent(
+                viewModel = viewModel,
+                filteredTags = filteredTags,
+                modifier = Modifier.weight(1f)
+            )
+            
+            Spacer(modifier = Modifier.height(16.dp))
+            
+            // 搜索栏和创建标签按钮
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("搜索标签…") },
+                    singleLine = true
+                )
+                
+                // 创建标签按钮
+                IconButton(
+                    onClick = {
+                        if (searchQuery.isNotBlank()) {
+                            viewModel.addTag(searchQuery.trim())
+                            searchQuery = ""
+                        } else {
+                            // 显示提示信息
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar(
+                                    message = "请输入标签名称",
+                                    duration = SnackbarDuration.Short
+                                )
+                            }
+                        }
+                    },
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "创建标签"
+                    )
+                }
+            }
+        }
+        
+        // 所有对话框
+        TagDialogsContainer(
+                viewModel = viewModel,
+            showResetDialog = showResetConfirmationDialog,
+            onResetDismiss = { showResetConfirmationDialog = false },
+            onResetConfirm = { showResetConfirmationDialog = false },
+            onClose = onClose
         )
         
-        // 标签组导航栏
-        TagGroupNavigationBar(viewModel = viewModel)
-        
-        Spacer(modifier = Modifier.height(16.dp))
-        
-        // 未分类标签（虚拟标签）
-        UntaggedTagItem(
-            viewModel = viewModel,
-            lastClickTime = lastClickTime,
-            onClickTimeUpdate = { lastClickTime = it }
-        )
-        
-        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-        
-        // 标签列表 - 根据当前选中的标签组和搜索关键词过滤
-        TagListContent(
-            viewModel = viewModel,
-            filteredTags = filteredTags,
-            modifier = Modifier.weight(1f)
-        )
-        
-        Spacer(modifier = Modifier.height(16.dp))
-        
-        // 创建新标签按钮
-        CreateTagButton(
-            onClick = { viewModel.showCreateTagDialog = true }
+        // Snackbar显示
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(16.dp)
+                .zIndex(20f)
         )
     }
-    
-    // 所有对话框
-    TagDialogsContainer(
-            viewModel = viewModel,
-        showResetDialog = showResetConfirmationDialog,
-        onResetDismiss = { showResetConfirmationDialog = false },
-        onResetConfirm = { showResetConfirmationDialog = false },
-        onClose = onClose
-    )
 }

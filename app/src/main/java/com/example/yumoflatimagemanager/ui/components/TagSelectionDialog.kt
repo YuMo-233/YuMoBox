@@ -22,6 +22,7 @@ import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 
 /**
  * 标签选择对话框
@@ -36,6 +37,8 @@ fun TagSelectionDialog(
     modifier: Modifier = Modifier,
     viewModel: MainViewModel? = null
 ) {
+    val coroutineScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     var tags by remember { mutableStateOf<List<TagWithChildren>>(emptyList()) }
     var selectedTagId by remember { mutableStateOf<Long?>(null) }
     var searchQuery by remember { mutableStateOf("") }
@@ -57,21 +60,22 @@ fun TagSelectionDialog(
         }
     }
     
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { 
-            Text(
-                text = "选择标签",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 400.dp)
-            ) {
+    Box(modifier = Modifier.fillMaxWidth()) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { 
+                Text(
+                    text = "选择标签",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(
+                    modifier = modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 400.dp)
+                ) {
                 // 搜索框和创建按钮
                 Row(
                     modifier = Modifier
@@ -89,7 +93,7 @@ fun TagSelectionDialog(
                     )
                     
                     // 创建标签按钮
-                    Button(
+                    IconButton(
                         onClick = {
                             if (searchQuery.isNotBlank()) {
                                 viewModel?.addTag(
@@ -99,10 +103,17 @@ fun TagSelectionDialog(
                                         onTagSelected(newTagId)
                                     }
                                 )
+                            } else {
+                                // 显示提示信息
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        message = "请输入标签名称",
+                                        duration = SnackbarDuration.Short
+                                    )
+                                }
                             }
                         },
-                        modifier = Modifier.size(40.dp),
-                        contentPadding = PaddingValues(0.dp)
+                        modifier = Modifier.size(40.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Add,
@@ -293,6 +304,15 @@ fun TagSelectionDialog(
             dismissOnClickOutside = true
         )
     )
+    
+    // Snackbar显示
+    SnackbarHost(
+        hostState = snackbarHostState,
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(16.dp)
+    )
+    }
 }
 
 /**

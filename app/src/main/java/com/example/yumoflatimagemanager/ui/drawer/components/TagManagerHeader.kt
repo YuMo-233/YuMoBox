@@ -20,20 +20,18 @@ import androidx.compose.ui.text.font.FontWeight
  */
 @Composable
 fun TagManagerHeader(
-    onResetClick: () -> Unit,
-    searchQuery: String = "",
-    onSearchQueryChange: (String) -> Unit = {}
+    onResetClick: () -> Unit
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // 可展开搜索按钮，包含标题文字
-        ExpandableSearchButton(
-            searchQuery = searchQuery,
-            onSearchQueryChange = onSearchQueryChange,
-            title = "标签管理"
+        // 标题文字
+        Text(
+            text = "标签管理",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold
         )
         
         // 重置状态按钮
