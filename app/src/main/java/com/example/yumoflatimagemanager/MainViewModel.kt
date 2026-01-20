@@ -274,7 +274,7 @@ class MainViewModel(private val context: Context) : ViewModel() {
     val filteredImages: List<ImageItem>
         get() = _filteredImagesFlow.value
 
-    fun addTag(name: String) {
+    fun addTag(name: String, onSuccess: ((Long) -> Unit)? = null) {
         if (name.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -301,6 +301,9 @@ class MainViewModel(private val context: Context) : ViewModel() {
                 // 使用新的无引用标签的本体标签组排序方法
                 tagRepo.updateNormalGroupSortOrder(tagId, newSortOrder)
                 println("DEBUG: 成功创建标签: $name, ID: $tagId, 无引用组排序值: $newSortOrder (插入到无引用标签的本体标签组最上面)")
+                
+                // 调用成功回调
+                onSuccess?.invoke(tagId)
                 
             } catch (e: Exception) {
                 println("ERROR: 创建标签失败: ${e.message}")

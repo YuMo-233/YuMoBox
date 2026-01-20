@@ -64,7 +64,8 @@ fun TagDialogsContainer(
         AddTagReferenceDialog(
             available = viewModel.availableTagsForReference,
             onDismiss = { viewModel.hideAddTagReferenceDialog() },
-            onSelect = { tag -> viewModel.addTagReferenceFromDialog(tag.id) }
+            onSelect = { tag -> viewModel.addTagReferenceFromDialog(tag.id) },
+            viewModel = viewModel
         )
     }
 

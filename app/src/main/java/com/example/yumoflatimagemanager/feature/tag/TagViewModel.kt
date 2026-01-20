@@ -141,13 +141,16 @@ class TagViewModel(
     
     /**
      * 添加新标签
+     * @param name 标签名称
+     * @param onSuccess 成功回调，返回新标签ID
      */
-    fun addTag(name: String) {
+    fun addTag(name: String, onSuccess: ((Long) -> Unit)? = null) {
         if (name.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val tagId = tagRepo.createTag(name.trim(), parentId = null)
                 println("DEBUG: 成功创建标签: $name, ID: $tagId")
+                onSuccess?.invoke(tagId)
             } catch (e: Exception) {
                 println("ERROR: 创建标签失败: ${e.message}")
                 e.printStackTrace()
