@@ -501,6 +501,21 @@ class MainActivity : ComponentActivity() {
                 }
             )
             
+            // 显示私有相册确认对话框
+            if (viewModel.showPrivateAlbumConfirmDialog) {
+                com.example.yumoflatimagemanager.ui.components.PrivateAlbumConfirmDialog(
+                    albumName = viewModel.privateAlbumConfirmAlbumName,
+                    subFolders = viewModel.privateAlbumConfirmSubFolders,
+                    onConfirm = {
+                        viewModel.privateAlbumConfirmAction?.invoke()
+                        viewModel.hidePrivateAlbumConfirmDialog()
+                    },
+                    onDismiss = {
+                        viewModel.hidePrivateAlbumConfirmDialog()
+                    }
+                )
+            }
+            
             
             // 标签选择全屏页面
             AnimatedVisibility(

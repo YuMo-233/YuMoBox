@@ -43,6 +43,26 @@ object SecureModeManager {
     }
     
     /**
+     * 获取文件夹的所有子文件夹列表
+     * @param folderPath 要检查的文件夹路径
+     * @return 子文件夹名称列表
+     */
+    fun getSubFolders(folderPath: String): List<String> {
+        val folder = File(folderPath)
+        if (!folder.exists() || !folder.isDirectory) {
+            return emptyList()
+        }
+
+        // 列出目录中的所有文件和子目录
+        val files = folder.listFiles() ?: return emptyList()
+        
+        // 获取所有子目录名称
+        return files
+            .filter { it.isDirectory }
+            .map { it.name }
+    }
+    
+    /**
      * 检查安全模式是否已启用
      */
     fun isSecureModeEnabled(context: Context): Boolean {

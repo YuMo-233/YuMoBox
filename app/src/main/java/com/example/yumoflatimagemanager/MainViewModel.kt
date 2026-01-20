@@ -227,6 +227,16 @@ class MainViewModel(private val context: Context) : ViewModel() {
     var showDeleteConfirmDialog by mutableStateOf(false)
         private set
 
+    // 私有相册确认对话框
+    var showPrivateAlbumConfirmDialog by mutableStateOf(false)
+        private set
+    private var _privateAlbumConfirmAlbumName by mutableStateOf("")
+    val privateAlbumConfirmAlbumName: String get() = _privateAlbumConfirmAlbumName
+    private var _privateAlbumConfirmSubFolders by mutableStateOf<List<String>>(emptyList())
+    val privateAlbumConfirmSubFolders: List<String> get() = _privateAlbumConfirmSubFolders
+    private var _privateAlbumConfirmAction by mutableStateOf<(() -> Unit)?>(null)
+    val privateAlbumConfirmAction: (() -> Unit)? get() = _privateAlbumConfirmAction
+
     // 水印相关状态
     var showWatermarkPresetDialog by mutableStateOf(false)
     var showWatermarkEditor by mutableStateOf(false)
@@ -2500,28 +2510,39 @@ class MainViewModel(private val context: Context) : ViewModel() {
                             }
                         }
                     } else {
-                        // 设为私密前检查是否包含子文件夹
-                        val albumsWithSubfolders = nonSystemAlbums.filter { album ->
+                        // 设为私密操作
+                        nonSystemAlbums.forEach { album -> 
                             val albumPath = getAlbumRealPath(album.id)
-                            albumPath != null && secureModeManager.containsSubFolders(albumPath)
-                        }
-                        
-                        // 如果有相册包含子文件夹，标记操作失败并显示警告
-                        if (albumsWithSubfolders.isNotEmpty()) {
-                            withContext(Dispatchers.Main) {
-                                android.widget.Toast.makeText(
-                                    context,
-                                    "包含子文件夹的相册无法设为私密",
-                                    android.widget.Toast.LENGTH_LONG
-                                ).show()
-                            }
-                            return@withContext
-                        } else {
-                            // 所有相册都不包含子文件夹，执行设为私密操作
-                            nonSystemAlbums.forEach { album -> 
-                                val albumPath = getAlbumRealPath(album.id)
-                                if (albumPath != null) {
-                                    // 只有在安全模式启用时才执行实际的私密操作
+                            if (albumPath != null) {
+                                // 检查是否包含子文件夹
+                                if (secureModeManager.containsSubFolders(albumPath)) {
+                                    // 包含子文件夹，在主线程显示确认对话框
+                                    withContext(Dispatchers.Main) {
+                                        val subFolders = secureModeManager.getSubFolders(albumPath)
+                                        showPrivateAlbumConfirmDialog(album.name, subFolders) { 
+                                            // 用户确认后执行设为私密操作
+                                            viewModelScope.launch(Dispatchers.IO) {
+                                                try {
+                                                    var operationSuccess = true
+                                                    if (isSecureModeEnabled) {
+                                                        operationSuccess = secureModeManager.makeAlbumPrivate(context, albumPath)
+                                                    }
+                                                    
+                                                    if (operationSuccess) {
+                                                        secureModeManager.addPrivateAlbum(context, album.id)
+                                                        // 刷新相册数据
+                                                        withContext(Dispatchers.Main) {
+                                                            refreshMedia()
+                                                        }
+                                                    }
+                                                } catch (e: Exception) {
+                                                    ando.file.core.FileLogger.e("Error making album private: ${e.message}")
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    // 不包含子文件夹，直接执行设为私密操作
                                     var operationSuccess = true
                                     if (isSecureModeEnabled) {
                                         operationSuccess = secureModeManager.makeAlbumPrivate(context, albumPath)
@@ -2534,9 +2555,9 @@ class MainViewModel(private val context: Context) : ViewModel() {
                                     } else {
                                         failureCount++
                                     }
-                                } else {
-                                    failureCount++
                                 }
+                            } else {
+                                failureCount++
                             }
                         }
                     }
@@ -2705,7 +2726,24 @@ class MainViewModel(private val context: Context) : ViewModel() {
      */
     fun hideDeleteConfirmDialog() {
         showDeleteConfirmDialog = false
-        deleteConfirmMessage = ""
+    }
+    
+    /**
+     * 显示私有相册确认对话框
+     */
+    private fun showPrivateAlbumConfirmDialog(albumName: String, subFolders: List<String>, onConfirm: () -> Unit) {
+        _privateAlbumConfirmAlbumName = albumName
+        _privateAlbumConfirmSubFolders = subFolders
+        _privateAlbumConfirmAction = onConfirm
+        showPrivateAlbumConfirmDialog = true
+    }
+    
+    /**
+     * 隐藏私有相册确认对话框
+     */
+    fun hidePrivateAlbumConfirmDialog() {
+        showPrivateAlbumConfirmDialog = false
+        _privateAlbumConfirmAction = null
     }
     
     /**
