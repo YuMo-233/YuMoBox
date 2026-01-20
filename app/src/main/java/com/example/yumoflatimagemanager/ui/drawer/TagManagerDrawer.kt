@@ -129,49 +129,46 @@ fun TagManagerDrawer(
         }
     }
     
-    // 使用AnimatedVisibility显示/隐藏抽屉和背景，使用滑动动画
-    AnimatedVisibility(
-        visible = isOpen,
-        enter = slideInHorizontally(
-            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-            initialOffsetX = { -it } // 从左边滑入
-        ) + fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
-        exit = slideOutHorizontally(
-            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-            targetOffsetX = { -it } // 向左滑出
-        ) + fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+    // 使用AnimatedContent和offset来实现抽屉的显示/隐藏，避免销毁Composable树
+    val offsetX by animateFloatAsState(
+        targetValue = if (isOpen) 0f else -320f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+    )
+    val alpha by animateFloatAsState(
+        targetValue = if (isOpen) 0.5f else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+    )
+    
+    // 背景遮罩 - 使用offset和alpha实现显示/隐藏
+    if (alpha > 0f) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = alpha))
+                .clickable {
+                    onClose()
+                    keyboardController?.hide()
+                }
+                .zIndex(9f)
+        )
+    }
+    
+    // 抽屉内容 - 使用offset实现显示/隐藏
+    Surface(
+        modifier = Modifier
+            .fillMaxHeight()
+            .width(320.dp)
+            .offset(x = offsetX.dp)
+            .zIndex(10f),
+        shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp), // 改为右边圆角
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 8.dp
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            // 背景遮罩，点击遮罩关闭抽屉
-            Box(
-                modifier = modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.5f))
-                    .clickable {
-                        onClose()
-                        keyboardController?.hide()
-                    }
-                    .zIndex(9f)
-            )
-            
-            // 抽屉内容 - 改为从左边滑出
-            Surface(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .width(320.dp)
-                    .align(Alignment.CenterStart) // 改为左对齐
-                    .zIndex(10f),
-                shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp), // 改为右边圆角
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 8.dp
-            ) {
-                TagManagerContent(
-                    viewModel = viewModel,
-                    onClose = onClose,
-                    dragChannel = dragChannel
-                )
-            }
-        }
+        TagManagerContent(
+            viewModel = viewModel,
+            onClose = onClose,
+            dragChannel = dragChannel
+        )
     }
 }
 

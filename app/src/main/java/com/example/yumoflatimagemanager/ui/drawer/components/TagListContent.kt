@@ -3,19 +3,16 @@ package com.example.yumoflatimagemanager.ui.drawer.components
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.yumoflatimagemanager.MainViewModel
@@ -68,7 +65,10 @@ private fun ReorderableSectionedTagList(
     val withRefChannel = remember { Channel<Unit>(Channel.CONFLATED) }
     val withoutRefChannel = remember { Channel<Unit>(Channel.CONFLATED) }
 
-    val listState = rememberLazyListState()
+    // 使用rememberSaveable来保存滚动状态，确保页面切换时不会丢失
+    val listState = rememberSaveable(saver = LazyListState.Saver) {
+        LazyListState()
+    }
 
     // 创建统一的 Reorderable 状态，按分区约束移动
     val reorderableState = rememberReorderableLazyListState(listState) { from, to ->
