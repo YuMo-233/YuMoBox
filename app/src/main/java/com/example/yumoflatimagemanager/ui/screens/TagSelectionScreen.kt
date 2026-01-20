@@ -960,8 +960,6 @@ private fun splitByRefs(list: List<TagWithChildren>): Pair<List<TagWithChildren>
 private fun matchesTree(node: TagWithChildren, query: String): Boolean {
     if (node.tag.name.contains(query, ignoreCase = true)) return true
     if (node.children.any { it.name.contains(query, ignoreCase = true) }) return true
-    // 引用标签的匹配（这里简化处理，只检查ID）
-    if (node.referencedTags.any { it.childTagId.toString().contains(query, ignoreCase = true) }) return true
     return false
 }
 

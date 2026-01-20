@@ -51,12 +51,16 @@ fun AddTagReferenceDialog(
                 Text(text = "选择要引用的标签", style = MaterialTheme.typography.titleMedium)
                 Spacer(modifier = Modifier.height(12.dp))
                 
-                // 搜索栏带创建按钮
-                Box(modifier = Modifier.fillMaxWidth()) {
+                // 搜索栏和创建按钮
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.weight(1f),
                         placeholder = { Text("搜索标签...") },
                         leadingIcon = {
                             Icon(
@@ -82,7 +86,7 @@ fun AddTagReferenceDialog(
                     )
                     
                     // 创建标签按钮
-                    IconButton(
+                    Button(
                         onClick = {
                             if (searchQuery.isNotBlank()) {
                                 viewModel?.addTag(
@@ -97,8 +101,8 @@ fun AddTagReferenceDialog(
                             }
                         },
                         modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(end = 4.dp)
+                            .size(40.dp),
+                        contentPadding = PaddingValues(0.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Add,

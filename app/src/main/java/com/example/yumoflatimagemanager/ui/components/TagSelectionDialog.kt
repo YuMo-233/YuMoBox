@@ -72,21 +72,24 @@ fun TagSelectionDialog(
                     .fillMaxWidth()
                     .heightIn(max = 400.dp)
             ) {
-                // 搜索框带创建按钮
-                Box(
+                // 搜索框和创建按钮
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 12.dp)
+                        .padding(bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        modifier = Modifier
-                            .fillMaxWidth(),
+                        modifier = Modifier.weight(1f),
                         placeholder = { Text("搜索标签…") },
                         singleLine = true
                     )
-                    IconButton(
+                    
+                    // 创建标签按钮
+                    Button(
                         onClick = {
                             if (searchQuery.isNotBlank()) {
                                 viewModel?.addTag(
@@ -98,9 +101,8 @@ fun TagSelectionDialog(
                                 )
                             }
                         },
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(end = 4.dp)
+                        modifier = Modifier.size(40.dp),
+                        contentPadding = PaddingValues(0.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Add,
@@ -610,7 +612,5 @@ private fun TagSelectionLeafItem(
 private fun matchesTree(node: TagWithChildren, query: String): Boolean {
     if (node.tag.name.contains(query, ignoreCase = true)) return true
     if (node.children.any { it.name.contains(query, ignoreCase = true) }) return true
-    // 引用标签的匹配（这里简化处理，只检查ID）
-    if (node.referencedTags.any { it.childTagId.toString().contains(query, ignoreCase = true) }) return true
     return false
 }
