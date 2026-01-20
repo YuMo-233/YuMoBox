@@ -230,10 +230,8 @@ class MainViewModel(private val context: Context) : ViewModel() {
     // 私有相册确认对话框
     var showPrivateAlbumConfirmDialog by mutableStateOf(false)
         private set
-    private var _privateAlbumConfirmAlbumName by mutableStateOf("")
-    val privateAlbumConfirmAlbumName: String get() = _privateAlbumConfirmAlbumName
-    private var _privateAlbumConfirmSubFolders by mutableStateOf<List<String>>(emptyList())
-    val privateAlbumConfirmSubFolders: List<String> get() = _privateAlbumConfirmSubFolders
+    private var _privateAlbumConfirmAlbumsInfo by mutableStateOf<List<com.example.yumoflatimagemanager.ui.components.AlbumSubFoldersInfo>>(emptyList())
+    val privateAlbumConfirmAlbumsInfo: List<com.example.yumoflatimagemanager.ui.components.AlbumSubFoldersInfo> get() = _privateAlbumConfirmAlbumsInfo
     private var _privateAlbumConfirmAction by mutableStateOf<(() -> Unit)?>(null)
     val privateAlbumConfirmAction: (() -> Unit)? get() = _privateAlbumConfirmAction
 
@@ -2485,6 +2483,9 @@ class MainViewModel(private val context: Context) : ViewModel() {
                 var successCount = 0
                 var failureCount = 0
                 
+                // 定义变量用于存储包含子文件夹的相册，以便在withContext块外部访问
+                var albumsWithSubfolders = emptyList<Pair<Album, String>>()
+                
                 withContext(Dispatchers.IO) {
                     // 根据当前状态决定是设为私密还是取消私密
                     if (allPrivate) {
@@ -2511,86 +2512,178 @@ class MainViewModel(private val context: Context) : ViewModel() {
                         }
                     } else {
                         // 设为私密操作
+                        // 先收集所有包含子文件夹的相册和不包含子文件夹的相册
+                        val localAlbumsWithSubfolders = mutableListOf<Pair<Album, String>>()
+                        val albumsWithoutSubfolders = mutableListOf<Pair<Album, String>>()
+                        
+                        // 分类处理相册
                         nonSystemAlbums.forEach { album -> 
                             val albumPath = getAlbumRealPath(album.id)
                             if (albumPath != null) {
-                                // 检查是否包含子文件夹
                                 if (secureModeManager.containsSubFolders(albumPath)) {
-                                    // 包含子文件夹，在主线程显示确认对话框
-                                    withContext(Dispatchers.Main) {
-                                        val subFolders = secureModeManager.getSubFolders(albumPath)
-                                        showPrivateAlbumConfirmDialog(album.name, subFolders) { 
-                                            // 用户确认后执行设为私密操作
-                                            viewModelScope.launch(Dispatchers.IO) {
-                                                try {
-                                                    var operationSuccess = true
-                                                    if (isSecureModeEnabled) {
-                                                        operationSuccess = secureModeManager.makeAlbumPrivate(context, albumPath)
-                                                    }
-                                                    
-                                                    if (operationSuccess) {
-                                                        secureModeManager.addPrivateAlbum(context, album.id)
-                                                        // 刷新相册数据
-                                                        withContext(Dispatchers.Main) {
-                                                            refreshMedia()
-                                                        }
-                                                    }
-                                                } catch (e: Exception) {
-                                                    ando.file.core.FileLogger.e("Error making album private: ${e.message}")
-                                                }
-                                            }
-                                        }
-                                    }
+                                    localAlbumsWithSubfolders.add(Pair(album, albumPath))
                                 } else {
-                                    // 不包含子文件夹，直接执行设为私密操作
-                                    var operationSuccess = true
-                                    if (isSecureModeEnabled) {
-                                        operationSuccess = secureModeManager.makeAlbumPrivate(context, albumPath)
-                                    }
-                                    
-                                    // 根据操作结果更新私密相册列表
-                                    if (operationSuccess) {
-                                        secureModeManager.addPrivateAlbum(context, album.id)
-                                        successCount++
-                                    } else {
-                                        failureCount++
-                                    }
+                                    albumsWithoutSubfolders.add(Pair(album, albumPath))
                                 }
                             } else {
                                 failureCount++
                             }
                         }
+                        
+                        // 将localAlbumsWithSubfolders赋值给外部变量，以便在withContext块外部访问
+                        albumsWithSubfolders = localAlbumsWithSubfolders
+                        
+                        // 先处理不包含子文件夹的相册
+                        albumsWithoutSubfolders.forEach { (album, albumPath) -> 
+                            var operationSuccess = true
+                            if (isSecureModeEnabled) {
+                                operationSuccess = secureModeManager.makeAlbumPrivate(context, albumPath)
+                            }
+                            
+                            if (operationSuccess) {
+                                secureModeManager.addPrivateAlbum(context, album.id)
+                                successCount++
+                            } else {
+                                failureCount++
+                            }
+                        }
+                        
+                        // 如果有包含子文件夹的相册，显示确认对话框
+                        if (localAlbumsWithSubfolders.isNotEmpty()) {
+                            // 收集相册信息
+                            val albumsInfo = localAlbumsWithSubfolders.map { (album, albumPath) ->
+                                val subFolders = secureModeManager.getSubFolders(albumPath)
+                                com.example.yumoflatimagemanager.ui.components.AlbumSubFoldersInfo(
+                                    albumName = album.name,
+                                    subFolders = subFolders
+                                )
+                            }
+                            
+                            // 在主线程显示确认对话框
+                            withContext(Dispatchers.Main) {
+                                showPrivateAlbumConfirmDialog(albumsInfo) { 
+                                    // 用户确认后执行所有包含子文件夹的相册的私密化操作
+                                    viewModelScope.launch(Dispatchers.IO) {
+                                        try {
+                                            var innerSuccessCount = 0
+                                            var innerFailureCount = 0
+                                            
+                                            localAlbumsWithSubfolders.forEach { (album, albumPath) ->
+                                                var operationSuccess = true
+                                                if (isSecureModeEnabled) {
+                                                    operationSuccess = secureModeManager.makeAlbumPrivate(context, albumPath)
+                                                }
+                                                
+                                                if (operationSuccess) {
+                                                    secureModeManager.addPrivateAlbum(context, album.id)
+                                                    innerSuccessCount++
+                                                } else {
+                                                    innerFailureCount++
+                                                }
+                                            }
+                                            
+                                            // 所有操作完成后，刷新相册数据并显示结果
+                                            withContext(Dispatchers.Main) {
+                                                // 刷新相册数据
+                                                refreshMedia()
+                                                
+                                                // 清除选择并退出选择模式
+                                                selectionManager.clearSelection()
+                                                selectionManager.toggleSelectionMode()
+                                                
+                                                // 更新总计数
+                                                successCount += innerSuccessCount
+                                                failureCount += innerFailureCount
+                                                
+                                                // 显示操作结果
+                                                if (failureCount > 0) {
+                                                    android.widget.Toast.makeText(
+                                                        context,
+                                                        "操作部分失败：成功${successCount}个，失败${failureCount}个",
+                                                        android.widget.Toast.LENGTH_LONG
+                                                    ).show()
+                                                } else if (successCount > 0) {
+                                                    android.widget.Toast.makeText(
+                                                        context,
+                                                        "成功设置${successCount}个相册为私密",
+                                                        android.widget.Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                            }
+                                        } catch (e: Exception) {
+                                            ando.file.core.FileLogger.e("Error making albums private: ${e.message}")
+                                            withContext(Dispatchers.Main) {
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    "操作失败：${e.message ?: "未知错误"}",
+                                                    android.widget.Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            // 没有包含子文件夹的相册，直接完成操作
+                            withContext(Dispatchers.Main) {
+                                // 刷新相册数据
+                                refreshMedia()
+                                
+                                // 清除选择并退出选择模式
+                                selectionManager.clearSelection()
+                                selectionManager.toggleSelectionMode()
+                                
+                                // 显示操作结果
+                                if (failureCount > 0) {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "操作部分失败：成功${successCount}个，失败${failureCount}个",
+                                        android.widget.Toast.LENGTH_LONG
+                                    ).show()
+                                } else if (successCount > 0) {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "成功设置${successCount}个相册为私密",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        }
                     }
                 }
                 
-                // 在主线程更新UI和显示结果
-                withContext(Dispatchers.Main) {
-                    // 刷新相册数据，更新UI显示
-                    refreshMedia()
-                    
-                    // 清除选择并退出选择模式
-                    selectionManager.clearSelection()
-                    selectionManager.toggleSelectionMode()
-                    
-                    // 显示操作结果
-                    if (failureCount > 0) {
-                        android.widget.Toast.makeText(
-                            context,
-                            "操作部分失败：成功${successCount}个，失败${failureCount}个",
-                            android.widget.Toast.LENGTH_LONG
-                        ).show()
-                    } else if (successCount > 0) {
-                        // 显示成功消息
-                        val message = if (allPrivate) {
-                            "成功公开${successCount}个相册"
-                        } else {
-                            "成功设置${successCount}个相册为私密"
+                // 只有在没有包含子文件夹的相册时才执行这里的UI更新
+                // 否则，UI更新和结果显示会在对话框回调中处理
+                if (allPrivate || albumsWithSubfolders.isEmpty()) {
+                    // 在主线程更新UI和显示结果
+                    withContext(Dispatchers.Main) {
+                        // 刷新相册数据，更新UI显示
+                        refreshMedia()
+                        
+                        // 清除选择并退出选择模式
+                        selectionManager.clearSelection()
+                        selectionManager.toggleSelectionMode()
+                        
+                        // 显示操作结果
+                        if (failureCount > 0) {
+                            android.widget.Toast.makeText(
+                                context,
+                                "操作部分失败：成功${successCount}个，失败${failureCount}个",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        } else if (successCount > 0) {
+                            // 显示成功消息
+                            val message = if (allPrivate) {
+                                "成功公开${successCount}个相册"
+                            } else {
+                                "成功设置${successCount}个相册为私密"
+                            }
+                            android.widget.Toast.makeText(
+                                context,
+                                message,
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
                         }
-                        android.widget.Toast.makeText(
-                            context,
-                            message,
-                            android.widget.Toast.LENGTH_SHORT
-                        ).show()
                     }
                 }
             } catch (e: Exception) {
@@ -2731,9 +2824,8 @@ class MainViewModel(private val context: Context) : ViewModel() {
     /**
      * 显示私有相册确认对话框
      */
-    private fun showPrivateAlbumConfirmDialog(albumName: String, subFolders: List<String>, onConfirm: () -> Unit) {
-        _privateAlbumConfirmAlbumName = albumName
-        _privateAlbumConfirmSubFolders = subFolders
+    private fun showPrivateAlbumConfirmDialog(albumsInfo: List<com.example.yumoflatimagemanager.ui.components.AlbumSubFoldersInfo>, onConfirm: () -> Unit) {
+        _privateAlbumConfirmAlbumsInfo = albumsInfo
         _privateAlbumConfirmAction = onConfirm
         showPrivateAlbumConfirmDialog = true
     }

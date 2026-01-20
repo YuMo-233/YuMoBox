@@ -86,6 +86,7 @@ import com.example.yumoflatimagemanager.ui.components.MoveCopyDialog
 import com.example.yumoflatimagemanager.ui.components.OperationProgressDialog
 import com.example.yumoflatimagemanager.ui.components.OperationResultDialog
 import com.example.yumoflatimagemanager.ui.components.DeleteConfirmDialog
+import com.example.yumoflatimagemanager.ui.components.PrivateAlbumConfirmDialog
 import com.example.yumoflatimagemanager.ui.screens.AlbumSelectionScreen
 
 /**
@@ -504,8 +505,7 @@ class MainActivity : ComponentActivity() {
             // 显示私有相册确认对话框
             if (viewModel.showPrivateAlbumConfirmDialog) {
                 com.example.yumoflatimagemanager.ui.components.PrivateAlbumConfirmDialog(
-                    albumName = viewModel.privateAlbumConfirmAlbumName,
-                    subFolders = viewModel.privateAlbumConfirmSubFolders,
+                    albumsInfo = viewModel.privateAlbumConfirmAlbumsInfo,
                     onConfirm = {
                         viewModel.privateAlbumConfirmAction?.invoke()
                         viewModel.hidePrivateAlbumConfirmDialog()
