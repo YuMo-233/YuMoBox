@@ -16,9 +16,9 @@ import com.example.yumoflatimagemanager.ui.dialog.ReferenceTagSortDialog
 @Composable
 fun TagDialogsContainer(
     viewModel: MainViewModel,
-    showResetDialog: Boolean,
-    onResetDismiss: () -> Unit,
-    onResetConfirm: () -> Unit,
+    showResetDialog: Boolean = false, // 修改为可选参数
+    onResetDismiss: () -> Unit = {}, // 修改为可选参数
+    onResetConfirm: () -> Unit = {}, // 修改为可选参数
     onClose: () -> Unit,
     showAlbumResetDialog: Boolean = false, // 新增：是否显示相册详情页的重置对话框
     onAlbumResetDismiss: () -> Unit = {} // 新增：相册详情页重置对话框的关闭回调

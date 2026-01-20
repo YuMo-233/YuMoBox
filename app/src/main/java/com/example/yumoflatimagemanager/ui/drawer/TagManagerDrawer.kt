@@ -194,9 +194,6 @@ private fun TagManagerContent(
     var showTutorialDialog by rememberSaveable { mutableStateOf(false) }
     var showTutorialAgain by rememberSaveable { mutableStateOf(true) }
     
-    // 重置确认对话框状态
-    var showResetConfirmationDialog by remember { mutableStateOf(false) }
-    
     // 双击检测状态
     var lastClickTime by remember { mutableStateOf(0L) }
     
@@ -309,7 +306,17 @@ private fun TagManagerContent(
         ) {
             // 标题栏
             TagManagerHeader(
-                onResetClick = { showResetConfirmationDialog = true }
+                onResetClick = {
+                    // 检查当前是否有标签被选择（激活或排除的标签）
+                    val hasSelectedTags = viewModel.currentActiveTagFilters.isNotEmpty() || viewModel.currentExcludedTags.isNotEmpty()
+                    if (hasSelectedTags) {
+                        // 清除所有标签选择
+                        viewModel.clearTagFilters()
+                    } else {
+                        // 折叠所有标签树
+                        viewModel.clearAllTagFilters()
+                    }
+                }
             )
             
             // 标签组导航栏
@@ -364,10 +371,7 @@ private fun TagManagerContent(
         
         // 所有对话框
         TagDialogsContainer(
-                viewModel = viewModel,
-            showResetDialog = showResetConfirmationDialog,
-            onResetDismiss = { showResetConfirmationDialog = false },
-            onResetConfirm = { showResetConfirmationDialog = false },
+            viewModel = viewModel,
             onClose = onClose
         )
         

@@ -127,6 +127,10 @@ class MainViewModel(private val context: Context) : ViewModel() {
     var excludedTagIds by mutableStateOf<Set<Long>>(emptySet())
         private set
         
+    // 公开的属性，用于外部访问当前的标签选择状态
+    val currentActiveTagFilters: Set<Long> get() = activeTagFilterIds
+    val currentExcludedTags: Set<Long> get() = excludedTagIds
+        
     // 标签展开状态
     var expandedTagIds by mutableStateOf<Set<Long>>(emptySet())
         private set
