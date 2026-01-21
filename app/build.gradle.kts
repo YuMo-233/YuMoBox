@@ -42,6 +42,9 @@ android {
             resValue("string", "app_name", "YuMoBox Debug")
             isMinifyEnabled = false
             isShrinkResources = false
+            // 使用不同的图标资源
+            manifestPlaceholders["appIcon"] = "@mipmap/debug_icon"
+            manifestPlaceholders["appRoundIcon"] = "@mipmap/debug_icon"
         }
         release {
             resValue("string", "app_name", "YuMoBox")
@@ -52,6 +55,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // 使用不同的图标资源
+            manifestPlaceholders["appIcon"] = "@mipmap/yumo"
+            manifestPlaceholders["appRoundIcon"] = "@mipmap/yumo"
         }
     }
     compileOptions {
