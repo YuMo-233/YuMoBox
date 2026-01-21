@@ -42,7 +42,7 @@ import com.example.yumoflatimagemanager.ui.components.WatermarkEditorDialog
 import com.example.yumoflatimagemanager.ui.components.WatermarkSaveOptionDialog
 import com.example.yumoflatimagemanager.ui.components.WatermarkPreviewActivity
 import com.example.yumoflatimagemanager.ui.screens.TagSelectionScreen
-import com.example.yumoflatimagemanager.ui.components.CreateTagDialog
+
 import kotlinx.coroutines.launch
 import android.content.Intent
 import android.net.Uri
@@ -533,21 +533,10 @@ class MainActivity : ComponentActivity() {
                     onConfirm = { viewModel.addSelectedTagsToImages() },
                     onRemove = { viewModel.removeSelectedTagsFromImages() },
                     onCancel = { viewModel.hideTagSelectionDialog() },
-                    onCreateTag = { viewModel.showCreateTagDialog() },
+                    onCreateTag = {}, // 不再使用，直接在组件内处理
                     viewModel = viewModel
                 )
             }
-        }
-        
-        // 创建标签对话框
-        if (viewModel.showCreateTagDialog) {
-            CreateTagDialog(
-                onDismiss = { viewModel.showCreateTagDialog = false },
-                onConfirm = { tagName ->
-                    viewModel.addTag(tagName)
-                    viewModel.showCreateTagDialog = false
-                }
-            )
         }
         
         // 水印相关对话框

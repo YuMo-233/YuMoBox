@@ -36,10 +36,11 @@ import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.unit.Dp
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -50,7 +51,6 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
-import com.example.yumoflatimagemanager.ui.components.CreateTagDialog
 import com.example.yumoflatimagemanager.ui.components.RenameTagDialog
 import com.example.yumoflatimagemanager.ui.components.DeleteTagDialog
 import com.example.yumoflatimagemanager.ui.drawer.components.TagItem
@@ -211,7 +211,7 @@ private fun TagManagerContent(
     fun handleCreateTag() {
         if (searchQuery.isNotBlank()) {
             viewModel.addTag(searchQuery.trim())
-            searchQuery = ""
+            // 保留搜索框内容，不清除
         } else {
             if (showTutorialAgain) {
                 showTutorialDialog = true
@@ -353,6 +353,16 @@ private fun TagManagerContent(
                     onValueChange = { searchQuery = it },
                     modifier = Modifier.weight(1f),
                     placeholder = { Text("搜索标签…") },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(
+                                    imageVector = Icons.Default.Clear,
+                                    contentDescription = "清除搜索"
+                                )
+                            }
+                        }
+                    },
                     singleLine = true
                 )
                 

@@ -38,10 +38,13 @@ android {
 
     buildTypes {
         debug {
+            applicationIdSuffix = ".debug"
+            resValue("string", "app_name", "YuMoBox Debug")
             isMinifyEnabled = false
             isShrinkResources = false
         }
         release {
+            resValue("string", "app_name", "YuMoBox")
             isMinifyEnabled = true
             isShrinkResources = true
             signingConfig = signingConfigs.getByName("release")

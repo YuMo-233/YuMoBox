@@ -5,7 +5,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import com.example.yumoflatimagemanager.MainViewModel
-import com.example.yumoflatimagemanager.ui.components.CreateTagDialog
 import com.example.yumoflatimagemanager.ui.components.DeleteTagDialog
 import com.example.yumoflatimagemanager.ui.components.RenameTagDialog
 import com.example.yumoflatimagemanager.ui.dialog.ReferenceTagSortDialog
@@ -23,17 +22,6 @@ fun TagDialogsContainer(
     showAlbumResetDialog: Boolean = false, // 新增：是否显示相册详情页的重置对话框
     onAlbumResetDismiss: () -> Unit = {} // 新增：相册详情页重置对话框的关闭回调
 ) {
-    // 创建标签对话框
-    if (viewModel.showCreateTagDialog) {
-        CreateTagDialog(
-            onDismiss = { viewModel.showCreateTagDialog = false },
-            onConfirm = { tagName ->
-                viewModel.addTag(tagName)
-                viewModel.showCreateTagDialog = false
-            }
-        )
-    }
-    
     // 重命名标签对话框
     if (viewModel.showRenameTagDialog && viewModel.tagToRename != null) {
         RenameTagDialog(

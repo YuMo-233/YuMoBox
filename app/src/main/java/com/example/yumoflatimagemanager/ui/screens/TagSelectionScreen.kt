@@ -107,7 +107,7 @@ fun TagSelectionScreen(
     // 处理创建标签按钮点击
     fun handleCreateTag() {
         if (searchQuery.isNotBlank()) {
-            onCreateTag()
+            viewModel?.addTag(searchQuery)
         } else {
             if (showTutorialAgain) {
                 showTutorialDialog = true
@@ -162,6 +162,16 @@ fun TagSelectionScreen(
                     onValueChange = { searchQuery = it },
                     modifier = Modifier.weight(1f),
                     placeholder = { Text("搜索标签…") },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(
+                                    imageVector = Icons.Default.Clear,
+                                    contentDescription = "清除搜索"
+                                )
+                            }
+                        }
+                    },
                     singleLine = true
                 )
                 

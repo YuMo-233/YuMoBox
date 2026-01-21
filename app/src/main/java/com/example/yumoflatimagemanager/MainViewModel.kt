@@ -165,8 +165,6 @@ class MainViewModel(private val context: Context) : ViewModel() {
         private set
 
     // 标签管理对话框状态
-    var showCreateTagDialog by mutableStateOf(false)
-    
     var showRenameTagDialog by mutableStateOf(false)
     
     var showDeleteTagDialog by mutableStateOf(false)
@@ -781,16 +779,6 @@ class MainViewModel(private val context: Context) : ViewModel() {
                 handleTagGroupSwitch(parentTagId, false)
             }
         }
-    }
-    
-    // 显示创建标签对话框
-    fun showCreateTagDialog() {
-        showCreateTagDialog = true
-    }
-    
-    // 隐藏创建标签对话框
-    fun hideCreateTagDialog() {
-        showCreateTagDialog = false
     }
     
     // 显示重命名标签对话框

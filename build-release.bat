@@ -23,10 +23,50 @@ set APK_PATH=app\build\outputs\apk\release\app-release.apk
 if exist "%APK_PATH%" (
     echo [INFO] Build succeeded.
     echo [INFO] APK: %APK_PATH%
+    
+    rem Ask user if they want to install the APK
+    echo.
+    set /p INSTALL_CHOICE=[QUESTION] Do you want to install the APK to your device? (y/n): 
+    
+    if /i "!INSTALL_CHOICE!"=="y" (
+        echo.
+        echo [INFO] Checking for connected devices...
+        
+        rem Check if adb is available
+        where adb >nul 2>nul
+        if errorlevel 1 (
+            echo [ERROR] ADB not found in PATH. Please install Android SDK Platform Tools and add to PATH.
+            pause
+            exit /b 1
+        )
+        
+        rem Check if any device is connected
+        for /f "tokens=2" %%i in ('adb devices ^| findstr /r "^[0-9a-f]\+\.\+[0-9a-f]\+\s*device$"') do (
+            set DEVICE_FOUND=1
+            goto INSTALL
+        )
+        
+        if not defined DEVICE_FOUND (
+            echo [ERROR] No connected devices found. Please connect your device and enable USB debugging.
+            pause
+            exit /b 1
+        )
+        
+        :INSTALL
+        echo [INFO] Installing APK to connected device...
+        adb install -r "%APK_PATH%"
+        
+        if errorlevel 1 (
+            echo [ERROR] Failed to install APK. Please check your device connection and try again.
+        ) else (
+            echo [INFO] APK installed successfully!
+        )
+    )
 ) else (
     echo [WARN] Build completed but APK not found at %APK_PATH%.
 )
 
+echo.
 pause
 endlocal
 

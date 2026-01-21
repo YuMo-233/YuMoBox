@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Tag
@@ -84,7 +85,7 @@ fun TagSelectionDialog(
                 onSuccess = { newTagId ->
                     // 创建成功后自动引用新标签
                     onTagSelected(newTagId)
-                    searchQuery = ""
+                    // 保留搜索框内容，不清除
                 }
             )
         } else {
@@ -125,6 +126,16 @@ fun TagSelectionDialog(
                         onValueChange = { searchQuery = it },
                         modifier = Modifier.weight(1f),
                         placeholder = { Text("搜索标签…") },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(
+                                        imageVector = Icons.Default.Clear,
+                                        contentDescription = "清除搜索"
+                                    )
+                                }
+                            }
+                        },
                         singleLine = true
                     )
                     
