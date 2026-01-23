@@ -129,27 +129,33 @@ object SecureModeManager {
         isEnabled: Boolean,
         successSemaphore: java.util.concurrent.atomic.AtomicBoolean
     ) {
-        // 首先尝试使用原始ID查找路径
-        var albumPath = AlbumPathManager.getAlbumRealPath(context, albumId)
+        // 获取所有匹配的相册路径
+        val allPaths = mutableListOf<String>()
+        
+        // 首先尝试使用原始ID查找所有路径
+        allPaths.addAll(AlbumPathManager.getAllAlbumRealPaths(context, albumId))
         
         // 如果没有找到，尝试在ID前添加点号查找（可能是私密模式下的文件夹名）
-        if (albumPath == null && !albumId.startsWith(".")) {
-            albumPath = AlbumPathManager.getAlbumRealPath(context, ".$albumId")
+        if (allPaths.isEmpty() && !albumId.startsWith(".")) {
+            allPaths.addAll(AlbumPathManager.getAllAlbumRealPaths(context, ".$albumId"))
         }
         
-        if (albumPath != null) {
-            val result = if (isEnabled) {
-                // 启用安全模式：将文件夹名前添加点号并创建.nomedia文件
-                makeAlbumPrivate(context, albumPath)
-            } else {
-                // 禁用安全模式：移除文件夹名前的点号并删除.nomedia文件
-                makeAlbumPublic(context, albumPath)
-            }
-            
-            // 如果任何一个操作失败，将successSemaphore设置为false
-            if (!result) {
-                successSemaphore.set(false)
-                FileLogger.e("Failed to ${if (isEnabled) "privatize" else "publicize"} album: $albumId")
+        if (allPaths.isNotEmpty()) {
+            // 对每个找到的路径执行安全模式切换操作
+            for (albumPath in allPaths) {
+                val result = if (isEnabled) {
+                    // 启用安全模式：将文件夹名前添加点号并创建.nomedia文件
+                    makeAlbumPrivate(context, albumPath)
+                } else {
+                    // 禁用安全模式：移除文件夹名前的点号并删除.nomedia文件
+                    makeAlbumPublic(context, albumPath)
+                }
+                
+                // 如果任何一个操作失败，将successSemaphore设置为false
+                if (!result) {
+                    successSemaphore.set(false)
+                    FileLogger.e("Failed to ${if (isEnabled) "privatize" else "publicize"} album: $albumId at path: $albumPath")
+                }
             }
         } else {
             successSemaphore.set(false)

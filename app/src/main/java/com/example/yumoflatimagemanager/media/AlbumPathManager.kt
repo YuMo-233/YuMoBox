@@ -28,16 +28,33 @@ object AlbumPathManager {
      */
     fun getAlbumRealPath(context: Context, albumId: String): String? {
         try {
-            // 对于Android 10及以上版本，使用MediaStore API
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                return getAlbumRealPathForQ(context, albumId)
-            } else {
-                // 对于Android 9及以下版本，使用传统方法
-                return getAlbumRealPathForLegacy(context, albumId)
-            }
+            // 获取所有匹配的路径，返回第一个
+            val allPaths = getAllAlbumRealPaths(context, albumId)
+            return allPaths.firstOrNull()
         } catch (e: Exception) {
             Log.e(TAG, "Failed to get album path for $albumId", e)
             return null
+        }
+    }
+    
+    /**
+     * 获取所有匹配的相册实际系统路径
+     * @param context 上下文
+     * @param albumId 相册ID，通常是文件夹名称或路径
+     * @return 所有匹配的相册实际系统路径列表
+     */
+    fun getAllAlbumRealPaths(context: Context, albumId: String): List<String> {
+        try {
+            // 对于Android 10及以上版本，使用MediaStore API
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                return getAllAlbumRealPathsForQ(context, albumId)
+            } else {
+                // 对于Android 9及以下版本，使用传统方法
+                return getAllAlbumRealPathsForLegacy(context, albumId)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to get all album paths for $albumId", e)
+            return emptyList()
         }
     }
 
@@ -46,6 +63,16 @@ object AlbumPathManager {
      */
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun getAlbumRealPathForQ(context: Context, albumId: String): String? {
+        return getAllAlbumRealPathsForQ(context, albumId).firstOrNull()
+    }
+    
+    /**
+     * Android 10及以上版本获取所有匹配相册路径的方法
+     */
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun getAllAlbumRealPathsForQ(context: Context, albumId: String): List<String> {
+        val paths = mutableSetOf<String>()
+        
         // 在Android 10及以上版本，我们需要通过MediaStore查询来获取实际路径
         val projection = arrayOf(
             MediaStore.Files.FileColumns.BUCKET_ID,
@@ -67,13 +94,19 @@ object AlbumPathManager {
                 null
             )
 
-            if (cursor != null && cursor.moveToFirst()) {
-                val relativePathIndex = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.RELATIVE_PATH)
-                val relativePath = cursor.getString(relativePathIndex)
-                
-                // 构建完整路径
-                val externalStorageDir = Environment.getExternalStorageDirectory().absolutePath
-                return "$externalStorageDir/$relativePath"
+            if (cursor != null) {
+                while (cursor.moveToNext()) {
+                    val relativePathIndex = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.RELATIVE_PATH)
+                    val relativePath = cursor.getString(relativePathIndex)
+                    
+                    // 构建完整路径
+                    val externalStorageDir = Environment.getExternalStorageDirectory().absolutePath
+                    val fullPath = "$externalStorageDir/$relativePath"
+                    val file = File(fullPath)
+                    if (file.exists() && file.isDirectory) {
+                        paths.add(fullPath)
+                    }
+                }
             }
         } finally {
             cursor?.close()
@@ -83,10 +116,10 @@ object AlbumPathManager {
         val directPath = if (albumId.startsWith(File.separator)) albumId else "${Environment.getExternalStorageDirectory().absolutePath}/$albumId"
         val directFile = File(directPath)
         if (directFile.exists() && directFile.isDirectory) {
-            return directFile.absolutePath
+            paths.add(directFile.absolutePath)
         }
 
-        return null
+        return paths.toList()
     }
 
     /**
@@ -94,35 +127,44 @@ object AlbumPathManager {
      * 增强了健壮性，确保在Android 9上能够正确获取相册路径
      */
     private fun getAlbumRealPathForLegacy(context: Context, albumId: String): String? {
+        return getAllAlbumRealPathsForLegacy(context, albumId).firstOrNull()
+    }
+    
+    /**
+     * Android 9及以下版本获取所有匹配相册路径的方法
+     */
+    private fun getAllAlbumRealPathsForLegacy(context: Context, albumId: String): List<String> {
+        val paths = mutableSetOf<String>()
+        
         try {
+            // 检查所有可能的直接路径
+            val potentialPaths = mutableListOf<String>()
+            
             // 首先检查albumId是否已经是完整路径
-            val potentialPath = if (albumId.startsWith(File.separator)) {
+            potentialPaths.add(if (albumId.startsWith(File.separator)) {
                 albumId
             } else {
                 "${Environment.getExternalStorageDirectory().absolutePath}/$albumId"
-            }
+            })
             
-            val potentialFile = File(potentialPath)
-            if (potentialFile.exists() && potentialFile.isDirectory) {
-                Log.d(TAG, "Found album path directly: $potentialPath")
-                return potentialFile.absolutePath
-            }
-
             // 检查是否可能是私密相册（带有点号前缀）
             val privateAlbumId = if (!albumId.startsWith(".")) ".${albumId}" else albumId
-            val privatePath = if (privateAlbumId.startsWith(File.separator)) {
+            potentialPaths.add(if (privateAlbumId.startsWith(File.separator)) {
                 privateAlbumId
             } else {
                 "${Environment.getExternalStorageDirectory().absolutePath}/${privateAlbumId}"
-            }
+            })
             
-            val privateFile = File(privatePath)
-            if (privateFile.exists() && privateFile.isDirectory) {
-                Log.d(TAG, "Found private album path: $privatePath")
-                return privateFile.absolutePath
+            // 检查所有直接路径
+            for (potentialPath in potentialPaths) {
+                val potentialFile = File(potentialPath)
+                if (potentialFile.exists() && potentialFile.isDirectory) {
+                    Log.d(TAG, "Found album path directly: $potentialPath")
+                    paths.add(potentialFile.absolutePath)
+                }
             }
 
-            // 如果不是完整路径，尝试通过MediaStore查询
+            // 如果不是完整路径，尝试通过MediaStore查询所有匹配的路径
             val projection = arrayOf(
                 MediaStore.Images.Media.DATA
             )
@@ -140,16 +182,21 @@ object AlbumPathManager {
                     null
                 )
 
-                if (cursor != null && cursor.moveToFirst()) {
-                    val dataColumnIndex = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATA)
-                    val filePath = cursor.getString(dataColumnIndex)
-                    
-                    // 获取文件所在的目录
-                    val file = File(filePath)
-                    val directory = file.parentFile
-                    if (directory != null && directory.exists() && directory.isDirectory) {
-                        Log.d(TAG, "Found album path via MediaStore: ${directory.absolutePath}")
-                        return directory.absolutePath
+                if (cursor != null) {
+                    while (cursor.moveToNext()) {
+                        val dataColumnIndex = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATA)
+                        val filePath = cursor.getString(dataColumnIndex)
+                        
+                        // 获取文件所在的目录
+                        val file = File(filePath)
+                        val directory = file.parentFile
+                        if (directory != null && directory.exists() && directory.isDirectory) {
+                            val dirPath = directory.absolutePath
+                            if (!paths.contains(dirPath)) {
+                                Log.d(TAG, "Found album path via MediaStore: $dirPath")
+                                paths.add(dirPath)
+                            }
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -170,8 +217,10 @@ object AlbumPathManager {
             for (path in commonPaths) {
                 val file = File(path)
                 if (file.exists() && file.isDirectory) {
-                    Log.d(TAG, "Found album path in common locations: $path")
-                    return file.absolutePath
+                    if (!paths.contains(path)) {
+                        Log.d(TAG, "Found album path in common locations: $path")
+                        paths.add(path)
+                    }
                 }
             }
 
@@ -187,17 +236,19 @@ object AlbumPathManager {
                 val publicPath = "${Environment.getExternalStorageDirectory().absolutePath}/$dir/$albumId"
                 val publicFile = File(publicPath)
                 if (publicFile.exists() && publicFile.isDirectory) {
-                    Log.d(TAG, "Found album path in public directory: $publicPath")
-                    return publicPath
+                    if (!paths.contains(publicPath)) {
+                        Log.d(TAG, "Found album path in public directory: $publicPath")
+                        paths.add(publicPath)
+                    }
                 }
             }
 
-            Log.e(TAG, "Failed to find album path for: $albumId")
+            Log.d(TAG, "Found all album paths for $albumId: $paths")
         } catch (e: Exception) {
-            Log.e(TAG, "Error in getAlbumRealPathForLegacy", e)
+            Log.e(TAG, "Error in getAllAlbumRealPathsForLegacy", e)
         }
 
-        return null
+        return paths.toList()
     }
 
     /**

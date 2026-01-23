@@ -27,8 +27,6 @@ class MediaContentObserver(
     override fun onChange(selfChange: Boolean, uri: Uri?) {
         super.onChange(selfChange, uri)
         
-        // 记录日志
-        Log.d(TAG, "检测到媒体内容变化: $uri")
         
         // 当媒体内容变化时，调用回调函数
         onMediaChanged()
