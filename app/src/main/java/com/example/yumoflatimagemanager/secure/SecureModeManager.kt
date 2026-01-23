@@ -191,59 +191,73 @@ object SecureModeManager {
                 
                 // 检查新文件夹名是否已存在
                 if (newFile.exists()) {
-                    ando.file.core.FileLogger.e("Private album with the same name already exists: $newName")
-                    // 确保.nomedia文件存在
-                    return@withContext createNomediaFile(newFile.absolutePath)
-                }
-                
-                // 执行重命名操作
-                // 增强重命名逻辑，添加重试机制
-                var renamed = false
-                val maxRetries = 3
-                var retryCount = 0
-                
-                while (!renamed && retryCount < maxRetries) {
-                    try {
-                        renamed = originalFile.renameTo(newFile)
-                        if (renamed) break
-                        
-                        // 重试前短暂休眠
-                        Thread.sleep(100)
-                        retryCount++
-                    } catch (e: SecurityException) {
-                        // 捕获安全异常，常见于Android 9上的文件操作权限问题
-                        ando.file.core.FileLogger.e("SecurityException when renaming album directory: ${e.message}")
-                        
-                        // 尝试使用另一种方法重命名（复制再删除）
-                        renamed = copyDirectoryContents(originalFile, newFile)
-                        if (renamed) {
-                            // 复制成功后删除原文件夹
-                            deleteDirectory(originalFile)
-                            break
-                        }
-                        
-                        retryCount = maxRetries // 不再重试
-                    } catch (e: Exception) {
-                        // 捕获其他可能的异常
-                        ando.file.core.FileLogger.e("Exception when renaming album directory: ${e.message}")
-                        retryCount++
-                    }
-                }
-                
-                if (renamed) {
-                    ando.file.core.FileLogger.i("Album made private: $albumPath -> ${newFile.absolutePath}")
+                    // 目标文件夹已存在，执行合并操作
+                    ando.file.core.FileLogger.i("Private album with the same name already exists, merging: $newName")
                     
-                    // 创建.nomedia文件，使媒体扫描器忽略此文件夹
+                    // 合并源目录到目标目录
+                    val mergeResult = mergeDirectories(originalFile, newFile)
+                    
+                    // 删除原文件夹
+                    deleteDirectory(originalFile)
+                    
+                    // 确保.nomedia文件存在
                     val nomediaCreated = createNomediaFile(newFile.absolutePath)
                     if (!nomediaCreated) {
-                            ando.file.core.FileLogger.e("Failed to create .nomedia file for private album")
-                        }
+                        ando.file.core.FileLogger.e("Failed to create .nomedia file for private album after merge")
+                    }
                     
-                    // 即使.nomedia文件创建失败，只要重命名成功也算成功
+                    ando.file.core.FileLogger.i("Album merged and made private: $albumPath -> ${newFile.absolutePath}")
                     return@withContext true
                 } else {
-                    ando.file.core.FileLogger.e("Failed to rename album directory after $maxRetries attempts: $albumPath")
-                    return@withContext false
+                    // 执行重命名操作
+                    // 增强重命名逻辑，添加重试机制
+                    var renamed = false
+                    val maxRetries = 3
+                    var retryCount = 0
+                    
+                    while (!renamed && retryCount < maxRetries) {
+                        try {
+                            renamed = originalFile.renameTo(newFile)
+                            if (renamed) break
+                            
+                            // 重试前短暂休眠
+                            Thread.sleep(100)
+                            retryCount++
+                        } catch (e: SecurityException) {
+                            // 捕获安全异常，常见于Android 9上的文件操作权限问题
+                            ando.file.core.FileLogger.e("SecurityException when renaming album directory: ${e.message}")
+                            
+                            // 尝试使用另一种方法重命名（复制再删除）
+                            renamed = copyDirectoryContents(originalFile, newFile)
+                            if (renamed) {
+                                // 复制成功后删除原文件夹
+                                deleteDirectory(originalFile)
+                                break
+                            }
+                            
+                            retryCount = maxRetries // 不再重试
+                        } catch (e: Exception) {
+                            // 捕获其他可能的异常
+                            ando.file.core.FileLogger.e("Exception when renaming album directory: ${e.message}")
+                            retryCount++
+                        }
+                    }
+                    
+                    if (renamed) {
+                        ando.file.core.FileLogger.i("Album made private: $albumPath -> ${newFile.absolutePath}")
+                        
+                        // 创建.nomedia文件，使媒体扫描器忽略此文件夹
+                        val nomediaCreated = createNomediaFile(newFile.absolutePath)
+                        if (!nomediaCreated) {
+                                ando.file.core.FileLogger.e("Failed to create .nomedia file for private album")
+                            }
+                        
+                        // 即使.nomedia文件创建失败，只要重命名成功也算成功
+                        return@withContext true
+                    } else {
+                        ando.file.core.FileLogger.e("Failed to rename album directory after $maxRetries attempts: $albumPath")
+                        return@withContext false
+                    }
                 }
             } catch (e: Exception) {
                 ando.file.core.FileLogger.e("Error making album private: ${e.message}")
@@ -279,56 +293,65 @@ object SecureModeManager {
                 val newName = privateName.substring(1)
                 val newFile = File(parentDir, newName)
                 
-                // 检查新名称是否已存在
-                if (newFile.exists()) {
-                    ando.file.core.FileLogger.e("Public album with the same name already exists: $newName")
-                    return@withContext false
-                }
-                
                 // 先删除.nomedia文件
                 deleteNomediaFile(albumPath)
                 
-                // 执行重命名操作
-                // 增强重命名逻辑，添加重试机制
-                var renamed = false
-                val maxRetries = 3
-                var retryCount = 0
-                
-                while (!renamed && retryCount < maxRetries) {
-                    try {
-                        renamed = privateFile.renameTo(newFile)
-                        if (renamed) break
-                        
-                        // 重试前短暂休眠
-                        Thread.sleep(100)
-                        retryCount++
-                    } catch (e: SecurityException) {
-                        // 捕获安全异常，常见于Android 9上的文件操作权限问题
-                        ando.file.core.FileLogger.e("SecurityException when renaming private album directory: ${e.message}")
-                        
-                        // 尝试使用另一种方法重命名（复制再删除）
-                        renamed = copyDirectoryContents(privateFile, newFile)
-                        if (renamed) {
-                            // 复制成功后删除原文件夹
-                            deleteDirectory(privateFile)
-                            break
-                        }
-                        
-                        retryCount = maxRetries // 不再重试
-                    } catch (e: Exception) {
-                        // 捕获其他可能的异常
-                        ando.file.core.FileLogger.e("Exception when renaming private album directory: ${e.message}")
-                        retryCount++
-                    }
-                }
-                
-                if (renamed) {
-                    ando.file.core.FileLogger.i("Album made public: $albumPath -> ${newFile.absolutePath}")
+                // 检查新名称是否已存在
+                if (newFile.exists()) {
+                    // 目标文件夹已存在，执行合并操作
+                    ando.file.core.FileLogger.i("Public album with the same name already exists, merging: $newName")
+                    
+                    // 合并源目录到目标目录
+                    val mergeResult = mergeDirectories(privateFile, newFile)
+                    
+                    // 删除原私密文件夹
+                    deleteDirectory(privateFile)
+                    
+                    ando.file.core.FileLogger.i("Album merged and made public: $albumPath -> ${newFile.absolutePath}")
+                    return@withContext true
                 } else {
-                    ando.file.core.FileLogger.e("Failed to rename private album directory after $maxRetries attempts: $albumPath")
+                    // 执行重命名操作
+                    // 增强重命名逻辑，添加重试机制
+                    var renamed = false
+                    val maxRetries = 3
+                    var retryCount = 0
+                    
+                    while (!renamed && retryCount < maxRetries) {
+                        try {
+                            renamed = privateFile.renameTo(newFile)
+                            if (renamed) break
+                            
+                            // 重试前短暂休眠
+                            Thread.sleep(100)
+                            retryCount++
+                        } catch (e: SecurityException) {
+                            // 捕获安全异常，常见于Android 9上的文件操作权限问题
+                            ando.file.core.FileLogger.e("SecurityException when renaming private album directory: ${e.message}")
+                            
+                            // 尝试使用另一种方法重命名（复制再删除）
+                            renamed = copyDirectoryContents(privateFile, newFile)
+                            if (renamed) {
+                                // 复制成功后删除原文件夹
+                                deleteDirectory(privateFile)
+                                break
+                            }
+                            
+                            retryCount = maxRetries // 不再重试
+                        } catch (e: Exception) {
+                            // 捕获其他可能的异常
+                            ando.file.core.FileLogger.e("Exception when renaming private album directory: ${e.message}")
+                            retryCount++
+                        }
+                    }
+                    
+                    if (renamed) {
+                        ando.file.core.FileLogger.i("Album made public: $albumPath -> ${newFile.absolutePath}")
+                    } else {
+                        ando.file.core.FileLogger.e("Failed to rename private album directory after $maxRetries attempts: $albumPath")
+                    }
+                    
+                    return@withContext renamed
                 }
-                
-                return@withContext renamed
             } catch (e: Exception) {
                 ando.file.core.FileLogger.e("Error making album public: ${e.message}")
                 e.printStackTrace()
@@ -573,6 +596,183 @@ object SecureModeManager {
         
         return false
     }
+    
+    /**
+     * 生成唯一文件名，处理文件重名冲突
+     * @param targetFile 目标文件
+     * @return 唯一的文件对象
+     */
+    private fun generateUniqueFileName(targetFile: File): File {
+        if (!targetFile.exists()) {
+            return targetFile
+        }
+        
+        val parentDir = targetFile.parentFile ?: return targetFile
+        val fileName = targetFile.nameWithoutExtension
+        val fileExtension = targetFile.extension
+        val timestamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.getDefault()).format(java.util.Date())
+        
+        var counter = 0
+        var newFile: File
+        
+        do {
+            val suffix = if (counter == 0) "_$timestamp" else "_$timestamp($counter)"
+            val newFileName = if (fileExtension.isNotEmpty()) {
+                "$fileName$suffix.$fileExtension"
+            } else {
+                "$fileName$suffix"
+            }
+            newFile = File(parentDir, newFileName)
+            counter++
+        } while (newFile.exists())
+        
+        return newFile
+    }
+    
+    /**
+     * 合并两个目录，确保原子性
+     * @param sourceDir 源目录
+     * @param targetDir 目标目录
+     * @return 合并结果，包含合并的文件数量、目录数量和冲突数量
+     */
+    private fun mergeDirectories(sourceDir: File, targetDir: File): MergeResult {
+        val result = MergeResult()
+        
+        try {
+            // 记录合并开始时间
+            val mergeStartTime = System.currentTimeMillis()
+            
+            // 创建临时目录，用于存储合并结果
+            val tempDir = File(targetDir.parentFile, "${targetDir.name}_merge_temp_${System.currentTimeMillis()}")
+            if (!tempDir.exists()) {
+                val created = mkdirsWithMode(tempDir)
+                if (!created) {
+                    ando.file.core.FileLogger.e("Failed to create temporary directory for merge: ${tempDir.absolutePath}")
+                    return result
+                }
+            }
+            
+            // 首先复制目标目录的所有内容到临时目录
+            if (targetDir.exists()) {
+                val copyResult = copyDirectoryContents(targetDir, tempDir)
+                if (!copyResult) {
+                    ando.file.core.FileLogger.e("Failed to copy target directory contents to temporary directory")
+                    // 清理临时目录
+                    deleteDirectory(tempDir)
+                    return result
+                }
+            }
+            
+            // 然后将源目录的内容合并到临时目录
+            val files = sourceDir.listFiles() ?: return result
+            var mergeSuccessful = true
+            
+            // 遍历源目录中的所有文件和子目录
+            for (file in files) {
+                val tempFile = File(tempDir, file.name)
+                
+                if (file.isDirectory) {
+                    // 递归合并子目录
+                    val subResult = mergeDirectories(file, tempFile)
+                    result.directoriesMerged += subResult.directoriesMerged + 1
+                    result.filesMerged += subResult.filesMerged
+                    result.conflictsResolved += subResult.conflictsResolved
+                } else {
+                    // 处理文件
+                    var finalTempFile = tempFile
+                    
+                    // 检查临时文件是否已存在，处理重名冲突
+                    if (tempFile.exists()) {
+                        finalTempFile = generateUniqueFileName(tempFile)
+                        result.conflictsResolved++
+                    }
+                    
+                    // 复制文件
+                    val copied = copyFileWithMultipleMethods(file, finalTempFile)
+                    if (copied) {
+                        result.filesMerged++
+                    } else {
+                        ando.file.core.FileLogger.e("Failed to copy file during merge: ${file.absolutePath}")
+                        mergeSuccessful = false
+                        break
+                    }
+                }
+            }
+            
+            if (mergeSuccessful) {
+                // 合并成功，将临时目录内容替换到目标目录
+                
+                // 1. 创建临时目标目录
+                val tempTargetDir = File(targetDir.parentFile, "${targetDir.name}_merge_target_${System.currentTimeMillis()}")
+                
+                // 2. 将临时目录重命名为临时目标目录
+                val renamedToTempTarget = tempDir.renameTo(tempTargetDir)
+                if (!renamedToTempTarget) {
+                    ando.file.core.FileLogger.e("Failed to rename temporary directory to temporary target directory")
+                    // 清理临时目录
+                    deleteDirectory(tempDir)
+                    return result
+                }
+                
+                // 3. 删除原目标目录
+                if (targetDir.exists()) {
+                    val deletedOriginal = deleteDirectory(targetDir)
+                    if (!deletedOriginal) {
+                        ando.file.core.FileLogger.e("Failed to delete original target directory")
+                        // 清理临时目标目录
+                        deleteDirectory(tempTargetDir)
+                        return result
+                    }
+                }
+                
+                // 4. 将临时目标目录重命名为最终目标目录
+                val renamedToFinal = tempTargetDir.renameTo(targetDir)
+                if (!renamedToFinal) {
+                    ando.file.core.FileLogger.e("Failed to rename temporary target directory to final target directory")
+                    // 恢复原目标目录
+                    if (tempTargetDir.exists()) {
+                        // 尝试将临时目标目录内容复制回原位置
+                        copyDirectoryContents(tempTargetDir, targetDir)
+                        deleteDirectory(tempTargetDir)
+                    }
+                    return result
+                }
+                
+                // 记录合并完成时间
+                val mergeEndTime = System.currentTimeMillis()
+                
+                // 记录合并操作日志
+                ando.file.core.FileLogger.i("Directory merge completed:")
+                ando.file.core.FileLogger.i("  Start Time: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date(mergeStartTime))}")
+                ando.file.core.FileLogger.i("  End Time: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date(mergeEndTime))}")
+                ando.file.core.FileLogger.i("  Source Directory: ${sourceDir.absolutePath}")
+                ando.file.core.FileLogger.i("  Target Directory: ${targetDir.absolutePath}")
+                ando.file.core.FileLogger.i("  Files Merged: ${result.filesMerged}")
+                ando.file.core.FileLogger.i("  Directories Merged: ${result.directoriesMerged}")
+                ando.file.core.FileLogger.i("  Conflicts Resolved: ${result.conflictsResolved}")
+                ando.file.core.FileLogger.i("  Merge Duration: ${mergeEndTime - mergeStartTime} ms")
+            } else {
+                // 合并失败，清理临时目录
+                deleteDirectory(tempDir)
+                ando.file.core.FileLogger.e("Directory merge failed, temporary directory cleaned up")
+            }
+            
+        } catch (e: Exception) {
+            ando.file.core.FileLogger.e("Error during directory merge: ${e.message}")
+            e.printStackTrace()
+        }
+        
+        return result
+    }
+    
+    /**
+     * 合并结果数据类
+     */
+    private data class MergeResult(
+        var filesMerged: Int = 0,
+        var directoriesMerged: Int = 0,
+        var conflictsResolved: Int = 0
+    )
     
     /**
      * 删除目录（递归）
