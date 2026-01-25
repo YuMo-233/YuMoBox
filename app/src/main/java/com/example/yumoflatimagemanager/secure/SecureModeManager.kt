@@ -202,11 +202,16 @@ object SecureModeManager {
             allPaths.addAll(AlbumPathManager.getAllAlbumRealPaths(context, ".$albumId"))
         }
         
-        if (allPaths.isNotEmpty()) {
+        // 过滤掉不包含媒体文件的普通文件夹，只保留真正的相册文件夹
+        val filteredPaths = allPaths.filter { path ->
+            containsMediaFiles(path)
+        }
+        
+        if (filteredPaths.isNotEmpty()) {
             // 对路径进行排序，确保处理顺序正确
             // 退出安全模式时（isEnabled=false）：先处理子文件夹，再处理父文件夹（路径长度降序）
             // 进入安全模式时（isEnabled=true）：先处理父文件夹，再处理子文件夹（路径长度升序）
-            val sortedPaths = allPaths.sortedWith(compareBy {
+            val sortedPaths = filteredPaths.sortedWith(compareBy {
                 it.length
             }).run {
                 if (!isEnabled) {
@@ -897,5 +902,47 @@ object SecureModeManager {
      */
     fun isAlbumPrivate(context: Context, albumId: String): Boolean {
         return getPrivateAlbumIds(context).contains(albumId)
+    }
+    
+    /**
+     * 检查文件夹是否包含媒体文件
+     * @param folderPath 要检查的文件夹路径
+     * @return 是否包含媒体文件
+     */
+    fun containsMediaFiles(folderPath: String): Boolean {
+        val folder = File(folderPath)
+        if (!folder.exists() || !folder.isDirectory) {
+            return false
+        }
+        
+        // 定义常见的媒体文件扩展名
+        val mediaExtensions = setOf(
+            // 图片格式
+            ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".heic",
+            // 视频格式
+            ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm",
+            // 其他媒体格式
+            ".mp3", ".wav", ".ogg"
+        )
+        
+        // 检查文件夹中的所有文件
+        val files = folder.listFiles() ?: return false
+        
+        for (file in files) {
+            if (file.isDirectory) {
+                // 递归检查子文件夹
+                if (containsMediaFiles(file.absolutePath)) {
+                    return true
+                }
+            } else {
+                // 检查文件扩展名
+                val extension = file.extension.lowercase()
+                if (".".plus(extension) in mediaExtensions) {
+                    return true
+                }
+            }
+        }
+        
+        return false
     }
 }
