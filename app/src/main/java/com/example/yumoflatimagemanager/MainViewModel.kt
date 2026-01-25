@@ -1601,6 +1601,10 @@ class MainViewModel(private val context: Context) : ViewModel() {
     fun clearTagFilters() { 
         activeTagFilterIds = emptySet()
         excludedTagIds = emptySet()
+        // 持久化清除的标签状态，确保在页面切换或重启后也生效
+        saveCurrentTagState()
+        // 清理过滤缓存并触发过滤更新，避免视觉与实际过滤不一致
+        clearFilterCache()
     }
     
     // 保存标签抽屉滚动位置
