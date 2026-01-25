@@ -1777,6 +1777,13 @@ class MainViewModel(private val context: Context) : ViewModel() {
         refreshManager.refreshSelectionMode()
         screenManager.navigateToAlbums()
     }
+
+    // 导航到设置页面
+    fun navigateToSettings() {
+        // 进入设置时也刷新选择模式状态
+        refreshManager.refreshSelectionMode()
+        screenManager.navigateToSettings()
+    }
     
     // 更新滚动位置
     fun updateScrollPosition(isNearTop: Boolean) {

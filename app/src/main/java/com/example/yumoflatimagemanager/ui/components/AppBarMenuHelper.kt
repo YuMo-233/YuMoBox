@@ -222,6 +222,15 @@ object AppBarMenuHelper {
                         }
                     )
                 }
+                // 添加设置菜单项（总是展示）
+                DropdownMenuItem(
+                    text = { Text("设置") },
+                    onClick = {
+                        // 导航到设置页面
+                        viewModel.navigateToSettings()
+                        showMoreMenu = false
+                    }
+                )
             }
         }
         

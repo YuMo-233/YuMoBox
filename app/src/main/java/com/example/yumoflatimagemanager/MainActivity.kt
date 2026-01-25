@@ -248,13 +248,14 @@ class MainActivity : ComponentActivity() {
                         return
                     }
                     
-                    // 先尝试处理应用内的返回逻辑（如关闭对话框等）
-                    currentViewModel.handleBackPress()
-                    
-                    // 如果处理完应用内逻辑后仍在主页面，则将应用放到后台
-                    if (currentViewModel.currentScreen is Screen.Albums) {
-                        moveTaskToBack(true)
-                    }
+                            // 先尝试处理应用内的返回逻辑（如关闭对话框等）
+                            val initialScreen = currentViewModel.currentScreen
+                            currentViewModel.handleBackPress()
+
+                            // 只有当初始就是主页面且处理后仍在主页面时，才放到后台
+                            if (initialScreen is Screen.Albums && currentViewModel.currentScreen is Screen.Albums) {
+                                moveTaskToBack(true)
+                            }
                 }
             }
         }
@@ -390,6 +391,28 @@ class MainActivity : ComponentActivity() {
                 )
             }
             
+            // 设置页面
+            AnimatedVisibility(
+                visible = currentScreen is Screen.Settings,
+                enter = slideInHorizontally(
+                    initialOffsetX = { it },
+                    animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                ) + fadeIn(
+                    animationSpec = tween(durationMillis = 200)
+                ),
+                exit = slideOutHorizontally(
+                    targetOffsetX = { it },
+                    animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                ) + fadeOut(
+                    animationSpec = tween(durationMillis = 200)
+                ),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                com.example.yumoflatimagemanager.ui.screens.SettingsScreen(
+                    viewModel = viewModel,
+                    modifier = Modifier.padding(innerPadding)
+                )
+            }
             // 相册详情页布局 - 添加进入和退出动画
             AnimatedVisibility(
                 visible = currentScreen is Screen.AlbumDetail,

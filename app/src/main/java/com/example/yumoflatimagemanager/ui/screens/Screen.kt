@@ -13,4 +13,9 @@ sealed class Screen {
      * 相册详情屏幕
      */
     object AlbumDetail : Screen()
+
+    /**
+     * 设置屏幕
+     */
+    object Settings : Screen()
 }
