@@ -14,6 +14,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.yumoflatimagemanager.MainViewModel
+import com.example.yumoflatimagemanager.BuildConfig
 
 /**
  * 关于页面
@@ -69,14 +70,6 @@ fun AboutScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        Text(
-            text = "联系方式",
-            style = MaterialTheme.typography.titleMedium
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(text = "Bilibili： https://space.bilibili.com/330802155")
-        Text(text = "代码托管： https://github.com/YuMo-233/YuMoBox")
-
         Spacer(modifier = Modifier.height(12.dp))
 
         Text(
@@ -120,6 +113,6 @@ fun AboutScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
 
         Spacer(modifier = Modifier.height(24.dp))
 
-        Text(text = "最后更新：${com.example.yumoflatimagemanager.BuildConfig.BUILD_TIME}", style = MaterialTheme.typography.bodySmall)
+        Text(text = "最后更新：${BuildConfig.BUILD_TIME}", style = MaterialTheme.typography.bodySmall)
     }
 }

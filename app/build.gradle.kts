@@ -1,3 +1,6 @@
+import java.text.SimpleDateFormat
+import java.util.Date
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -34,6 +37,9 @@ android {
                 argument("room.schemaLocation", "$projectDir/schemas")
             }
         }
+        // 在构建时注入构建日期，格式为 YYYY-MM-DD
+        val buildTime = SimpleDateFormat("yyyy-MM-dd").format(Date())
+        buildConfigField("String", "BUILD_TIME", "\"$buildTime\"")
     }
 
     buildTypes {
@@ -69,6 +75,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     
     // 打包选项
