@@ -125,14 +125,7 @@ object SecureModeManager {
                 val deferred = privateAlbumIds.map { albumId ->
                     async(Dispatchers.IO) {
                         semaphore.withPermit {
-                            try {
-                                val res = processAlbum(context, albumId, isEnabled)
-                                FileLogger.i("Processed album $albumId -> success=$res")
-                                res
-                            } catch (e: Exception) {
-                                FileLogger.e("Exception processing album $albumId: ${e.message}")
-                                false
-                            }
+                            processAlbum(context, albumId, isEnabled)
                         }
                     }
                 }
@@ -158,6 +151,7 @@ object SecureModeManager {
                     writeResult = false
                 }
 
+<<<<<<< HEAD
                 // 读取回写入的配置以确认持久化是否反映期望状态
                 val persisted = ConfigManager.readSecurityConfig().isSecureModeEnabled
                 FileLogger.i("SecurityConfig persisted value: $persisted (target=$isEnabled)")
@@ -168,6 +162,8 @@ object SecureModeManager {
                 if (!finalSuccess) FileLogger.w("Final success evaluation = false (opsAllSuccess=$opsAllSuccess, writeResult=$writeResult, persisted=$persisted)")
                 overallSuccess = finalSuccess
 
+=======
+>>>>>>> parent of 0cd974d (安全模式修改)
             } catch (e: Exception) {
                 FileLogger.e("Exception while toggling secure mode: ${e.message}")
                 overallSuccess = false
