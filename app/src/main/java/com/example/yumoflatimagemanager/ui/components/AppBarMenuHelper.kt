@@ -212,8 +212,18 @@ object AppBarMenuHelper {
                     }
                 )
                 
-                // 添加自定义菜单项
+                // 添加自定义菜单项；在遇到“关于”时，先插入“设置”项以保证设置位于关于上方
                 for (item in customMenuItems) {
+                    if (item.label == "关于") {
+                        DropdownMenuItem(
+                            text = { Text("设置") },
+                            onClick = {
+                                viewModel.navigateToSettings()
+                                showMoreMenu = false
+                            }
+                        )
+                    }
+
                     DropdownMenuItem(
                         text = { Text(item.label) },
                         onClick = {
@@ -222,15 +232,6 @@ object AppBarMenuHelper {
                         }
                     )
                 }
-                // 添加设置菜单项（总是展示）
-                DropdownMenuItem(
-                    text = { Text("设置") },
-                    onClick = {
-                        // 导航到设置页面
-                        viewModel.navigateToSettings()
-                        showMoreMenu = false
-                    }
-                )
             }
         }
         

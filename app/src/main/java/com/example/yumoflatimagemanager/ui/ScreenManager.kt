@@ -21,6 +21,9 @@ interface ScreenManager {
     // 切换到设置页面
     fun navigateToSettings()
     
+    // 切换到关于页面
+    fun navigateToAbout()
+    
     // 处理返回按钮点击
     fun handleBackPress()
 }
@@ -43,6 +46,10 @@ class ScreenManagerImpl : ScreenManager {
         currentScreen = Screen.Settings
     }
     
+    override fun navigateToAbout() {
+        currentScreen = Screen.About
+    }
+    
     override fun handleBackPress() {
         // 根据当前屏幕决定返回行为
         when (currentScreen) {
@@ -52,6 +59,10 @@ class ScreenManagerImpl : ScreenManager {
             }
             is Screen.Settings -> {
                 // 从设置页返回相册列表
+                navigateToAlbums()
+            }
+            is Screen.About -> {
+                // 从关于页返回相册列表
                 navigateToAlbums()
             }
             is Screen.Albums -> {

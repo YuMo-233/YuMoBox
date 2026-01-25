@@ -18,4 +18,9 @@ sealed class Screen {
      * 设置屏幕
      */
     object Settings : Screen()
+
+    /**
+     * 关于页面
+     */
+    object About : Screen()
 }

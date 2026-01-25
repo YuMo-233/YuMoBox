@@ -153,7 +153,7 @@ fun AlbumsTopAppBar(
                     ),
                     AppBarMenuHelper.MenuItem(
                         label = "关于",
-                        onClick = { /* 实现关于页面逻辑 */ }
+                        onClick = { viewModel.navigateToAbout() }
                     )
                 )
             }

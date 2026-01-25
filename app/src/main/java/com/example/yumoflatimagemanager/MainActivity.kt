@@ -42,6 +42,7 @@ import com.example.yumoflatimagemanager.ui.components.WatermarkEditorDialog
 import com.example.yumoflatimagemanager.ui.components.WatermarkSaveOptionDialog
 import com.example.yumoflatimagemanager.ui.components.WatermarkPreviewActivity
 import com.example.yumoflatimagemanager.ui.screens.TagSelectionScreen
+import com.example.yumoflatimagemanager.ui.screens.AboutScreen
 
 import kotlinx.coroutines.launch
 import android.content.Intent
@@ -409,6 +410,28 @@ class MainActivity : ComponentActivity() {
                 modifier = Modifier.fillMaxSize()
             ) {
                 com.example.yumoflatimagemanager.ui.screens.SettingsScreen(
+                    viewModel = viewModel,
+                    modifier = Modifier.padding(innerPadding)
+                )
+            }
+            // 关于页面
+            AnimatedVisibility(
+                visible = currentScreen is Screen.About,
+                enter = slideInHorizontally(
+                    initialOffsetX = { it },
+                    animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                ) + fadeIn(
+                    animationSpec = tween(durationMillis = 200)
+                ),
+                exit = slideOutHorizontally(
+                    targetOffsetX = { it },
+                    animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                ) + fadeOut(
+                    animationSpec = tween(durationMillis = 200)
+                ),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                AboutScreen(
                     viewModel = viewModel,
                     modifier = Modifier.padding(innerPadding)
                 )
