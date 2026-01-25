@@ -80,6 +80,14 @@ object SecureModeManager {
     private val processing = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /**
+     * 获取当前安全模式切换操作的处理状态
+     * @return 是否正在处理中
+     */
+    fun isProcessing(): Boolean {
+        return processing.get()
+    }
+
+    /**
      * 非阻塞的异步切换安全模式。调用方应在UI层禁用开关直到回调返回。
      * onComplete 在主线程调用，参数表示操作是否成功。
      */

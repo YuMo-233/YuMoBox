@@ -20,6 +20,7 @@ import com.example.yumoflatimagemanager.secure.SecureModeManager
 import android.content.res.Configuration
 import androidx.compose.ui.platform.LocalConfiguration
 import com.example.yumoflatimagemanager.ui.screens.Screen
+import kotlinx.coroutines.delay
 
 /**
  * AppBar菜单辅助工具类，提供统一的菜单实现，便于在不同组件中复用
@@ -184,17 +185,25 @@ object AppBarMenuHelper {
                 DropdownMenuItem(
                     text = { Text("安全模式") },
                     trailingIcon = {
-                        // 本地控制执行状态，防止在后台处理时重复触发
-                        var isProcessing by remember { mutableStateOf(false) }
+                        // 使用SecureModeManager的全局处理状态，确保状态持久化
+                        var isProcessing by remember {
+                            mutableStateOf(SecureModeManager.isProcessing())
+                        }
+
+                        // 监听处理状态变化
+                        LaunchedEffect(key1 = Unit) {
+                            while (true) {
+                                delay(100)
+                                isProcessing = SecureModeManager.isProcessing()
+                            }
+                        }
 
                         Switch(
                             checked = isSecureModeEnabled.value,
                             enabled = !isProcessing,
                             onCheckedChange = { newValue ->
-                                isProcessing = true
                                 SecureModeManager.toggleSecureModeAsync(context, newValue) { success ->
                                     // 回到主线程后更新UI状态
-                                    isProcessing = false
                                     if (success) {
                                         isSecureModeEnabled.value = newValue
                                         viewModel.refreshMedia()
