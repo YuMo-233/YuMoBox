@@ -77,47 +77,49 @@ object SecureModeManager {
     /**
      * 切换安全模式状态
      */
-    fun toggleSecureMode(context: Context, isEnabled: Boolean): Boolean {
-        val securityConfig = ConfigManager.readSecurityConfig()
-        securityConfig.isSecureModeEnabled = isEnabled
-        ConfigManager.writeSecurityConfig(securityConfig)
-        
-        // 确保已获取必要的权限
+    private val processing = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * 非阻塞的异步切换安全模式。调用方应在UI层禁用开关直到回调返回。
+     * onComplete 在主线程调用，参数表示操作是否成功。
+     */
+    fun toggleSecureModeAsync(context: Context, isEnabled: Boolean, onComplete: (Boolean) -> Unit) {
+        // 如果已有切换任务在执行，立即回调失败
+        if (!processing.compareAndSet(false, true)) {
+            onComplete(false)
+            return
+        }
+
+        // 立即检查必要权限并警告，但不阻塞UI
         if (!PermissionsManager.hasRequiredPermissions(context)) {
             FileLogger.e("Storage permission not granted")
-            return false
+            processing.set(false)
+            onComplete(false)
+            return
         }
-        
-        // 对于Android 9及以上版本，检查额外的存储权限
+
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-            // Android 9引入了更严格的存储权限控制
-            // 检查应用是否有访问外部存储的能力
             val hasFullAccess = Environment.isExternalStorageLegacy()
             if (!hasFullAccess) {
                 FileLogger.w("Android 9+ detected without legacy storage access. Some operations may be limited.")
-                // 这里可以选择提示用户授予更广泛的存储访问权限
             }
         }
-        
-        // 获取所有私密相册ID列表
+
+        // 获取私密相册ID
         val privateAlbumIds = getPrivateAlbumIds(context)
-        
-        // 如果没有私密相册，直接返回成功
         if (privateAlbumIds.isEmpty()) {
             FileLogger.i("No private albums to process")
-            return true
+            processing.set(false)
+            onComplete(true)
+            return
         }
-        
-        // 限制并发数量以避免一次性发起过多文件操作导致遗漏或失败
-        if (privateAlbumIds.isEmpty()) return true
 
-        val overallSuccess = java.util.concurrent.atomic.AtomicBoolean(true)
-
-        try {
-            // 使用 runBlocking 以便立即返回操作结果给调用方（App 会在切换开关时需要结果）
-            runBlocking {
+        // 在后台执行切换操作
+        CoroutineScope(Dispatchers.IO).launch {
+            var overallSuccess = true
+            try {
                 val concurrency = (Runtime.getRuntime().availableProcessors().coerceAtLeast(2))
-                val semaphore = Semaphore(concurrency)
+                val semaphore = kotlinx.coroutines.sync.Semaphore(concurrency)
 
                 val deferred = privateAlbumIds.map { albumId ->
                     async(Dispatchers.IO) {
@@ -128,15 +130,36 @@ object SecureModeManager {
                 }
 
                 val results = deferred.awaitAll()
-                if (results.any { !it }) overallSuccess.set(false)
-            }
-        } catch (e: Exception) {
-            FileLogger.e("Exception while toggling secure mode: ${e.message}")
-            overallSuccess.set(false)
-        }
+                if (results.any { !it }) overallSuccess = false
 
-        return overallSuccess.get()
+                // 持久化安全模式配置（在所有工作完成后反映真实状态）
+                val securityConfig = ConfigManager.readSecurityConfig()
+                securityConfig.isSecureModeEnabled = isEnabled && overallSuccess
+                ConfigManager.writeSecurityConfig(securityConfig)
+
+            } catch (e: Exception) {
+                FileLogger.e("Exception while toggling secure mode: ${e.message}")
+                overallSuccess = false
+            } finally {
+                processing.set(false)
+                withContext(Dispatchers.Main) {
+                    onComplete(overallSuccess)
+                }
+            }
+        }
     }
+
+    /**
+     * 兼容旧API的非阻塞请求版：仅提交任务并立即返回是否接受请求（不表示完成结果）。
+     */
+    fun toggleSecureMode(context: Context, isEnabled: Boolean): Boolean {
+        // 如果已有任务在执行，则拒绝请求
+        if (processing.get()) return false
+        toggleSecureModeAsync(context, isEnabled) { /* no-op */ }
+        return true
+    }
+
+    
     
     /**
      * 处理单个相册的隐私设置
@@ -167,6 +190,7 @@ object SecureModeManager {
                     // 禁用安全模式：移除文件夹名前的点号并删除.nomedia文件
                     makeAlbumPublic(context, albumPath)
                 }
+
                 if (!result) {
                     FileLogger.e("Failed to ${if (isEnabled) "privatize" else "publicize"} album: $albumId at path: $albumPath")
                     return false
@@ -176,6 +200,7 @@ object SecureModeManager {
             FileLogger.e("Cannot find album path for $albumId")
             return false
         }
+
         return true
     }
     
@@ -188,101 +213,72 @@ object SecureModeManager {
             try {
                 val originalFile = File(albumPath)
                 if (!originalFile.exists() || !originalFile.isDirectory) {
-                    ando.file.core.FileLogger.e("Album directory does not exist: $albumPath")
+                    FileLogger.e("Album directory does not exist: $albumPath")
                     return@withContext false
                 }
-                
+
                 val parentDir = originalFile.parentFile ?: return@withContext false
                 val originalName = originalFile.name
-                
-                // 如果文件夹名称已经以点号开头，不需要重命名
+
+                // 如果文件夹名称已经以点号开头，不需要重命名，但确保.nomedia存在
                 if (originalName.startsWith(".")) {
-                    // 但需要确保.nomedia文件存在
                     return@withContext createNomediaFile(albumPath)
                 }
-                
-                // 创建新的文件夹名（添加点号前缀）
-                val newName = ".$originalName"
+
+                val newName = ".${originalName}"
                 val newFile = File(parentDir, newName)
-                
-                // 检查新文件夹名是否已存在
+
                 if (newFile.exists()) {
-                    // 目标文件夹已存在，执行合并操作
-                    ando.file.core.FileLogger.i("Private album with the same name already exists, merging: $newName")
-                    
-                    // 合并源目录到目标目录
+                    FileLogger.i("Private album with the same name already exists, merging: $newName")
                     val mergeResult = mergeDirectories(originalFile, newFile)
-                    
-                    // 删除原文件夹
                     deleteDirectory(originalFile)
-                    
-                    // 确保.nomedia文件存在
                     val nomediaCreated = createNomediaFile(newFile.absolutePath)
-                    if (!nomediaCreated) {
-                        ando.file.core.FileLogger.e("Failed to create .nomedia file for private album after merge")
-                    }
-                    
-                    ando.file.core.FileLogger.i("Album merged and made private: $albumPath -> ${newFile.absolutePath}")
+                    if (!nomediaCreated) FileLogger.e("Failed to create .nomedia file for private album after merge")
+                    FileLogger.i("Album merged and made private: $albumPath -> ${newFile.absolutePath}")
                     return@withContext true
                 } else {
-                    // 执行重命名操作
-                    // 增强重命名逻辑，添加重试机制
                     var renamed = false
                     val maxRetries = 3
                     var retryCount = 0
-                    
+
                     while (!renamed && retryCount < maxRetries) {
                         try {
                             renamed = originalFile.renameTo(newFile)
                             if (renamed) break
-                            
-                            // 重试前短暂休眠
                             Thread.sleep(100)
                             retryCount++
                         } catch (e: SecurityException) {
-                            // 捕获安全异常，常见于Android 9上的文件操作权限问题
-                            ando.file.core.FileLogger.e("SecurityException when renaming album directory: ${e.message}")
-                            
-                            // 尝试使用另一种方法重命名（复制再删除）
+                            FileLogger.e("SecurityException when renaming album directory: ${e.message}")
                             renamed = copyDirectoryContents(originalFile, newFile)
                             if (renamed) {
-                                // 复制成功后删除原文件夹
                                 deleteDirectory(originalFile)
                                 break
                             }
-                            
-                            retryCount = maxRetries // 不再重试
+                            retryCount = maxRetries
                         } catch (e: Exception) {
-                            // 捕获其他可能的异常
-                            ando.file.core.FileLogger.e("Exception when renaming album directory: ${e.message}")
+                            FileLogger.e("Exception when renaming album directory: ${e.message}")
                             retryCount++
                         }
                     }
-                    
+
                     if (renamed) {
-                        ando.file.core.FileLogger.i("Album made private: $albumPath -> ${newFile.absolutePath}")
-                        
-                        // 创建.nomedia文件，使媒体扫描器忽略此文件夹
+                        FileLogger.i("Album made private: $albumPath -> ${newFile.absolutePath}")
                         val nomediaCreated = createNomediaFile(newFile.absolutePath)
-                        if (!nomediaCreated) {
-                                ando.file.core.FileLogger.e("Failed to create .nomedia file for private album")
-                            }
-                        
-                        // 即使.nomedia文件创建失败，只要重命名成功也算成功
+                        if (!nomediaCreated) FileLogger.e("Failed to create .nomedia file for private album")
                         return@withContext true
                     } else {
-                        ando.file.core.FileLogger.e("Failed to rename album directory after $maxRetries attempts: $albumPath")
+                        FileLogger.e("Failed to rename album directory after $maxRetries attempts: $albumPath")
                         return@withContext false
                     }
                 }
             } catch (e: Exception) {
-                ando.file.core.FileLogger.e("Error making album private: ${e.message}")
+                FileLogger.e("Error making album private: ${e.message}")
                 e.printStackTrace()
                 return@withContext false
             }
         }
     }
-    
+
     /**
      * 将私密相册设为公开
      * @param albumPath 相册的完整路径（带有点号前缀）

@@ -184,14 +184,24 @@ object AppBarMenuHelper {
                 DropdownMenuItem(
                     text = { Text("安全模式") },
                     trailingIcon = {
+                        // 本地控制执行状态，防止在后台处理时重复触发
+                        var isProcessing by remember { mutableStateOf(false) }
+
                         Switch(
                             checked = isSecureModeEnabled.value,
-                            onCheckedChange = {
-                                val result = SecureModeManager.toggleSecureMode(context, it)
-                                if (result) {
-                                    isSecureModeEnabled.value = it
-                                    // 刷新相册列表以显示变化
-                                    viewModel.refreshMedia()
+                            enabled = !isProcessing,
+                            onCheckedChange = { newValue ->
+                                isProcessing = true
+                                SecureModeManager.toggleSecureModeAsync(context, newValue) { success ->
+                                    // 回到主线程后更新UI状态
+                                    isProcessing = false
+                                    if (success) {
+                                        isSecureModeEnabled.value = newValue
+                                        viewModel.refreshMedia()
+                                    } else {
+                                        // 失败时给用户提示
+                                        android.widget.Toast.makeText(context, "切换安全模式失败", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             }
                         )
