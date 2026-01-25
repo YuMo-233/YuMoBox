@@ -7,6 +7,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.*
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,9 +58,18 @@ fun AboutScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
             style = MaterialTheme.typography.titleMedium
         )
         Spacer(modifier = Modifier.height(6.dp))
-        Text(text = "个人主页： https://space.bilibili.com/330802155")
+        val uriHandler = LocalUriHandler.current
+        Text(
+            text = "个人主页： https://space.bilibili.com/330802155",
+            modifier = Modifier.clickable { uriHandler.openUri("https://space.bilibili.com/330802155") },
+            style = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline)
+        )
         Spacer(modifier = Modifier.height(4.dp))
-        Text(text = "源码仓库： https://github.com/YuMo-233/YuMoBox")
+        Text(
+            text = "源码仓库： https://github.com/YuMo-233/YuMoBox",
+            modifier = Modifier.clickable { uriHandler.openUri("https://github.com/YuMo-233/YuMoBox") },
+            style = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline)
+        )
 
         Spacer(modifier = Modifier.height(12.dp))
 
@@ -78,9 +90,18 @@ fun AboutScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(text = "• 本软件由作者个人开发和维护，所有权利归作者所有，详细许可信息请参见仓库中的 LICENSE 文件。")
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(text = "• 使用本软件即表示您已阅读并同意遵守本软件的使用条款。")
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(6.dp))
+        val uriHandler2 = LocalUriHandler.current
+        Text(
+            text = "Bilibili： https://space.bilibili.com/330802155",
+            modifier = Modifier.clickable { uriHandler2.openUri("https://space.bilibili.com/330802155") },
+            style = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline)
+        )
+        Text(
+            text = "代码托管： https://github.com/YuMo-233/YuMoBox",
+            modifier = Modifier.clickable { uriHandler2.openUri("https://github.com/YuMo-233/YuMoBox") },
+            style = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline)
+        )
         Text(text = "• 免责声明：本软件按“现状（AS IS）”提供，作者不对因使用本软件而产生的任何直接或间接损失承担责任。")
 
         Spacer(modifier = Modifier.height(12.dp))
