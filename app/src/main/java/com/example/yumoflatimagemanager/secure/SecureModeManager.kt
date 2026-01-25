@@ -12,8 +12,13 @@ import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 /**
  * 安全模式管理器，处理私密相册的相关操作
@@ -103,21 +108,34 @@ object SecureModeManager {
             return true
         }
         
-        // 使用CoroutineScope来处理suspend函数调用
-        val successSemaphore = java.util.concurrent.atomic.AtomicBoolean(true)
-        CoroutineScope(Dispatchers.IO).launch {
-            // 并行处理所有私密相册的文件夹
-            val jobs = privateAlbumIds.map {
-                launch {
-                    processAlbum(context, it, isEnabled, successSemaphore)
+        // 限制并发数量以避免一次性发起过多文件操作导致遗漏或失败
+        if (privateAlbumIds.isEmpty()) return true
+
+        val overallSuccess = java.util.concurrent.atomic.AtomicBoolean(true)
+
+        try {
+            // 使用 runBlocking 以便立即返回操作结果给调用方（App 会在切换开关时需要结果）
+            runBlocking {
+                val concurrency = (Runtime.getRuntime().availableProcessors().coerceAtLeast(2))
+                val semaphore = Semaphore(concurrency)
+
+                val deferred = privateAlbumIds.map { albumId ->
+                    async(Dispatchers.IO) {
+                        semaphore.withPermit {
+                            processAlbum(context, albumId, isEnabled)
+                        }
+                    }
                 }
+
+                val results = deferred.awaitAll()
+                if (results.any { !it }) overallSuccess.set(false)
             }
-            
-            // 等待所有任务完成
-            jobs.forEach { it.join() }
+        } catch (e: Exception) {
+            FileLogger.e("Exception while toggling secure mode: ${e.message}")
+            overallSuccess.set(false)
         }
-        
-        return true
+
+        return overallSuccess.get()
     }
     
     /**
@@ -126,9 +144,8 @@ object SecureModeManager {
     private suspend fun processAlbum(
         context: Context,
         albumId: String,
-        isEnabled: Boolean,
-        successSemaphore: java.util.concurrent.atomic.AtomicBoolean
-    ) {
+        isEnabled: Boolean
+    ): Boolean {
         // 获取所有匹配的相册路径
         val allPaths = mutableListOf<String>()
         
@@ -150,17 +167,16 @@ object SecureModeManager {
                     // 禁用安全模式：移除文件夹名前的点号并删除.nomedia文件
                     makeAlbumPublic(context, albumPath)
                 }
-                
-                // 如果任何一个操作失败，将successSemaphore设置为false
                 if (!result) {
-                    successSemaphore.set(false)
                     FileLogger.e("Failed to ${if (isEnabled) "privatize" else "publicize"} album: $albumId at path: $albumPath")
+                    return false
                 }
             }
         } else {
-            successSemaphore.set(false)
             FileLogger.e("Cannot find album path for $albumId")
+            return false
         }
+        return true
     }
     
     /**
