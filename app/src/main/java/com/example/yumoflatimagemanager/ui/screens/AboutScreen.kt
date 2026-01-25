@@ -120,6 +120,6 @@ fun AboutScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
 
         Spacer(modifier = Modifier.height(24.dp))
 
-        Text(text = "最后更新：2026-01-25", style = MaterialTheme.typography.bodySmall)
+        Text(text = "最后更新：${com.example.yumoflatimagemanager.BuildConfig.BUILD_TIME}", style = MaterialTheme.typography.bodySmall)
     }
 }
