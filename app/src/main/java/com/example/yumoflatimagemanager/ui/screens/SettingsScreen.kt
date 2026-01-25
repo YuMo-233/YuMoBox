@@ -13,7 +13,7 @@ import androidx.compose.ui.unit.dp
 import com.example.yumoflatimagemanager.MainViewModel
 
 /**
- * 简易可扩展的设置页面（顶部：左上退出、右上标题）
+ * 简易可扩展的设置页面（顶部：左上退出，标题紧随退出按钮，整体右侧留白）
  */
 @Composable
 fun SettingsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
@@ -24,7 +24,7 @@ fun SettingsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
 
     Surface(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // 顶部栏：左侧退出，右侧标题（视觉上靠右）
+            // 顶部栏：左侧退出，标题紧随退出按钮，右侧保持空间
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -35,13 +35,15 @@ fun SettingsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
                     Icon(imageVector = Icons.Default.ArrowBack, contentDescription = "返回")
                 }
 
-                Spacer(modifier = Modifier.weight(1f))
+                Spacer(modifier = Modifier.width(8.dp))
 
                 Text(
                     text = "设置",
                     style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.align(Alignment.CenterVertically)
                 )
+
+                Spacer(modifier = Modifier.weight(1f))
             }
 
             Divider()
