@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import android.content.Context
 import android.view.WindowManager
+import androidx.compose.animation.togetherWith
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.SortConfig
 import com.example.yumoflatimagemanager.data.SortDirection
@@ -72,7 +73,7 @@ fun AlbumDetailTopAppBar(
             title = {
                 AnimatedContent(
                     targetState = titleAnimationState.value,
-                    transitionSpec = { fadeIn(tween(200)) with fadeOut(tween(150)) },
+                    transitionSpec = { fadeIn(tween(200)).togetherWith(fadeOut(tween(150))) },
                     label = "albumDetailTopBarTitle"
                 ) { selection ->
                     if (selection) {
