@@ -189,8 +189,8 @@ object SecureModeManager {
         // 首先尝试使用原始ID查找所有路径
         allPaths.addAll(AlbumPathManager.getAllAlbumRealPaths(context, albumId))
         
-        // 如果没有找到，尝试在ID前添加点号查找（可能是私密模式下的文件夹名）
-        if (allPaths.isEmpty() && !albumId.startsWith(".")) {
+        // 尝试在ID前添加点号查找（可能是私密模式下的文件夹名）
+        if (!albumId.startsWith(".")) {
             allPaths.addAll(AlbumPathManager.getAllAlbumRealPaths(context, ".$albumId"))
         }
         
