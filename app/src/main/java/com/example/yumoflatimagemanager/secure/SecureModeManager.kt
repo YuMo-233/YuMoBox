@@ -114,9 +114,10 @@ object SecureModeManager {
             return
         }
 
-        // 在后台执行切换操作
+        // 在后台执行切换操作，添加详细日志以便诊断成功/失败原因
         CoroutineScope(Dispatchers.IO).launch {
             var overallSuccess = true
+            FileLogger.i("toggleSecureModeAsync START: target=$isEnabled, albums=${privateAlbumIds.joinToString()}")
             try {
                 val concurrency = (Runtime.getRuntime().availableProcessors().coerceAtLeast(2))
                 val semaphore = kotlinx.coroutines.sync.Semaphore(concurrency)
@@ -137,22 +138,41 @@ object SecureModeManager {
                 }
 
                 val results = deferred.awaitAll()
-                if (results.any { !it }) overallSuccess = false
+                FileLogger.i("Album processing results: ${results.joinToString()}")
+                if (results.any { !it }) {
+                    overallSuccess = false
+                    FileLogger.w("Some album operations failed: ${privateAlbumIds.filterIndexed { idx, _ -> !results[idx] }}")
+                }
 
                 // 持久化安全模式配置（在所有工作完成后反映真实状态）
-                val securityConfig = ConfigManager.readSecurityConfig()
-                securityConfig.isSecureModeEnabled = isEnabled && overallSuccess
-                ConfigManager.writeSecurityConfig(securityConfig)
+                val beforeConfig = ConfigManager.readSecurityConfig()
+                FileLogger.i("SecurityConfig before write: isSecureModeEnabled=${beforeConfig.isSecureModeEnabled}, privateAlbumIds=${beforeConfig.privateAlbumIds}")
+                var writeResult = false
+                try {
+                    val securityConfig = beforeConfig
+                    securityConfig.isSecureModeEnabled = isEnabled && overallSuccess
+                    writeResult = ConfigManager.writeSecurityConfig(securityConfig)
+                    FileLogger.i("SecurityConfig write attempted: desired=${securityConfig.isSecureModeEnabled}, writeResult=$writeResult")
+                } catch (e: Exception) {
+                    FileLogger.e("Exception writing security config: ${e.message}")
+                    writeResult = false
+                }
 
                 // 读取回写入的配置以确认持久化是否反映期望状态
                 val persisted = ConfigManager.readSecurityConfig().isSecureModeEnabled
-                val finalSuccess = overallSuccess || (persisted == isEnabled)
+                FileLogger.i("SecurityConfig persisted value: $persisted (target=$isEnabled)")
+
+                // 最终判定：优先考虑文件操作结果，其次考虑写入成功或持久化生效
+                val opsAllSuccess = results.isNotEmpty() && results.all { it }
+                val finalSuccess = opsAllSuccess || writeResult || (persisted == isEnabled)
+                if (!finalSuccess) FileLogger.w("Final success evaluation = false (opsAllSuccess=$opsAllSuccess, writeResult=$writeResult, persisted=$persisted)")
                 overallSuccess = finalSuccess
 
             } catch (e: Exception) {
                 FileLogger.e("Exception while toggling secure mode: ${e.message}")
                 overallSuccess = false
             } finally {
+                FileLogger.i("toggleSecureModeAsync END: overallSuccess=$overallSuccess")
                 processing.set(false)
                 withContext(Dispatchers.Main) {
                     onComplete(overallSuccess)
