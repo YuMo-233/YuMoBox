@@ -195,8 +195,23 @@ object SecureModeManager {
         }
         
         if (allPaths.isNotEmpty()) {
+            // 对路径进行排序，确保处理顺序正确
+            // 退出安全模式时（isEnabled=false）：先处理子文件夹，再处理父文件夹（路径长度降序）
+            // 进入安全模式时（isEnabled=true）：先处理父文件夹，再处理子文件夹（路径长度升序）
+            val sortedPaths = allPaths.sortedWith(compareBy {
+                it.length
+            }).run {
+                if (!isEnabled) {
+                    // 退出安全模式：子文件夹优先（路径更长的先处理）
+                    reversed()
+                } else {
+                    // 进入安全模式：父文件夹优先（路径更短的先处理）
+                    this
+                }
+            }
+
             // 对每个找到的路径执行安全模式切换操作
-            for (albumPath in allPaths) {
+            for (albumPath in sortedPaths) {
                 val result = if (isEnabled) {
                     // 启用安全模式：将文件夹名前添加点号并创建.nomedia文件
                     makeAlbumPrivate(context, albumPath)
