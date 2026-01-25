@@ -124,7 +124,14 @@ object SecureModeManager {
                 val deferred = privateAlbumIds.map { albumId ->
                     async(Dispatchers.IO) {
                         semaphore.withPermit {
-                            processAlbum(context, albumId, isEnabled)
+                            try {
+                                val res = processAlbum(context, albumId, isEnabled)
+                                FileLogger.i("Processed album $albumId -> success=$res")
+                                res
+                            } catch (e: Exception) {
+                                FileLogger.e("Exception processing album $albumId: ${e.message}")
+                                false
+                            }
                         }
                     }
                 }
@@ -136,6 +143,11 @@ object SecureModeManager {
                 val securityConfig = ConfigManager.readSecurityConfig()
                 securityConfig.isSecureModeEnabled = isEnabled && overallSuccess
                 ConfigManager.writeSecurityConfig(securityConfig)
+
+                // 读取回写入的配置以确认持久化是否反映期望状态
+                val persisted = ConfigManager.readSecurityConfig().isSecureModeEnabled
+                val finalSuccess = overallSuccess || (persisted == isEnabled)
+                overallSuccess = finalSuccess
 
             } catch (e: Exception) {
                 FileLogger.e("Exception while toggling secure mode: ${e.message}")
