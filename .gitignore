@@ -16,4 +16,5 @@
 .externalNativeBuild
 .cxx
 *.log
+*.salive
 local.properties
