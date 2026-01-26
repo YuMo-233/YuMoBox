@@ -30,7 +30,7 @@ object SecureModeManager {
     private const val PREF_PRIVATE_ALBUMS = "private_albums"
 
     /**
-     * 检查文件夹是否包含子文件夹
+     * 检查文件夹是否包含子文件夹（仅检查包含媒体文件的子文件夹）
      * @param folderPath 要检查的文件夹路径
      * @return 是否包含子文件夹
      */
@@ -43,12 +43,14 @@ object SecureModeManager {
         // 列出目录中的所有文件和子目录
         val files = folder.listFiles() ?: return false
         
-        // 检查是否存在子目录
-        return files.any { it.isDirectory }
+        // 检查是否存在包含媒体文件的子目录
+        return files.any { file -> 
+            file.isDirectory && containsMediaFiles(file.absolutePath) 
+        }
     }
     
     /**
-     * 获取文件夹的所有子文件夹列表
+     * 获取文件夹的所有子文件夹列表（仅返回包含媒体文件的子文件夹）
      * @param folderPath 要检查的文件夹路径
      * @return 子文件夹名称列表
      */
@@ -61,9 +63,9 @@ object SecureModeManager {
         // 列出目录中的所有文件和子目录
         val files = folder.listFiles() ?: return emptyList()
         
-        // 获取所有子目录名称
+        // 获取包含媒体文件的子目录名称
         return files
-            .filter { it.isDirectory }
+            .filter { file -> file.isDirectory && containsMediaFiles(file.absolutePath) }
             .map { it.name }
     }
     
@@ -925,16 +927,11 @@ object SecureModeManager {
             ".mp3", ".wav", ".ogg"
         )
         
-        // 检查文件夹中的所有文件
+        // 仅检查文件夹中的直接子文件，不递归检查子文件夹
         val files = folder.listFiles() ?: return false
         
         for (file in files) {
-            if (file.isDirectory) {
-                // 递归检查子文件夹
-                if (containsMediaFiles(file.absolutePath)) {
-                    return true
-                }
-            } else {
+            if (!file.isDirectory) {
                 // 检查文件扩展名
                 val extension = file.extension.lowercase()
                 if (".".plus(extension) in mediaExtensions) {
