@@ -2528,15 +2528,24 @@ class MainViewModel(private val context: Context) : ViewModel() {
                         
                         // 分类处理相册
                         nonSystemAlbums.forEach { album -> 
-                            val albumPath = getAlbumRealPath(album.id)
-                            if (albumPath != null) {
-                                if (secureModeManager.containsSubFolders(albumPath)) {
-                                    localAlbumsWithSubfolders.add(Pair(album, albumPath))
-                                } else {
-                                    albumsWithoutSubfolders.add(Pair(album, albumPath))
-                                }
-                            } else {
+                            // 获取所有匹配的相册路径，而不仅仅是第一个
+                            val allAlbumPaths = AlbumPathManager.getAllAlbumRealPaths(context, album.id)
+                            
+                            if (allAlbumPaths.isEmpty()) {
                                 failureCount++
+                            } else {
+                                // 遍历所有匹配的路径
+                                allAlbumPaths.forEach { albumPath -> 
+                                    // 只处理包含媒体文件的路径
+                                    if (secureModeManager.containsMediaFiles(albumPath)) {
+                                        // 只有包含媒体文件的路径才检查子文件夹
+                                        if (secureModeManager.containsSubFolders(albumPath)) {
+                                            localAlbumsWithSubfolders.add(Pair(album, albumPath))
+                                        } else {
+                                            albumsWithoutSubfolders.add(Pair(album, albumPath))
+                                        }
+                                    }
+                                }
                             }
                         }
                         
