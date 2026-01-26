@@ -54,6 +54,24 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.YumoBox"
         android:enableOnBackInvokedCallback="true">
+        
+        <!-- MSAL Configuration -->
+        <activity
+            android:name="com.microsoft.identity.client.BrowserTabActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <!-- Add your redirect URI scheme here -->
+                <data
+                    android:scheme="msauth-${applicationId}"
+                    android:host="auth"
+                    android:path="/B8807D22-EF45-4330-AE1D-E5F686248F0E" />
+            </intent-filter>
+        </activity>
+        
+        <!-- MSAL will read configuration from auth_config.json -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

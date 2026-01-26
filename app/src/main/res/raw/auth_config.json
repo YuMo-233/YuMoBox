@@ -1,0 +1,19 @@
+{
+  "client_id": "00000000-0000-0000-0000-000000000000",
+  "authorization_user_agent": "DEFAULT",
+  "redirect_uri": "msauth://com.example.yumoflatimagemanager/auth/B8807D22-EF45-4330-AE1D-E5F686248F0E",
+  "account_mode": "MULTIPLE",
+  "broker_redirect_uri_registered": false,
+  "authorities": [
+    {
+      "type": "AAD",
+      "authority_url": "https://login.microsoftonline.com/common",
+      "default": true
+    }
+  ],
+  "logging": {
+    "pii_enabled": false,
+    "log_level": "INFO"
+  },
+  "enable_silent_sso": true
+}

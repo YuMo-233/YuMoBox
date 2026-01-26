@@ -89,6 +89,7 @@ import com.example.yumoflatimagemanager.ui.components.OperationResultDialog
 import com.example.yumoflatimagemanager.ui.components.DeleteConfirmDialog
 import com.example.yumoflatimagemanager.ui.components.PrivateAlbumConfirmDialog
 import com.example.yumoflatimagemanager.ui.screens.AlbumSelectionScreen
+import com.example.yumoflatimagemanager.auth.MsalAuthManager
 
 /**
  * 应用的主Activity，使用模块化组件实现图片管理器功能
@@ -205,6 +206,9 @@ class MainActivity : ComponentActivity() {
         com.example.yumoflatimagemanager.startup.StartupPerformanceMonitor.endStage("ViewModel初始化")
         com.example.yumoflatimagemanager.startup.StartupPerformanceMonitor.logTotalStartupTime()
         
+        // 初始化MSAL身份验证管理器
+        MsalAuthManager.initialize(this)
+        
         // 设置内容视图，使用Compose状态管理
         setContent {
             MaterialTheme {
@@ -268,6 +272,14 @@ class MainActivity : ComponentActivity() {
     // 在Activity创建时设置返回按钮处理器
     init {
         setupBackPressHandler()
+    }
+    
+    /**
+     * 处理从浏览器返回的身份验证结果
+     * MSAL 5.x+ 不再需要手动处理 onActivityResult
+     */
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
     }
 }
 

@@ -154,4 +154,8 @@ dependencies {
     implementation(libs.ms.graph)
     implementation("androidx.paging:paging-compose:3.3.2")
     implementation("sh.calvin.reorderable:reorderable:3.0.0")
+    
+    // MSAL (Microsoft Authentication Library) for Android
+    implementation("com.microsoft.identity.client:msal:5.3.1")
+    implementation("androidx.browser:browser:1.8.0")
 }
