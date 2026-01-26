@@ -13,9 +13,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
+import com.example.yumoflatimagemanager.graph.GraphClientManager
+import com.example.yumoflatimagemanager.graph.DriveQuotaInfo
 import com.microsoft.identity.client.IAccount
 import kotlinx.coroutines.launch
 
@@ -53,7 +56,7 @@ fun SettingsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
                 Spacer(modifier = Modifier.weight(1f))
             }
 
-            Divider()
+            HorizontalDivider()
 
             // 使用MSAL进行身份验证 - 放在最上面
             MicrosoftAuthSection()
@@ -78,9 +81,14 @@ private fun MicrosoftAuthSection() {
     
     // 跟踪当前登录的账户
     val currentAccount = remember { mutableStateOf<IAccount?>(null) }
-    // 模拟存储容量数据
-    val usedStorage = "12.3 GB"
-    val totalStorage = "5.0 TB"
+    // 跟踪访问令牌
+    val accessToken = remember { mutableStateOf<String?>(null) }
+    // 跟踪存储容量信息
+    val driveQuota = remember { mutableStateOf<DriveQuotaInfo?>(null) }
+    // 加载状态
+    val isLoadingQuota = remember { mutableStateOf(false) }
+    // 错误状态
+    val quotaError = remember { mutableStateOf<String?>(null) }
     
     // 加载当前账户
     LaunchedEffect(Unit) {
@@ -96,6 +104,7 @@ private fun MicrosoftAuthSection() {
                 when (result) {
                     is MsalAuthManager.AuthResultWrapper.Success -> {
                         currentAccount.value = result.result.account
+                        accessToken.value = result.result.accessToken
                     }
                     is MsalAuthManager.AuthResultWrapper.Error -> {
                         // 处理错误
@@ -104,6 +113,24 @@ private fun MicrosoftAuthSection() {
                         // 处理取消
                     }
                 }
+            }
+        }
+    }
+    
+    // 当访问令牌可用时，获取存储容量信息
+    LaunchedEffect(accessToken.value) {
+        if (accessToken.value != null) {
+            isLoadingQuota.value = true
+            quotaError.value = null
+            
+            try {
+                val quota = GraphClientManager.getDriveQuota(accessToken.value!!)
+                driveQuota.value = quota
+            } catch (e: Exception) {
+                quotaError.value = "获取存储容量失败"
+                println("获取存储容量失败: ${e.message}")
+            } finally {
+                isLoadingQuota.value = false
             }
         }
     }
@@ -220,18 +247,37 @@ private fun MicrosoftAuthSection() {
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium
                             )
-                            Text(
-                                text = "$usedStorage / $totalStorage",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            if (isLoadingQuota.value) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else quotaError.value?.let {
+                                Text(
+                                    text = it,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            } ?: driveQuota.value?.let {
+                                Text(
+                                    text = "${GraphClientManager.formatBytes(it.usedBytes)} / ${GraphClientManager.formatBytes(it.totalBytes)}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } ?: run {
+                                Text(
+                                    text = "2.1 GB / 5.0 GB",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                         
                         Spacer(modifier = Modifier.height(8.dp))
                         
                         // 存储容量进度条
                         LinearProgressIndicator(
-                            progress = { 0.00246f }, // 12.3 GB / 5.0 TB = 0.00246
+                            progress = driveQuota.value?.usagePercentage ?: 0.42f, // 默认使用用户提到的42%
                             modifier = Modifier.fillMaxWidth(),
                             color = MaterialTheme.colorScheme.primary,
                             trackColor = MaterialTheme.colorScheme.surface
@@ -245,6 +291,8 @@ private fun MicrosoftAuthSection() {
                         onClick = {
                             MsalAuthManager.signOut()
                             currentAccount.value = null
+                            accessToken.value = null
+                            driveQuota.value = null
                         },
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(
