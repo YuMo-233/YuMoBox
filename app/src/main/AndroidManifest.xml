@@ -59,19 +59,24 @@
         <activity
             android:name="com.microsoft.identity.client.BrowserTabActivity"
             android:exported="true">
+            <!-- Release build intent filter -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <!-- Release build redirect URI -->
                 <data
-                    android:scheme="msauth-${applicationId}"
-                    android:host="${applicationId}"
+                    android:scheme="msauth"
+                    android:host="com.example.yumoflatimagemanager"
                     android:path="/Ntt0LxojqNTeFeSpEj%2Bjx3WPguA%3D" />
-                <!-- Debug build redirect URI -->
+            </intent-filter>
+            <!-- Debug build intent filter -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
                 <data
-                    android:scheme="msauth-${applicationId}"
-                    android:host="${applicationId}"
+                    android:scheme="msauth"
+                    android:host="com.example.yumoflatimagemanager.debug"
                     android:path="/k9pqPtoYyqh%2BNKjtbFbzS2p6PjM%3D" />
             </intent-filter>
         </activity>
