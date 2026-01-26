@@ -3,6 +3,7 @@ package com.example.yumoflatimagemanager.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.*
@@ -11,6 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
@@ -53,34 +55,10 @@ fun SettingsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
 
             Divider()
 
+            // 使用MSAL进行身份验证 - 放在最上面
+            MicrosoftAuthSection()
+
             Column(modifier = Modifier.padding(16.dp)) {
-                // 常规分组 - 示例项
-                Text(text = "常规", style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(8.dp))
-
-                val exampleText = remember { "示例选项" }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(text = exampleText)
-                    Switch(checked = false, onCheckedChange = {})
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // 微软账户分组
-                Text(text = "微软账户", style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(8.dp))
-                
-                // 使用MSAL进行身份验证
-                MicrosoftAuthSection()
-
-                Spacer(modifier = Modifier.height(16.dp))
-
                 // 隐私分组
                 Text(text = "隐私", style = MaterialTheme.typography.titleMedium)
                 Spacer(modifier = Modifier.height(8.dp))
@@ -100,6 +78,9 @@ private fun MicrosoftAuthSection() {
     
     // 跟踪当前登录的账户
     val currentAccount = remember { mutableStateOf<IAccount?>(null) }
+    // 模拟存储容量数据
+    val usedStorage = "12.3 GB"
+    val totalStorage = "5.0 TB"
     
     // 加载当前账户
     LaunchedEffect(Unit) {
@@ -130,59 +111,150 @@ private fun MicrosoftAuthSection() {
     Column(modifier = Modifier.fillMaxWidth()) {
         if (currentAccount.value == null) {
             // 未登录状态 - 显示登录按钮
-            Button(
-                onClick = {
-                    val activity = context as? android.app.Activity
-                    if (activity != null) {
-                        MsalAuthManager.signIn(activity)
-                    }
-                },
-                modifier = Modifier.fillMaxWidth()
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                shape = MaterialTheme.shapes.medium
             ) {
-                Text(text = "使用微软账户登录")
+                Column(
+                    modifier = Modifier
+                        .padding(24.dp)
+                        .fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = "连接到Microsoft",
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                    Text(
+                        text = "登录以访问您的Microsoft存储和账户功能",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 24.dp),
+                        textAlign = TextAlign.Center
+                    )
+                    Button(
+                        onClick = {
+                            val activity = context as? android.app.Activity
+                            if (activity != null) {
+                                MsalAuthManager.signIn(activity)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.medium,
+                        elevation = ButtonDefaults.buttonElevation()
+                    ) {
+                        Text(text = "使用微软账户登录")
+                    }
+                }
             }
         } else {
             // 已登录状态 - 显示账户信息和登出按钮
             val account = currentAccount.value!!
+            val username = account.username?.split("@")?.first() ?: "Microsoft账户"
+            val email = account.username ?: ""
             
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(8.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                    .padding(16.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                shape = MaterialTheme.shapes.medium,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
             ) {
-                Column(
-                    modifier = Modifier
-                        .padding(16.dp)
-                ) {
-                Text(
-                    text = "已登录",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                
-                Spacer(modifier = Modifier.height(8.dp))
-                
-                Text(
-                    text = account.username ?: "Microsoft账户",
-                    style = MaterialTheme.typography.bodyLarge
-                )
-                
-                Spacer(modifier = Modifier.height(16.dp))
-                
-                Button(
-                    onClick = {
-                        MsalAuthManager.signOut()
-                        currentAccount.value = null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error
-                    )
-                ) {
-                    Text(text = "登出")
-                }
+                Column(modifier = Modifier.padding(24.dp)) {
+                    // 账户信息部分
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            // 用户头像占位符
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = username.first().uppercase(),
+                                    style = MaterialTheme.typography.headlineLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            
+                            Spacer(modifier = Modifier.width(16.dp))
+                            
+                            // 用户信息
+                            Column {
+                                Text(
+                                    text = username,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = email,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    
+                    Spacer(modifier = Modifier.height(24.dp))
+                    
+                    // 存储容量信息
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Microsoft 存储",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "$usedStorage / $totalStorage",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        
+                        Spacer(modifier = Modifier.height(8.dp))
+                        
+                        // 存储容量进度条
+                        LinearProgressIndicator(
+                            progress = { 0.00246f }, // 12.3 GB / 5.0 TB = 0.00246
+                            modifier = Modifier.fillMaxWidth(),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.surface
+                        )
+                    }
+                    
+                    Spacer(modifier = Modifier.height(24.dp))
+                    
+                    // 登出按钮
+                    Button(
+                        onClick = {
+                            MsalAuthManager.signOut()
+                            currentAccount.value = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error
+                        ),
+                        shape = MaterialTheme.shapes.medium,
+                        elevation = ButtonDefaults.buttonElevation()
+                    ) {
+                        Text(text = "登出")
+                    }
                 }
             }
         }

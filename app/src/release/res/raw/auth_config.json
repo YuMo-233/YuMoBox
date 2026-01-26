@@ -1,7 +1,7 @@
 {
   "client_id": "38e597af-3ea5-44b3-a28a-277019f0336e",
   "authorization_user_agent": "WEBVIEW_ONLY",
-  "redirect_uri": "msauth://com.example.yumoflatimagemanager/Ntt0LxojqNTeFeSpEj+jx3WPguA=",
+  "redirect_uri": "msauth://com.example.yumoflatimagemanager/Ntt0LxojqNTeFeSpEj%2Bjx3WPguA%3D",
   "account_mode": "SINGLE",
   "broker_redirect_uri_registered": false,
   "authorities": [
