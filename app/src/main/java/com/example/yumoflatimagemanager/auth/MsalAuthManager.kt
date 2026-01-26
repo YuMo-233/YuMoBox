@@ -174,8 +174,51 @@ object MsalAuthManager {
             return
         }
         
-        // 静默获取令牌功能暂时禁用，因为MSAL 5.x API存在Authority URI问题
-        Log.e(TAG, "静默获取令牌功能暂时禁用，因为存在Authority URI问题")
-        callback(null)
+        // MSAL 5.3.1 API: 异步静默获取令牌
+        msalClient.getCurrentAccountAsync(object : ISingleAccountPublicClientApplication.CurrentAccountCallback {
+            override fun onAccountLoaded(activeAccount: IAccount?) {
+                if (activeAccount == null) {
+                    Log.e(TAG, "当前没有登录账户")
+                    callback(null)
+                    return
+                }
+                
+                // 使用当前账户静默获取令牌
+                // MSAL 5.3.1 API: acquireTokenSilentAsync(Array<String>, String, AuthenticationCallback)
+                // 第二个参数是authority，对于单账户应用可以使用account.authority
+                msalClient.acquireTokenSilentAsync(
+                    SCOPES,
+                    activeAccount.authority,
+                    object : AuthenticationCallback {
+                        override fun onSuccess(authenticationResult: IAuthenticationResult) {
+                            Log.d(TAG, "静默获取令牌成功: ${authenticationResult.accessToken.take(20)}...")
+                            callback(authenticationResult.accessToken)
+                        }
+                        
+                        override fun onError(exception: MsalException) {
+                            Log.e(TAG, "静默获取令牌失败: ${exception.message}")
+                            Log.e(TAG, "MSAL 错误代码: ${exception.errorCode}")
+                            Log.e(TAG, "MSAL 错误详情: ${exception.toString()}")
+                            callback(null)
+                        }
+                        
+                        override fun onCancel() {
+                            Log.e(TAG, "静默获取令牌被取消")
+                            callback(null)
+                        }
+                    }
+                )
+            }
+            
+            override fun onAccountChanged(previousAccount: IAccount?, currentAccount: IAccount?) {
+                Log.d(TAG, "账户已更改，重新尝试获取令牌")
+                onAccountLoaded(currentAccount)
+            }
+            
+            override fun onError(exception: MsalException) {
+                Log.e(TAG, "获取当前账户失败: ${exception.message}")
+                callback(null)
+            }
+        })
     }
 }
