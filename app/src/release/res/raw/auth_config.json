@@ -1,0 +1,19 @@
+{
+  "client_id": "38e597af-3ea5-44b3-a28a-277019f0336e",
+  "authorization_user_agent": "WEBVIEW_ONLY",
+  "redirect_uri": "msauth://com.example.yumoflatimagemanager/Ntt0LxojqNTeFeSpEj+jx3WPguA=",
+  "account_mode": "SINGLE",
+  "broker_redirect_uri_registered": false,
+  "authorities": [
+    {
+      "type": "AAD",
+      "authority_url": "https://login.microsoftonline.com/common",
+      "default": true
+    }
+  ],
+  "logging": {
+    "pii_enabled": true,
+    "log_level": "VERBOSE"
+  },
+  "enable_silent_sso": true
+}

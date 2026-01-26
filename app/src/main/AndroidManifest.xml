@@ -59,7 +59,7 @@
         <activity
             android:name="com.microsoft.identity.client.BrowserTabActivity"
             android:exported="true">
-            <!-- Release build intent filter -->
+            <!-- Release build intent filter - MSAL expects unencoded characters here -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -67,9 +67,9 @@
                 <data
                     android:scheme="msauth"
                     android:host="com.example.yumoflatimagemanager"
-                    android:path="/Ntt0LxojqNTeFeSpEj%2Bjx3WPguA%3D" />
+                    android:path="/Ntt0LxojqNTeFeSpEj+jx3WPguA=" />
             </intent-filter>
-            <!-- Debug build intent filter -->
+            <!-- Debug build intent filter - MSAL expects unencoded characters here -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -77,7 +77,7 @@
                 <data
                     android:scheme="msauth"
                     android:host="com.example.yumoflatimagemanager.debug"
-                    android:path="/k9pqPtoYyqh%2BNKjtbFbzS2p6PjM%3D" />
+                    android:path="/k9pqPtoYyqh+NKjtbFbzS2p6PjM=" />
             </intent-filter>
         </activity>
         

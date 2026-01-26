@@ -151,12 +151,15 @@ object MsalAuthManager {
         }
         
         // 使用单账户模式的获取账户方法 - MSAL 5.x 新 API
-        try {
-            val currentAccountResult = msalClient.getCurrentAccount()
-            callback(currentAccountResult.currentAccount)
-        } catch (e: Exception) {
-            Log.e(TAG, "获取账户失败: ${e.message}")
-            callback(null)
-        }
+        // 必须在后台线程执行
+        Thread {
+            try {
+                val currentAccountResult = msalClient.getCurrentAccount()
+                callback(currentAccountResult.currentAccount)
+            } catch (e: Exception) {
+                Log.e(TAG, "获取账户失败: ${e.message}")
+                callback(null)
+            }
+        }.start()
     }
 }
