@@ -1,8 +1,8 @@
 {
-  "client_id": "00000000-0000-0000-0000-000000000000",
+  "client_id": "38e597af-3ea5-44b3-a28a-277019f0336e",
   "authorization_user_agent": "DEFAULT",
-  "redirect_uri": "msauth://com.example.yumoflatimagemanager/auth/B8807D22-EF45-4330-AE1D-E5F686248F0E",
-  "account_mode": "MULTIPLE",
+  "redirect_uri": "msauth://com.example.yumoflatimagemanager/Ntt0LxojqNTeFeSpEj%2Bjx3WPguA%3D",
+  "account_mode": "SINGLE",
   "broker_redirect_uri_registered": false,
   "authorities": [
     {
@@ -12,8 +12,8 @@
     }
   ],
   "logging": {
-    "pii_enabled": false,
-    "log_level": "INFO"
+    "pii_enabled": true,
+    "log_level": "VERBOSE"
   },
   "enable_silent_sso": true
 }

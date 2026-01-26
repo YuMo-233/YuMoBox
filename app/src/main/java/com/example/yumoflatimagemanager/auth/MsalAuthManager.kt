@@ -45,7 +45,7 @@ object MsalAuthManager {
      */
     fun initialize(context: Context) {
         try {
-            // 使用单账户模式初始化 MSAL
+            // 使用单账户模式初始化 MSAL - 从配置文件读取设置
             PublicClientApplication.createSingleAccountPublicClientApplication(
                 context,
                 R.raw.auth_config,
@@ -57,12 +57,15 @@ object MsalAuthManager {
                     
                     override fun onError(exception: MsalException) {
                         Log.e(TAG, "MSAL 应用实例创建失败: ${exception.message}")
+                        Log.e(TAG, "MSAL 错误代码: ${exception.errorCode}")
+                        Log.e(TAG, "MSAL 错误详情: ${exception.toString()}")
                         authResultChannel.trySend(AuthResultWrapper.Error(exception))
                     }
                 }
             )
         } catch (e: Exception) {
             Log.e(TAG, "MSAL 初始化异常: ${e.message}")
+            Log.e(TAG, "异常详情: ${e.toString()}")
             if (e is MsalException) {
                 authResultChannel.trySend(AuthResultWrapper.Error(e))
             }
@@ -78,28 +81,42 @@ object MsalAuthManager {
             return
         }
         
-        // 使用单账户模式的登录方法
-        msalClient.signIn(
-            activity,
-            null, // 额外的登录提示
-            SCOPES,
-            object : AuthenticationCallback {
-                override fun onSuccess(authenticationResult: IAuthenticationResult) {
-                    Log.d(TAG, "登录成功: ${authenticationResult.account.username}")
-                    authResultChannel.trySend(AuthResultWrapper.Success(authenticationResult))
+        Log.d(TAG, "开始登录流程")
+        Log.d(TAG, "使用的作用域: ${SCOPES.joinToString(", ")}")
+        
+        try {
+            // 使用单账户模式的登录方法
+            msalClient.signIn(
+                activity,
+                null, // 额外的登录提示
+                SCOPES,
+                object : AuthenticationCallback {
+                    override fun onSuccess(authenticationResult: IAuthenticationResult) {
+                        Log.d(TAG, "登录成功: ${authenticationResult.account.username}")
+                        Log.d(TAG, "令牌过期时间: ${authenticationResult.expiresOn}")
+                        Log.d(TAG, "登录账户: ${authenticationResult.account}")
+                        Log.d(TAG, "身份验证结果: ${authenticationResult}")
+                        authResultChannel.trySend(AuthResultWrapper.Success(authenticationResult))
+                    }
+                    
+                    override fun onError(exception: MsalException) {
+                        Log.e(TAG, "登录失败: ${exception.message}")
+                        Log.e(TAG, "错误代码: ${exception.errorCode}")
+                        Log.e(TAG, "错误详情: ${exception.toString()}")
+                        Log.e(TAG, "错误原因: ${exception.cause}")
+                        authResultChannel.trySend(AuthResultWrapper.Error(exception))
+                    }
+                    
+                    override fun onCancel() {
+                        Log.d(TAG, "登录已取消")
+                        authResultChannel.trySend(AuthResultWrapper.Cancelled)
+                    }
                 }
-                
-                override fun onError(exception: MsalException) {
-                    Log.e(TAG, "登录失败: ${exception.message}")
-                    authResultChannel.trySend(AuthResultWrapper.Error(exception))
-                }
-                
-                override fun onCancel() {
-                    Log.d(TAG, "登录已取消")
-                    authResultChannel.trySend(AuthResultWrapper.Cancelled)
-                }
-            }
-        )
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "登录过程中发生异常: ${e.message}")
+            Log.e(TAG, "异常详情: ${e.toString()}")
+        }
     }
     
     /**

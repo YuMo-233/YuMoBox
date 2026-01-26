@@ -63,11 +63,16 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <!-- Add your redirect URI scheme here -->
+                <!-- Release build redirect URI -->
                 <data
                     android:scheme="msauth-${applicationId}"
-                    android:host="auth"
-                    android:path="/B8807D22-EF45-4330-AE1D-E5F686248F0E" />
+                    android:host="${applicationId}"
+                    android:path="/Ntt0LxojqNTeFeSpEj%2Bjx3WPguA%3D" />
+                <!-- Debug build redirect URI -->
+                <data
+                    android:scheme="msauth-${applicationId}"
+                    android:host="${applicationId}"
+                    android:path="/k9pqPtoYyqh%2BNKjtbFbzS2p6PjM%3D" />
             </intent-filter>
         </activity>
         
