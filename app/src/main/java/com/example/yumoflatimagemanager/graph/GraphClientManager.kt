@@ -1,19 +1,14 @@
 package com.example.yumoflatimagemanager.graph
 
 import android.util.Log
-import com.example.yumoflatimagemanager.auth.MsalAuthManager
-import com.microsoft.graph.models.StoragePlanInformation
-import com.microsoft.graph.models.User
+import com.microsoft.graph.models.Drive
 import com.microsoft.graph.requests.GraphServiceClient
-import com.microsoft.graph.requests.UserRequestBuilder
-import com.microsoft.identity.client.IAuthenticationResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import java.io.IOException
 import kotlin.math.log10
 import kotlin.math.pow
+import okhttp3.OkHttpClient
+import okhttp3.Request
 
 /**
  * Graph Client Manager - 管理 Microsoft Graph API 客户端和请求
@@ -73,9 +68,6 @@ object GraphClientManager {
                 totalBytes = totalBytes,
                 usedBytes = usedBytes
             )
-        } catch (e: IOException) {
-            Log.e(TAG, "网络请求失败: ${e.message}")
-            return@withContext null
         } catch (e: Exception) {
             Log.e(TAG, "获取驱动器配额失败: ${e.message}")
             return@withContext null
