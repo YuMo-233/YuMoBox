@@ -22,7 +22,8 @@ object MsalAuthManager {
         "Files.ReadWrite.All",
         "openid",
         "profile",
-        "offline_access"
+        "offline_access",
+        "User.ReadBasic.All"
     )
     
     private var mSingleAccountApp: ISingleAccountPublicClientApplication? = null
@@ -161,5 +162,20 @@ object MsalAuthManager {
                 callback(null)
             }
         }.start()
+    }
+    
+    /**
+     * 静默获取访问令牌
+     */
+    fun acquireTokenSilent(callback: (String?) -> Unit) {
+        val msalClient = mSingleAccountApp ?: run {
+            Log.e(TAG, "MSAL 客户端未初始化")
+            callback(null)
+            return
+        }
+        
+        // 静默获取令牌功能暂时禁用，因为MSAL 5.x API存在Authority URI问题
+        Log.e(TAG, "静默获取令牌功能暂时禁用，因为存在Authority URI问题")
+        callback(null)
     }
 }
