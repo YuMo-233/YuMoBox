@@ -24,10 +24,10 @@ android {
 
     defaultConfig {
         applicationId = "com.example.yumoflatimagemanager"
-        minSdk = 24
+        minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "0.4"
+        versionCode = 13
+        versionName = "0.41"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
@@ -151,6 +151,7 @@ dependencies {
     implementation(libs.okhttp.logging)
     implementation(libs.moshi)
     implementation(libs.moshi.kotlin)
+    implementation(libs.ms.graph)
     implementation("androidx.paging:paging-compose:3.3.2")
     implementation("sh.calvin.reorderable:reorderable:3.0.0")
 }

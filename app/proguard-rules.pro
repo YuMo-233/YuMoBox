@@ -89,3 +89,8 @@
     public static int d(...);
     public static int e(...);
 }
+
+# Keep Microsoft Graph SDK classes
+-keep class com.microsoft.graph.** { *; }
+-keep class okhttp3.** { *; }
+-keep class okio.** { *; }
