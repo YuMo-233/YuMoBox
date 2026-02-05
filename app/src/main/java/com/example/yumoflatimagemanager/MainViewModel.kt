@@ -837,6 +837,8 @@ class MainViewModel(private val context: Context) : ViewModel() {
                     activeTagFilterIds = activeTagFilterIds - tag.id
                     // 持久化更新
                     saveCurrentTagState()
+                    // 清理过滤缓存，刷新过滤结构
+                    clearFilterCache()
                 }
                 
                 // 删除标签（包含清理所有关联数据）
@@ -862,6 +864,8 @@ class MainViewModel(private val context: Context) : ViewModel() {
             activeTagFilterIds = activeTagFilterIds - tag.id
             // 持久化更新
             saveCurrentTagState()
+            // 清理过滤缓存，刷新过滤结构
+            clearFilterCache()
         }
         
         // 先缓存标签的所有关联数据
