@@ -2021,12 +2021,9 @@ class MainViewModel(private val context: Context) : ViewModel() {
             val mainAlbumsList = allAlbums.filter { it.type == com.example.yumoflatimagemanager.data.AlbumType.MAIN }
             val customAlbumsList = allAlbums.filter { it.type == com.example.yumoflatimagemanager.data.AlbumType.CUSTOM }
 
-            // 主要相册保持默认排序（按名称正序）
-            val sortedMainAlbums = mainAlbumsList.sortedWith(Comparator<Album> { album1, album2 ->
-                val name1 = album1.name ?: ""
-                val name2 = album2.name ?: ""
-                name1.compareTo(name2, ignoreCase = true)
-            })
+            // 主要相册应用主要相册排序配置
+            val mainAlbumsSortConfig = ConfigManager.readAlbumConfig().mainAlbumsSortConfig
+            val sortedMainAlbums = sortAlbums(mainAlbumsList, mainAlbumsSortConfig)
 
             // 自定义相册应用用户选择的排序配置
             val sortConfig = ConfigManager.readAlbumConfig().albumsSortConfig
@@ -2071,12 +2068,9 @@ class MainViewModel(private val context: Context) : ViewModel() {
             val mainAlbumsList = allAlbums.filter { it.type == com.example.yumoflatimagemanager.data.AlbumType.MAIN }
             val customAlbumsList = allAlbums.filter { it.type == com.example.yumoflatimagemanager.data.AlbumType.CUSTOM }
 
-            // 主要相册保持默认排序（按名称正序）
-            val sortedMainAlbums = mainAlbumsList.sortedWith(Comparator<Album> { album1, album2 ->
-                val name1 = album1.name ?: ""
-                val name2 = album2.name ?: ""
-                name1.compareTo(name2, ignoreCase = true)
-            })
+            // 主要相册应用主要相册排序配置
+            val mainAlbumsSortConfig = ConfigManager.readAlbumConfig().mainAlbumsSortConfig
+            val sortedMainAlbums = sortAlbums(mainAlbumsList, mainAlbumsSortConfig)
 
             // 自定义相册应用用户选择的排序配置
             val sortConfig = ConfigManager.readAlbumConfig().albumsSortConfig
@@ -2177,12 +2171,9 @@ class MainViewModel(private val context: Context) : ViewModel() {
         val mainAlbumsList = allAlbums.filter { it.type == com.example.yumoflatimagemanager.data.AlbumType.MAIN }
         val customAlbumsList = allAlbums.filter { it.type == com.example.yumoflatimagemanager.data.AlbumType.CUSTOM }
 
-        // 主要相册保持默认排序（按名称正序）
-        val sortedMainAlbums = mainAlbumsList.sortedWith(Comparator<Album> { album1, album2 ->
-            val name1 = album1.name ?: ""
-            val name2 = album2.name ?: ""
-            name1.compareTo(name2, ignoreCase = true)
-        })
+        // 主要相册应用用户选择的排序配置
+        val mainAlbumsSortConfig = ConfigManager.readAlbumConfig().mainAlbumsSortConfig
+        val sortedMainAlbums = sortAlbums(mainAlbumsList, mainAlbumsSortConfig)
 
         // 自定义相册应用用户选择的排序配置
         val sortConfig = ConfigManager.readAlbumConfig().albumsSortConfig
@@ -3194,6 +3185,28 @@ class MainViewModel(private val context: Context) : ViewModel() {
         
         // 重新加载相册数据以应用排序
         loadAlbumData()
+    }
+    
+    /**
+     * 更新主要相册排序配置
+     */
+    fun updateMainAlbumsSortConfig(sortConfig: SortConfig) {
+        // 从配置文件读取当前相册配置
+        val albumConfig = ConfigManager.readAlbumConfig()
+        // 更新主要相册排序配置
+        albumConfig.mainAlbumsSortConfig = sortConfig
+        // 保存回配置文件
+        ConfigManager.writeAlbumConfig(albumConfig)
+        
+        // 重新加载相册数据以应用排序
+        loadAlbumData()
+    }
+    
+    /**
+     * 更新我的相册排序配置
+     */
+    fun updateAlbumsSortConfig(sortConfig: SortConfig) {
+        setAlbumsSortConfig(sortConfig)
     }
     
     /**

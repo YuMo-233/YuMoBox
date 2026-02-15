@@ -6,6 +6,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -16,9 +17,11 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.animation.animateColorAsState
@@ -119,24 +122,62 @@ fun AlbumsTopAppBar(
                     expanded = showSortMenu,
                     onDismissRequest = { showSortMenu = false }
                 ) {
+                    // 我的相册排序选项
+                    Text(
+                        text = "我的相册",
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        fontWeight = FontWeight.Bold
+                    )
+                    
                     DropdownMenuItem(
                         text = { Text("按名称排序") },
                         onClick = { 
-                            viewModel.setAlbumsSortConfig(SortConfig(SortType.NAME, SortDirection.ASCENDING))
+                            viewModel.updateAlbumsSortConfig(SortConfig(SortType.NAME, SortDirection.ASCENDING))
                             showSortMenu = false 
                         }
                     )
                     DropdownMenuItem(
                         text = { Text("按修改时间排序") },
                         onClick = { 
-                            viewModel.setAlbumsSortConfig(SortConfig(SortType.MODIFY_TIME, SortDirection.DESCENDING))
+                            viewModel.updateAlbumsSortConfig(SortConfig(SortType.MODIFY_TIME, SortDirection.DESCENDING))
                             showSortMenu = false 
                         }
                     )
                     DropdownMenuItem(
                         text = { Text("按图片数量排序") },
                         onClick = { 
-                            viewModel.setAlbumsSortConfig(SortConfig(SortType.IMAGE_COUNT, SortDirection.DESCENDING))
+                            viewModel.updateAlbumsSortConfig(SortConfig(SortType.IMAGE_COUNT, SortDirection.DESCENDING))
+                            showSortMenu = false 
+                        }
+                    )
+                    
+                    androidx.compose.material3.HorizontalDivider()
+                    
+                    // 主要相册排序选项
+                    Text(
+                        text = "主要相册",
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        fontWeight = FontWeight.Bold
+                    )
+                    
+                    DropdownMenuItem(
+                        text = { Text("按名称排序") },
+                        onClick = { 
+                            viewModel.updateMainAlbumsSortConfig(SortConfig(SortType.NAME, SortDirection.ASCENDING))
+                            showSortMenu = false 
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("按修改时间排序") },
+                        onClick = { 
+                            viewModel.updateMainAlbumsSortConfig(SortConfig(SortType.MODIFY_TIME, SortDirection.DESCENDING))
+                            showSortMenu = false 
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("按图片数量排序") },
+                        onClick = { 
+                            viewModel.updateMainAlbumsSortConfig(SortConfig(SortType.IMAGE_COUNT, SortDirection.DESCENDING))
                             showSortMenu = false 
                         }
                     )
