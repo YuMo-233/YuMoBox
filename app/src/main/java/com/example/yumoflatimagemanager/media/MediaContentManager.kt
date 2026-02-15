@@ -61,7 +61,6 @@ class MediaContentManager(private val context: Context) {
     fun initialize() {
         // 创建媒体内容观察者
         mediaContentObserver = MediaContentObserver(
-            Handler(Looper.getMainLooper()),
             context,
             ::onMediaContentChanged
         )
@@ -178,16 +177,55 @@ class MediaContentManager(private val context: Context) {
             sortConfig = SortConfig()
         )
         
-        // 筛选出相机相册和截图相册
+        // 筛选出相机相册
         val cameraAlbum = scannedAlbums.find { it.name == "相机" || isCameraAlbum(it.name) }
-        val screenshotsAlbum = scannedAlbums.find { it.name.contains("截图", ignoreCase = true) }
+        
+        // 分离截图和录屏文件
+        val screenshotItems = allMediaItems.filter { item ->
+            !item.isVideo && (isScreenshotFolder(item.albumId ?: "") || isScreenshotFile(item.name ?: ""))
+        }
+        
+        val screenRecordingItems = allMediaItems.filter { item ->
+            item.isVideo && (isScreenRecordingFolder(item.albumId ?: "") || isScreenRecordingFile(item.name ?: ""))
+        }
+        
+        // 创建截图相册
+        val screenshotsAlbum = if (screenshotItems.isNotEmpty()) {
+            Album(
+                id = "screenshots",
+                name = "截图",
+                coverImage = R.drawable.ic_launcher_foreground,
+                coverUri = screenshotItems[0].uri,
+                count = screenshotItems.size,
+                type = AlbumType.MAIN,
+                sortConfig = SortConfig()
+            )
+        } else {
+            null
+        }
+        
+        // 创建录屏相册
+        val screenRecordingAlbum = if (screenRecordingItems.isNotEmpty()) {
+            Album(
+                id = "screen_recordings",
+                name = "录屏",
+                coverImage = R.drawable.ic_launcher_foreground,
+                coverUri = screenRecordingItems[0].uri,
+                count = screenRecordingItems.size,
+                type = AlbumType.MAIN,
+                sortConfig = SortConfig()
+            )
+        } else {
+            null
+        }
         
         // 构建主要相册列表
         val mainAlbums = mutableListOf<Album>()
         mainAlbums.add(allAlbum)
         mainAlbums.add(videoAlbum)
-        if (screenshotsAlbum != null) mainAlbums.add(screenshotsAlbum)
         if (cameraAlbum != null) mainAlbums.add(cameraAlbum)
+        if (screenshotsAlbum != null) mainAlbums.add(screenshotsAlbum)
+        if (screenRecordingAlbum != null) mainAlbums.add(screenRecordingAlbum)
         
         // 构建自定义相册列表（排除主要相册）
         val customAlbums = scannedAlbums.filter { album ->
@@ -200,6 +238,69 @@ class MediaContentManager(private val context: Context) {
     }
     
     /**
+     * 检查是否为截图文件夹
+     */
+    private fun isScreenshotFolder(folderPath: String): Boolean {
+        val lowercasePath = folderPath.lowercase()
+        return lowercasePath.contains("截图") ||
+               lowercasePath.contains("screenshot") ||
+               lowercasePath.contains("screen_shot") ||
+               lowercasePath.contains("screen-shot") ||
+               lowercasePath.contains("screenshots") ||
+               lowercasePath.contains("截屏") ||
+               lowercasePath.contains("capture")
+    }
+    
+    /**
+     * 检查是否为录屏文件夹
+     */
+    private fun isScreenRecordingFolder(folderPath: String): Boolean {
+        val lowercasePath = folderPath.lowercase()
+        return lowercasePath.contains("录屏") ||
+               lowercasePath.contains("screenrecording") ||
+               lowercasePath.contains("screenrecord") ||
+               lowercasePath.contains("screen recording") ||
+               lowercasePath.contains("screen record") ||
+               lowercasePath.contains("screen-recording") ||
+               lowercasePath.contains("screen-record") ||
+               lowercasePath.contains("recording") && lowercasePath.contains("screen") ||
+               lowercasePath.contains("record") && lowercasePath.contains("screen") ||
+               lowercasePath.contains("screen_video") ||
+               lowercasePath.contains("screen video")
+    }
+    
+    /**
+     * 检查是否为截图文件
+     */
+    private fun isScreenshotFile(fileName: String): Boolean {
+        val lowercaseName = fileName.lowercase()
+        return lowercaseName.contains("截图") ||
+               lowercaseName.contains("screenshot") ||
+               lowercaseName.contains("screen_shot") ||
+               lowercaseName.contains("screen-shot") ||
+               lowercaseName.contains("截屏") ||
+               lowercaseName.contains("capture")
+    }
+    
+    /**
+     * 检查是否为录屏文件
+     */
+    private fun isScreenRecordingFile(fileName: String): Boolean {
+        val lowercaseName = fileName.lowercase()
+        return lowercaseName.contains("录屏") ||
+               lowercaseName.contains("screenrecording") ||
+               lowercaseName.contains("screenrecord") ||
+               lowercaseName.contains("screen recording") ||
+               lowercaseName.contains("screen record") ||
+               lowercaseName.contains("screen-recording") ||
+               lowercaseName.contains("screen-record") ||
+               lowercaseName.contains("recording") && lowercaseName.contains("screen") ||
+               lowercaseName.contains("record") && lowercaseName.contains("screen") ||
+               lowercaseName.contains("screen_video") ||
+               lowercaseName.contains("screen video")
+    }
+    
+    /**
      * 根据相册ID获取相册中的图片
      */
     fun getImagesByAlbumId(albumId: String, sortConfig: SortConfig): List<ImageItem> {
@@ -208,6 +309,12 @@ class MediaContentManager(private val context: Context) {
         val filteredImages = when (albumId) {
             "all" -> allMediaItems
             "video" -> allVideos
+            "screenshots" -> allMediaItems.filter { item ->
+                !item.isVideo && (isScreenshotFolder(item.albumId ?: "") || isScreenshotFile(item.name ?: ""))
+            }
+            "screen_recordings" -> allMediaItems.filter { item ->
+                item.isVideo && (isScreenRecordingFolder(item.albumId ?: "") || isScreenRecordingFile(item.name ?: ""))
+            }
             else -> allMediaItems.filter { it.albumId == albumId }
         }
         

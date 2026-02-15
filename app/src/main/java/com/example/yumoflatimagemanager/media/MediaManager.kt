@@ -191,12 +191,9 @@ object MediaManager {
         val folderMap = mutableMapOf<String, MutableList<ImageItem>>()
         val albums = mutableListOf<Album>()
         
-        // 按文件夹分组图片
+        // 按文件夹分组图片 - 使用更高效的分组方式
         for (image in allImages) {
-            if (!folderMap.containsKey(image.albumId)) {
-                folderMap[image.albumId] = mutableListOf()
-            }
-            folderMap[image.albumId]?.add(image)
+            folderMap.getOrPut(image.albumId) { mutableListOf() }.add(image)
         }
         
         // 为每个文件夹创建相册
@@ -207,19 +204,20 @@ object MediaManager {
             // 使用文件夹中的第一张图片作为封面
             val coverUri = if (images.isNotEmpty()) images[0].uri else null
             
-            // 检查是否为特殊文件夹（相机、截图等）
+            // 检查是否为特殊文件夹（相机、截图、录屏等）
             val albumType = when {
                 isCameraFolder(folderName, folderPath) -> AlbumType.MAIN
-                folderName.contains("截图", ignoreCase = true) || 
-                folderPath.contains("screenshot", ignoreCase = true) -> AlbumType.MAIN
+                isScreenshotFolder(folderName, folderPath) -> AlbumType.MAIN
+                isScreenRecordingFolder(folderName, folderPath) -> AlbumType.MAIN
                 else -> AlbumType.CUSTOM
             }
             
-            // 为相机相册使用更明确的名称
-            val displayName = if (albumType == AlbumType.MAIN && isCameraFolder(folderName, folderPath)) {
-                "相机"
-            } else {
-                folderName
+            // 为特殊相册使用更明确的名称
+            val displayName = when {
+                albumType == AlbumType.MAIN && isCameraFolder(folderName, folderPath) -> "相机"
+                albumType == AlbumType.MAIN && isScreenshotFolder(folderName, folderPath) -> "截图"
+                albumType == AlbumType.MAIN && isScreenRecordingFolder(folderName, folderPath) -> "录屏"
+                else -> folderName
             }
             
             // 检查该相册是否为私密相册
@@ -239,7 +237,14 @@ object MediaManager {
             )
         }
         
-        return albums
+        // 优化相册排序：主要相册优先显示，然后是自定义相册
+        return albums.sortedWith(compareBy {
+            when (it.type) {
+                AlbumType.MAIN -> 0
+                AlbumType.SYSTEM -> 1
+                AlbumType.CUSTOM -> 2
+            }
+        })
     }
     
     /**
@@ -295,5 +300,48 @@ object MediaManager {
                lowercasePath.contains("dcim\\camera") ||
                lowercasePath.contains("camera") && lowercasePath.contains("dcim") ||
                lowercasePath.contains("照相机")
+    }
+    
+    /**
+     * 检查是否为截图文件夹，适配不同机型的截图路径
+     */
+    private fun isScreenshotFolder(folderName: String, folderPath: String): Boolean {
+        val lowercaseName = folderName.lowercase()
+        val lowercasePath = folderPath.lowercase()
+        
+        // 常见截图文件夹模式
+        return lowercaseName.contains("截图") ||
+               lowercaseName.contains("screenshot") ||
+               lowercasePath.contains("screenshot") ||
+               lowercasePath.contains("screen_shot") ||
+               lowercasePath.contains("screen-shot") ||
+               lowercasePath.contains("screenshots") ||
+               lowercasePath.contains("截屏") ||
+               lowercasePath.contains("capture")
+    }
+    
+    /**
+     * 检查是否为录屏文件夹，适配不同机型的录屏路径
+     */
+    private fun isScreenRecordingFolder(folderName: String, folderPath: String): Boolean {
+        val lowercaseName = folderName.lowercase()
+        val lowercasePath = folderPath.lowercase()
+        
+        // 常见录屏文件夹模式
+        return lowercaseName.contains("录屏") ||
+               lowercaseName.contains("screenrecording") ||
+               lowercaseName.contains("screenrecord") ||
+               lowercaseName.contains("screen recording") ||
+               lowercaseName.contains("screen record") ||
+               lowercasePath.contains("screenrecording") ||
+               lowercasePath.contains("screenrecord") ||
+               lowercasePath.contains("screen recording") ||
+               lowercasePath.contains("screen record") ||
+               lowercasePath.contains("screen-recording") ||
+               lowercasePath.contains("screen-record") ||
+               lowercasePath.contains("recording") && lowercasePath.contains("screen") ||
+               lowercasePath.contains("record") && lowercasePath.contains("screen") ||
+               lowercasePath.contains("screen_video") ||
+               lowercasePath.contains("screen video")
     }
 }
