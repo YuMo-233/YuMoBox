@@ -30,7 +30,7 @@ object SecureModeManager {
     private const val PREF_PRIVATE_ALBUMS = "private_albums"
 
     /**
-     * 检查文件夹是否包含子文件夹（仅检查包含媒体文件的子文件夹）
+     * 检查文件夹是否包含子文件夹
      * @param folderPath 要检查的文件夹路径
      * @return 是否包含子文件夹
      */
@@ -43,14 +43,12 @@ object SecureModeManager {
         // 列出目录中的所有文件和子目录
         val files = folder.listFiles() ?: return false
         
-        // 检查是否存在包含媒体文件的子目录
-        return files.any { file -> 
-            file.isDirectory && containsMediaFiles(file.absolutePath) 
-        }
+        // 检查是否存在子目录
+        return files.any { it.isDirectory }
     }
     
     /**
-     * 获取文件夹的所有子文件夹列表（仅返回包含媒体文件的子文件夹）
+     * 获取文件夹的所有子文件夹列表
      * @param folderPath 要检查的文件夹路径
      * @return 子文件夹名称列表
      */
@@ -63,9 +61,9 @@ object SecureModeManager {
         // 列出目录中的所有文件和子目录
         val files = folder.listFiles() ?: return emptyList()
         
-        // 获取包含媒体文件的子目录名称
+        // 获取所有子目录名称
         return files
-            .filter { file -> file.isDirectory && containsMediaFiles(file.absolutePath) }
+            .filter { it.isDirectory }
             .map { it.name }
     }
     
@@ -80,14 +78,6 @@ object SecureModeManager {
      * 切换安全模式状态
      */
     private val processing = java.util.concurrent.atomic.AtomicBoolean(false)
-
-    /**
-     * 获取当前安全模式切换操作的处理状态
-     * @return 是否正在处理中
-     */
-    fun isProcessing(): Boolean {
-        return processing.get()
-    }
 
     /**
      * 非阻塞的异步切换安全模式。调用方应在UI层禁用开关直到回调返回。
@@ -199,34 +189,14 @@ object SecureModeManager {
         // 首先尝试使用原始ID查找所有路径
         allPaths.addAll(AlbumPathManager.getAllAlbumRealPaths(context, albumId))
         
-        // 尝试在ID前添加点号查找（可能是私密模式下的文件夹名）
-        if (!albumId.startsWith(".")) {
+        // 如果没有找到，尝试在ID前添加点号查找（可能是私密模式下的文件夹名）
+        if (allPaths.isEmpty() && !albumId.startsWith(".")) {
             allPaths.addAll(AlbumPathManager.getAllAlbumRealPaths(context, ".$albumId"))
         }
         
-        // 过滤掉不包含媒体文件的普通文件夹，只保留真正的相册文件夹
-        val filteredPaths = allPaths.filter { path ->
-            containsMediaFiles(path)
-        }
-        
-        if (filteredPaths.isNotEmpty()) {
-            // 对路径进行排序，确保处理顺序正确
-            // 退出安全模式时（isEnabled=false）：先处理子文件夹，再处理父文件夹（路径长度降序）
-            // 进入安全模式时（isEnabled=true）：先处理父文件夹，再处理子文件夹（路径长度升序）
-            val sortedPaths = filteredPaths.sortedWith(compareBy {
-                it.length
-            }).run {
-                if (!isEnabled) {
-                    // 退出安全模式：子文件夹优先（路径更长的先处理）
-                    reversed()
-                } else {
-                    // 进入安全模式：父文件夹优先（路径更短的先处理）
-                    this
-                }
-            }
-
+        if (allPaths.isNotEmpty()) {
             // 对每个找到的路径执行安全模式切换操作
-            for (albumPath in sortedPaths) {
+            for (albumPath in allPaths) {
                 val result = if (isEnabled) {
                     // 启用安全模式：将文件夹名前添加点号并创建.nomedia文件
                     makeAlbumPrivate(context, albumPath)
@@ -904,42 +874,5 @@ object SecureModeManager {
      */
     fun isAlbumPrivate(context: Context, albumId: String): Boolean {
         return getPrivateAlbumIds(context).contains(albumId)
-    }
-    
-    /**
-     * 检查文件夹是否包含媒体文件
-     * @param folderPath 要检查的文件夹路径
-     * @return 是否包含媒体文件
-     */
-    fun containsMediaFiles(folderPath: String): Boolean {
-        val folder = File(folderPath)
-        if (!folder.exists() || !folder.isDirectory) {
-            return false
-        }
-        
-        // 定义常见的媒体文件扩展名
-        val mediaExtensions = setOf(
-            // 图片格式
-            ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".heic",
-            // 视频格式
-            ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm",
-            // 其他媒体格式
-            ".mp3", ".wav", ".ogg"
-        )
-        
-        // 仅检查文件夹中的直接子文件，不递归检查子文件夹
-        val files = folder.listFiles() ?: return false
-        
-        for (file in files) {
-            if (!file.isDirectory) {
-                // 检查文件扩展名
-                val extension = file.extension.lowercase()
-                if (".".plus(extension) in mediaExtensions) {
-                    return true
-                }
-            }
-        }
-        
-        return false
     }
 }
