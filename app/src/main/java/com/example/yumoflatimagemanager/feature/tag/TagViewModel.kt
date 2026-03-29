@@ -51,7 +51,7 @@ class TagViewModel(
     
     // 数据库和仓库
     private val db by lazy { AppDatabase.get(context) }
-    private val tagRepo by lazy { FileTagRepositoryImpl(db.tagDao()) }
+    private val tagRepo by lazy { FileTagRepositoryImpl(db.tagDao(), context) }
     private val preferencesManager = PreferencesManager.getInstance(context)
     
     // 标签展开状态与滚动位置持久化key

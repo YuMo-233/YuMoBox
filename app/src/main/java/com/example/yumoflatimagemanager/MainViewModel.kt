@@ -115,7 +115,7 @@ class MainViewModel(private val context: Context) : ViewModel() {
 
     // 标签与同步最小整合
     private val db by lazy { AppDatabase.get(context) }
-    private val tagRepo by lazy { FileTagRepositoryImpl(db.tagDao()) }
+    private val tagRepo by lazy { FileTagRepositoryImpl(db.tagDao(), context) }
     val tagsFlow: Flow<List<com.example.yumoflatimagemanager.data.local.TagWithChildren>> =
         ObserveTagsUseCase(tagRepo).invoke()
 

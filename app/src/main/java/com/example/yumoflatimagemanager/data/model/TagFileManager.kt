@@ -122,15 +122,26 @@ object TagFileManager {
         return try {
             val adapter: JsonAdapter<TagData> = moshi.adapter(TagData::class.java)
             val jsonString = adapter.toJson(tagData)
+            
+            // 调试日志：输出 JSON 内容的前 200 个字符
+            Log.d(TAG, "写入标签数据：id=${tagData.id}, JSON 长度=${jsonString.length}, imageHashes 大小=${tagData.imageHashes.size}, hashToPathMap 大小=${tagData.hashToPathMap.size}")
+            if (jsonString.length < 500) {
+                Log.d(TAG, "完整 JSON: $jsonString")
+            } else {
+                Log.d(TAG, "JSON 前 500 字符：${jsonString.take(500)}")
+            }
+            
             FileOutputStream(tagFile).bufferedWriter().use { it.write(jsonString) }
             // 更新缓存和缓存时间
             tagCache[tagData.id] = tagData
             cacheUpdateTimes[tagData.id] = System.currentTimeMillis()
             // 发送标签变化通知
             _tagChanges.tryEmit(Unit)
+            
+            Log.d(TAG, "写入标签文件成功：${tagFile.absolutePath}, 文件大小=${tagFile.length()}")
             true
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to write tag file for id ${tagData.id}: ${e.message}")
+            Log.e(TAG, "Failed to write tag file for id ${tagData.id}: ${e.message}", e)
             false
         }
     }

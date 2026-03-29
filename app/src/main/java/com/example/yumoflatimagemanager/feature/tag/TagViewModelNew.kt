@@ -46,7 +46,7 @@ class TagViewModelNew(
     
     // 数据库和仓库
     private val db by lazy { com.example.yumoflatimagemanager.data.local.AppDatabase.get(context) }
-    private val tagRepo by lazy { FileTagRepositoryImpl(db.tagDao()) }
+    private val tagRepo by lazy { FileTagRepositoryImpl(db.tagDao(), context) }
     
     // 状态管理
     val tagState = TagState()
