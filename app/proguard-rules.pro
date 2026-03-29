@@ -77,9 +77,46 @@
     @androidx.room.* <methods>;
 }
 
-# Keep data classes with @Serializable
--keep @kotlinx.serialization.Serializable class * {
-    <fields>;
+# Keep Room DAO methods - critical for database operations
+-keepclassmembers interface * extends androidx.room.Dao {
+    *;
+}
+
+# Keep TagStatistics data class - critical for tag display
+-keep class com.example.yumoflatimagemanager.data.local.TagStatistics { *; }
+
+# Keep TagWithChildren data class - critical for tag tree display
+-keep class com.example.yumoflatimagemanager.data.local.TagWithChildren { *; }
+
+# Keep TagState class and its members - critical for tag filter functionality
+-keep class com.example.yumoflatimagemanager.feature.tag.state.TagState { *; }
+-keep class com.example.yumoflatimagemanager.feature.tag.state.TagDialogState { *; }
+
+# Keep TagFilterManager and related managers
+-keep class com.example.yumoflatimagemanager.feature.tag.manager.** { *; }
+
+# Keep TagViewModelNew
+-keep class com.example.yumoflatimagemanager.feature.tag.TagViewModelNew { *; }
+
+# Keep Compose runtime classes for mutableStateOf delegates
+-keep class androidx.compose.runtime.** { *; }
+
+# Keep Kotlin delegation-related classes and methods
+-keep class kotlin.jvm.functions.** { *; }
+
+# Keep Kotlin metadata for reflection
+-keep class kotlin.Metadata { *; }
+
+# Keep mutableStateOf delegate getters and setters - CRITICAL for Compose state management
+-keepclassmembers class * {
+    *** get***();
+    void set***(...);
+}
+
+# Keep all data class members to prevent field removal
+-keepclassmembers class * {
+    *** component*();
+    *** copy(...);
 }
 
 # Remove logging in release builds
