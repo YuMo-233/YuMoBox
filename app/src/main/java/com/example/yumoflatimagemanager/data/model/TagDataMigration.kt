@@ -326,9 +326,21 @@ object TagDataMigration {
             if (failedPaths.isEmpty()) {
                 tagData.migrationStatus = MigrationStatus.COMPLETED
                 tagData.needsMigration = false
+                
+                // 迁移完成后，清空 mediaPaths（因为已经全部转换为 imageHashes）
+                @Suppress("DEPRECATION")
+                tagData.mediaPaths.clear()
+                
                 Log.d(TAG, "标签 ID=$tagId 迁移完成，成功：$successCount")
             } else {
                 tagData.migrationStatus = MigrationStatus.PARTIAL_SUCCESS
+                
+                // 部分成功时，移除已迁移的路径
+                @Suppress("DEPRECATION")
+                tagData.mediaPaths.removeAll { path -> 
+                    !failedPaths.contains(path) 
+                }
+                
                 Log.w(TAG, "标签 ID=$tagId 部分迁移成功，成功：$successCount, 失败：${failedPaths.size}")
             }
             
