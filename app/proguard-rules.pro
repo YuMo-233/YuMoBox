@@ -40,6 +40,8 @@
 -keepclassmembers enum com.example.yumoflatimagemanager.data.SortType { *; }
 -keep class com.example.yumoflatimagemanager.data.SortDirection { *; }
 -keepclassmembers enum com.example.yumoflatimagemanager.data.SortDirection { *; }
+-keep class com.example.yumoflatimagemanager.data.model.MigrationStatus { *; }
+-keepclassmembers enum com.example.yumoflatimagemanager.data.model.MigrationStatus { *; }
 -keep class com.example.yumoflatimagemanager.data.model.TagGroupData { *; }
 -keepclassmembers class com.example.yumoflatimagemanager.data.model.TagGroupData { *; }
 
