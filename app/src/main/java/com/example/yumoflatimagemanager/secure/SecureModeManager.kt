@@ -51,6 +51,15 @@ object SecureModeManager {
     }
     
     /**
+     * 检查是否正在处理安全模式切换
+     * @return 是否正在处理（暂时返回 false）
+     */
+    fun isProcessing(): Boolean {
+        // TODO: 实现真正的处理状态检查
+        return false
+    }
+    
+    /**
      * 检查文件夹是否包含子文件夹
      * @param folderPath 要检查的文件夹路径
      * @return 是否包含子文件夹
