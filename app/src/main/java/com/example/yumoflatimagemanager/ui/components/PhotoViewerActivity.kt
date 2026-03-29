@@ -166,7 +166,7 @@ class PhotoViewerActivity : AppCompatActivity() {
     }
     
     /**
-     * 暂停除指定位置外的所有视频和GIF播放
+     * 暂停除指定位置外的所有视频和 GIF 播放，并隐藏非当前页面的视频容器
      */
     private fun pauseAllVideosExcept(position: Int) {
         val recyclerView = viewPager.getChildAt(0) as? RecyclerView
@@ -178,6 +178,9 @@ class PhotoViewerActivity : AppCompatActivity() {
                     is PhotoPagerAdapter.VideoViewHolder -> {
                         if (viewHolder.adapterPosition != position) {
                             viewHolder.player?.playWhenReady = false
+                            viewHolder.setVideoContainerVisible(false)
+                        } else {
+                            viewHolder.setVideoContainerVisible(true)
                         }
                     }
                     is GifViewHolder -> {
@@ -189,11 +192,12 @@ class PhotoViewerActivity : AppCompatActivity() {
             }
         }
         
-        // 确保当前页面的视频或GIF在页面切换后可以正常播放
+        // 确保当前页面的视频或 GIF 在页面切换后可以正常播放
         val currentViewHolder = findViewHolderForPosition(position)
         when (currentViewHolder) {
             is PhotoPagerAdapter.VideoViewHolder -> {
                 currentViewHolder.player?.playWhenReady = true
+                currentViewHolder.setVideoContainerVisible(true)
             }
             is GifViewHolder -> {
                 currentViewHolder.playGif(true)
@@ -437,13 +441,15 @@ class PhotoViewerActivity : AppCompatActivity() {
                     }
                     holder.player = player
                     holder.playerView.player = player
-                    // 移除自定义点击事件，让ExoPlayer的默认控制器处理播放/暂停
+                    // 设置视频容器的可见性
+                    holder.setVideoContainerVisible(adapterPosition == viewPager.currentItem)
+                    // 移除自定义点击事件，让 ExoPlayer 的默认控制器处理播放/暂停
                     // 确保进度条和控制按钮可以正常工作
                     holder.playerView.setShowFastForwardButton(false)
                     holder.playerView.setShowRewindButton(false)
                     holder.playerView.setShowNextButton(false)
                     holder.playerView.setShowPreviousButton(false)
-                    holder.playerView.setControllerShowTimeoutMs(3000) // 3秒后自动隐藏控制器
+                    holder.playerView.setControllerShowTimeoutMs(3000) // 3 秒后自动隐藏控制器
                 }
                 is GifViewHolder -> {
                     holder.setCurrentUri(uri)
@@ -1209,6 +1215,7 @@ class PhotoViewerActivity : AppCompatActivity() {
 
         inner class VideoViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
             val playerView: PlayerView = itemView.findViewById(R.id.player_view)
+            val videoContainer: FrameLayout = itemView.findViewById(R.id.video_container)
             val fullscreenButton: ImageButton = itemView.findViewById(R.id.fullscreen_button)
             var player: SimpleExoPlayer? = null
             
@@ -1217,6 +1224,14 @@ class PhotoViewerActivity : AppCompatActivity() {
                 fullscreenButton.setOnClickListener {
                     toggleFullscreen()
                 }
+            }
+            
+            /**
+             * 设置视频容器的可见性
+             * 当视频不是当前页面时，隐藏容器以避免阻挡
+             */
+            fun setVideoContainerVisible(visible: Boolean) {
+                videoContainer.visibility = if (visible) View.VISIBLE else View.INVISIBLE
             }
             
             private fun toggleFullscreen() {
