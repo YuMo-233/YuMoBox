@@ -54,13 +54,9 @@ android {
         }
         release {
             resValue("string", "app_name", "YuMoBox")
-            isMinifyEnabled = true
-            isShrinkResources = true
+            isMinifyEnabled = false
+            isShrinkResources = false
             signingConfig = signingConfigs.getByName("release")
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
             // 使用不同的图标资源
             manifestPlaceholders["appIcon"] = "@mipmap/yumo"
             manifestPlaceholders["appRoundIcon"] = "@mipmap/yumo"
