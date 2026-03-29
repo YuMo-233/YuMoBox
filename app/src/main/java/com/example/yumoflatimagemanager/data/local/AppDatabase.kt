@@ -11,7 +11,7 @@ import java.io.File
 
 @Database(
     entities = [TagEntity::class, MediaTagCrossRef::class, TagReferenceEntity::class, TagGroupEntity::class, TagGroupTagCrossRef::class, com.example.yumoflatimagemanager.data.WatermarkPreset::class],
-    version = 8,
+    version = 9,  // 升级到版本 9，添加 SHA-256 哈希支持
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -29,7 +29,7 @@ abstract class AppDatabase : RoomDatabase() {
 					AppDatabase::class.java,
 					"yumo_box.db"
                 )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                 .fallbackToDestructiveMigration() // 添加这行以防止迁移失败
                 .build().also { INSTANCE = it }
 			}
@@ -193,6 +193,27 @@ abstract class AppDatabase : RoomDatabase() {
             override fun migrate(database: SupportSQLiteDatabase) {
                 // 空迁移，仅用于更新版本号
                 // 由于我们将标签组数据迁移到了外部文件系统，这里不需要对数据库进行任何更改
+            }
+        }
+        
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                // 添加 SHA-256 哈希相关字段到 tags 表
+                // imageHashes: 存储 JSON 数组字符串
+                database.execSQL("ALTER TABLE tags ADD COLUMN imageHashes TEXT NOT NULL DEFAULT '[]'")
+                
+                // needsMigration: 标记是否需要迁移
+                database.execSQL("ALTER TABLE tags ADD COLUMN needsMigration INTEGER NOT NULL DEFAULT 0")
+                
+                // migrationStatus: 迁移状态（使用 TEXT 存储枚举名称）
+                database.execSQL("ALTER TABLE tags ADD COLUMN migrationStatus TEXT NOT NULL DEFAULT 'NOT_STARTED'")
+                
+                // hashToPathMap: 存储 JSON 对象字符串
+                database.execSQL("ALTER TABLE tags ADD COLUMN hashToPathMap TEXT NOT NULL DEFAULT '{}'")
+                
+                // 初始化：将所有现有标签标记为需要迁移
+                // 这样在首次使用时会触发被动迁移
+                database.execSQL("UPDATE tags SET needsMigration = 1")
             }
         }
 	}

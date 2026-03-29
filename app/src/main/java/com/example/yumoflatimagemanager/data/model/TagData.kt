@@ -18,7 +18,38 @@ data class TagData(
     var directImageCount: Int = 0,  // 直接关联的图片数量
     var totalImageCount: Int = 0,   // 包含所有引用标签的图片总数
     var referencedCount: Int = 0,    // 被其他标签引用的次数
-    var mediaPaths: MutableList<String> = mutableListOf(),  // 直接关联的媒体文件路径列表
+    
+    // === SHA-256 哈希匹配相关字段 ===
+    
+    /**
+     * 图片 SHA-256 哈希集合（新方式）
+     * 替代 mediaPaths 用于图片匹配
+     */
+    var imageHashes: MutableSet<String> = mutableSetOf(),
+    
+    /**
+     * 是否需要迁移（如果存在 mediaPaths 则为 true）
+     */
+    var needsMigration: Boolean = false,
+    
+    /**
+     * 迁移状态
+     */
+    var migrationStatus: MigrationStatus = MigrationStatus.NOT_STARTED,
+    
+    /**
+     * 哈希到路径的反向映射（用于显示和调试）
+     * key: SHA-256 哈希值，value: 原始文件路径
+     */
+    var hashToPathMap: MutableMap<String, String> = mutableMapOf(),
+    
+    /**
+     * 直接关联的媒体文件路径列表（旧方式，保留用于向后兼容和迁移）
+     * @deprecated 使用 imageHashes 替代
+     */
+    @Deprecated("Use imageHashes instead", level = DeprecationLevel.WARNING)
+    var mediaPaths: MutableList<String> = mutableListOf(),
+    
     var referencedTags: MutableList<ReferencedTag> = mutableListOf(),  // 该标签引用的其他标签
     var parentReferences: MutableList<ParentReference> = mutableListOf()  // 引用该标签的其他标签
 ) {
@@ -53,4 +84,55 @@ data class TagData(
             imageCount = imageCount
         )
     }
+    
+    /**
+     * 检查是否需要迁移
+     * 如果存在旧的 mediaPaths 数据，则需要迁移
+     */
+    fun checkNeedsMigration(): Boolean {
+        // 如果 mediaPaths 不为空且 imageHashes 为空，则需要迁移
+        @Suppress("DEPRECATION")
+        return mediaPaths.isNotEmpty() && imageHashes.isEmpty()
+    }
+    
+    /**
+     * 添加图片哈希到标签
+     * @param hash SHA-256 哈希值
+     * @param path 可选的文件路径（用于反向映射）
+     */
+    fun addImageHash(hash: String, path: String? = null) {
+        imageHashes.add(hash)
+        if (path != null) {
+            hashToPathMap[hash] = path
+        }
+    }
+    
+    /**
+     * 移除图片哈希
+     * @param hash SHA-256 哈希值
+     */
+    fun removeImageHash(hash: String) {
+        imageHashes.remove(hash)
+        hashToPathMap.remove(hash)
+    }
+}
+
+/**
+ * 标签迁移状态枚举
+ */
+enum class MigrationStatus {
+    /** 未开始迁移 */
+    NOT_STARTED,
+    
+    /** 迁移中 */
+    IN_PROGRESS,
+    
+    /** 迁移完成 */
+    COMPLETED,
+    
+    /** 迁移失败 */
+    FAILED,
+    
+    /** 部分成功 */
+    PARTIAL_SUCCESS
 }

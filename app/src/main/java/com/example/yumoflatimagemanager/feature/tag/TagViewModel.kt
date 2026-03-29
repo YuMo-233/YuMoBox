@@ -466,6 +466,44 @@ class TagViewModel(
         if (tagId == -1L) {
             updateTagStatistics(-1L)
         }
+        
+        // === 被动迁移触发器 ===
+        // 当启用标签过滤时，检查是否需要迁移
+        if (activeTagFilterIds.contains(tagId)) {
+            triggerPassiveMigration(tagId)
+        }
+    }
+    
+    /**
+     * 触发被动迁移
+     * 当用户访问（启用过滤）标签时，检查并迁移旧数据
+     */
+    private fun triggerPassiveMigration(tagId: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                // 1. 获取标签数据
+                val tagData = com.example.yumoflatimagemanager.data.model.TagFileManager.readTag(tagId)
+                    ?: return@launch
+                
+                // 2. 检查是否需要迁移
+                if (tagData.checkNeedsMigration()) {
+                    Log.d("TagViewModel", "触发被动迁移：tagId=$tagId, name=${tagData.name}")
+                    
+                    // 3. 执行迁移（不阻塞 UI）
+                    val result = com.example.yumoflatimagemanager.data.model.TagDataMigration.migrateTagFromPathsToHashes(context, tagId)
+                    
+                    withContext(Dispatchers.Main) {
+                        if (result.success) {
+                            Log.d("TagViewModel", "被动迁移成功：tagId=$tagId")
+                        } else {
+                            Log.w("TagViewModel", "被动迁移失败：tagId=$tagId, message=${result.message}")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("TagViewModel", "被动迁移异常：tagId=$tagId", e)
+            }
+        }
     }
     
     /**

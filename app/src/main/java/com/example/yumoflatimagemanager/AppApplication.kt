@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import ando.file.core.FileOperator
 import com.example.yumoflatimagemanager.data.ConfigMigration
+import com.example.yumoflatimagemanager.data.cache.ImageHashCache
 import com.example.yumoflatimagemanager.data.model.TagDataMigration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -13,14 +14,17 @@ import kotlinx.coroutines.launch
 class AppApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        // 初始化FileOperator库，设置debug模式
+        // 初始化 FileOperator 库，设置 debug 模式
         FileOperator.init(this, true)
         
-        // 执行配置迁移，将SharedPreferences中的配置迁移到文件系统
+        // 执行配置迁移，将 SharedPreferences 中的配置迁移到文件系统
         ConfigMigration.migrateConfig(this)
         
         // 执行标签数据迁移，将数据库中的标签数据迁移到文件系统
         migrateTagData()
+        
+        // 初始化图片哈希缓存
+        initializeImageHashCache()
     }
     
     /**
@@ -53,7 +57,21 @@ class AppApplication : Application() {
                     android.util.Log.d("AppApplication", "标签数据迁移已经完成")
                 }
             } catch (e: Exception) {
-                android.util.Log.e("AppApplication", "标签数据迁移异常: ${e.message}", e)
+                android.util.Log.e("AppApplication", "标签数据迁移异常：${e.message}", e)
+            }
+        }
+    }
+    
+    /**
+     * 初始化图片哈希缓存
+     */
+    private fun initializeImageHashCache() {
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                ImageHashCache.initialize(this@AppApplication)
+                android.util.Log.d("AppApplication", "图片哈希缓存初始化完成")
+            } catch (e: Exception) {
+                android.util.Log.e("AppApplication", "图片哈希缓存初始化失败：${e.message}", e)
             }
         }
     }

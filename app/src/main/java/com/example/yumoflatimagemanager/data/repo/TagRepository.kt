@@ -48,6 +48,36 @@ interface TagRepository {
 	suspend fun getDescendantTagIds(tagId: Long): List<Long>
 	suspend fun getAllTaggedMediaPaths(): List<String>
 	
+	// === SHA-256 哈希匹配相关方法 ===
+	/**
+	 * 通过哈希值获取图片路径
+	 * @param tagIds 标签 ID 列表
+	 * @return 匹配的图片路径列表
+	 */
+	suspend fun getImagePathsByHashes(tagIds: List<Long>): List<String>
+	
+	/**
+	 * 添加哈希到标签
+	 * @param imageHash 图片 SHA-256 哈希值
+	 * @param tagId 标签 ID
+	 */
+	suspend fun addHashToTag(imageHash: String, tagId: Long)
+	
+	/**
+	 * 从标签移除哈希
+	 * @param imageHash 图片 SHA-256 哈希值
+	 * @param tagId 标签 ID
+	 */
+	suspend fun removeHashFromTag(imageHash: String, tagId: Long)
+	
+	/**
+	 * 检查图片是否被标签（通过哈希）
+	 * @param imageHash 图片 SHA-256 哈希值
+	 * @param tagId 标签 ID
+	 * @return 是否被标签
+	 */
+	suspend fun isImageTagged(imageHash: String, tagId: Long): Boolean
+	
 	// 新的标签功能
 	suspend fun toggleTagExpanded(tagId: Long, isExpanded: Boolean)
 	suspend fun addTagReference(parentTagId: Long, childTagId: Long): Boolean
@@ -375,6 +405,26 @@ class TagRepositoryImpl(private val dao: TagDao) : TagRepository {
 		// 刷新标签数据，可以在这里添加缓存清理等逻辑
 		println("DEBUG: 刷新标签数据")
 	}
+	
+	// ==================== SHA-256 哈希匹配相关方法实现 ====================
+	
+	override suspend fun getImagePathsByHashes(tagIds: List<Long>): List<String> {
+		// 基于数据库的实现暂不支持哈希匹配，返回空列表
+		return emptyList()
+	}
+	
+	override suspend fun addHashToTag(imageHash: String, tagId: Long) {
+		// 基于数据库的实现暂不支持哈希匹配
+	}
+	
+	override suspend fun removeHashFromTag(imageHash: String, tagId: Long) {
+		// 基于数据库的实现暂不支持哈希匹配
+	}
+	
+	override suspend fun isImageTagged(imageHash: String, tagId: Long): Boolean {
+		// 基于数据库的实现暂不支持哈希匹配
+		return false
+	}
 }
 
 /**
@@ -518,6 +568,7 @@ class FileTagRepositoryImpl(private val dao: TagDao) : TagRepository {
         }
     }
     
+    @Suppress("DEPRECATION", "kotlin:S1874")
     override suspend fun addTagToMedia(mediaPath: String, tagId: Long) = withContext(Dispatchers.IO) {
         val tagData = TagFileManager.readTag(tagId)
         if (tagData != null && !tagData.mediaPaths.contains(mediaPath)) {
@@ -527,6 +578,7 @@ class FileTagRepositoryImpl(private val dao: TagDao) : TagRepository {
         }
     }
     
+    @Suppress("DEPRECATION", "kotlin:S1874")
     override suspend fun removeTagFromMedia(mediaPath: String, tagId: Long) = withContext(Dispatchers.IO) {
         val tagData = TagFileManager.readTag(tagId)
         if (tagData != null) {
@@ -536,6 +588,7 @@ class FileTagRepositoryImpl(private val dao: TagDao) : TagRepository {
         }
     }
     
+    @Suppress("DEPRECATION", "kotlin:S1874")
     override suspend fun removeAllTagsFromMedia(mediaPath: String) = withContext(Dispatchers.IO) {
         val allTags = TagFileManager.getAllTags()
         for (tagData in allTags) {
@@ -547,6 +600,7 @@ class FileTagRepositoryImpl(private val dao: TagDao) : TagRepository {
         }
     }
     
+    @Suppress("DEPRECATION", "kotlin:S1874")
     override suspend fun updateMediaPath(oldPath: String, newPath: String) = withContext(Dispatchers.IO) {
         val allTags = TagFileManager.getAllTags()
         for (tagData in allTags) {
@@ -890,6 +944,7 @@ class FileTagRepositoryImpl(private val dao: TagDao) : TagRepository {
     }
     
     // 获取标签统计信息
+    @Suppress("DEPRECATION", "kotlin:S1874")
     override suspend fun getTagStatistics(tagId: Long): TagStatistics = withContext(Dispatchers.IO) {
         val allTags = TagFileManager.getAllTags()
         val tagData = allTags.find { it.id == tagId }
@@ -997,8 +1052,65 @@ class FileTagRepositoryImpl(private val dao: TagDao) : TagRepository {
         TagFileManager.clearCache()
     }
     
+    // ==================== SHA-256 哈希匹配相关方法实现 ====================
+    
+    override suspend fun getImagePathsByHashes(tagIds: List<Long>): List<String> = withContext(Dispatchers.IO) {
+        if (tagIds.isEmpty()) return@withContext emptyList()
+        
+        val allImagePaths = mutableSetOf<String>()
+        val allTags = TagFileManager.getAllTags()
+        val allHashes = mutableSetOf<String>()
+        
+        // 1. 收集所有标签的哈希值（包括子孙标签）
+        for (tagId in tagIds) {
+            val descendantIds = getDescendantTagIds(tagId)
+            
+            for (descendantId in descendantIds) {
+                val tagData = allTags.find { it.id == descendantId }
+                tagData?.imageHashes?.let { allHashes.addAll(it) }
+            }
+        }
+        
+        // 2. 如果没有哈希值，返回空列表
+        if (allHashes.isEmpty()) {
+            // 向后兼容：如果标签使用旧的 mediaPaths，则使用旧方法
+            return@withContext getMediaPathsByAnyTag(tagIds)
+        }
+        
+        // 3. 注意：这里不直接遍历所有图片匹配哈希（性能考虑）
+        // 而是返回标签中存储的 hashToPathMap 中的路径
+        // 真正的哈希匹配在图片加载时进行
+        for (tagId in tagIds) {
+            val tagData = allTags.find { it.id == tagId }
+            tagData?.hashToPathMap?.values?.let { allImagePaths.addAll(it) }
+        }
+        
+        allImagePaths.toList()
+    }
+    
+    override suspend fun addHashToTag(imageHash: String, tagId: Long) = withContext(Dispatchers.IO) {
+        val tagData = TagFileManager.readTag(tagId)
+        if (tagData != null) {
+            tagData.addImageHash(imageHash)
+            TagFileManager.writeTag(tagData)
+        }
+    }
+    
+    override suspend fun removeHashFromTag(imageHash: String, tagId: Long) = withContext(Dispatchers.IO) {
+        val tagData = TagFileManager.readTag(tagId)
+        if (tagData != null) {
+            tagData.removeImageHash(imageHash)
+            TagFileManager.writeTag(tagData)
+        }
+    }
+    
+    override suspend fun isImageTagged(imageHash: String, tagId: Long): Boolean = withContext(Dispatchers.IO) {
+        val tagData = TagFileManager.readTag(tagId)
+        return@withContext tagData?.imageHashes?.contains(imageHash) == true
+    }
+    
     /**
-     * 将文件存储的TagData转换为数据库模型的TagEntity
+     * 将文件存储的 TagData 转换为数据库模型的 TagEntity
      */
     private fun TagData.toTagEntity(): TagEntity {
         return TagEntity(

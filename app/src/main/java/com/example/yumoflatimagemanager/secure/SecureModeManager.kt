@@ -30,6 +30,27 @@ object SecureModeManager {
     private const val PREF_PRIVATE_ALBUMS = "private_albums"
 
     /**
+     * 检查文件夹是否包含媒体文件
+     * @param folderPath 要检查的文件夹路径
+     * @return 是否包含媒体文件
+     */
+    fun containsMediaFiles(folderPath: String): Boolean {
+        val folder = File(folderPath)
+        if (!folder.exists() || !folder.isDirectory) {
+            return false
+        }
+
+        // 列出目录中的所有文件
+        val files = folder.listFiles() ?: return false
+        
+        // 检查是否存在媒体文件（图片或视频）
+        val mediaExtensions = setOf("jpg", "jpeg", "png", "gif", "webp", "mp4", "3gp", "webm", "mkv")
+        return files.any { 
+            it.isFile && it.extension.lowercase() in mediaExtensions 
+        }
+    }
+    
+    /**
      * 检查文件夹是否包含子文件夹
      * @param folderPath 要检查的文件夹路径
      * @return 是否包含子文件夹
