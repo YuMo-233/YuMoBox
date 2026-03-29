@@ -579,6 +579,14 @@ class FileTagRepositoryImpl(
         // 新逻辑：使用哈希匹配而不是路?
         try {
             // 1. 计算图片?SHA-256 哈希?
+        // 将 mediaPath 解析为 Uri
+        val uri = try {
+            android.net.Uri.parse(mediaPath)
+        } catch (e: Exception) {
+            android.util.Log.e("TagRepository", "解析 URI 失败：$mediaPath", e)
+            return@withContext
+        }
+        
             val hash = ImageHashCache.getOrComputeHash(context, uri)
             
             if (hash != null) {
@@ -619,6 +627,14 @@ class FileTagRepositoryImpl(
         // 新逻辑：使用哈希匹配而不是路?
         try {
             // 1. 计算图片?SHA-256 哈希?
+        // 将 mediaPath 解析为 Uri
+        val uri = try {
+            android.net.Uri.parse(mediaPath)
+        } catch (e: Exception) {
+            android.util.Log.e("TagRepository", "解析 URI 失败：$mediaPath", e)
+            return@withContext
+        }
+        
             val hash = ImageHashCache.getOrComputeHash(context, uri)
             
             if (hash != null) {
@@ -762,7 +778,13 @@ class FileTagRepositoryImpl(
         try {
             var allHashesMatch = true
             for (path in mediaPaths) {
-                val hash = ImageHashCache.getOrComputeHash(path)
+                val pathUri = try {
+                    android.net.Uri.parse(path)
+                } catch (e: Exception) {
+                    allHashesMatch = false
+                    break
+                }
+                val hash = ImageHashCache.getOrComputeHash(context, pathUri)
                 if (hash == null || !tagData.imageHashes.contains(hash)) {
                     allHashesMatch = false
                     break
