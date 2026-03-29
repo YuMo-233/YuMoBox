@@ -105,7 +105,9 @@ object TagDataMigration {
                     referencedCount = referencedCount,
                     mediaPaths = mediaPaths,
                     referencedTags = referencedTags,
-                    parentReferences = parentRefs
+                    parentReferences = parentRefs,
+                    // 关键：标记需要迁移（因为 mediaPaths 是从数据库读取的旧数据）
+                    needsMigration = mediaPaths.isNotEmpty()
                 )
                 
                 // 4.7 写入到文件
@@ -268,6 +270,10 @@ object TagDataMigration {
                     message = "标签不存在：ID=$tagId"
                 )
             
+            // 详细日志：输出标签当前状态
+            @Suppress("DEPRECATION")
+            Log.d(TAG, "标签 ID=$tagId 当前状态：mediaPaths 大小=${tagData.mediaPaths.size}, imageHashes 大小=${tagData.imageHashes.size}, needsMigration=${tagData.needsMigration}")
+            
             // 2. 检查是否需要迁移
             if (!tagData.checkNeedsMigration()) {
                 Log.d(TAG, "标签 ID=$tagId 不需要迁移（mediaPaths 为空或 imageHashes 已存在）")
@@ -276,6 +282,8 @@ object TagDataMigration {
                     message = "标签已迁移或无需迁移"
                 )
             }
+            
+            Log.d(TAG, "标签 ID=$tagId 需要迁移，开始执行...")
             
             // 3. 更新迁移状态为进行中
             tagData.migrationStatus = MigrationStatus.IN_PROGRESS
@@ -289,25 +297,47 @@ object TagDataMigration {
             ImageHashCache.initialize(context)
             
             @Suppress("DEPRECATION", "kotlin:S1874")
-            for (path in tagData.mediaPaths) {
+            Log.d(TAG, "开始遍历 ${tagData.mediaPaths.size} 个路径")
+            for ((index, path) in tagData.mediaPaths.withIndex()) {
                 try {
-                    // 检查文件是否存在
-                    val file = java.io.File(path)
-                    if (!file.exists()) {
-                        Log.w(TAG, "文件不存在，跳过：$path")
-                        failedPaths.add(path)
-                        continue
+                    Log.d(TAG, "处理路径 [$index/${tagData.mediaPaths.size}]: $path")
+                    
+                    // 检查是否是 content:// URI
+                    val uri = if (path.startsWith("content://")) {
+                        android.net.Uri.parse(path)
+                    } else {
+                        // 如果是普通文件路径，转换为 file:// URI
+                        val file = java.io.File(path)
+                        if (!file.exists()) {
+                            Log.w(TAG, "文件不存在，跳过：$path")
+                            failedPaths.add(path)
+                            continue
+                        }
+                        android.net.Uri.fromFile(file)
                     }
                     
                     // 计算哈希值
-                    val hash = ImageHashCalculator.calculateImageHash(path)
+                    Log.d(TAG, "URI 存在，开始计算哈希：$path")
+                    val hash = ImageHashCalculator.calculateImageHash(context, uri)
                     
                     if (hash != null) {
                         // 添加到标签的哈希集合
                         tagData.addImageHash(hash, path)
                         
                         // 更新缓存
-                        ImageHashCache.cacheHash(path, hash, System.currentTimeMillis(), file.length())
+                        val fileSize = try {
+                            context.contentResolver.openFileDescriptor(uri, "r")?.use { fd ->
+                                // 使用 FileDescriptor 获取文件大小
+                                val fileInputStream = java.io.FileInputStream(fd.fileDescriptor)
+                                val available = fileInputStream.available()
+                                fileInputStream.close()
+                                available.toLong()
+                            } ?: 0L
+                        } catch (e: Exception) {
+                            Log.w(TAG, "获取文件大小失败：$path", e)
+                            0L
+                        }
+                        ImageHashCache.cacheHash(path, hash, System.currentTimeMillis(), fileSize)
                         
                         successCount++
                         Log.d(TAG, "成功计算哈希：path=$path, hash=${hash.take(16)}...")
@@ -321,6 +351,8 @@ object TagDataMigration {
                     failedPaths.add(path)
                 }
             }
+            
+            Log.d(TAG, "路径遍历完成：成功=$successCount, 失败=${failedPaths.size}")
             
             // 5. 更新迁移状态
             if (failedPaths.isEmpty()) {
@@ -340,6 +372,10 @@ object TagDataMigration {
                 tagData.mediaPaths.removeAll { path -> 
                     !failedPaths.contains(path) 
                 }
+                
+                // 如果还有未迁移的路径，保持 needsMigration 为 true
+                @Suppress("DEPRECATION")
+                tagData.needsMigration = tagData.mediaPaths.isNotEmpty()
                 
                 Log.w(TAG, "标签 ID=$tagId 部分迁移成功，成功：$successCount, 失败：${failedPaths.size}")
             }

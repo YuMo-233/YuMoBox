@@ -503,6 +503,59 @@ class MainViewModel(private val context: Context) : ViewModel() {
         if (tagId == -1L) {
             updateTagStatistics(-1L)
         }
+        
+        // === 被动迁移触发器 ===
+        // 当启用标签过滤时，检查是否需要迁移
+        if (activeTagFilterIds.contains(tagId)) {
+            triggerPassiveMigration(tagId)
+        }
+    }
+    
+    /**
+     * 触发被动迁移
+     * 当用户访问（启用过滤）标签时，检查并迁移旧数据
+     */
+    private fun triggerPassiveMigration(tagId: Long) {
+        Log.d("MainViewModel", "=== 开始触发被动迁移 tagId=$tagId ===")
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                // 1. 获取标签数据
+                val tagData = com.example.yumoflatimagemanager.data.model.TagFileManager.readTag(tagId)
+                    ?: run {
+                        Log.e("MainViewModel", "读取标签失败：tagId=$tagId, 文件不存在")
+                        return@launch
+                    }
+                
+                Log.d("MainViewModel", "读取标签成功：tagId=$tagId, name=${tagData.name}, mediaPaths 大小=${tagData.mediaPaths.size}, imageHashes 大小=${tagData.imageHashes.size}, needsMigration=${tagData.needsMigration}")
+                
+                // 2. 检查是否需要迁移
+                val needsMigration = tagData.checkNeedsMigration()
+                Log.d("MainViewModel", "checkNeedsMigration 结果=$needsMigration")
+                
+                if (!needsMigration) {
+                    Log.d("MainViewModel", "标签不需要迁移：tagId=$tagId")
+                    return@launch
+                }
+                
+                Log.d("MainViewModel", "触发被动迁移：tagId=$tagId, name=${tagData.name}")
+                
+                // 3. 执行迁移（不阻塞 UI）
+                Log.d("MainViewModel", "开始调用 migrateTagFromPathsToHashes...")
+                val result = com.example.yumoflatimagemanager.data.model.TagDataMigration.migrateTagFromPathsToHashes(context, tagId)
+                
+                Log.d("MainViewModel", "迁移返回：success=${result.success}, message=${result.message}, migratedCount=${result.migratedCount}")
+                
+                withContext(Dispatchers.Main) {
+                    if (result.success) {
+                        Log.d("MainViewModel", "被动迁移成功：tagId=$tagId")
+                    } else {
+                        Log.w("MainViewModel", "被动迁移失败：tagId=$tagId, message=${result.message}")
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("MainViewModel", "被动迁移异常：tagId=$tagId", e)
+            }
+        }
     }
     
     // 切换标签排除模式

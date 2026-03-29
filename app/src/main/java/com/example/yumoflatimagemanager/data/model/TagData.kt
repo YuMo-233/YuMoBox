@@ -90,10 +90,11 @@ data class TagData(
      * 如果存在旧的 mediaPaths 数据，则需要迁移
      */
     fun checkNeedsMigration(): Boolean {
+        // 检查 needsMigration 标志或 mediaPaths 是否为空
         // 只要 mediaPaths 不为空，就需要继续迁移
         // 因为可能还有旧路径没有转换为哈希
         @Suppress("DEPRECATION")
-        return mediaPaths.isNotEmpty()
+        return needsMigration || mediaPaths.isNotEmpty()
     }
     
     /**
