@@ -128,117 +128,6 @@ fun AlbumsTopAppBar(
                     val albumsSortConfig = com.example.yumoflatimagemanager.data.ConfigManager.readAlbumConfig().albumsSortConfig
                     val mainAlbumsSortConfig = com.example.yumoflatimagemanager.data.ConfigManager.readAlbumConfig().mainAlbumsSortConfig
                     
-                    // 我的相册排序选项
-                    Text(
-                        text = "我的相册",
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        fontWeight = FontWeight.Bold
-                    )
-                    
-                    DropdownMenuItem(
-                        text = {
-                            androidx.compose.foundation.layout.Row(
-                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("按名称排序")
-                                if (albumsSortConfig.type == SortType.NAME) {
-                                    Icon(
-                                        Icons.Filled.Check,
-                                        contentDescription = "当前排序",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        },
-                        onClick = { 
-                            viewModel.updateAlbumsSortConfig(SortConfig(SortType.NAME, albumsSortConfig.direction))
-                            showSortMenu = false 
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            androidx.compose.foundation.layout.Row(
-                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("按修改时间排序")
-                                if (albumsSortConfig.type == SortType.MODIFY_TIME) {
-                                    Icon(
-                                        Icons.Filled.Check,
-                                        contentDescription = "当前排序",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        },
-                        onClick = { 
-                            viewModel.updateAlbumsSortConfig(SortConfig(SortType.MODIFY_TIME, albumsSortConfig.direction))
-                            showSortMenu = false 
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            androidx.compose.foundation.layout.Row(
-                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("按图片数量排序")
-                                if (albumsSortConfig.type == SortType.IMAGE_COUNT) {
-                                    Icon(
-                                        Icons.Filled.Check,
-                                        contentDescription = "当前排序",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        },
-                        onClick = { 
-                            viewModel.updateAlbumsSortConfig(SortConfig(SortType.IMAGE_COUNT, albumsSortConfig.direction))
-                            showSortMenu = false 
-                        }
-                    )
-                    
-                    // 我的相册排序方向
-                    DropdownMenuItem(
-                        text = {
-                            androidx.compose.foundation.layout.Row(
-                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("排序方向")
-                                Icon(
-                                    if (albumsSortConfig.direction == SortDirection.ASCENDING) {
-                                        Icons.Filled.KeyboardArrowUp
-                                    } else {
-                                        Icons.Filled.KeyboardArrowDown
-                                    },
-                                    contentDescription = "当前排序方向",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        },
-                        onClick = { 
-                            val newDirection = if (albumsSortConfig.direction == SortDirection.ASCENDING) {
-                                SortDirection.DESCENDING
-                            } else {
-                                SortDirection.ASCENDING
-                            }
-                            viewModel.updateAlbumsSortConfig(SortConfig(albumsSortConfig.type, newDirection))
-                            showSortMenu = false 
-                        }
-                    )
-                    
-                    androidx.compose.material3.HorizontalDivider()
-                    
                     // 主要相册排序选项
                     Text(
                         text = "主要相册",
@@ -344,6 +233,117 @@ fun AlbumsTopAppBar(
                                 SortDirection.ASCENDING
                             }
                             viewModel.updateMainAlbumsSortConfig(SortConfig(mainAlbumsSortConfig.type, newDirection))
+                            showSortMenu = false 
+                        }
+                    )
+                    
+                    androidx.compose.material3.HorizontalDivider()
+                    
+                    // 我的相册排序选项
+                    Text(
+                        text = "我的相册",
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        fontWeight = FontWeight.Bold
+                    )
+                    
+                    DropdownMenuItem(
+                        text = {
+                            androidx.compose.foundation.layout.Row(
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("按名称排序")
+                                if (albumsSortConfig.type == SortType.NAME) {
+                                    Icon(
+                                        Icons.Filled.Check,
+                                        contentDescription = "当前排序",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        },
+                        onClick = { 
+                            viewModel.updateAlbumsSortConfig(SortConfig(SortType.NAME, albumsSortConfig.direction))
+                            showSortMenu = false 
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            androidx.compose.foundation.layout.Row(
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("按修改时间排序")
+                                if (albumsSortConfig.type == SortType.MODIFY_TIME) {
+                                    Icon(
+                                        Icons.Filled.Check,
+                                        contentDescription = "当前排序",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        },
+                        onClick = { 
+                            viewModel.updateAlbumsSortConfig(SortConfig(SortType.MODIFY_TIME, albumsSortConfig.direction))
+                            showSortMenu = false 
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            androidx.compose.foundation.layout.Row(
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("按图片数量排序")
+                                if (albumsSortConfig.type == SortType.IMAGE_COUNT) {
+                                    Icon(
+                                        Icons.Filled.Check,
+                                        contentDescription = "当前排序",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        },
+                        onClick = { 
+                            viewModel.updateAlbumsSortConfig(SortConfig(SortType.IMAGE_COUNT, albumsSortConfig.direction))
+                            showSortMenu = false 
+                        }
+                    )
+                    
+                    // 我的相册排序方向
+                    DropdownMenuItem(
+                        text = {
+                            androidx.compose.foundation.layout.Row(
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("排序方向")
+                                Icon(
+                                    if (albumsSortConfig.direction == SortDirection.ASCENDING) {
+                                        Icons.Filled.KeyboardArrowUp
+                                    } else {
+                                        Icons.Filled.KeyboardArrowDown
+                                    },
+                                    contentDescription = "当前排序方向",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        },
+                        onClick = { 
+                            val newDirection = if (albumsSortConfig.direction == SortDirection.ASCENDING) {
+                                SortDirection.DESCENDING
+                            } else {
+                                SortDirection.ASCENDING
+                            }
+                            viewModel.updateAlbumsSortConfig(SortConfig(albumsSortConfig.type, newDirection))
                             showSortMenu = false 
                         }
                     )

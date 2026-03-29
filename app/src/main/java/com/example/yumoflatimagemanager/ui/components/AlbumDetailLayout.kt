@@ -86,8 +86,9 @@ fun AlbumDetailLayout(
         // 首次加载标志位
         val isFirstLoad = remember { mutableStateOf(true) }
         
-        // 添加渐变背景层，并使用AnimatedVisibility为其添加过渡动画
-        // 调整渐变层的位置和属性，确保它能正确显示
+        // 使用新的渐变标题组件替换原有的渐变背景层
+        // 注意：这里不再需要单独的渐变层，因为 AlbumDetailTopAppBar 已经处理了颜色变化
+        // 如果需要在内容区域添加渐变效果，可以在 AlbumDetailScreen 内部处理
         AnimatedVisibility(
             visible = !isAlbumDetailNearTop, // 当不在顶部时显示渐变层
             enter = if (isFirstLoad.value) {
