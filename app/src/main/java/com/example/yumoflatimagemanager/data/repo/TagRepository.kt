@@ -755,6 +755,7 @@ class FileTagRepositoryImpl(
         
         // 新逻辑：优先检查哈希匹?
         try {
+            val uri = android.net.Uri.parse(mediaPath)
             val hash = ImageHashCache.getOrComputeHash(context, uri)
             if (hash != null) {
                 return@withContext tagData.imageHashes.contains(hash)
