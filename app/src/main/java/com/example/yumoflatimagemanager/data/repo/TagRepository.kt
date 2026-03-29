@@ -579,7 +579,7 @@ class FileTagRepositoryImpl(
         // 新逻辑：使用哈希匹配而不是路?
         try {
             // 1. 计算图片?SHA-256 哈希?
-            val hash = ImageHashCache.getOrComputeHash(mediaPath)
+            val hash = ImageHashCache.getOrComputeHash(context, uri)
             
             if (hash != null) {
                 // 2. 添加哈希到标?
@@ -619,7 +619,7 @@ class FileTagRepositoryImpl(
         // 新逻辑：使用哈希匹配而不是路?
         try {
             // 1. 计算图片?SHA-256 哈希?
-            val hash = ImageHashCache.getOrComputeHash(mediaPath)
+            val hash = ImageHashCache.getOrComputeHash(context, uri)
             
             if (hash != null) {
                 // 2. 从标签移除哈?
@@ -739,7 +739,7 @@ class FileTagRepositoryImpl(
         
         // 新逻辑：优先检查哈希匹?
         try {
-            val hash = ImageHashCache.getOrComputeHash(mediaPath)
+            val hash = ImageHashCache.getOrComputeHash(context, uri)
             if (hash != null) {
                 return@withContext tagData.imageHashes.contains(hash)
             }
