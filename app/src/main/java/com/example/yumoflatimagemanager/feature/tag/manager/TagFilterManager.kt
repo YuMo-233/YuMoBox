@@ -144,10 +144,19 @@ class TagFilterManager(
     ): List<ImageItem> {
         try {
             // 未分类过滤：显示未被任何标签打上的图片
-            if (filters.contains(-1L) && filters.size == 1) {
+            if (filters.contains(-1L)) {
                 val taggedPaths = tagRepo.getAllTaggedMediaPaths()
                 val taggedPathSet = taggedPaths.toHashSet()
-                return images.filter { !taggedPathSet.contains(it.uri.toString()) }
+                val untaggedImages = images.filter { !taggedPathSet.contains(it.uri.toString()) }
+                
+                // 如果只选择了未分类，直接返回
+                if (filters.size == 1) {
+                    return untaggedImages
+                }
+                
+                // 如果还选择了其他标签，返回未分类图片（因为未分类和其他标签的交集为空，所以只返回未分类）
+                // 这是一个特殊处理，因为从逻辑上讲，未分类图片不可能有其他标签
+                return untaggedImages
             }
             
             // 对每个选中标签，取 该标签 ∪ 所有子孙（含引用） 的媒体路径集合
@@ -202,12 +211,24 @@ class TagFilterManager(
             
             for (excludeTagId in excludes) {
                 try {
+                    // 特殊处理：排除"未分类"标签意味着排除所有没有标签的图片
+                    // 这实际上是不可能被排除的，因为"未分类"不是一组具体的路径
+                    // 所以排除"未分类"在逻辑上意味着"只显示有标签的图片"
+                    if (excludeTagId == -1L) {
+                        // 排除未分类 = 排除所有未标记的图片
+                        // 实现方式：获取所有已标记的路径，只保留这些路径
+                        val taggedPaths = tagRepo.getAllTaggedMediaPaths()
+                        val taggedPathSet = taggedPaths.toHashSet()
+                        // 过滤掉未标记的图片（即只保留已标记的）
+                        return images.filter { taggedPathSet.contains(it.uri.toString()) }
+                    }
+                    
                     val descendants = tagRepo.getDescendantTagIds(excludeTagId)
                     val allExcludeTagIds = (descendants + excludeTagId).toSet()
                     val paths = tagRepo.getMediaPathsByAnyTag(allExcludeTagIds.toList())
                     excludedPaths.addAll(paths)
                 } catch (e: Exception) {
-                    Log.e("TagFilterManager", "获取排除标签数据失败: tagId=$excludeTagId, ${e.message}")
+                    Log.e("TagFilterManager", "获取排除标签数据失败：tagId=$excludeTagId, ${e.message}")
                     // 继续处理其他排除标签
                 }
             }
