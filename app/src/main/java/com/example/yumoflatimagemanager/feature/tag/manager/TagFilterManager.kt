@@ -206,6 +206,8 @@ class TagFilterManager(
         excludes: Set<Long>
     ): List<ImageItem> {
         try {
+            Log.d("TagFilterManager", "应用排除过滤：excludes=$excludes, 当前图片数=${images.size}")
+            
             // 获取所有需要排除的媒体路径（包含子孙标签）
             val excludedPaths = mutableSetOf<String>()
             
@@ -215,18 +217,24 @@ class TagFilterManager(
                     // 这实际上是不可能被排除的，因为"未分类"不是一组具体的路径
                     // 所以排除"未分类"在逻辑上意味着"只显示有标签的图片"
                     if (excludeTagId == -1L) {
+                        Log.d("TagFilterManager", "处理排除未分类标签")
                         // 排除未分类 = 排除所有未标记的图片
                         // 实现方式：获取所有已标记的路径，只保留这些路径
                         val taggedPaths = tagRepo.getAllTaggedMediaPaths()
                         val taggedPathSet = taggedPaths.toHashSet()
+                        Log.d("TagFilterManager", "已标记路径数：${taggedPaths.size}")
+                        
                         // 过滤掉未标记的图片（即只保留已标记的）
-                        return images.filter { taggedPathSet.contains(it.uri.toString()) }
+                        val result = images.filter { taggedPathSet.contains(it.uri.toString()) }
+                        Log.d("TagFilterManager", "排除未分类后剩余图片数：${result.size}")
+                        return result
                     }
                     
                     val descendants = tagRepo.getDescendantTagIds(excludeTagId)
                     val allExcludeTagIds = (descendants + excludeTagId).toSet()
                     val paths = tagRepo.getMediaPathsByAnyTag(allExcludeTagIds.toList())
                     excludedPaths.addAll(paths)
+                    Log.d("TagFilterManager", "排除标签 ID=$excludeTagId, 获取到 ${paths.size} 个路径")
                 } catch (e: Exception) {
                     Log.e("TagFilterManager", "获取排除标签数据失败：tagId=$excludeTagId, ${e.message}")
                     // 继续处理其他排除标签
@@ -234,7 +242,9 @@ class TagFilterManager(
             }
             
             // 从所有图片中排除这些路径
-            return images.filter { !excludedPaths.contains(it.uri.toString()) }
+            val result = images.filter { !excludedPaths.contains(it.uri.toString()) }
+            Log.d("TagFilterManager", "排除过滤后剩余图片数：${result.size}")
+            return result
         } catch (e: Exception) {
             Log.e("TagFilterManager", "应用排除过滤失败: ${e.message}", e)
             return images // 出错时返回原始列表
