@@ -2,6 +2,7 @@ package com.example.yumoflatimagemanager.ui.screens
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.runtime.*
@@ -191,67 +192,69 @@ fun AlbumDetailGrid(
         } 
         // 情况 2：相册有图片但过滤为空
         else if (showFilterEmptyHint) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                // 顶部提示元素（独立于网格，不受网格列数影响）
-                FilterEmptyHintItem(onClearTagFilters = onClearTagFilters)
-                
-                // 图片网格
-                LazyVerticalGrid(
-                    state = lazyGridState,
-                    columns = GridCells.Fixed(gridColumnCount),
-                    contentPadding = PaddingValues(top = 16.dp, bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .nestedScroll(nestedScrollConnection)
+            LazyVerticalGrid(
+                state = lazyGridState,
+                columns = GridCells.Fixed(gridColumnCount),
+                contentPadding = PaddingValues(top = 120.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(nestedScrollConnection)
+            ) {
+                // 添加提示项作为第一个元素，横跨整行
+                item(
+                    key = "filter_empty_hint",
+                    span = { GridItemSpan(this.maxLineSpan) }
                 ) {
-                    // 正常显示所有图片
-                    itemsIndexed(
-                        items = optimizedImages,
-                        key = { index, image -> 
-                            image.uri.toString()
-                        },
-                        contentType = { _, image -> 
-                            if (image.isVideo) "video" else "image"
-                        }
-                    ) { index, image ->
-                    SimplifiedImageCard(
-                        image = image,
-                        onImageClick = {
-                            if (selectionManager.isSelectionMode) {
-                                selectionManager.selectImage(image)
-                                onImageDragSelect(selectionManager.selectedImages)
-                            } else {
-                                onImageClick(image)
-                            }
-                        },
-                        onImageLongClick = {
-                            onImageLongClick(image)
-                            slideSelectionHandler.start(index, optimizedImages, triggerHaptic = false)
-                        },
-                        isSelected = selectionManager.isImageSelected(image),
-                        isSelectionMode = selectionManager.isSelectionMode,
-                        columnCount = gridColumnCount,
-                        shouldLoadImage = true,
-                        onPreviewClick = { previewImage ->
-                            val activity = context as? Activity
-                            if (activity != null) {
-                                val position = optimizedImages.indexOf(previewImage)
-                                if (position >= 0) {
-                                    val uris = optimizedImages.map { it.uri }
-                                    com.example.yumoflatimagemanager.ui.components.PhotoViewerActivity.start(
-                                        activity, 
-                                        uris, 
-                                        position
-                                    )
-                                }
-                            }
-                        },
-                        modifier = Modifier
-                            .animateItem()
-                    )
+                    FilterEmptyHintItem(onClearTagFilters = onClearTagFilters)
                 }
+                
+                // 正常显示所有图片
+                itemsIndexed(
+                    items = optimizedImages,
+                    key = { index, image -> 
+                        image.uri.toString()
+                    },
+                    contentType = { _, image -> 
+                        if (image.isVideo) "video" else "image"
+                    }
+                ) { index, image ->
+                SimplifiedImageCard(
+                    image = image,
+                    onImageClick = {
+                        if (selectionManager.isSelectionMode) {
+                            selectionManager.selectImage(image)
+                            onImageDragSelect(selectionManager.selectedImages)
+                        } else {
+                            onImageClick(image)
+                        }
+                    },
+                    onImageLongClick = {
+                        onImageLongClick(image)
+                        slideSelectionHandler.start(index, optimizedImages, triggerHaptic = false)
+                    },
+                    isSelected = selectionManager.isImageSelected(image),
+                    isSelectionMode = selectionManager.isSelectionMode,
+                    columnCount = gridColumnCount,
+                    shouldLoadImage = true,
+                    onPreviewClick = { previewImage ->
+                        val activity = context as? Activity
+                        if (activity != null) {
+                            val position = optimizedImages.indexOf(previewImage)
+                            if (position >= 0) {
+                                val uris = optimizedImages.map { it.uri }
+                                com.example.yumoflatimagemanager.ui.components.PhotoViewerActivity.start(
+                                    activity, 
+                                    uris, 
+                                    position
+                                )
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .animateItem()
+                )
             }
         }
     }
