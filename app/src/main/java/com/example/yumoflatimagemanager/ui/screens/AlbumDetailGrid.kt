@@ -3,6 +3,7 @@ package com.example.yumoflatimagemanager.ui.screens
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -12,6 +13,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.material3.*
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.font.FontWeight
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.ui.components.SimplifiedImageCard
 import com.example.yumoflatimagemanager.ui.selection.*
@@ -186,32 +191,31 @@ fun AlbumDetailGrid(
         } 
         // 情况 2：相册有图片但过滤为空
         else if (showFilterEmptyHint) {
-            LazyVerticalGrid(
-                state = lazyGridState,
-                columns = GridCells.Fixed(gridColumnCount),
-                contentPadding = PaddingValues(top = 120.dp, bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = Modifier.nestedScroll(nestedScrollConnection)
-            ) {
-                // 添加可点击的提示项
-                item(
-                    key = "filter_empty_hint",
-                    contentType = "filter_hint"
-                ) {
-                    FilterEmptyHintItem(onClearTagFilters = onClearTagFilters)
-                }
+            Column(modifier = Modifier.fillMaxSize()) {
+                // 顶部提示元素（独立于网格，不受网格列数影响）
+                FilterEmptyHintItem(onClearTagFilters = onClearTagFilters)
                 
-                // 正常显示所有图片
-                itemsIndexed(
-                    items = optimizedImages,
-                    key = { index, image -> 
-                        image.uri.toString()
-                    },
-                    contentType = { _, image -> 
-                        if (image.isVideo) "video" else "image"
-                    }
-                ) { index, image ->
+                // 图片网格
+                LazyVerticalGrid(
+                    state = lazyGridState,
+                    columns = GridCells.Fixed(gridColumnCount),
+                    contentPadding = PaddingValues(top = 16.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .nestedScroll(nestedScrollConnection)
+                ) {
+                    // 正常显示所有图片
+                    itemsIndexed(
+                        items = optimizedImages,
+                        key = { index, image -> 
+                            image.uri.toString()
+                        },
+                        contentType = { _, image -> 
+                            if (image.isVideo) "video" else "image"
+                        }
+                    ) { index, image ->
                     SimplifiedImageCard(
                         image = image,
                         onImageClick = {
@@ -250,8 +254,9 @@ fun AlbumDetailGrid(
                 }
             }
         }
-        // 情况 3：正常显示
-        else {
+    }
+    // 情况 3：正常显示
+    else {
             LazyVerticalGrid(
         state = lazyGridState,
         columns = GridCells.Fixed(gridColumnCount),
@@ -733,10 +738,10 @@ private fun findNearestColumn(
 }
 
 /**
- * 过滤空提示项组件
+ * 过滤空提示项组件（现代渐变风格）
  */
 @Composable
-private fun FilterEmptyHintItem(onClearTagFilters: () -> Unit) {
+fun FilterEmptyHintItem(onClearTagFilters: () -> Unit) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
         onClick = onClearTagFilters,
@@ -746,49 +751,82 @@ private fun FilterEmptyHintItem(onClearTagFilters: () -> Unit) {
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // 顶部横线描边
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                thickness = 1.dp
+            // 顶部渐变横线
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0f),
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0f)
+                            )
+                        )
+                    )
             )
             
-            // 提示内容区域 - 包含两行文字
+            // 内容区域
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp, horizontal = 16.dp),
+                    .padding(vertical = 12.dp, horizontal = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // 主文字
-                Text(
-                    text = "标签过滤没有显示内容",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1
-                )
+                // 主文字（带图标）
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Info,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "标签过滤没有显示内容",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1
+                    )
+                }
                 
                 // 间距
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 
                 // 副文字（灰色，小一号）
                 Text(
                     text = "点击清除标签",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                     maxLines = 1
                 )
             }
             
-            // 底部横线描边
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                thickness = 1.dp
+            // 底部渐变横线
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0f),
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0f)
+                            )
+                        )
+                    )
             )
-            
-            // 底部间距 - 与图片之间的空白 padding
-            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }
