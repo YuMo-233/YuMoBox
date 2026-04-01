@@ -52,6 +52,9 @@ fun AlbumDetailGrid(
     onImageClick: (ImageItem) -> Unit,
     onImageLongClick: (ImageItem) -> Unit,
     onImageDragSelect: (List<ImageItem>) -> Unit,
+    isAlbumEmpty: Boolean = false,
+    showFilterEmptyHint: Boolean = false,
+    onClearTagFilters: () -> Unit = {},
     onShowResetConfirmation: () -> Unit = {} // 显示重置确认对话框回调
 ) {
     val coroutineScope = rememberCoroutineScope()
@@ -156,47 +159,109 @@ fun AlbumDetailGrid(
                 )
             }
     ) {
-        if (images.isEmpty()) {
-            // 显示空状态提示，居中显示
+        // 情况 1：相册本身是空的
+        if (isAlbumEmpty) {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "当前过滤没有任何内容",
-                        style = MaterialTheme.typography.bodyLarge,
+                        text = "这里空荡荡的",
+                        style = MaterialTheme.typography.headlineSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    
-                    // 清除过滤文字按钮
-                    TextButton(
-                        onClick = onShowResetConfirmation
-                    ) {
-                        Text(
-                            text = "清除过滤",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
+                    Text(
+                        text = "(˘•ω•˘)~",
+                        style = MaterialTheme.typography.displaySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
-        } else {
+        } 
+        // 情况 2：相册有图片但过滤为空
+        else if (showFilterEmptyHint) {
+            LazyVerticalGrid(
+                state = lazyGridState,
+                columns = GridCells.Fixed(gridColumnCount),
+                contentPadding = PaddingValues(top = 120.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.nestedScroll(nestedScrollConnection)
+            ) {
+                // 添加可点击的提示项
+                item(
+                    key = "filter_empty_hint",
+                    contentType = "filter_hint"
+                ) {
+                    FilterEmptyHintItem(onClearTagFilters = onClearTagFilters)
+                }
+                
+                // 正常显示所有图片
+                itemsIndexed(
+                    items = optimizedImages,
+                    key = { index, image -> 
+                        image.uri.toString()
+                    },
+                    contentType = { _, image -> 
+                        if (image.isVideo) "video" else "image"
+                    }
+                ) { index, image ->
+                    SimplifiedImageCard(
+                        image = image,
+                        onImageClick = {
+                            if (selectionManager.isSelectionMode) {
+                                selectionManager.selectImage(image)
+                                onImageDragSelect(selectionManager.selectedImages)
+                            } else {
+                                onImageClick(image)
+                            }
+                        },
+                        onImageLongClick = {
+                            onImageLongClick(image)
+                            slideSelectionHandler.start(index, optimizedImages, triggerHaptic = false)
+                        },
+                        isSelected = selectionManager.isImageSelected(image),
+                        isSelectionMode = selectionManager.isSelectionMode,
+                        columnCount = gridColumnCount,
+                        shouldLoadImage = true,
+                        onPreviewClick = { previewImage ->
+                            val activity = context as? Activity
+                            if (activity != null) {
+                                val position = optimizedImages.indexOf(previewImage)
+                                if (position >= 0) {
+                                    val uris = optimizedImages.map { it.uri }
+                                    com.example.yumoflatimagemanager.ui.components.PhotoViewerActivity.start(
+                                        activity, 
+                                        uris, 
+                                        position
+                                    )
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .animateItem()
+                    )
+                }
+            }
+        }
+        // 情况 3：正常显示
+        else {
             LazyVerticalGrid(
         state = lazyGridState,
         columns = GridCells.Fixed(gridColumnCount),
         contentPadding = PaddingValues(top = 120.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
-        // 性能优化配置 - 参考PictureSelector
+        // 性能优化配置 - 参考 PictureSelector
         userScrollEnabled = true,
         // 减少预加载页数，提高滑动性能
         modifier = Modifier.nestedScroll(nestedScrollConnection)
     ) {
-        // 使用itemsIndexed优化性能，添加稳定的key避免重组
+        // 使用 itemsIndexed 优化性能，添加稳定的 key 避免重组
         itemsIndexed(
             items = optimizedImages,
             key = { index, image -> 
@@ -663,4 +728,31 @@ private fun findNearestColumn(
         val centerX = itemInfo.offset.x + itemInfo.size.width / 2f
         kotlin.math.abs(x - centerX)
     }?.index ?: 0
+}
+
+/**
+ * 过滤空提示项组件
+ */
+@Composable
+private fun FilterEmptyHintItem(onClearTagFilters: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClearTagFilters() }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "标签过滤没有显示内容",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    }
 }

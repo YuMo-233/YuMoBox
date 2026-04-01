@@ -39,11 +39,17 @@ fun AlbumDetailLayout(
     val filteredImages by viewModel.filteredImagesFlow.collectAsState()
     val isFiltering by viewModel.isFiltering.collectAsState()
     
-    // 判断是否使用过滤
+    // 判断是否有激活的过滤器
     val hasActiveFilters = viewModel.activeTagFilterIds.isNotEmpty() || viewModel.excludedTagIds.isNotEmpty()
     
-    // 选择要显示的图片列表
-    val displayImages = if (hasActiveFilters) filteredImages else viewModel.images
+    // 判断相册是否为空
+    val isAlbumEmpty = viewModel.images.isEmpty()
+    
+    // 判断是否需要显示过滤空提示
+    val showFilterEmptyHint = hasActiveFilters && filteredImages.isEmpty() && viewModel.images.isNotEmpty()
+    
+    // 始终显示所有图片
+    val displayImages = viewModel.images
     
     // 使用Box容器嵌套AlbumDetailScreen和渐变背景层
     Box(modifier = Modifier.fillMaxSize()) {
@@ -52,17 +58,28 @@ fun AlbumDetailLayout(
                 AlbumDetailScreen(
                 viewModel = viewModel,
                 images = displayImages,
+                isAlbumEmpty = isAlbumEmpty,
+                showFilterEmptyHint = showFilterEmptyHint,
+                onClearTagFilters = {
+                    // 触发标签抽屉的清除逻辑
+                    val hasSelectedTags = viewModel.currentActiveTagFilters.isNotEmpty() || viewModel.currentExcludedTags.isNotEmpty()
+                    if (hasSelectedTags) {
+                        viewModel.clearTagFilters()
+                    } else {
+                        viewModel.clearAllTagFilters()
+                    }
+                },
                 onImageClick = { image -> 
-                    // 在非选择模式下，使用PhotoViewerActivity查看图片
+                    // 在非选择模式下，使用 PhotoViewerActivity 查看图片
                     if (!viewModel.isSelectionMode) {
                         // 获取当前相册中的所有图片
                         val allImages = displayImages
                         // 查找被点击图片的位置
                         val position = allImages.indexOf(image)
                         if (position >= 0) {
-                            // 转换为Uri列表
+                            // 转换为 Uri 列表
                             val uris = allImages.map { it.uri }
-                            // 启动我们自定义的PhotoViewerActivity
+                            // 启动我们自定义的 PhotoViewerActivity
                             PhotoViewerActivity.start(activity, uris, position)
                         }
                     } else {

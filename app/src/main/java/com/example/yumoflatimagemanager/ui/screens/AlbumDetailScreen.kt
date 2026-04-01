@@ -46,6 +46,9 @@ import kotlinx.coroutines.launch
 fun AlbumDetailScreen(
     viewModel: MainViewModel,
     images: List<ImageItem>,
+    isAlbumEmpty: Boolean = false,
+    showFilterEmptyHint: Boolean = false,
+    onClearTagFilters: () -> Unit = {},
     onImageClick: (ImageItem) -> Unit,
     onImageLongClick: (ImageItem) -> Unit,
     onImageDragSelect: (List<ImageItem>) -> Unit,
@@ -213,6 +216,9 @@ fun AlbumDetailScreen(
                         onImageDragSelect = { selectedImages ->
                             onImageDragSelect(selectedImages)
                         },
+                        isAlbumEmpty = isAlbumEmpty,
+                        showFilterEmptyHint = showFilterEmptyHint,
+                        onClearTagFilters = onClearTagFilters,
                         onShowResetConfirmation = { 
                             drawerController.openTagManager()
                             viewModel.showResetConfirmationDialog()
