@@ -48,8 +48,16 @@ fun AlbumDetailLayout(
     // 判断是否需要显示过滤空提示
     val showFilterEmptyHint = hasActiveFilters && filteredImages.isEmpty() && viewModel.images.isNotEmpty()
     
-    // 始终显示所有图片
-    val displayImages = viewModel.images
+    // 根据过滤状态决定显示哪些图片
+    val displayImages = if (hasActiveFilters) {
+        if (filteredImages.isEmpty()) {
+            viewModel.images  // 过滤结果为空时传递原始图片，用于显示提示 + 原始图片
+        } else {
+            filteredImages  // 过滤有结果时传递过滤后的图片
+        }
+    } else {
+        viewModel.images  // 无过滤器时使用原始图片
+    }
     
     // 使用Box容器嵌套AlbumDetailScreen和渐变背景层
     Box(modifier = Modifier.fillMaxSize()) {

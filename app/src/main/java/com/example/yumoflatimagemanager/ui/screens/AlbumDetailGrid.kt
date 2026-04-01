@@ -207,7 +207,10 @@ fun AlbumDetailGrid(
                     key = "filter_empty_hint",
                     span = { GridItemSpan(this.maxLineSpan) }
                 ) {
-                    FilterEmptyHintItem(onClearTagFilters = onClearTagFilters)
+                    FilterEmptyHintItem(
+                        onClearTagFilters = onClearTagFilters,
+                        modifier = Modifier.offset(y = (-40).dp) // 向上偏移 40dp，更接近顶部留空
+                    )
                 }
                 
                 // 正常显示所有图片
@@ -744,11 +747,14 @@ private fun findNearestColumn(
  * 过滤空提示项组件（现代渐变风格）
  */
 @Composable
-fun FilterEmptyHintItem(onClearTagFilters: () -> Unit) {
+fun FilterEmptyHintItem(
+    onClearTagFilters: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
         onClick = onClearTagFilters,
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
