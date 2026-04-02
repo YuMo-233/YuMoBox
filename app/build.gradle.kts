@@ -26,8 +26,8 @@ android {
         applicationId = "com.example.yumoflatimagemanager"
         minSdk = 26
         targetSdk = 36
-        versionCode = 16
-        versionName = "0.43"
+        versionCode = 17
+        versionName = "0.44"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
