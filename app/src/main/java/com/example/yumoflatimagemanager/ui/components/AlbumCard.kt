@@ -293,17 +293,6 @@ fun AlbumCard(
                     )
                 }
             }
-            if (album.name == "视频") {
-                Icon(
-                    Icons.Default.Menu, // 使用默认图标表示视频
-                    contentDescription = "视频",
-                    tint = Color.White,
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(4.dp)
-                        .size(32.dp)
-                )
-            }
             
             // 显示选中状态
             if (isSelectionMode && isSelected) {
