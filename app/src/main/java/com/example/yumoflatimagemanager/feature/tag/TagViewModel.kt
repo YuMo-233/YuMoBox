@@ -1155,7 +1155,11 @@ class TagViewModel(
                     }
                 }
             } catch (e: Exception) {
-                Log.e("TagViewModel", "更新标签统计信息失败: $tagId", e)
+                // 只在非取消异常时记录错误日志
+                if (e !is kotlinx.coroutines.CancellationException) {
+                    Log.e("TagViewModel", "更新标签统计信息失败: $tagId", e)
+                }
+                // 取消异常是正常行为，不需要记录
             } finally {
                 statisticsUpdateJobs.remove(tagId)
             }
