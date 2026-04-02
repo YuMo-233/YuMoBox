@@ -28,14 +28,13 @@ import com.example.yumoflatimagemanager.R
 import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.media.SimplifiedImageLoaderHelper
-import com.example.yumoflatimagemanager.media.SimpleImageEngine
 import com.example.yumoflatimagemanager.media.MediaManager
+import com.example.yumoflatimagemanager.ui.components.rememberSmartCoverPainter
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.CheckCircle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.delay
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -236,52 +235,31 @@ fun AlbumCard(
                     )
                 }
             } else {
-                // 使用实际媒体 URI 加载封面（统一处理图片和视频）
-                // 添加加载超时处理
-                LaunchedEffect(album.coverUri) {
-                    delay(5000) // 5 秒后如果仍在加载，则视为加载失败
-                    if (isLoading && !imageRequestCompleted) {
+                // 使用智能封面加载器（统一处理图片和视频）
+                val coverPainter = rememberSmartCoverPainter(
+                    uri = album.coverUri,
+                    onSuccess = {
+                        isLoading = false
+                        imageRequestCompleted = true
+                    },
+                    onError = {
                         imageLoadError = true
                         isLoading = false
+                        imageRequestCompleted = true
                     }
-                }
+                )
                 
-                val imageRequest = remember(album.coverUri) {
-                    album.coverUri?.let {
-                        SimpleImageEngine.createOptimizedImageRequest(
-                            context = context,
-                            uri = it,
-                            isThumbnail = true
-                        )
-                    }
-                }
-                
-                imageRequest?.let {
-                    val painter = rememberAsyncImagePainter(
-                        it,
-                        onError = {
-                            imageLoadError = true
-                            isLoading = false
-                            imageRequestCompleted = true
-                        },
-                        onSuccess = {
-                            isLoading = false
-                            imageRequestCompleted = true
-                        }
+                // 显示封面
+                if (!imageLoadError) {
+                    Image(
+                        painter = coverPainter,
+                        contentDescription = album.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
                     )
-                    
-                    // 显示 Coil 加载的图片
-                    if (!imageLoadError) {
-                        Image(
-                            painter = painter,
-                            contentDescription = album.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
                 }
                 
-                // 如果图片加载失败或仍在加载中，显示加载指示器或错误占位图
+                // 加载中显示指示器
                 if (isLoading) {
                     Box(
                         modifier = Modifier
