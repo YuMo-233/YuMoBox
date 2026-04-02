@@ -201,8 +201,8 @@ object MediaManager {
             // 提取文件夹名称（处理各种路径格式，包括中文路径）
             val folderName = extractFolderName(folderPath)
             
-            // 使用文件夹中的第一张图片作为封面
-            val coverUri = if (images.isNotEmpty()) images[0].uri else null
+            // 使用 MediaCoverHelper 获取最佳封面（优先图片，其次视频）
+            val (coverUri, coverBitmap) = MediaCoverHelper.getBestCoverFromMediaList(context, images)
             
             // 检查是否为特殊文件夹（相机、截图、录屏等）
             val albumType = when {
@@ -223,6 +223,8 @@ object MediaManager {
             // 检查该相册是否为私密相册
             val isPrivate = SecureModeManager.isAlbumPrivate(context, folderPath)
             
+            // 如果有视频封面 Bitmap，需要将其转换为 URI 以便后续使用
+            // 这里我们仍然使用 coverUri，因为 coverBitmap 主要用于直接显示
             albums.add(
                 Album(
                     id = folderPath,

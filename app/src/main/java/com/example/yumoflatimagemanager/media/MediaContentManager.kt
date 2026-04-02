@@ -155,23 +155,25 @@ class MediaContentManager(private val context: Context) {
         // 扫描相册
         val scannedAlbums = MediaManager.scanMediaFolders(context, allMediaItems)
         
-        // 创建"所有"相册
+        // 创建"所有"相册 - 使用 MediaCoverHelper 获取最佳封面
+        val (allCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, allMediaItems)
         val allAlbum = Album(
             id = "all",
             name = "所有",
             coverImage = R.drawable.ic_launcher_foreground,
-            coverUri = if (allMediaItems.isNotEmpty()) allMediaItems[0].uri else null,
+            coverUri = allCoverUri,
             count = allMediaItems.size,
             type = AlbumType.MAIN,
             sortConfig = SortConfig()
         )
         
-        // 创建"视频"相册
+        // 创建"视频"相册 - 使用 MediaCoverHelper 获取最佳封面
+        val (videoCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, allVideos)
         val videoAlbum = Album(
             id = "video",
             name = "视频",
             coverImage = R.drawable.ic_launcher_foreground,
-            coverUri = if (allVideos.isNotEmpty()) allVideos[0].uri else null,
+            coverUri = videoCoverUri,
             count = allVideos.size,
             type = AlbumType.MAIN,
             sortConfig = SortConfig()
@@ -189,13 +191,14 @@ class MediaContentManager(private val context: Context) {
             item.isVideo && (isScreenRecordingFolder(item.albumId ?: "") || isScreenRecordingFile(item.name ?: ""))
         }
         
-        // 创建截图相册
+        // 创建截图相册 - 使用 MediaCoverHelper 获取最佳封面
         val screenshotsAlbum = if (screenshotItems.isNotEmpty()) {
+            val (screenshotCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, screenshotItems)
             Album(
                 id = "screenshots",
                 name = "截图",
                 coverImage = R.drawable.ic_launcher_foreground,
-                coverUri = screenshotItems[0].uri,
+                coverUri = screenshotCoverUri,
                 count = screenshotItems.size,
                 type = AlbumType.MAIN,
                 sortConfig = SortConfig()
@@ -204,13 +207,14 @@ class MediaContentManager(private val context: Context) {
             null
         }
         
-        // 创建录屏相册
+        // 创建录屏相册 - 使用 MediaCoverHelper 获取最佳封面
         val screenRecordingAlbum = if (screenRecordingItems.isNotEmpty()) {
+            val (screenRecordingCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, screenRecordingItems)
             Album(
                 id = "screen_recordings",
                 name = "录屏",
                 coverImage = R.drawable.ic_launcher_foreground,
-                coverUri = screenRecordingItems[0].uri,
+                coverUri = screenRecordingCoverUri,
                 count = screenRecordingItems.size,
                 type = AlbumType.MAIN,
                 sortConfig = SortConfig()

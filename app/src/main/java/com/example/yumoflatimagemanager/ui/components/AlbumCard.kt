@@ -30,17 +30,13 @@ import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.media.SimplifiedImageLoaderHelper
 import com.example.yumoflatimagemanager.media.SimpleImageEngine
 import com.example.yumoflatimagemanager.media.MediaManager
-import com.example.yumoflatimagemanager.media.VideoThumbnailHelper
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.CheckCircle
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
-import android.graphics.Bitmap
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 
@@ -62,9 +58,7 @@ fun AlbumCard(
     // 图片加载状态
     var imageLoadError by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(true) }
-    var fallbackThumbnail by remember { mutableStateOf<Bitmap?>(null) }
     var imageRequestCompleted by remember { mutableStateOf(false) }
-    val coroutineScope = rememberCoroutineScope()
     val hapticFeedback = LocalHapticFeedback.current
     
     // 处理点击事件
@@ -242,54 +236,23 @@ fun AlbumCard(
                     )
                 }
             } else {
-                // 使用实际图片URI，添加错误处理和视频缩略图特殊处理
-                if (album.name == "视频") {
-                    // 对于视频专辑，添加异步加载备用缩略图的逻辑
-                    LaunchedEffect(album.coverUri) {
-                        coroutineScope.launch(Dispatchers.IO) {
-                            val bitmap = VideoThumbnailHelper.getVideoThumbnail(context, album.coverUri!!)
-                            if (bitmap != null) {
-                                withContext(Dispatchers.Main) {
-                                    fallbackThumbnail = bitmap
-                                    imageLoadError = false
-                                    isLoading = false
-                                }
-                            } else {
-                                if (isLoading) {
-                                    withContext(Dispatchers.Main) {
-                                        imageLoadError = true
-                                        isLoading = false
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    // 对于普通图片专辑，添加加载超时处理
-                    LaunchedEffect(album.coverUri) {
-                        delay(5000) // 5秒后如果仍在加载，则视为加载失败
-                        if (isLoading && !imageRequestCompleted) {
-                            imageLoadError = true
-                            isLoading = false
-                        }
+                // 使用实际媒体 URI 加载封面（统一处理图片和视频）
+                // 添加加载超时处理
+                LaunchedEffect(album.coverUri) {
+                    delay(5000) // 5 秒后如果仍在加载，则视为加载失败
+                    if (isLoading && !imageRequestCompleted) {
+                        imageLoadError = true
+                        isLoading = false
                     }
                 }
                 
                 val imageRequest = remember(album.coverUri) {
-                    if (album.name == "视频") {
-                        // 对于视频专辑，使用视频缩略图专用处理
-                        album.coverUri?.let {
-                            VideoThumbnailHelper.createVideoImageRequest(context, it)
-                        }
-                    } else {
-                        // 普通图片专辑
-                        album.coverUri?.let {
-                            SimpleImageEngine.createOptimizedImageRequest(
-                                context = context,
-                                uri = it,
-                                isThumbnail = true
-                            )
-                        }
+                    album.coverUri?.let {
+                        SimpleImageEngine.createOptimizedImageRequest(
+                            context = context,
+                            uri = it,
+                            isThumbnail = true
+                        )
                     }
                 }
                 
@@ -297,10 +260,7 @@ fun AlbumCard(
                     val painter = rememberAsyncImagePainter(
                         it,
                         onError = {
-                            // 只有当没有备用缩略图时才显示错误
-                            if (fallbackThumbnail == null) {
-                                imageLoadError = true
-                            }
+                            imageLoadError = true
                             isLoading = false
                             imageRequestCompleted = true
                         },
@@ -310,17 +270,8 @@ fun AlbumCard(
                         }
                     )
                     
-                    // 优先使用Coil加载，如果有备用缩略图且Coil加载失败则使用备用缩略图
-                    if (fallbackThumbnail != null && album.name == "视频") {
-                        // 对于视频，如果有备用缩略图则使用它
-                        Image(
-                            bitmap = fallbackThumbnail!!.asImageBitmap(),
-                            contentDescription = album.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else if (!imageLoadError) {
-                        // 显示Coil加载的图片
+                    // 显示 Coil 加载的图片
+                    if (!imageLoadError) {
                         Image(
                             painter = painter,
                             contentDescription = album.name,
