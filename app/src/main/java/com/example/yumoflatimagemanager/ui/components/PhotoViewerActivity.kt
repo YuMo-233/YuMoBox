@@ -172,15 +172,26 @@ class PhotoViewerActivity : AppCompatActivity() {
 
     private fun showInfoPanel() {
         isInfoPanelVisible = true
-        findViewById<View>(R.id.info_overlay).visibility = View.VISIBLE
+        val overlay = findViewById<View>(R.id.info_overlay)
+        overlay.visibility = View.VISIBLE
+        overlay.alpha = 0f
+        overlay.animate()
+            .alpha(0.5f)
+            .setDuration(250)
+            .start()
+
         val container = findViewById<LinearLayout>(R.id.info_panel_container)
         container.visibility = View.VISIBLE
+        container.translationY = -12f
+        container.scaleX = 0.85f
+        container.scaleY = 0.85f
         container.alpha = 0f
-        container.scaleY = 0.95f
         container.animate()
-            .alpha(1f)
+            .translationY(0f)
+            .scaleX(1f)
             .scaleY(1f)
-            .setDuration(250)
+            .alpha(1f)
+            .setDuration(300)
             .start()
 
         loadInfoForCurrentImage()
@@ -190,14 +201,28 @@ class PhotoViewerActivity : AppCompatActivity() {
         isInfoPanelVisible = false
         infoPanelJob?.cancel()
         infoPanelJob = null
+
         val container = findViewById<LinearLayout>(R.id.info_panel_container)
         container.animate()
+            .translationY(-12f)
+            .scaleX(0.85f)
+            .scaleY(0.85f)
             .alpha(0f)
-            .scaleY(0.95f)
             .setDuration(200)
             .withEndAction {
                 container.visibility = View.GONE
-                findViewById<View>(R.id.info_overlay).visibility = View.GONE
+                container.translationY = 0f
+                container.scaleX = 1f
+                container.scaleY = 1f
+
+                val overlay = findViewById<View>(R.id.info_overlay)
+                overlay.animate()
+                    .alpha(0f)
+                    .setDuration(200)
+                    .withEndAction {
+                        overlay.visibility = View.GONE
+                    }
+                    .start()
             }
             .start()
     }
