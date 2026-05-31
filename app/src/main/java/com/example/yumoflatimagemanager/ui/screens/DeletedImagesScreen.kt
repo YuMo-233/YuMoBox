@@ -164,7 +164,7 @@ fun DeletedImagesScreen(
         AlertDialog(
             onDismissRequest = { showClearAllDialog = false },
             title = { Text("清空全部") },
-            text = { Text("确定要清空所有已删除图片缓存吗？此操作不可撤销。") },
+            text = { Text("确定要清空所有删除归档吗？此操作不可撤销。") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -227,7 +227,7 @@ private fun DeletedImagesTopAppBar(
                     )
                 } else {
                     Text(
-                        text = "已删除图片",
+                        text = "删除归档",
                         color = contentColor
                     )
                 }
@@ -417,6 +417,25 @@ private fun DeletedImageCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
+                horizontalArrangement = Arrangement.End
+            ) {
+                IconButton(
+                    onClick = { viewModel.deleteSingle(item.id) },
+                    modifier = Modifier.size(24.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = "彻底删除",
+                        tint = Color.Red.copy(alpha = 0.7f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
         }
     }
 }
@@ -438,7 +457,7 @@ private fun EmptyDeletedImagesView() {
         )
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = "暂无已删除图片",
+            text = "暂无删除归档",
             style = MaterialTheme.typography.bodyLarge,
             color = Color.Gray
         )

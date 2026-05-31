@@ -672,6 +672,16 @@ class MainActivity : ComponentActivity() {
             }
         }
         
+        // 监听屏幕变化，切换到删除归档页面时自动关闭抽屉
+        LaunchedEffect(viewModel.currentScreen) {
+            if (viewModel.currentScreen is Screen.AlbumDetail ||
+                viewModel.currentScreen is Screen.Settings ||
+                viewModel.currentScreen is Screen.About ||
+                viewModel.currentScreen is Screen.DeletedImages) {
+                drawerController.closeTagManager()
+            }
+        }
+        
         // 标签管理侧边栏 - 移到Scaffold外部确保最高层级
         TagManagerDrawer(
             viewModel = viewModel,

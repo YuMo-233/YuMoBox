@@ -2270,8 +2270,8 @@ class MainViewModel(private val context: Context) : ViewModel() {
         // 立即退出多选模式并隐藏要删除的图片
         val imagesToDelete = selectedImages.toList() // 保存要删除的图片列表
         
-        // 在后台缓存已删除图片的信息（缩略图 + 哈希 + 标签关联）
-        viewModelScope.launch(Dispatchers.IO) {
+        // 先缓存已删除图片的信息（缩略图 + 哈希 + 标签关联）— 必须在文件删除前完成
+        runBlocking(Dispatchers.IO) {
             cacheDeletedImages(imagesToDelete)
         }
         
@@ -2321,17 +2321,7 @@ class MainViewModel(private val context: Context) : ViewModel() {
                             override fun onCompleted(result: com.example.yumoflatimagemanager.media.FileOperationManager.OperationResult) {
                             // 删除完成后刷新媒体内容和标签统计
                                 if (result.success) {
-                                // 同步删除标签中存储的图片信息
-                                viewModelScope.launch(Dispatchers.IO) {
-                                    try {
-                                        imagesToDelete.forEach { image ->
-                                            // 删除该图片的所有标签关联
-                                            tagRepo.removeAllTagsFromMedia(image.uri.toString())
-                                        }
-                                    } catch (e: Exception) {
-                                        e.printStackTrace()
-                                    }
-                                }
+                                // 注意：不再自动删除标签关联，用户可在“标签回收站”中手动管理
                                 
                                 // 刷新媒体内容（包括标签同步）
                                 refreshMedia()

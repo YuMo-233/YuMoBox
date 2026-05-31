@@ -385,7 +385,7 @@ private fun TagManagerContent(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Delete,
-                        contentDescription = "已删除图片管理"
+                        contentDescription = "删除归档"
                     )
                 }
             }

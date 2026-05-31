@@ -22,6 +22,7 @@ import java.util.Locale
 class DeletedImagesViewModel(application: Application) : AndroidViewModel(application) {
     private val db = AppDatabase.get(application)
     private val deletedImageDao = db.deletedImageDao()
+    private val tagDao = db.tagDao()
     private val cacheManager = DeletedImageCacheManager(application)
 
     private val _deletedImages = MutableStateFlow<List<DeletedImageEntity>>(emptyList())
@@ -85,7 +86,12 @@ class DeletedImagesViewModel(application: Application) : AndroidViewModel(applic
 
     fun deleteSelected() {
         viewModelScope.launch(Dispatchers.IO) {
+            val allItems = deletedImageDao.getAllDeletedImagesSync()
+            val itemsMap = allItems.associateBy { it.id }
             _selectedIds.value.forEach { id ->
+                itemsMap[id]?.let { entity ->
+                    tagDao.deleteAllTagsFromMedia(entity.originalPath)
+                }
                 deletedImageDao.deleteById(id)
                 cacheManager.deleteThumbnail(id)
             }
@@ -98,6 +104,10 @@ class DeletedImagesViewModel(application: Application) : AndroidViewModel(applic
 
     fun deleteSingle(id: Long) {
         viewModelScope.launch(Dispatchers.IO) {
+            val entity = deletedImageDao.getAllDeletedImagesSync().find { it.id == id }
+            if (entity != null) {
+                tagDao.deleteAllTagsFromMedia(entity.originalPath)
+            }
             deletedImageDao.deleteById(id)
             cacheManager.deleteThumbnail(id)
             withContext(Dispatchers.Main) {
@@ -109,6 +119,10 @@ class DeletedImagesViewModel(application: Application) : AndroidViewModel(applic
 
     fun clearAll() {
         viewModelScope.launch(Dispatchers.IO) {
+            val allItems = deletedImageDao.getAllDeletedImagesSync()
+            allItems.forEach { entity ->
+                tagDao.deleteAllTagsFromMedia(entity.originalPath)
+            }
             deletedImageDao.deleteAll()
             cacheManager.deleteAllThumbnails()
             withContext(Dispatchers.Main) {
