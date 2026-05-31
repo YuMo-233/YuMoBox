@@ -24,6 +24,9 @@ interface ScreenManager {
     // 切换到关于页面
     fun navigateToAbout()
     
+    // 切换到已删除图片管理页面
+    fun navigateToDeletedImages()
+    
     // 处理返回按钮点击
     fun handleBackPress()
 }
@@ -50,6 +53,10 @@ class ScreenManagerImpl : ScreenManager {
         currentScreen = Screen.About
     }
     
+    override fun navigateToDeletedImages() {
+        currentScreen = Screen.DeletedImages
+    }
+    
     override fun handleBackPress() {
         // 根据当前屏幕决定返回行为
         when (currentScreen) {
@@ -63,6 +70,10 @@ class ScreenManagerImpl : ScreenManager {
             }
             is Screen.About -> {
                 // 从关于页返回相册列表
+                navigateToAlbums()
+            }
+            is Screen.DeletedImages -> {
+                // 从已删除图片管理页面返回相册列表
                 navigateToAlbums()
             }
             is Screen.Albums -> {

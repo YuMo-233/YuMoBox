@@ -36,6 +36,14 @@ class TagDialogState {
     var showReferenceTagSortDialog by mutableStateOf(false)
         private set
     
+    /** 重置确认对话框 */
+    var showResetConfirmationDialog by mutableStateOf(false)
+        private set
+    
+    /** 标签选择对话框选中的标签ID集合 */
+    var selectedTagIdsForOperation by mutableStateOf<Set<Long>>(emptySet())
+        private set
+    
     // ==================== 对话框数据 ====================
     
     /** 待重命名的标签 */
@@ -148,6 +156,30 @@ class TagDialogState {
     fun hideReferenceTagSortDialog() {
         showReferenceTagSortDialog = false
         parentTagForReferenceSort = null
+    }
+    
+    fun showResetConfirmation() {
+        showResetConfirmationDialog = true
+    }
+    
+    fun hideResetConfirmation() {
+        showResetConfirmationDialog = false
+    }
+    
+    fun toggleTagSelectionForOperation(tagId: Long) {
+        selectedTagIdsForOperation = if (selectedTagIdsForOperation.contains(tagId)) {
+            selectedTagIdsForOperation - tagId
+        } else {
+            selectedTagIdsForOperation + tagId
+        }
+    }
+    
+    fun clearTagSelection() {
+        selectedTagIdsForOperation = emptySet()
+    }
+    
+    fun updateTagSelection(ids: Set<Long>) {
+        selectedTagIdsForOperation = ids
     }
     
     fun setDeletedTagCache(cache: DeletedTagCache) {

@@ -8,4 +8,9 @@
     <string name="label_path">路径</string>
     <string name="label_location">地点</string>
     <string name="no_camera_info">无相机信息</string>
+    <string name="deleted_images_title">已删除图片</string>
+    <string name="deleted_images_empty">暂无已删除图片</string>
+    <string name="deleted_images_clear_all">清空全部</string>
+    <string name="deleted_images_clear_all_confirm">确定要清空所有已删除图片缓存吗？此操作不可撤销。</string>
+    <string name="deleted_images_cache_status">已缓存 %1$d 项，占用 %2$s</string>
 </resources>

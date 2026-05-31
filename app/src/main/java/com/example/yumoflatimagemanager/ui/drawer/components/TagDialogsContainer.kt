@@ -26,10 +26,9 @@ fun TagDialogsContainer(
     if (viewModel.showRenameTagDialog && viewModel.tagToRename != null) {
         RenameTagDialog(
             tag = viewModel.tagToRename!!,
-            onDismiss = { viewModel.showRenameTagDialog = false },
+            onDismiss = { viewModel.hideRenameTagDialog() },
             onConfirm = { newName ->
                 viewModel.renameTag(newName)
-                viewModel.showRenameTagDialog = false
             }
         )
     }
@@ -38,10 +37,9 @@ fun TagDialogsContainer(
     if (viewModel.showDeleteTagDialog && viewModel.tagToDelete != null) {
         DeleteTagDialog(
             tag = viewModel.tagToDelete!!,
-            onDismiss = { viewModel.showDeleteTagDialog = false },
+            onDismiss = { viewModel.hideDeleteTagDialog() },
             onConfirm = {
                 viewModel.deleteTag()
-                viewModel.showDeleteTagDialog = false
             },
             viewModel = viewModel
         )

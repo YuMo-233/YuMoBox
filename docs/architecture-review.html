@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>YuMoBox Architecture Review</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=Source+Sans+3:wght@400;600;700&display=swap');
+  body { font-family: 'Source Sans 3', sans-serif; }
+  code { font-family: 'IBM Plex Mono', monospace; }
+  .badge-strong { @apply bg-red-100 text-red-800 border border-red-200; }
+  .badge-worth { @apply bg-amber-100 text-amber-800 border border-amber-200; }
+  .badge-spec { @apply bg-blue-100 text-blue-800 border border-blue-200; }
+  .card { @apply bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden; }
+  .card-header { @apply px-6 py-4 border-b border-gray-100; }
+  .card-body { @apply px-6 py-5; }
+  .section { @apply mb-8; }
+</style>
+</head>
+<body class="bg-gray-50 min-h-screen">
+
+<div class="max-w-5xl mx-auto px-6 py-10">
+
+  <!-- Title -->
+  <h1 class="text-3xl font-bold text-gray-900 mb-2">YuMoBox Architecture Review</h1>
+  <p class="text-gray-500 mb-8">Deepening candidates for refactoring</p>
+
+  <!-- Overview -->
+  <div class="card mb-8">
+    <div class="card-body">
+      <p class="text-gray-700 leading-relaxed">
+        The codebase has 34 identified <strong class="text-gray-900">Manager</strong> objects/classes scattered across layers.
+        Many are shallow (interface ≈ implementation complexity), leaking across seams, or passing through to other modules.
+        Below are the top candidates where deepening would yield real leverage.
+      </p>
+    </div>
+  </div>
+
+  <!-- Candidate 1: MainViewModel God Object -->
+  <div class="section">
+    <h2 class="text-xl font-semibold text-gray-800 mb-4">
+      Candidate 1 — MainViewModel God Object
+    </h2>
+    <div class="card">
+      <div class="card-header flex items-center gap-3">
+        <span class="badge-strong px-3 py-1 rounded-full text-sm font-semibold">Strong</span>
+        <span class="text-gray-500 text-sm">Priority: Highest</span>
+      </div>
+      <div class="card-body">
+        <div class="mb-4">
+          <h3 class="font-semibold text-gray-700 mb-1">Files</h3>
+          <code class="text-sm bg-gray-100 px-2 py-1 rounded">MainViewModel.kt</code> (~1800+ lines)
+        </div>
+
+        <div class="mb-4">
+          <h3 class="font-semibold text-gray-700 mb-1">Problem</h3>
+          <p class="text-gray-600 leading-relaxed">
+            <code class="text-sm">MainViewModel</code> is a god object. It owns:
+            <code>MediaContentManager</code>, <code>AlbumManager</code>, <code>SelectionManager</code>,
+            <code>ScreenManager</code>, <code>UiStateManager</code>, <code>RefreshManager</code>,
+            <code>SecureModeManager</code>, <code>TagViewModelNew</code>, <code>WatermarkManager</code>,
+            plus 20+ <code>mutableStateOf</code> properties for tag dialogs, filter state, drawer state,
+            undo/redo, etc. The interface (what callers must know) is as complex as the implementation —
+            the definition of a <strong>shallow module</strong>. Deleting it would concentrate all that
+            complexity in one place (the Activity), but the real issue is that 15+ different concerns
+            share a single namespace with zero locality.
+          </p>
+        </div>
+
+        <div class="mb-4">
+          <h3 class="font-semibold text-gray-700 mb-1">Solution</h3>
+          <p class="text-gray-600 leading-relaxed">
+            Extract into domain-scoped state holders: <strong>TagStateManager</strong>
+            (all tag-related state + dialogs), <strong>AlbumStateManager</strong> (album CRUD),
+            <strong>SelectionStateManager</strong> (multi-select). Each has a deep interface — one method
+            to toggle, one to select all, one to clear — behind which lives all the business logic.
+            MainViewModel becomes a thin coordinator delegating to these deepened modules.
+          </p>
+        </div>
+
+        <div class="mb-4">
+          <h3 class="font-semibold text-gray-700 mb-1">Benefits</h3>
+          <ul class="text-gray-600 leading-relaxed list-disc pl-5 space-y-1">
+            <li><strong>Locality</strong>: Tag bug? Fix in TagStateManager. Album bug? AlbumStateManager.</li>
+            <li><strong>Leverage</strong>: Callers use a tiny interface; all tag logic concentrated in one seam.</li>
+            <li><strong>Testability</strong>: Each state holder can be unit-tested in isolation without mocking 20 dependencies.</li>
+          </ul>
+        </div>
+
+        <!-- Before/After -->
+        <div class="grid grid-cols-2 gap-4 mt-6">
+          <div class="bg-red-50 rounded-lg p-4">
+            <h4 class="font-semibold text-red-800 mb-2 text-sm">Before</h4>
+            <div class="mermaid">
+graph TD
+  A[MainViewModel] --> B[TagViewModel]
+  A --> C[MediaContentManager]
+  A --> D[AlbumManager]
+  A --> E[SelectionManager]
+  A --> F[ScreenManager]
+  A --> G[UiStateManager]
+  A --> H[RefreshManager]
+  A --> I[SecureModeManager]
+  A --> J[WatermarkManager]
+  A --> K[20+ mutableStateOf fields]
+  style A fill:#fecaca,stroke:#dc2626,stroke-width:2px
+            </div>
+          </div>
+          <div class="bg-green-50 rounded-lg p-4">
+            <h4 class="font-semibold text-green-800 mb-2 text-sm">After</h4>
+            <div class="mermaid">
+graph TD
+  A[MainViewModel] --> B[TagStateManager]
+  A --> C[MediaStateManager]
+  A --> D[AlbumStateManager]
+  B --> B1[tag dialogs]
+  B --> B2[filters]
+  B --> B3[CRUD]
+  C --> C1[loading]
+  C --> C2[sorting]
+  D --> D1[album CRUD]
+  style A fill:#bbf7d0,stroke:#16a34a,stroke-width:2px
+  style B fill:#fde68a,stroke:#ca8a04,stroke-width:1px
+  style C fill:#fde68a,stroke:#ca8a04,stroke-width:1px
+  style D fill:#fde68a,stroke:#ca8a04,stroke-width:1px
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Candidate 2: Manager proliferation -->
+  <div class="section">
+    <h2 class="text-xl font-semibold text-gray-800 mb-4">
+      Candidate 2 — "Manager" Proliferation (Shallow Module Pattern)
+    </h2>
+    <div class="card">
+      <div class="card-header flex items-center gap-3">
+        <span class="badge-worth px-3 py-1 rounded-full text-sm font-semibold">Worth exploring</span>
+        <span class="text-gray-500 text-sm">Scope: cross-cutting</span>
+      </div>
+      <div class="card-body">
+        <div class="mb-4">
+          <h3 class="font-semibold text-gray-700 mb-1">Files</h3>
+          <div class="flex flex-wrap gap-2">
+            <code class="text-xs bg-gray-100 px-2 py-1 rounded">MediaManager.kt</code>
+            <code class="text-xs bg-gray-100 px-2 py-1 rounded">MediaContentManager.kt</code>
+            <code class="text-xs bg-gray-100 px-2 py-1 rounded">FileOperationManager.kt</code>
+            <code class="text-xs bg-gray-100 px-2 py-1 rounded">FileRenameManager.kt</code>
+            <code class="text-xs bg-gray-100 px-2 py-1 rounded">AlbumPathManager.kt</code>
+            <code class="text-xs bg-gray-100 px-2 py-1 rounded">TagFileManager.kt</code>
+            <code class="text-xs bg-gray-100 px-2 py-1 rounded">TagGroupFileManager.kt</code>
+            <code class="text-xs bg-gray-100 px-2 py-1 rounded">ConfigManager.kt</code>
+            <code class="text-xs bg-gray-100 px-2 py-1 rounded">PreferencesManager.kt</code>
+          </div>
+        </div>
+
+        <div class="mb-4">
+          <h3 class="font-semibold text-gray-700 mb-1">Problem</h3>
+          <p class="text-gray-600 leading-relaxed">
+            The <code class="text-sm">*Manager</code> naming convention has proliferated into a pattern of
+            <strong>shallow modules</strong>. Many are thin wrappers around Android APIs (MediaStore,
+            SharedPreferences, File IO) with no meaningful interface compression. For example,
+            <code class="text-sm">MediaManager.loadImagesFromDevice()</code> is a 100-line function that
+            queries MediaStore — it has no interface beyond "give me images", so the module's entire
+            purpose is this one function. The deletion test: delete <code class="text-sm">MediaManager</code>,
+            and its code moves directly into <code class="text-sm">MediaContentManager</code>.
+            No complexity vanishes — it was a pass-through.
+          </p>
+          <p class="text-gray-600 leading-relaxed mt-2">
+            Similarly, <code class="text-sm">TagFileManager</code> and <code class="text-sm">TagGroupFileManager</code>
+            are both file-based persistence layers for the same domain concept (tags). Two adapters for
+            the same seam — but they use different file formats and APIs, creating inconsistency.
+          </p>
+        </div>
+
+        <div class="mb-4">
+          <h3 class="font-semibold text-gray-700 mb-1">Solution</h3>
+          <p class="text-gray-600 leading-relaxed">
+            <strong>Consolidate</strong> related managers. Merge <code class="text-sm">MediaManager</code> into
+            <code class="text-sm">MediaContentManager</code> (one module, one responsibility). Consolidate
+            <code class="text-sm">TagFileManager</code> + <code class="text-sm">TagGroupFileManager</code> into
+            a single <strong>TagPersistence</strong> seam with two adapters (file-based and DB-based).
+            Rename <code class="text-sm">ConfigManager</code> + <code class="text-sm">PreferencesManager</code>
+            → <strong>ConfigStore</strong> (single source of truth).
+          </p>
+        </div>
+
+        <div class="mb-4">
+          <h3 class="font-semibold text-gray-700 mb-1">Benefits</h3>
+          <ul class="text-gray-600 leading-relaxed list-disc pl-5 space-y-1">
+            <li>Reduced module count from 34 Managers → ~10 focused modules</li>
+            <li>Each remaining module earns its keep (has a real interface + non-trivial implementation)</li>
+            <li>AI-navigability improves — fewer files to jump between for one concept</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Candidate 3: Tag Manager Fragmentation -->
+  <div class="section">
+    <h2 class="text-xl font-semibold text-gray-800 mb-4">
+      Candidate 3 — Tag Manager Fragmentation
+    </h2>
+    <div class="card">
+      <div class="card-header flex items-center gap-3">
+        <span class="badge-worth px-3 py-1 rounded-full text-sm font-semibold">Worth exploring</span>
+        <span class="text-gray-500 text-sm">Scope: feature/tag/manager/</span>
+      </div>
+      <div class="card-body">
+        <div class="mb-4">
+          <h3 class="font-semibold text-gray-700 mb-1">Files</h3>
+          <div class="flex flex-wrap gap-2">
+            <code class="text-xs bg-gray-100 px-2 py-1 rounded">TagCrudManager.kt</code>
+            <code class="text-xs bg-gray-100 px-2 py-1 rounded">TagFilterManager.kt</code>
+            <code class="text-xs bg-gray-100 px-2 py-1 rounded">TagSortManager.kt</code>
+            <code class="text-xs bg-gray-100 px-2 py-1 rounded">TagStatisticsManager.kt</code>
+            <code class="text-xs bg-gray-100 px-2 py-1 rounded">TagPersistenceManager.kt</code>
+            <code class="text-xs bg-gray-100 px-2 py-1 rounded">TagViewModelNew.kt</code>
+          </div>
+        </div>
+
+        <div class="mb-4">
+          <h3 class="font-semibold text-gray-700 mb-1">Problem</h3>
+          <p class="text-gray-600 leading-relaxed">
+            The tag feature has been split into 5 manager classes + 1 ViewModel, each handling one
+            aspect of the same domain concept. Understanding "how tags work" requires bouncing between
+            all 6 files. Worse, they all depend on <code class="text-sm">TagState</code> and
+            <code class="text-sm">TagDialogState</code> shared objects, meaning changes to the state
+            model ripple across all managers simultaneously — <strong>tightly-coupled modules leaking across seams</strong>.
+          </p>
+          <p class="text-gray-600 leading-relaxed mt-2">
+            The deletion test: delete <code class="text-sm">TagSortManager</code>, and its logic moves
+            into <code class="text-sm">TagViewModelNew</code>. The complexity doesn't vanish — it just
+            relocates. This is a pass-through module.
+          </p>
+        </div>
+
+        <div class="mb-4">
+          <h3 class="font-semibold text-gray-700 mb-1">Solution</h3>
+          <p class="text-gray-600 leading-relaxed">
+            Deepen <code class="text-sm">TagViewModelNew</code> into a single <strong>TagDomain</strong> module
+            that owns all tag behavior behind a small interface. The 5 managers become internal implementation
+            details (private methods or inner classes), not exposed seams. The interface:
+            <code>addTag()</code>, <code>deleteTag()</code>, <code>toggleFilter()</code>,
+            <code>toggleExclusion()</code>, <code>getStatistics()</code>, <code>save()</code>.
+            Callers don't know about sort managers or persistence managers.
+          </p>
+        </div>
+
+        <div class="mb-4">
+          <h3 class="font-semibold text-gray-700 mb-1">Benefits</h3>
+          <ul class="text-gray-600 leading-relaxed list-disc pl-5 space-y-1">
+            <li><strong>Locality</strong>: All tag logic in one file. Fix a tag bug in one place.</li>
+            <li><strong>Leverage</strong>: <code>MainViewModel</code> calls 6 methods instead of managing 6 managers.</li>
+            <li><strong>Testability</strong>: Test the tag domain as one unit, not 6 separate managers.</li>
+          </ul>
+        </div>
+
+        <div class="grid grid-cols-2 gap-4 mt-6">
+          <div class="bg-red-50 rounded-lg p-4">
+            <h4 class="font-semibold text-red-800 mb-2 text-sm">Before</h4>
+            <div class="mermaid">
+graph TD
+  V[TagViewModelNew] --> C[TagCrudManager]
+  V --> F[TagFilterManager]
+  V --> S[TagSortManager]
+  V --> St[TagStatisticsManager]
+  V --> P[TagPersistenceManager]
+  C --> TS[TagState]
+  F --> TS
+  S --> TS
+  St --> TS
+  P --> TS
+  style TS fill:#fecaca,stroke:#dc2626,stroke-width:2px
+  style V fill:#fecaca,stroke:#dc2626,stroke-width:2px
+            </div>
+          </div>
+          <div class="bg-green-50 rounded-lg p-4">
+            <h4 class="font-semibold text-green-800 mb-2 text-sm">After</h4>
+            <div class="mermaid">
+graph TD
+  V[TagDomain] --> TS[TagState]
+  V --> C1[CRUD ops]
+  V --> C2[Filter ops]
+  V --> C3[Sort ops]
+  V --> C4[Stats ops]
+  V --> C5[Persistence]
+  style V fill:#bbf7d0,stroke:#16a34a,stroke-width:2px
+  style TS fill:#fde68a,stroke:#ca8a04,stroke-width:1px
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Candidate 4: Media Loading Coupling -->
+  <div class="section">
+    <h2 class="text-xl font-semibold text-gray-800 mb-4">
+      Candidate 4 — Media Loading Layer Coupling
+    </h2>
+    <div class="card">
+      <div class="card-header flex items-center gap-3">
+        <span class="badge-spec px-3 py-1 rounded-full text-sm font-semibold">Speculative</span>
+        <span class="text-gray-500 text-sm">Scope: media/</span>
+      </div>
+      <div class="card-body">
+        <div class="mb-4">
+          <h3 class="font-semibold text-gray-700 mb-1">Files</h3>
+          <div class="flex flex-wrap gap-2">
+            <code class="text-xs bg-gray-100 px-2 py-1 rounded">MediaManager.kt</code>
+            <code class="text-xs bg-gray-100 px-2 py-1 rounded">MediaContentManager.kt</code>
+            <code class="text-xs bg-gray-100 px-2 py-1 rounded">MediaContentObserver.kt</code>
+            <code class="text-xs bg-gray-100 px-2 py-1 rounded">SimplifiedImageLoaderHelper.kt</code>
+          </div>
+        </div>
+
+        <div class="mb-4">
+          <h3 class="font-semibold text-gray-700 mb-1">Problem</h3>
+          <p class="text-gray-600 leading-relaxed">
+            <code class="text-sm">MediaManager</code> directly queries MediaStore (data layer concern)
+            while <code class="text-sm">MediaContentManager</code> holds Compose <code class="text-sm">mutableStateOf</code>
+            lists (UI layer concern). The two are tightly coupled — <code class="text-sm">MediaContentManager</code>
+            calls <code class="text-sm">MediaManager</code> synchronously. The seam between "query media"
+            and "present media to UI" is leaky. Understanding media flow requires reading both files
+            plus the observer.
+          </p>
+        </div>
+
+        <div class="mb-4">
+          <h3 class="font-semibold text-gray-700 mb-1">Solution</h3>
+          <p class="text-gray-600 leading-relaxed">
+            Define a <strong>MediaSource</strong> seam: interface with <code>queryImages(): Flow&lt;List&lt;ImageItem&gt;&gt;</code>
+            and <code>queryVideos()</code>. Two adapters: <code>MediaStoreSource</code> (real device) and
+            <code>TestMediaSource</code> (test doubles). <code>MediaContentManager</code> becomes the
+            single consumer, converting flows into Compose state. This creates a real seam (two adapters).
+          </p>
+        </div>
+
+        <div class="mb-4">
+          <h3 class="font-semibold text-gray-700 mb-1">Benefits</h3>
+          <ul class="text-gray-600 leading-relaxed list-disc pl-5 space-y-1">
+            <li>Media loading testable without device</li>
+            <li>Clear seam: "where media comes from" vs "how it's presented"</li>
+            <li>Future: swap MediaStore for OneDrive, local cache, etc.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Top Recommendation -->
+  <div class="card border-2 border-red-300 mt-10">
+    <div class="bg-red-50 px-6 py-4 border-b border-red-200">
+      <h2 class="text-lg font-bold text-red-900">Top Recommendation</h2>
+    </div>
+    <div class="card-body">
+      <p class="text-gray-700 leading-relaxed">
+        Tackle <strong>Candidate 1 (MainViewModel God Object)</strong> first. It's the single biggest
+        source of friction: 1800+ lines, 20+ responsibilities, every tag/album/selection/screen change
+        happens in one file. Deepening it into domain-scoped state holders would immediately improve
+        locality (find code faster), leverage (smaller interfaces), and testability (isolated units).
+        The Tag Manager Fragmentation (Candidate 3) is a natural second step — once tag state is
+        extracted from MainViewModel, the 5 tag managers can be consolidated into a single deepened
+        <strong>TagDomain</strong> module.
+      </p>
+    </div>
+  </div>
+
+</div>
+
+<script>mermaid.initialize({ startOnLoad: true, theme: 'default' });</script>
+</body>
+</html>

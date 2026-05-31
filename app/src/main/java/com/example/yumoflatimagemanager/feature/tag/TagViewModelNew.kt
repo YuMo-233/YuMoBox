@@ -136,6 +136,10 @@ class TagViewModelNew(
     val recentlyDeletedTagGroup get() = dialogState.recentlyDeletedTagGroup
     val showUndoDeleteTagGroupMessage: Boolean get() = dialogState.showUndoDeleteTagGroupMessage
     val deletedTagGroupName: String get() = dialogState.deletedTagGroupName
+    val showResetConfirmationDialog: Boolean get() = dialogState.showResetConfirmationDialog
+    val selectedTagIdsForOperation: Set<Long> get() = dialogState.selectedTagIdsForOperation
+    val parentTagForReferenceSort: com.example.yumoflatimagemanager.data.local.TagWithChildren? get() = dialogState.parentTagForReferenceSort
+    val showReferenceTagSortDialog: Boolean get() = dialogState.showReferenceTagSortDialog
     
     // ==================== CRUD 操作（代理到 crudManager） ====================
     
@@ -395,6 +399,7 @@ class TagViewModelNew(
     // ==================== 统计信息（代理到 statisticsManager） ====================
     
     fun updateTagStatistics(tagId: Long) = statisticsManager.updateTagStatistics(tagId)
+    fun updateTagStatistic(tagId: Long, statistic: TagStatistics) = tagState.updateTagStatistic(tagId, statistic)
     fun updateTagStatisticsBatch(tagIds: List<Long>) = statisticsManager.updateTagStatisticsBatch(tagIds)
     fun updateTagStatisticsBatchIfNeeded(tagIds: List<Long>) = statisticsManager.updateTagStatisticsBatchIfNeeded(tagIds)
     fun updateAllTagStatistics() = statisticsManager.updateAllTagStatistics()
@@ -719,6 +724,35 @@ class TagViewModelNew(
         persistenceManager.resetAllTagStates()
         filterManager.clearFilterCache()
     }
+    
+    // ==================== 缺失的方法补充 ====================
+    
+    fun triggerTagReferenceRefresh() {
+        tagState.triggerTagReferenceRefresh()
+    }
+    
+    fun showReferenceTagSortDialogForParent(parentTag: TagWithChildren) {
+        dialogState.showReferenceTagSortDialog(parentTag)
+    }
+    
+    fun hideReferenceTagSortDialog() = dialogState.hideReferenceTagSortDialog()
+    
+    fun showResetConfirmationDialog() = dialogState.showResetConfirmation()
+    
+    fun hideResetConfirmationDialog() = dialogState.hideResetConfirmation()
+    
+    fun toggleTagSelection(tagId: Long) {
+        dialogState.toggleTagSelectionForOperation(tagId)
+    }
+    
+    fun clearTagSelection() = dialogState.clearTagSelection()
+    
+    fun clearAllTagFilters() {
+        filterManager.clearTagFilters()
+        filterManager.clearFilterCache()
+    }
+    
+    fun saveCurrentTagState() = persistenceManager.saveAllTagStates()
     
     // ==================== 辅助方法 ====================
     
