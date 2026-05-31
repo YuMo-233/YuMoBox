@@ -226,8 +226,8 @@ abstract class AppDatabase : RoomDatabase() {
                         originalPath TEXT NOT NULL,
                         thumbnailPath TEXT NOT NULL,
                         sha256Hash TEXT NOT NULL,
-                        associatedTagNames TEXT NOT NULL DEFAULT '[]',
-                        associatedTagIds TEXT NOT NULL DEFAULT '[]',
+                        associatedTagNames TEXT NOT NULL,
+                        associatedTagIds TEXT NOT NULL,
                         deletedAtMillis INTEGER NOT NULL
                     )
                 """)

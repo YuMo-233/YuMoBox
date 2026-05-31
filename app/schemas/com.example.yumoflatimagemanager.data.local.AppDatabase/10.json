@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 10,
-    "identityHash": "cfd52c7d7c57dba746a3f20990a8d9bb",
+    "identityHash": "64b3205a03f90ca0c00476fe303ec84d",
     "entities": [
       {
         "tableName": "tags",
@@ -440,14 +440,24 @@
             "id"
           ]
         },
-        "indices": [],
+        "indices": [
+          {
+            "name": "index_deleted_images_deletedAtMillis",
+            "unique": false,
+            "columnNames": [
+              "deletedAtMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_deleted_images_deletedAtMillis` ON `${TABLE_NAME}` (`deletedAtMillis`)"
+          }
+        ],
         "foreignKeys": []
       }
     ],
     "views": [],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'cfd52c7d7c57dba746a3f20990a8d9bb')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '64b3205a03f90ca0c00476fe303ec84d')"
     ]
   }
 }
