@@ -44,6 +44,7 @@ import com.example.yumoflatimagemanager.ui.components.WatermarkSaveOptionDialog
 import com.example.yumoflatimagemanager.ui.components.WatermarkPreviewActivity
 import com.example.yumoflatimagemanager.ui.screens.TagSelectionScreen
 import com.example.yumoflatimagemanager.ui.screens.AboutScreen
+import com.example.yumoflatimagemanager.ui.theme.YuMoFlatImageManagerTheme
 
 import kotlinx.coroutines.launch
 import android.content.Intent
@@ -213,7 +214,7 @@ class MainActivity : ComponentActivity() {
         
         // 设置内容视图，使用Compose状态管理
         setContent {
-            MaterialTheme {
+            YuMoFlatImageManagerTheme(selectedPresetId = viewModel!!.selectedThemePresetId) {
                 // 应用主UI组件
                 App(viewModel, drawerController, watermarkPreviewLauncher, manageAllFilesLauncher)
             }

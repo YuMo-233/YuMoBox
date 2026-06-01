@@ -397,10 +397,10 @@ private fun DeletedImageCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(100.dp)
-                        .background(Color.LightGray.copy(alpha = 0.3f)),
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.3f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("无预览", color = Color.Gray)
+                    Text("无预览", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
@@ -503,13 +503,13 @@ private fun EmptyDeletedImagesView() {
             imageVector = Icons.Default.Delete,
             contentDescription = null,
             modifier = Modifier.size(64.dp),
-            tint = Color.Gray
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(16.dp))
         Text(
             text = "暂无删除归档",
             style = MaterialTheme.typography.bodyLarge,
-            color = Color.Gray
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }

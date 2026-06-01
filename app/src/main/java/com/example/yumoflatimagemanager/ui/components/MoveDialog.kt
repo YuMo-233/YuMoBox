@@ -77,7 +77,7 @@ fun MoveDialog(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
                             Text(text = album.name, fontSize = 14.sp)
-                            Text(text = "${album.count} 个项目", fontSize = 12.sp, color = Color.Gray)
+                            Text(text = "${album.count} 个项目", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (selectedAlbum == album.id) {
                             Icon(
@@ -104,7 +104,7 @@ fun MoveDialog(
             Button(
                 onClick = onCancel,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color.LightGray
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant
                 )
             ) {
                 Text("取消")

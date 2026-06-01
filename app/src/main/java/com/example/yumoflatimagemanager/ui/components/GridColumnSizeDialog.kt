@@ -108,7 +108,7 @@ fun GridColumnSizeDialog(
                         .height(160.dp) // 增加高度以显示更多项目
                         .width(80.dp)
                         .align(Alignment.CenterHorizontally)
-                        .background(Color.LightGray.copy(alpha = 0.3f))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.3f))
                 ) {
                     // 使用LazyColumn实现滚动选择器
                     LazyColumn(
@@ -135,7 +135,7 @@ fun GridColumnSizeDialog(
                                     style = if (isSelected) {
                                         MaterialTheme.typography.headlineMedium.copy(color = MaterialTheme.colorScheme.primary)
                                     } else {
-                                        MaterialTheme.typography.bodyLarge.copy(color = Color.Gray)
+                                        MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     },
                                     modifier = Modifier.align(Alignment.Center)
                                 )
@@ -149,7 +149,7 @@ fun GridColumnSizeDialog(
                             .align(Alignment.Center)
                             .fillMaxWidth()
                             .height(1.dp)
-                            .background(Color.Gray)
+                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f))
                     )
                     
                     // 顶部和底部指示器线
@@ -159,7 +159,7 @@ fun GridColumnSizeDialog(
                             .offset(y = -30.dp)
                             .fillMaxWidth()
                             .height(1.dp)
-                            .background(Color.Gray.copy(alpha = 0.5f))
+                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f))
                     )
                     
                     Box(
@@ -168,7 +168,7 @@ fun GridColumnSizeDialog(
                             .offset(y = 30.dp)
                             .fillMaxWidth()
                             .height(1.dp)
-                            .background(Color.Gray.copy(alpha = 0.5f))
+                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f))
                     )
                 }
                 

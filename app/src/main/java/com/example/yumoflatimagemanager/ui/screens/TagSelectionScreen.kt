@@ -121,7 +121,7 @@ fun TagSelectionScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFFF5F5F5)) // 浅灰色背景
+            .background(MaterialTheme.colorScheme.background) // 跟随主题背景色
     ) {
         Column(
             modifier = Modifier.fillMaxSize()

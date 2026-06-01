@@ -55,7 +55,7 @@ fun CreateAlbumDialog(
             Button(
                 onClick = onCancel,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color.LightGray
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant
                 )
             ) {
                 Text("取消")

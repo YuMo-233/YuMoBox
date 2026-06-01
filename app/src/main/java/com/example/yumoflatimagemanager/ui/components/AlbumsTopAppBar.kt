@@ -79,7 +79,7 @@ fun AlbumsTopAppBar(
                     )
                 } else {
                     Text(
-                        "图片管理",
+                        "YuMoBox",
                         color = animatedContentColor,
                         style = MaterialTheme.typography.headlineSmall
                     )

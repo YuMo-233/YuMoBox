@@ -25,6 +25,7 @@ import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.ui.theme.YuMoFlatImageManagerTheme
+import com.example.yumoflatimagemanager.data.ConfigManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -45,7 +46,9 @@ class ImagePickerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            YuMoFlatImageManagerTheme {
+            YuMoFlatImageManagerTheme(
+                selectedPresetId = ConfigManager.readThemeConfig().selectedPresetId
+            ) {
                 ImagePickerScreen(
                     onImageSelected = { uri ->
                         val resultIntent = Intent().apply {
