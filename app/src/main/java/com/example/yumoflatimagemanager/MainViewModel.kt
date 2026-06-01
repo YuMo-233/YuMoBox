@@ -154,6 +154,19 @@ class MainViewModel(private val context: Context) : ViewModel() {
     val deletedTagGroupName: String get() = _tagViewModel.deletedTagGroupName
     // =======================================================
     
+    // 主题配置
+    var selectedThemePresetId by mutableStateOf(ConfigManager.readThemeConfig().selectedPresetId)
+        private set
+    
+    fun changeThemePreset(presetId: String) {
+        selectedThemePresetId = presetId
+        val config = ConfigManager.readThemeConfig()
+        config.selectedPresetId = presetId
+        ConfigManager.writeThemeConfig(config)
+    }
+    
+    val availableThemePresets = com.example.yumoflatimagemanager.data.ThemePresets.allPresets
+    
     // 文件操作相关状态
     var showAlbumSelectionScreen by mutableStateOf(false)
         private set

@@ -39,19 +39,15 @@ import com.example.yumoflatimagemanager.data.SortConfig
 import com.example.yumoflatimagemanager.data.SortType
 import com.example.yumoflatimagemanager.data.SortDirection
 
-/**
- * 相册列表屏幕的顶部应用栏组件
- */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalAnimationApi::class)
 @Composable
 fun AlbumsTopAppBar(
     viewModel: MainViewModel
 ) {
-    // 排序菜单状态
     var showSortMenu by remember { mutableStateOf(false) }
     val isSelectionMode = viewModel.isSelectionMode
     val animatedContentColor by animateColorAsState(
-        targetValue = if (isSelectionMode) Color.White else MaterialTheme.colorScheme.onPrimary,
+        targetValue = if (isSelectionMode) Color.White else MaterialTheme.colorScheme.onSurface,
         animationSpec = tween(durationMillis = 220),
         label = "albumsTopBarContentColor"
     )
@@ -59,7 +55,6 @@ fun AlbumsTopAppBar(
     TopAppBar(
         navigationIcon = {
             if (isSelectionMode) {
-                // 多选模式下显示取消按钮
                 TextButton(onClick = { viewModel.toggleSelectionMode() }) {
                     Text(
                         "取消",
@@ -85,14 +80,14 @@ fun AlbumsTopAppBar(
                 } else {
                     Text(
                         "图片管理",
-                        color = animatedContentColor
+                        color = animatedContentColor,
+                        style = MaterialTheme.typography.headlineSmall
                     )
                 }
             }
         },
         actions = {
             if (isSelectionMode) {
-                // 多选模式下显示全选文本按钮
                 TextButton(onClick = { viewModel.selectAllAlbums() }) {
                     Text(
                         "全选",
@@ -101,8 +96,6 @@ fun AlbumsTopAppBar(
                     )
                 }
             } else {
-                // 正常模式下显示选择按钮和更多菜单
-                // 添加选择按钮
                 IconButton(onClick = { viewModel.toggleSelectionMode() }) {
                     Icon(
                         imageVector = Icons.Default.Check,
@@ -111,7 +104,6 @@ fun AlbumsTopAppBar(
                     )
                 }
                 
-                // 排序按钮
                 IconButton(
                     onClick = { showSortMenu = true },
                     modifier = Modifier.size(48.dp)
@@ -119,16 +111,13 @@ fun AlbumsTopAppBar(
                     Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "排序", tint = animatedContentColor)
                 }
                 
-                // 排序菜单
                 DropdownMenu(
                     expanded = showSortMenu,
                     onDismissRequest = { showSortMenu = false }
                 ) {
-                    // 获取当前排序配置
                     val albumsSortConfig = com.example.yumoflatimagemanager.data.ConfigManager.readAlbumConfig().albumsSortConfig
                     val mainAlbumsSortConfig = com.example.yumoflatimagemanager.data.ConfigManager.readAlbumConfig().mainAlbumsSortConfig
                     
-                    // 主要相册排序选项
                     Text(
                         text = "主要相册",
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -205,7 +194,6 @@ fun AlbumsTopAppBar(
                         }
                     )
                     
-                    // 主要相册排序方向
                     DropdownMenuItem(
                         text = {
                             androidx.compose.foundation.layout.Row(
@@ -237,9 +225,8 @@ fun AlbumsTopAppBar(
                         }
                     )
                     
-                    androidx.compose.material3.HorizontalDivider()
+                    HorizontalDivider()
                     
-                    // 我的相册排序选项
                     Text(
                         text = "我的相册",
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -316,7 +303,6 @@ fun AlbumsTopAppBar(
                         }
                     )
                     
-                    // 我的相册排序方向
                     DropdownMenuItem(
                         text = {
                             androidx.compose.foundation.layout.Row(
@@ -349,11 +335,9 @@ fun AlbumsTopAppBar(
                     )
                 }
                 
-                // 使用AppBarMenuHelper的更多菜单按钮，这样会包含安全模式开关
                 AppBarMenuHelper.MoreMenuButton(
                     viewModel = viewModel,
                     contentColor = animatedContentColor,
-                    // 添加自定义菜单项
                     AppBarMenuHelper.MenuItem(
                         label = "刷新",
                         onClick = { viewModel.refreshMedia() }
@@ -366,7 +350,7 @@ fun AlbumsTopAppBar(
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.primary,
+            containerColor = MaterialTheme.colorScheme.background,
             titleContentColor = animatedContentColor,
             actionIconContentColor = animatedContentColor,
             navigationIconContentColor = animatedContentColor

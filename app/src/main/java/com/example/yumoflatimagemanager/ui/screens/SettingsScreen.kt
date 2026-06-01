@@ -3,10 +3,17 @@ package com.example.yumoflatimagemanager.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -20,6 +27,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
+import com.example.yumoflatimagemanager.data.ThemePresets
 import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.DriveQuotaInfo
 import com.microsoft.identity.client.IAccount
@@ -28,19 +36,14 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import android.graphics.BitmapFactory
 
-/**
- * 简易可扩展的设置页面（顶部：左上退出，标题紧随退出按钮，整体右侧留白）
- */
 @Composable
 fun SettingsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
-    // 系统返回键也返回上一层
     BackHandler {
         viewModel.navigateToAlbums()
     }
 
     Surface(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // 顶部栏：左侧退出，标题紧随退出按钮，右侧保持空间
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -64,14 +67,120 @@ fun SettingsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
 
             HorizontalDivider()
 
-            // 使用MSAL进行身份验证 - 放在最上面
-            MicrosoftAuthSection()
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(1),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                item {
+                    MicrosoftAuthSection()
+                }
 
-            Column(modifier = Modifier.padding(16.dp)) {
-                // 隐私分组
-                Text(text = "隐私", style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(text = "这里可以放置隐私相关设置，如安全模式、备份等。")
+                item {
+                    ThemeSection(viewModel)
+                }
+
+                item {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(text = "隐私", style = MaterialTheme.typography.titleMedium)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(text = "这里可以放置隐私相关设置，如安全模式、备份等。")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemeSection(viewModel: MainViewModel) {
+    Column(modifier = Modifier.padding(16.dp)) {
+        Text(
+            text = "外观主题",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(3),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.heightIn(max = 360.dp)
+        ) {
+            items(ThemePresets.allPresets) { preset ->
+                val isSelected = viewModel.selectedThemePresetId == preset.id
+
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { viewModel.changeThemePreset(preset.id) },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isSelected) {
+                            preset.backgroundColor
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        }
+                    ),
+                    border = if (isSelected) {
+                        CardDefaults.outlinedCardBorder()
+                    } else {
+                        null
+                    },
+                    elevation = CardDefaults.cardElevation(
+                        defaultElevation = if (isSelected) 4.dp else 0.dp
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(24.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(preset.primaryStrokeColor)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(24.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(preset.secondaryStrokeColor)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(24.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(preset.accentColor)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = preset.name,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = preset.textColor,
+                            maxLines = 1
+                        )
+                        if (isSelected) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "当前主题",
+                                tint = preset.accentColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -85,36 +194,25 @@ private fun MicrosoftAuthSection() {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     
-    // 跟踪当前登录的账户
     val currentAccount = remember { mutableStateOf<IAccount?>(null) }
-    // 跟踪访问令牌
     val accessToken = remember { mutableStateOf<String?>(null) }
-    // 跟踪存储容量信息
     val driveQuota = remember { mutableStateOf<DriveQuotaInfo?>(null) }
-    // 跟踪用户头像
     val userPhoto = remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-    // 加载状态
     val isLoadingData = remember { mutableStateOf(false) }
-    // 错误状态
     val quotaError = remember { mutableStateOf<String?>(null) }
-    // 控制是否需要刷新数据
     val shouldRefreshData = remember { mutableStateOf(true) }
     
-    // 当组件进入组合时自动触发数据刷新
     LaunchedEffect(Unit) {
         println("设置页面打开，自动触发数据刷新")
         shouldRefreshData.value = true
     }
     
-    // 加载当前账户
     LaunchedEffect(Unit) {
-        MsalAuthManager.getCurrentAccount {account ->
+        MsalAuthManager.getCurrentAccount { account ->
             println("获取到当前账户: $account")
             currentAccount.value = account
-            // 如果已有账户，尝试获取accessToken
             if (account != null) {
                 println("已有登录账户，尝试获取accessToken")
-                // 使用静默方式获取令牌
                 MsalAuthManager.acquireTokenSilent {
                     println("静默获取令牌结果: ${it?.take(20)}...")
                     if (it != null) {
@@ -126,26 +224,22 @@ private fun MicrosoftAuthSection() {
         }
     }
     
-    // 监听身份验证结果
     LaunchedEffect(Unit) {
         coroutineScope.launch {
-            MsalAuthManager.authResultFlow.collect {result ->
+            MsalAuthManager.authResultFlow.collect { result ->
                 when (result) {
                     is MsalAuthManager.AuthResultWrapper.Success -> {
                         println("身份验证成功，获取到访问令牌")
                         currentAccount.value = result.result.account
                         accessToken.value = result.result.accessToken
                         println("设置accessToken.value: ${result.result.accessToken?.take(20)}...")
-                        // 身份验证成功，需要刷新数据
                         shouldRefreshData.value = true
                         println("设置shouldRefreshData.value = true")
                     }
                     is MsalAuthManager.AuthResultWrapper.Error -> {
-                        // 处理错误
                         println("身份验证失败: ${result.exception.message}")
                     }
                     is MsalAuthManager.AuthResultWrapper.Cancelled -> {
-                        // 处理取消
                         println("身份验证已取消")
                     }
                 }
@@ -153,7 +247,6 @@ private fun MicrosoftAuthSection() {
         }
     }
     
-    // 当访问令牌可用且需要刷新数据时，获取用户数据
     LaunchedEffect(accessToken.value, shouldRefreshData.value) {
         println("LaunchedEffect触发，accessToken.value: ${accessToken.value?.take(20)}..., shouldRefreshData.value: ${shouldRefreshData.value}")
         if (accessToken.value != null && shouldRefreshData.value) {
@@ -162,17 +255,14 @@ private fun MicrosoftAuthSection() {
             quotaError.value = null
             
             try {
-                // 串行获取存储容量和用户头像
                 val quota = GraphClientManager.getDriveQuota(accessToken.value!!)
                 println("获取存储容量完成: $quota")
                 
                 val photoBytes = GraphClientManager.getUserPhoto(accessToken.value!!)
                 println("获取头像字节数组完成: ${photoBytes?.size} 字节")
                 
-                // 更新状态
                 driveQuota.value = quota
                 
-                // 解析头像
                 if (photoBytes != null) {
                     println("成功获取头像字节数组，大小: ${photoBytes.size} 字节")
                     val bitmap = BitmapFactory.decodeByteArray(photoBytes, 0, photoBytes.size)
@@ -187,7 +277,6 @@ private fun MicrosoftAuthSection() {
                     println("获取头像失败，photoBytes为null")
                 }
                 
-                // 数据已刷新，标记为不需要再刷新
                 shouldRefreshData.value = false
                 println("设置shouldRefreshData.value = false")
             } catch (e: Exception) {
@@ -203,7 +292,6 @@ private fun MicrosoftAuthSection() {
     
     Column(modifier = Modifier.fillMaxWidth()) {
         if (currentAccount.value == null) {
-            // 未登录状态 - 显示登录按钮
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -246,7 +334,6 @@ private fun MicrosoftAuthSection() {
                 }
             }
         } else {
-            // 已登录状态 - 显示账户信息和登出按钮
             val account = currentAccount.value!!
             val username = account.username?.split("@")?.first() ?: "Microsoft账户"
             val email = account.username ?: ""
@@ -260,49 +347,43 @@ private fun MicrosoftAuthSection() {
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
             ) {
                 Column(modifier = Modifier.padding(24.dp)) {
-                    // 账户信息部分
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            // 用户头像
-                                Box(
-                                    modifier = Modifier
-                                        .size(64.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primaryContainer),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    // 日志记录头像状态
-                                    val photoValue = userPhoto.value
-                                    println("渲染头像时，userPhoto.value: $photoValue")
-                                    if (photoValue != null) {
-                                        // 显示用户头像
-                                        println("渲染真实头像，Bitmap: 宽度=${photoValue.width}, 高度=${photoValue.height}")
-                                        Image(
-                                            bitmap = photoValue.asImageBitmap(),
-                                            contentDescription = "用户头像",
-                                            modifier = Modifier
-                                                .size(64.dp)
-                                                .clip(CircleShape)
-                                                .fillMaxSize()
-                                        )
-                                    } else {
-                                        // 显示首字母占位符
-                                        println("渲染首字母占位符，用户名: $username")
-                                        Text(
-                                            text = username.first().uppercase(),
-                                            style = MaterialTheme.typography.headlineLarge,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val photoValue = userPhoto.value
+                                println("渲染头像时，userPhoto.value: $photoValue")
+                                if (photoValue != null) {
+                                    println("渲染真实头像，Bitmap: 宽度=${photoValue.width}, 高度=${photoValue.height}")
+                                    Image(
+                                        bitmap = photoValue.asImageBitmap(),
+                                        contentDescription = "用户头像",
+                                        modifier = Modifier
+                                            .size(64.dp)
+                                            .clip(CircleShape)
+                                            .fillMaxSize()
+                                    )
+                                } else {
+                                    println("渲染首字母占位符，用户名: $username")
+                                    Text(
+                                        text = username.first().uppercase(),
+                                        style = MaterialTheme.typography.headlineLarge,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
                                 }
+                            }
                             
                             Spacer(modifier = Modifier.width(16.dp))
                             
-                            // 用户信息
                             Column {
                                 Text(
                                     text = username,
@@ -317,11 +398,9 @@ private fun MicrosoftAuthSection() {
                             }
                         }
                         
-                        // 刷新按钮
                         IconButton(
                             onClick = {
                                 shouldRefreshData.value = true
-                                // 手动触发令牌刷新和头像获取
                                 if (currentAccount.value != null) {
                                     println("手动触发数据刷新")
                                 }
@@ -338,7 +417,6 @@ private fun MicrosoftAuthSection() {
                     
                     Spacer(modifier = Modifier.height(24.dp))
                     
-                    // 存储容量信息
                     Column {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -377,9 +455,8 @@ private fun MicrosoftAuthSection() {
                         
                         Spacer(modifier = Modifier.height(8.dp))
                         
-                        // 存储容量进度条
                         LinearProgressIndicator(
-                            progress = driveQuota.value?.usagePercentage ?: 0.42f, // 默认使用用户提到的42%
+                            progress = driveQuota.value?.usagePercentage ?: 0.42f,
                             modifier = Modifier.fillMaxWidth(),
                             color = MaterialTheme.colorScheme.primary,
                             trackColor = MaterialTheme.colorScheme.surface
@@ -388,7 +465,6 @@ private fun MicrosoftAuthSection() {
                     
                     Spacer(modifier = Modifier.height(24.dp))
                     
-                    // 登出按钮
                     Button(
                         onClick = {
                             MsalAuthManager.signOut()

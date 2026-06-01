@@ -30,6 +30,7 @@ object ConfigManager {
     private const val FILE_NAME_TAG = "tag.json"
     private const val FILE_NAME_WATERMARK = "watermark.json"
     private const val FILE_NAME_MIGRATION = "migration.json"
+    private const val FILE_NAME_THEME = "theme.json"
     
     private enum class LoadState {
         UNINITIALIZED,
@@ -54,6 +55,9 @@ object ConfigManager {
     private var albumLoadState = LoadState.UNINITIALIZED
     private var tagLoadState = LoadState.UNINITIALIZED
     private var watermarkLoadState = LoadState.UNINITIALIZED
+    private var themeLoadState = LoadState.UNINITIALIZED
+    
+    private var themeConfigCache: ThemeConfig? = null
     
     /**
      * 获取配置存储根目录
@@ -463,5 +467,50 @@ object ConfigManager {
         }
         
         return allDeleted
+    }
+    
+    // ==================== 主题配置 ==================== //
+    
+    fun readThemeConfig(): ThemeConfig {
+        if (themeConfigCache == null) {
+            val configFromDisk = readConfig(FILE_NAME_THEME, ThemeConfig::class.java)
+            if (configFromDisk != null) {
+                themeLoadState = LoadState.LOADED_FROM_DISK
+                themeConfigCache = configFromDisk
+            } else {
+                themeLoadState = if (getConfigFile(FILE_NAME_THEME).exists()) {
+                    LoadState.FALLBACK_DUE_TO_READ_ERROR
+                } else {
+                    LoadState.DEFAULT_CREATED
+                }
+                themeConfigCache = ThemeConfig()
+            }
+        }
+        return themeConfigCache!!
+    }
+    
+    fun writeThemeConfig(config: ThemeConfig): Boolean {
+        if (themeLoadState == LoadState.FALLBACK_DUE_TO_READ_ERROR) {
+            val diskConfig = readConfig(FILE_NAME_THEME, ThemeConfig::class.java)
+            when {
+                diskConfig != null -> {
+                    themeLoadState = LoadState.LOADED_FROM_DISK
+                    themeConfigCache = diskConfig
+                    return false
+                }
+                getConfigFile(FILE_NAME_THEME).exists() -> {
+                    Log.w(TAG, "Skip writing $FILE_NAME_THEME to avoid overwriting unreadable existing data")
+                    return false
+                }
+                else -> themeLoadState = LoadState.DEFAULT_CREATED
+            }
+        }
+        
+        val result = writeConfig(FILE_NAME_THEME, config)
+        if (result) {
+            themeConfigCache = config
+            themeLoadState = LoadState.LOADED_FROM_DISK
+        }
+        return result
     }
 }

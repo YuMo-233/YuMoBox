@@ -64,6 +64,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -335,12 +336,10 @@ class MainActivity : ComponentActivity() {
         Scaffold(
             topBar = {
                 if (currentScreen is Screen.Albums) {
-                    // 相册列表页顶部应用栏
                     AlbumsTopAppBar(
                         viewModel = viewModel
                     )
                 } else if (currentScreen is Screen.AlbumDetail) {
-                    // 相册详情页顶部应用栏
                     AlbumDetailTopAppBar(
                         viewModel = viewModel,
                         isAlbumDetailNearTop = isAlbumDetailNearTop,
@@ -348,24 +347,16 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             },
-            bottomBar = {
-                if (!isSelectionMode) {
-                    // 普通模式下显示底部导航栏
-                    if (currentScreen is Screen.Albums) {
-                        BottomAppBar(
-                            actions = {
-                                IconButton(onClick = { drawerController.openTagManager() }) {
-                                    Icon(Icons.Filled.Menu, contentDescription = "菜单")
-                                }
-                            },
-                            floatingActionButton = {
-                                FloatingActionButton(
-                                    onClick = { showCreateAlbumDialog = true }
-                                ) {
-                                    Icon(Icons.Filled.Add, contentDescription = "添加")
-                                }
-                            }
-                        )
+            floatingActionButton = {
+                if (!isSelectionMode && currentScreen is Screen.Albums) {
+                    FloatingActionButton(
+                        onClick = { showCreateAlbumDialog = true },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = Color.White,
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        elevation = FloatingActionButtonDefaults.elevation(6.dp)
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = "添加")
                     }
                 }
             }
