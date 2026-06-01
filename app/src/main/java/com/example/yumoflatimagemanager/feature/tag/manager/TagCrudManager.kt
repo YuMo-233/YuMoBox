@@ -63,7 +63,7 @@ class TagCrudManager(
     /**
      * 添加新标签
      */
-    fun addTag(name: String) {
+    fun addTag(name: String, onSuccess: ((Long) -> Unit)? = null) {
         val trimmedName = name.trim()
         if (trimmedName.isBlank()) return
         
@@ -85,6 +85,9 @@ class TagCrudManager(
             try {
                 val tagId = tagRepo.createTag(trimmedName, parentId = null)
                 println("DEBUG: 成功创建标签: $trimmedName, ID: $tagId")
+                withContext(Dispatchers.Main) {
+                    onSuccess?.invoke(tagId)
+                }
             } catch (e: Exception) {
                 println("ERROR: 创建标签失败: ${e.message}")
                 e.printStackTrace()

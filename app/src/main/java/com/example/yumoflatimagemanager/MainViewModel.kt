@@ -253,9 +253,7 @@ class MainViewModel(private val context: Context) : ViewModel() {
         get() = _filteredImagesFlow.value
 
     fun addTag(name: String, onSuccess: ((Long) -> Unit)? = null) {
-        _tagViewModel.addTag(name)
-        // Note: onSuccess callback not supported by TagViewModelNew addTag signature
-        // If callback functionality is needed, the TagViewModelNew.addTag should be extended
+        _tagViewModel.addTag(name, onSuccess)
     }
 
     // 添加标签到选中图片（委托）

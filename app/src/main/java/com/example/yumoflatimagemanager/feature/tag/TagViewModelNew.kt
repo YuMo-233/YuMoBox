@@ -143,7 +143,7 @@ class TagViewModelNew(
     
     // ==================== CRUD 操作（代理到 crudManager） ====================
     
-    fun addTag(name: String) = crudManager.addTag(name)
+    fun addTag(name: String, onSuccess: ((Long) -> Unit)? = null) = crudManager.addTag(name, onSuccess)
     
     fun showCreateTagDialog() = dialogState.showCreateDialog()
     fun hideCreateTagDialog() = dialogState.hideCreateDialog()

@@ -821,10 +821,11 @@ class TagViewModel(
                 } catch (e: Exception) {
                     // 处理循环引用等错误
                     e.printStackTrace()
+                } finally {
+                    hideAddTagReferenceDialog()
                 }
             }
         }
-        hideAddTagReferenceDialog()
     }
 
     /**
