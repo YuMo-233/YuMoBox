@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -607,6 +608,24 @@ class MainActivity : ComponentActivity() {
                     onCancel = { viewModel.hideTagSelectionDialog() },
                     onCreateTag = {}, // 不再使用，直接在组件内处理
                     viewModel = viewModel
+                )
+            }
+        }
+        
+        if (!isSelectionMode && currentScreen is Screen.Albums) {
+            FloatingActionButton(
+                onClick = { drawerController.openTagManager() },
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(16.dp),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                contentColor = MaterialTheme.colorScheme.onSurface
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Menu,
+                    contentDescription = "标签抽屉",
+                    modifier = Modifier.size(24.dp)
                 )
             }
         }

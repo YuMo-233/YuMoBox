@@ -24,9 +24,6 @@ import com.example.yumoflatimagemanager.data.AlbumType
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.media.SimplifiedImageLoaderHelper
 import com.example.yumoflatimagemanager.media.MediaManager
-import com.example.yumoflatimagemanager.ui.theme.MacaronLightAccent
-import com.example.yumoflatimagemanager.ui.theme.MacaronLightPrimaryStroke
-import com.example.yumoflatimagemanager.ui.theme.MacaronLightSecondaryStroke
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -50,9 +47,9 @@ fun AlbumCard(
     val hapticFeedback = LocalHapticFeedback.current
 
     val baseStrokeColor = if (album.type == AlbumType.MAIN) {
-        MacaronLightPrimaryStroke
+        MaterialTheme.colorScheme.secondary
     } else {
-        MacaronLightSecondaryStroke
+        MaterialTheme.colorScheme.tertiary
     }
     val isPrivate = album.isPrivate
 
@@ -229,7 +226,7 @@ fun AlbumCard(
                             .padding(6.dp)
                             .size(24.dp)
                             .background(
-                                color = MacaronLightAccent,
+                                color = MaterialTheme.colorScheme.primary,
                                 shape = RoundedCornerShape(12.dp)
                             ),
                         contentAlignment = Alignment.Center
