@@ -289,6 +289,11 @@ interface TagDao {
 
 	@Query("SELECT * FROM tags WHERE name = :name LIMIT 1")
 	suspend fun getByName(name: String): TagEntity?
+	
+	@Query("""
+		SELECT DISTINCT t.* FROM tags t, json_each(t.imageHashes) WHERE json_each.value = :hash
+	""")
+	suspend fun getTagsByImageHash(hash: String): List<TagEntity>
 }
 
 

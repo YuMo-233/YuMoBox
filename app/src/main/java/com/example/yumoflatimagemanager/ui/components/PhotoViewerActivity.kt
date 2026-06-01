@@ -29,11 +29,23 @@ import com.google.android.exoplayer2.MediaItem
 import com.google.android.exoplayer2.ui.PlayerView
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.widget.ImageView
+import android.widget.LinearLayout
+import androidx.core.view.isVisible
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.resource.gif.GifDrawable
 import com.bumptech.glide.request.target.CustomTarget
 import com.bumptech.glide.request.transition.Transition
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import androidx.exifinterface.media.ExifInterface
 
 private fun View.isAttachedToWindowCompat(): Boolean =
     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.KITKAT) isAttachedToWindow else windowToken != null
@@ -48,6 +60,31 @@ data class ImageInfo(
 )
 
 /**
+ * 图片详细信息数据类
+ */
+data class ImageDetailInfo(
+    val fileName: String,
+    val fileSize: Long,
+    val filePath: String,
+    val captureTime: Long?,
+    val width: Int,
+    val height: Int,
+    val cameraMake: String?,
+    val cameraModel: String?,
+    val focalLength: String?,
+    val aperture: String?,
+    val shutterSpeed: String?,
+    val iso: String?,
+    val latitude: Double?,
+    val longitude: Double?,
+    val address: String = "",
+    val tags: List<String> = emptyList(),
+    val histogramR: IntArray?,
+    val histogramG: IntArray?,
+    val histogramB: IntArray?
+)
+
+/**
  * 基于PhotoView库的图片查看器Activity
  * 实现大图浏览、缩放、平移和滑动切换等功能
  */
@@ -57,6 +94,11 @@ class PhotoViewerActivity : AppCompatActivity() {
     private var currentPosition: Int = 0
     private lateinit var adapter: PhotoPagerAdapter
     private val playbackPositions = hashMapOf<String, Long>()
+
+    // Info panel
+    private var isInfoPanelVisible = false
+    private var infoPanelJob: Job? = null
+    private val infoScope = CoroutineScope(Dispatchers.Main)
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
@@ -110,6 +152,462 @@ class PhotoViewerActivity : AppCompatActivity() {
 
         // 入场动画 - 参考PictureSelector的右边滑入效果
         overridePendingTransition(R.anim.slide_in_right, R.anim.fade_out)
+
+        // 信息按钮
+        findViewById<ImageButton>(R.id.btn_info).setOnClickListener {
+            toggleInfoPanel()
+        }
+    }
+
+    private fun toggleInfoPanel() {
+        if (isInfoPanelVisible) {
+            hideInfoPanel()
+        } else {
+            showInfoPanel()
+        }
+    }
+
+    private fun showInfoPanel() {
+        isInfoPanelVisible = true
+        val overlay = findViewById<View>(R.id.info_overlay)
+        overlay.visibility = View.VISIBLE
+        overlay.alpha = 0f
+        overlay.animate()
+            .alpha(0.5f)
+            .setDuration(250)
+            .start()
+
+        val container = findViewById<View>(R.id.info_panel_container)
+        container.visibility = View.VISIBLE
+        container.translationY = -12f
+        container.scaleX = 0.85f
+        container.scaleY = 0.85f
+        container.alpha = 0f
+        container.animate()
+            .translationY(0f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .alpha(1f)
+            .setDuration(300)
+            .start()
+
+        loadInfoForCurrentImage()
+    }
+
+    private fun hideInfoPanel() {
+        isInfoPanelVisible = false
+        infoPanelJob?.cancel()
+        infoPanelJob = null
+
+        val container = findViewById<View>(R.id.info_panel_container)
+        container.animate()
+            .translationY(-12f)
+            .scaleX(0.85f)
+            .scaleY(0.85f)
+            .alpha(0f)
+            .setDuration(200)
+            .withEndAction {
+                container.visibility = View.GONE
+                container.translationY = 0f
+                container.scaleX = 1f
+                container.scaleY = 1f
+
+                val overlay = findViewById<View>(R.id.info_overlay)
+                overlay.animate()
+                    .alpha(0f)
+                    .setDuration(200)
+                    .withEndAction {
+                        overlay.visibility = View.GONE
+                    }
+                    .start()
+            }
+            .start()
+    }
+
+    private fun loadInfoForCurrentImage() {
+        infoPanelJob?.cancel()
+        infoPanelJob = infoScope.launch {
+            val uri = imageUris[currentPosition]
+            val info = withContext(Dispatchers.IO) {
+                buildImageInfo(uri)
+            }
+            if (isInfoPanelVisible && currentPosition == imageUris.indexOf(uri)) {
+                populateInfoPanel(info)
+            }
+        }
+    }
+
+    private fun buildImageInfo(uri: Uri): ImageDetailInfo {
+        var fileName = ""
+        var fileSize = 0L
+        var filePath = ""
+        var captureTime: Long? = null
+        var width = 0
+        var height = 0
+        var cameraMake: String? = null
+        var cameraModel: String? = null
+        var focalLength: String? = null
+        var aperture: String? = null
+        var shutterSpeed: String? = null
+        var iso: String? = null
+        var latitude: Double? = null
+        var longitude: Double? = null
+        var histogramR: IntArray? = null
+        var histogramG: IntArray? = null
+        var histogramB: IntArray? = null
+        var tags: List<String> = emptyList()
+
+        try {
+            val projection = arrayOf(
+                android.provider.MediaStore.Images.Media.DISPLAY_NAME,
+                android.provider.MediaStore.Images.Media.SIZE,
+                android.provider.MediaStore.Images.Media.DATA,
+                android.provider.MediaStore.Images.Media.DATE_TAKEN,
+                android.provider.MediaStore.Images.Media.WIDTH,
+                android.provider.MediaStore.Images.Media.HEIGHT,
+                android.provider.MediaStore.Images.Media.LATITUDE,
+                android.provider.MediaStore.Images.Media.LONGITUDE
+            )
+            contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.SIZE)
+                    val dataIdx = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.DATA)
+                    val dateIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DATE_TAKEN)
+                    val wIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.WIDTH)
+                    val hIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.HEIGHT)
+                    val latIdx = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.LATITUDE)
+                    val lonIdx = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.LONGITUDE)
+
+                    fileName = cursor.getString(nameIdx) ?: ""
+                    fileSize = cursor.getLong(sizeIdx)
+                    filePath = cursor.getString(dataIdx) ?: ""
+                    captureTime = cursor.getLong(dateIdx)
+                    width = cursor.getInt(wIdx)
+                    height = cursor.getInt(hIdx)
+                    if (latIdx >= 0) latitude = cursor.getDouble(latIdx).takeIf { it != 0.0 }
+                    if (lonIdx >= 0) longitude = cursor.getDouble(lonIdx).takeIf { it != 0.0 }
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("PhotoViewer", "Failed to query media store: ${e.message}")
+        }
+
+        // Read EXIF
+        try {
+            contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                val exif = ExifInterface(pfd.fileDescriptor)
+                if (cameraMake == null) cameraMake = exif.getAttribute(ExifInterface.TAG_MAKE)
+                if (cameraModel == null) cameraModel = exif.getAttribute(ExifInterface.TAG_MODEL)
+                val fl = exif.getAttribute(ExifInterface.TAG_FOCAL_LENGTH)
+                if (fl != null) focalLength = "${fl}mm"
+                aperture = exif.getAttribute(ExifInterface.TAG_F_NUMBER)?.let { "f/$it" }
+                val et = exif.getAttribute(ExifInterface.TAG_EXPOSURE_TIME)
+                if (et != null) {
+                    val t = et.toFloatOrNull()
+                    if (t != null && t > 0) {
+                        shutterSpeed = if (t < 1) "1/${Math.round(1f / t)}s" else "${t}s"
+                    }
+                }
+                iso = exif.getAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY)
+
+                val lat = exif.getAttribute(ExifInterface.TAG_GPS_LATITUDE)
+                val latRef = exif.getAttribute(ExifInterface.TAG_GPS_LATITUDE_REF)
+                val lon = exif.getAttribute(ExifInterface.TAG_GPS_LONGITUDE)
+                val lonRef = exif.getAttribute(ExifInterface.TAG_GPS_LONGITUDE_REF)
+
+                if (lat != null && latRef != null && lon != null && lonRef != null) {
+                    latitude = parseGps(lat, latRef)
+                    longitude = parseGps(lon, lonRef)
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("PhotoViewer", "EXIF read failed: ${e.message}", e)
+        }
+
+        // 查询标签：优先用哈希匹配（新方式），回退到路径匹配（旧方式）
+        if (filePath.isNotEmpty()) {
+            tags = try {
+                val db = com.example.yumoflatimagemanager.data.local.AppDatabase.get(this)
+                kotlinx.coroutines.runBlocking {
+                    val allTags = com.example.yumoflatimagemanager.data.model.TagFileManager.getAllTags()
+
+                    // 新方式：通过哈希匹配
+                    val hash = com.example.yumoflatimagemanager.utils.ImageHashCalculator.calculateImageHash(this@PhotoViewerActivity, uri)
+                    if (hash != null) {
+                        val hashMatchedTags = allTags.filter { tag ->
+                            tag.imageHashes.contains(hash) || tag.hashToPathMap.containsKey(hash)
+                        }
+                        if (hashMatchedTags.isNotEmpty()) {
+                            hashMatchedTags.map { it.name }
+                        } else {
+                            // 回退到旧方式：路径匹配
+                            val refs = db.tagDao().getTagsByMediaPath(filePath)
+                            refs.mapNotNull { ref ->
+                                allTags.find { it.id == ref.tagId }?.name
+                            }
+                        }
+                    } else {
+                        // 哈希计算失败，回退到路径匹配
+                        val refs = db.tagDao().getTagsByMediaPath(filePath)
+                        refs.mapNotNull { ref ->
+                            allTags.find { it.id == ref.tagId }?.name
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("PhotoViewer", "Failed to query tags: ${e.message}")
+                emptyList()
+            }
+        }
+
+        // Resolve address from GPS
+        var address = ""
+        if (latitude != null && longitude != null && latitude != 0.0 && longitude != 0.0) {
+            try {
+                val geocoder = android.location.Geocoder(this)
+                if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    geocoder.getFromLocation(latitude, longitude, 1, object : android.location.Geocoder.GeocodeListener {
+                        override fun onGeocode(geocodes: MutableList<android.location.Address>) {
+                            if (geocodes.isNotEmpty()) {
+                                val addr = formatAddress(geocodes[0])
+                                updateLocationInPanel(addr)
+                            }
+                        }
+                        override fun onError(errorMessage: String?) {
+                            android.util.Log.w("PhotoViewer", "Geocoder error: $errorMessage")
+                        }
+                    })
+                } else {
+                    @Suppress("DEPRECATION")
+                    val results = geocoder.getFromLocation(latitude, longitude, 1)
+                    if (results?.isNotEmpty() == true) {
+                        address = formatAddress(results[0])
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("PhotoViewer", "Geocoder failed: ${e.message}")
+            }
+        }
+
+        // Histogram
+        try {
+            val bitmap = contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream)?.let { bmp ->
+                    val maxDim = 200
+                    val scale = minOf(maxDim.toFloat() / bmp.width, maxDim.toFloat() / bmp.height, 1f)
+                    Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), false)
+                }
+            }
+            if (bitmap != null) {
+                val pixels = IntArray(bitmap.width * bitmap.height)
+                bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                val r = IntArray(256)
+                val g = IntArray(256)
+                val b = IntArray(256)
+                for (p in pixels) {
+                    r[Color.red(p)]++
+                    g[Color.green(p)]++
+                    b[Color.blue(p)]++
+                }
+                // Reduce to 64 bins for performance
+                val bins = 64
+                val rB = IntArray(bins)
+                val gB = IntArray(bins)
+                val bB = IntArray(bins)
+                val binSize = 256 / bins
+                for (i in 0 until bins) {
+                    for (j in 0 until binSize) {
+                        val idx = i * binSize + j
+                        if (idx < 256) {
+                            rB[i] += r[idx]
+                            gB[i] += g[idx]
+                            bB[i] += b[idx]
+                        }
+                    }
+                }
+                histogramR = rB
+                histogramG = gB
+                histogramB = bB
+                bitmap.recycle()
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("PhotoViewer", "Failed to compute histogram: ${e.message}")
+        }
+
+        return ImageDetailInfo(
+            fileName = fileName,
+            fileSize = fileSize,
+            filePath = filePath,
+            captureTime = captureTime,
+            width = width,
+            height = height,
+            cameraMake = cameraMake,
+            cameraModel = cameraModel,
+            focalLength = focalLength,
+            aperture = aperture,
+            shutterSpeed = shutterSpeed,
+            iso = iso,
+            latitude = latitude,
+            longitude = longitude,
+            address = address,
+            tags = tags,
+            histogramR = histogramR,
+            histogramG = histogramG,
+            histogramB = histogramB
+        )
+    }
+
+    private fun parseGps(coord: String, ref: String): Double? {
+        return try {
+            val parts = coord.split(",")
+            if (parts.size == 3) {
+                val d = parseRational(parts[0])
+                val m = parseRational(parts[1])
+                val s = parseRational(parts[2])
+                if (d != null && m != null && s != null) {
+                    var decimal = d + m / 60.0 + s / 3600.0
+                    if (ref == "S" || ref == "W") decimal = -decimal
+                    decimal
+                } else null
+            } else null
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun parseRational(value: String): Double? {
+        return try {
+            if (value.contains("/")) {
+                val (num, den) = value.split("/")
+                num.toDouble() / den.toDouble()
+            } else {
+                value.toDouble()
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun populateInfoPanel(info: ImageDetailInfo) {
+        // Name
+        val rowName = findViewById<LinearLayout>(R.id.row_name)
+        val nameWithoutExt = info.fileName.substringBeforeLast('.')
+        findViewById<TextView>(R.id.value_name).text = nameWithoutExt
+        rowName.isVisible = info.fileName.isNotEmpty()
+
+        // Time
+        val rowTime = findViewById<LinearLayout>(R.id.row_time)
+        val timeStr = info.captureTime?.let {
+            SimpleDateFormat("yyyy/MM/dd HH:mm:ss", Locale.getDefault()).format(Date(it))
+        }
+        findViewById<TextView>(R.id.value_time).text = timeStr ?: ""
+        rowTime.isVisible = timeStr != null
+
+        // Size
+        val rowSize = findViewById<LinearLayout>(R.id.row_size)
+        val sizeStr = buildString {
+            append(formatFileSize(info.fileSize))
+            if (info.width > 0 && info.height > 0) {
+                append("  ${info.width} × ${info.height}")
+            }
+        }
+        findViewById<TextView>(R.id.value_size).text = sizeStr.trim()
+        rowSize.isVisible = info.fileSize > 0
+
+        // Params (camera)
+        val rowParams = findViewById<LinearLayout>(R.id.row_params)
+        val paramStr = buildString {
+            if (info.cameraModel != null) append(info.cameraModel)
+            if (info.cameraMake != null) {
+                if (isNotEmpty()) append(", ")
+                append(info.cameraMake)
+            }
+            if (isEmpty()) append(getString(R.string.no_camera_info))
+        }
+        findViewById<TextView>(R.id.value_params).text = paramStr
+        rowParams.isVisible = info.cameraMake != null || info.cameraModel != null
+
+        // Histogram
+        val rowHistogram = findViewById<LinearLayout>(R.id.row_histogram)
+        val hasHistogram = info.histogramR != null
+        rowHistogram.isVisible = hasHistogram
+        if (hasHistogram) {
+            val hv = findViewById<HistogramView>(R.id.histogram_view)
+            hv.setHistogram(info.histogramR!!, info.histogramG!!, info.histogramB!!)
+
+            // EXIF params row
+            val rowExif = findViewById<LinearLayout>(R.id.row_exif_params)
+            val hasExifData = info.focalLength != null || info.aperture != null ||
+                info.shutterSpeed != null || info.iso != null
+            rowExif.isVisible = hasExifData
+            if (hasExifData) {
+                findViewById<TextView>(R.id.exif_focal_length).text = info.focalLength ?: "-"
+                findViewById<TextView>(R.id.exif_aperture).text = info.aperture ?: "-"
+                findViewById<TextView>(R.id.exif_shutter).text = info.shutterSpeed ?: "-"
+                findViewById<TextView>(R.id.exif_iso).text = info.iso?.let { "ISO $it" } ?: "-"
+                findViewById<TextView>(R.id.exif_ev).text = "EV 0"
+            }
+        }
+
+        // Path
+        val rowPath = findViewById<LinearLayout>(R.id.row_path)
+        findViewById<TextView>(R.id.value_path).text = info.filePath
+        rowPath.isVisible = info.filePath.isNotEmpty()
+
+        // Location
+        val rowLocation = findViewById<LinearLayout>(R.id.row_location)
+        val locStr = when {
+            info.address.isNotBlank() -> info.address
+            info.latitude != null && info.longitude != null ->
+                "${String.format("%.4f", info.latitude)}, ${String.format("%.4f", info.longitude)}"
+            else -> null
+        }
+        findViewById<TextView>(R.id.value_location).text = locStr ?: ""
+        rowLocation.isVisible = locStr != null
+
+        // Tags
+        val rowTags = findViewById<LinearLayout>(R.id.row_tags)
+        if (info.tags.isNotEmpty()) {
+            findViewById<TextView>(R.id.value_tags).text = info.tags.joinToString("  ")
+            rowTags.isVisible = true
+        } else {
+            rowTags.isVisible = false
+        }
+    }
+
+    private fun formatAddress(addr: android.location.Address): String {
+        return buildString {
+            var first = true
+            addr.countryName?.takeIf { it.isNotBlank() }?.let { append(it); first = false }
+            addr.adminArea?.takeIf { it.isNotBlank() }?.let {
+                if (!first) append("-")
+                append(it)
+                first = false
+            }
+            addr.locality?.takeIf { it.isNotBlank() }?.let {
+                if (!first) append("-")
+                append(it)
+            }
+        }.takeIf { it.isNotBlank() } ?: "${String.format("%.4f", addr.latitude)}, ${String.format("%.4f", addr.longitude)}"
+    }
+
+    private fun updateLocationInPanel(address: String) {
+        runOnUiThread {
+            val tv = findViewById<TextView>(R.id.value_location)
+            val row = findViewById<LinearLayout>(R.id.row_location)
+            tv.text = address
+            row.visibility = android.view.View.VISIBLE
+        }
+    }
+
+    private fun formatFileSize(size: Long): String {
+        return when {
+            size < 1024 -> "${size} B"
+            size < 1024 * 1024 -> String.format("%.1f KB", size / 1024.0)
+            size < 1024 * 1024 * 1024 -> String.format("%.2f MB", size / (1024.0 * 1024.0))
+            else -> String.format("%.2f GB", size / (1024.0 * 1024.0 * 1024.0))
+        }
     }
 
     /**
@@ -148,6 +646,11 @@ class PhotoViewerActivity : AppCompatActivity() {
                 
                 // 暂停非当前页面的视频播放
                 pauseAllVideosExcept(position)
+
+                // 如果信息面板可见，刷新当前图片的信息
+                if (isInfoPanelVisible) {
+                    loadInfoForCurrentImage()
+                }
             }
             
             override fun onPageScrollStateChanged(state: Int) {

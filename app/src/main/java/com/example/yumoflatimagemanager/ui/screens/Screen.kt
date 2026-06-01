@@ -23,4 +23,9 @@ sealed class Screen {
      * 关于页面
      */
     object About : Screen()
+
+    /**
+     * 已删除图片管理页面
+     */
+    object DeletedImages : Screen()
 }

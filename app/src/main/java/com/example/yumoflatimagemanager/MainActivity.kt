@@ -448,6 +448,29 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.padding(innerPadding)
                 )
             }
+            // 已删除图片管理页面
+            AnimatedVisibility(
+                visible = currentScreen is Screen.DeletedImages,
+                enter = slideInHorizontally(
+                    initialOffsetX = { it },
+                    animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                ) + fadeIn(
+                    animationSpec = tween(durationMillis = 200)
+                ),
+                exit = slideOutHorizontally(
+                    targetOffsetX = { it },
+                    animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                ) + fadeOut(
+                    animationSpec = tween(durationMillis = 200)
+                ),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                val deletedImagesVm = androidx.lifecycle.viewmodel.compose.viewModel<com.example.yumoflatimagemanager.ui.viewmodel.DeletedImagesViewModel>()
+                com.example.yumoflatimagemanager.ui.screens.DeletedImagesScreen(
+                    onBack = { viewModel.navigateToAlbums() },
+                    viewModel = deletedImagesVm
+                )
+            }
             // 相册详情页布局 - 添加进入和退出动画
             AnimatedVisibility(
                 visible = currentScreen is Screen.AlbumDetail,
@@ -646,6 +669,16 @@ class MainActivity : ComponentActivity() {
                         launcher = watermarkPreviewLauncher
                     )
                 }
+            }
+        }
+        
+        // 监听屏幕变化，切换到删除归档页面时自动关闭抽屉
+        LaunchedEffect(viewModel.currentScreen) {
+            if (viewModel.currentScreen is Screen.AlbumDetail ||
+                viewModel.currentScreen is Screen.Settings ||
+                viewModel.currentScreen is Screen.About ||
+                viewModel.currentScreen is Screen.DeletedImages) {
+                drawerController.closeTagManager()
             }
         }
         

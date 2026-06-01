@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Tag
@@ -374,6 +375,17 @@ private fun TagManagerContent(
                     Icon(
                         imageVector = Icons.Default.Add,
                         contentDescription = "创建标签"
+                    )
+                }
+                
+                // 已删除图片管理入口
+                IconButton(
+                    onClick = { viewModel.navigateToDeletedImages() },
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Delete,
+                        contentDescription = "删除归档"
                     )
                 }
             }
