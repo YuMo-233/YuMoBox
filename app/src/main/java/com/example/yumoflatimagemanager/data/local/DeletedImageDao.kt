@@ -41,4 +41,10 @@ interface DeletedImageDao {
     
     @Query("UPDATE deleted_images SET thumbnailPath = :thumbnailPath WHERE id = :id")
     suspend fun updateThumbnailPath(id: Long, thumbnailPath: String)
+    
+    @Query("SELECT * FROM deleted_images WHERE sha256Hash = :hash LIMIT 1")
+    suspend fun getByHash(hash: String): DeletedImageEntity?
+    
+    @Query("DELETE FROM deleted_images WHERE sha256Hash = :hash")
+    suspend fun deleteByHash(hash: String)
 }

@@ -24,6 +24,7 @@ class DeletedImagesViewModel(application: Application) : AndroidViewModel(applic
     private val deletedImageDao = db.deletedImageDao()
     private val tagDao = db.tagDao()
     private val cacheManager = DeletedImageCacheManager(application)
+    private val tagFileManager = com.example.yumoflatimagemanager.data.model.TagFileManager
 
     private val _deletedImages = MutableStateFlow<List<DeletedImageEntity>>(emptyList())
     val deletedImages: StateFlow<List<DeletedImageEntity>> = _deletedImages.asStateFlow()
@@ -43,6 +44,9 @@ class DeletedImagesViewModel(application: Application) : AndroidViewModel(applic
     private val _cacheItemCount = MutableStateFlow(0)
     val cacheItemCount: StateFlow<Int> = _cacheItemCount.asStateFlow()
 
+    private val _currentTags = MutableStateFlow<Map<String, List<String>>>(emptyMap())
+    val currentTags: StateFlow<Map<String, List<String>>> = _currentTags.asStateFlow()
+
     init {
         loadDeletedImages()
         updateCacheStats()
@@ -55,7 +59,22 @@ class DeletedImagesViewModel(application: Application) : AndroidViewModel(applic
                     _deletedImages.value = list
                     _cacheItemCount.value = list.size
                 }
+                refreshCurrentTags(list)
             }
+        }
+    }
+
+    private suspend fun refreshCurrentTags(deletedImages: List<DeletedImageEntity>) {
+        val tagsMap = mutableMapOf<String, List<String>>()
+        val allTagData = tagFileManager.getAllTags()
+        for (item in deletedImages) {
+            val matchedTags = allTagData.filter { tagData ->
+                tagData.imageHashes.contains(item.sha256Hash)
+            }.map { it.name }
+            tagsMap[item.sha256Hash] = matchedTags
+        }
+        withContext(Dispatchers.Main) {
+            _currentTags.value = tagsMap
         }
     }
 
@@ -90,6 +109,7 @@ class DeletedImagesViewModel(application: Application) : AndroidViewModel(applic
             val itemsMap = allItems.associateBy { it.id }
             _selectedIds.value.forEach { id ->
                 itemsMap[id]?.let { entity ->
+                    removeFromAllTags(entity)
                     tagDao.deleteAllTagsFromMedia(entity.originalPath)
                 }
                 deletedImageDao.deleteById(id)
@@ -106,6 +126,7 @@ class DeletedImagesViewModel(application: Application) : AndroidViewModel(applic
         viewModelScope.launch(Dispatchers.IO) {
             val entity = deletedImageDao.getAllDeletedImagesSync().find { it.id == id }
             if (entity != null) {
+                removeFromAllTags(entity)
                 tagDao.deleteAllTagsFromMedia(entity.originalPath)
             }
             deletedImageDao.deleteById(id)
@@ -121,6 +142,7 @@ class DeletedImagesViewModel(application: Application) : AndroidViewModel(applic
         viewModelScope.launch(Dispatchers.IO) {
             val allItems = deletedImageDao.getAllDeletedImagesSync()
             allItems.forEach { entity ->
+                removeFromAllTags(entity)
                 tagDao.deleteAllTagsFromMedia(entity.originalPath)
             }
             deletedImageDao.deleteAll()
@@ -130,6 +152,17 @@ class DeletedImagesViewModel(application: Application) : AndroidViewModel(applic
                 updateCacheStats()
             }
         }
+    }
+
+    private suspend fun removeFromAllTags(entity: DeletedImageEntity) {
+        val allTagData = tagFileManager.getAllTags()
+        for (tagData in allTagData) {
+            if (tagData.imageHashes.contains(entity.sha256Hash)) {
+                tagData.removeImageHash(entity.sha256Hash)
+                tagFileManager.writeTag(tagData)
+            }
+        }
+        tagFileManager.clearCache()
     }
 
     fun loadThumbnailBitmap(id: Long): Bitmap? {

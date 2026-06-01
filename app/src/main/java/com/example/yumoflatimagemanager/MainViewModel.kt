@@ -367,41 +367,65 @@ class MainViewModel(private val context: Context) : ViewModel() {
         
         for (image in imagesToDelete) {
             try {
-                // 计算哈希
                 val hash = com.example.yumoflatimagemanager.utils.ImageHashCalculator.calculateImageHash(context, image.uri)
                     ?: continue
                 
-                // 获取该图片关联的标签
-                val crossRefs = db.tagDao().getTagsByMediaPath(image.uri.toString())
-                val tagIds = crossRefs.map { it.tagId }.joinToString(",")
-                val tagNames = crossRefs.mapNotNull { ref ->
-                    val tag = db.tagDao().getTagById(ref.tagId)
-                    tag?.name
-                }.joinToString(",")
+                val existingByHash = dao.getByHash(hash)
                 
-                // 先插入数据库获取 ID
-                val entity = com.example.yumoflatimagemanager.data.local.DeletedImageEntity(
-                    originalPath = image.uri.toString(),
-                    thumbnailPath = "", // placeholder
-                    sha256Hash = hash,
-                    associatedTagNames = tagNames,
-                    associatedTagIds = tagIds,
-                    deletedAtMillis = System.currentTimeMillis()
-                )
-                val insertedId = dao.insert(entity)
-                
-                // 保存缩略图（使用实际 ID 作为文件名）
-                val thumbnailPath = deletedImageCacheManager.saveThumbnail(insertedId, image.uri)
-                
-                // 更新缩略图路径
-                dao.updateThumbnailPath(insertedId, thumbnailPath)
+                if (existingByHash != null) {
+                    val tagIdsForExisting = db.tagDao().getTagsByImageHash(hash).map { it.id }.joinToString(",")
+                    val tagNamesForExisting = db.tagDao().getTagsByImageHash(hash).map { it.name }.joinToString(",")
+                    
+                    dao.deleteByHash(hash)
+                    deletedImageCacheManager.deleteThumbnail(existingByHash.id)
+                    
+                    val crossRefs = db.tagDao().getTagsByMediaPath(image.uri.toString())
+                    val crossRefTagIds = crossRefs.map { it.tagId }.joinToString(",")
+                    val crossRefTagNames = crossRefs.mapNotNull { ref ->
+                        val tag = db.tagDao().getTagById(ref.tagId)
+                        tag?.name
+                    }.joinToString(",")
+                    
+                    val mergedTagIds = listOf(tagIdsForExisting, crossRefTagIds).filter { it.isNotBlank() }.distinct().joinToString(",")
+                    val mergedTagNames = listOf(tagNamesForExisting, crossRefTagNames).filter { it.isNotBlank() }.distinct().joinToString(",")
+                    
+                    val entity = com.example.yumoflatimagemanager.data.local.DeletedImageEntity(
+                        originalPath = image.uri.toString(),
+                        thumbnailPath = "",
+                        sha256Hash = hash,
+                        associatedTagNames = mergedTagNames,
+                        associatedTagIds = mergedTagIds,
+                        deletedAtMillis = System.currentTimeMillis()
+                    )
+                    val insertedId = dao.insert(entity)
+                    val thumbnailPath = deletedImageCacheManager.saveThumbnail(insertedId, image.uri)
+                    dao.updateThumbnailPath(insertedId, thumbnailPath)
+                } else {
+                    val crossRefs = db.tagDao().getTagsByMediaPath(image.uri.toString())
+                    val tagIds = crossRefs.map { it.tagId }.joinToString(",")
+                    val tagNames = crossRefs.mapNotNull { ref ->
+                        val tag = db.tagDao().getTagById(ref.tagId)
+                        tag?.name
+                    }.joinToString(",")
+                    
+                    val entity = com.example.yumoflatimagemanager.data.local.DeletedImageEntity(
+                        originalPath = image.uri.toString(),
+                        thumbnailPath = "",
+                        sha256Hash = hash,
+                        associatedTagNames = tagNames,
+                        associatedTagIds = tagIds,
+                        deletedAtMillis = System.currentTimeMillis()
+                    )
+                    val insertedId = dao.insert(entity)
+                    val thumbnailPath = deletedImageCacheManager.saveThumbnail(insertedId, image.uri)
+                    dao.updateThumbnailPath(insertedId, thumbnailPath)
+                }
                 
             } catch (e: Exception) {
                 e.printStackTrace()
             }
         }
         
-        // 触发缓存清理
         deletedImageCacheManager.purgeExpired()
         deletedImageCacheManager.purgeOverLimit()
     }

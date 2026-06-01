@@ -80,9 +80,11 @@ fun DeletedImagesScreen(
     val isSelectionMode by viewModel.isSelectionMode.collectAsState()
     val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsState()
     val cacheItemCount by viewModel.cacheItemCount.collectAsState()
+    val currentTags by viewModel.currentTags.collectAsState()
 
     val gridState = rememberLazyGridState()
     var showClearAllDialog by remember { mutableStateOf(false) }
+    var showDeleteSelectedDialog by remember { mutableStateOf(false) }
 
     val firstVisibleItemIndex = gridState.firstVisibleItemIndex
     val firstVisibleItemScrollOffset = gridState.firstVisibleItemScrollOffset
@@ -108,6 +110,7 @@ fun DeletedImagesScreen(
                 onBack = onBack,
                 onSelectAll = { viewModel.selectAll() },
                 onClearSelection = { viewModel.clearSelection() },
+                onDeleteSelected = { showDeleteSelectedDialog = true },
                 onClearAll = { showClearAllDialog = true }
             )
         }
@@ -139,10 +142,12 @@ fun DeletedImagesScreen(
                     ) {
                         items(deletedImages, key = { it.id }) { item ->
                             val isSelected = selectedIds.contains(item.id)
+                            val tags = currentTags[item.sha256Hash] ?: emptyList()
                             DeletedImageCard(
                                 item = item,
                                 isSelected = isSelected,
                                 isSelectionMode = isSelectionMode,
+                                tags = tags,
                                 viewModel = viewModel,
                                 onClick = {
                                     if (isSelectionMode) {
@@ -160,11 +165,34 @@ fun DeletedImagesScreen(
         }
     }
 
+    if (showDeleteSelectedDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteSelectedDialog = false },
+            title = { Text("删除选中") },
+            text = { Text("确定要永久删除选中的 ${selectedIds.size} 项吗？此操作将同时从所有标签中移除对应图片。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.deleteSelected()
+                        showDeleteSelectedDialog = false
+                    }
+                ) {
+                    Text("确认删除", color = Color.Red)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteSelectedDialog = false }) {
+                    Text("取消")
+                }
+            }
+        )
+    }
+
     if (showClearAllDialog) {
         AlertDialog(
             onDismissRequest = { showClearAllDialog = false },
             title = { Text("清空全部") },
-            text = { Text("确定要清空所有删除归档吗？此操作不可撤销。") },
+            text = { Text("确定要清空所有删除归档吗？此操作将同时从所有标签中移除对应图片。") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -195,6 +223,7 @@ private fun DeletedImagesTopAppBar(
     onBack: () -> Unit,
     onSelectAll: () -> Unit,
     onClearSelection: () -> Unit,
+    onDeleteSelected: () -> Unit,
     onClearAll: () -> Unit
 ) {
     val titleAnimationState = remember { mutableStateOf(isSelectionMode) }
@@ -261,14 +290,14 @@ private fun DeletedImagesTopAppBar(
                         style = MaterialTheme.typography.titleMedium
                     )
                 }
-                IconButton(onClick = {
-                    // Trigger individual delete is not needed in selection mode
-                }) {
-                    Icon(
-                        imageVector = Icons.Default.Delete,
-                        contentDescription = "删除选中",
-                        tint = contentColor
-                    )
+                if (selectedCount > 0) {
+                    IconButton(onClick = onDeleteSelected) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "删除选中",
+                            tint = contentColor
+                        )
+                    }
                 }
             } else {
                 if (cacheItemCount > 0) {
@@ -316,11 +345,11 @@ private fun DeletedImageCard(
     item: DeletedImageEntity,
     isSelected: Boolean,
     isSelectionMode: Boolean,
+    tags: List<String>,
     viewModel: DeletedImagesViewModel,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
-    val context = LocalContext.current
     val thumbnailFile = remember(item.id) { File(item.thumbnailPath) }
 
     Card(
@@ -406,16 +435,16 @@ private fun DeletedImageCard(
                 overflow = TextOverflow.Ellipsis
             )
 
-            val tagNames = item.associatedTagNames
-            if (tagNames.isNotBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "标签: $tagNames",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            if (tags.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(3.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    tags.forEach { tagName ->
+                        TagChip(text = tagName)
+                    }
+                }
             }
 
             Row(
@@ -437,6 +466,27 @@ private fun DeletedImageCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TagChip(text: String) {
+    Box(
+        modifier = Modifier
+            .background(
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                RoundedCornerShape(12.dp)
+            )
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
