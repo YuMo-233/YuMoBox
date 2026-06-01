@@ -12,6 +12,10 @@ class DrawerController {
     var isTagManagerOpen by mutableStateOf(false)
         private set
 
+    // 删除归档覆盖层是否打开
+    var isDeletedImagesOverlayOpen by mutableStateOf(false)
+        private set
+
     // 打开标签管理侧边栏
     fun openTagManager() {
         isTagManagerOpen = true
@@ -25,5 +29,15 @@ class DrawerController {
     // 切换标签管理侧边栏状态
     fun toggleTagManager() {
         isTagManagerOpen = !isTagManagerOpen
+    }
+
+    // 打开删除归档覆盖层
+    fun openDeletedImagesOverlay() {
+        isDeletedImagesOverlayOpen = true
+    }
+
+    // 关闭删除归档覆盖层
+    fun closeDeletedImagesOverlay() {
+        isDeletedImagesOverlayOpen = false
     }
 }

@@ -68,11 +68,7 @@ import androidx.compose.ui.text.font.FontStyle
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.CoroutineScope
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.zIndex
 import androidx.compose.runtime.LaunchedEffect
@@ -85,35 +81,12 @@ import com.example.yumoflatimagemanager.data.local.TagEntity
 @Composable
 fun TagManagerDrawer(
     viewModel: MainViewModel,
+    drawerController: DrawerController,
     isOpen: Boolean,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
-    
-    // 处理返回键关闭抽屉
-    val backPressCallback = remember {
-        object : androidx.activity.OnBackPressedCallback(false) {
-            override fun handleOnBackPressed() {
-                onClose()
-            }
-        }
-    }
-    
-    // 确保回调状态与isOpen同步
-    backPressCallback.isEnabled = isOpen
-    
-    // 使用DisposableEffect来管理返回键回调的生命周期
-    val dispatcherOwner = LocalOnBackPressedDispatcherOwner.current
-    DisposableEffect(isOpen, dispatcherOwner) {
-        if (dispatcherOwner != null) {
-            dispatcherOwner.onBackPressedDispatcher.addCallback(backPressCallback)
-        }
-        onDispose {
-            // 正确移除回调
-            backPressCallback.remove()
-        }
-    }
     
     // 创建一个拖动手势处理的channel
     val dragChannel = remember { Channel<Float>() }
@@ -167,6 +140,7 @@ fun TagManagerDrawer(
     ) {
         TagManagerContent(
             viewModel = viewModel,
+            drawerController = drawerController,
             onClose = onClose,
             dragChannel = dragChannel
         )
@@ -179,6 +153,7 @@ fun TagManagerDrawer(
 @Composable
 private fun TagManagerContent(
     viewModel: MainViewModel,
+    drawerController: DrawerController,
     onClose: () -> Unit,
     dragChannel: Channel<Float>
 ) {
@@ -380,7 +355,7 @@ private fun TagManagerContent(
                 
                 // 已删除图片管理入口
                 IconButton(
-                    onClick = { viewModel.navigateToDeletedImages() },
+                    onClick = { drawerController.openDeletedImagesOverlay() },
                     modifier = Modifier.size(40.dp)
                 ) {
                     Icon(

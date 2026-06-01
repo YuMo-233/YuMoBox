@@ -239,6 +239,18 @@ class MainActivity : ComponentActivity() {
                 // 如果ViewModel还未初始化，直接返回
                 val currentViewModel = viewModel ?: return
                 
+                // 优先检查删除归档覆盖层是否打开，如果打开则先关闭覆盖层
+                if (drawerController.isDeletedImagesOverlayOpen) {
+                    drawerController.closeDeletedImagesOverlay()
+                    return
+                }
+                
+                // 优先检查标签抽屉是否打开，如果打开则先关闭抽屉
+                if (drawerController.isTagManagerOpen) {
+                    drawerController.closeTagManager()
+                    return
+                }
+                
                 // 检查当前屏幕
                 val currentScreen = currentViewModel.currentScreen
                 
@@ -439,29 +451,6 @@ class MainActivity : ComponentActivity() {
                 AboutScreen(
                     viewModel = viewModel,
                     modifier = Modifier.padding(innerPadding)
-                )
-            }
-            // 已删除图片管理页面
-            AnimatedVisibility(
-                visible = currentScreen is Screen.DeletedImages,
-                enter = slideInHorizontally(
-                    initialOffsetX = { it },
-                    animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                ) + fadeIn(
-                    animationSpec = tween(durationMillis = 200)
-                ),
-                exit = slideOutHorizontally(
-                    targetOffsetX = { it },
-                    animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                ) + fadeOut(
-                    animationSpec = tween(durationMillis = 200)
-                ),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                val deletedImagesVm = androidx.lifecycle.viewmodel.compose.viewModel<com.example.yumoflatimagemanager.ui.viewmodel.DeletedImagesViewModel>()
-                com.example.yumoflatimagemanager.ui.screens.DeletedImagesScreen(
-                    onBack = { viewModel.navigateToAlbums() },
-                    viewModel = deletedImagesVm
                 )
             }
             // 相册详情页布局 - 添加进入和退出动画
@@ -683,12 +672,11 @@ class MainActivity : ComponentActivity() {
             }
         }
         
-        // 监听屏幕变化，切换到删除归档页面时自动关闭抽屉
+        // 监听屏幕变化，切换到特定页面时自动关闭抽屉
         LaunchedEffect(viewModel.currentScreen) {
             if (viewModel.currentScreen is Screen.AlbumDetail ||
                 viewModel.currentScreen is Screen.Settings ||
-                viewModel.currentScreen is Screen.About ||
-                viewModel.currentScreen is Screen.DeletedImages) {
+                viewModel.currentScreen is Screen.About) {
                 drawerController.closeTagManager()
             }
         }
@@ -696,9 +684,36 @@ class MainActivity : ComponentActivity() {
         // 标签管理侧边栏 - 移到Scaffold外部确保最高层级
         TagManagerDrawer(
             viewModel = viewModel,
+            drawerController = drawerController,
             isOpen = drawerController.isTagManagerOpen,
             onClose = { drawerController.closeTagManager() }
         )
+        
+        // 删除归档覆盖层 - 全屏覆盖，层级高于标签抽屉，带动画
+        AnimatedVisibility(
+            visible = drawerController.isDeletedImagesOverlayOpen,
+            enter = slideInHorizontally(
+                initialOffsetX = { it },
+                animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            ) + fadeIn(
+                animationSpec = tween(durationMillis = 200)
+            ),
+            exit = slideOutHorizontally(
+                targetOffsetX = { it },
+                animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            ) + fadeOut(
+                animationSpec = tween(durationMillis = 200)
+            ),
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(100f)
+        ) {
+            val deletedImagesVm = androidx.lifecycle.viewmodel.compose.viewModel<com.example.yumoflatimagemanager.ui.viewmodel.DeletedImagesViewModel>()
+            com.example.yumoflatimagemanager.ui.screens.DeletedImagesScreen(
+                onBack = { drawerController.closeDeletedImagesOverlay() },
+                viewModel = deletedImagesVm
+            )
+        }
         
         // Snackbar显示 - 移到最外层确保最高层级
         SnackbarHost(

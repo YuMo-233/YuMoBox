@@ -402,6 +402,10 @@ class MainViewModel(private val context: Context) : ViewModel() {
                     val mergedTagIds = listOf(tagIdsForExisting, crossRefTagIds).filter { it.isNotBlank() }.distinct().joinToString(",")
                     val mergedTagNames = listOf(tagNamesForExisting, crossRefTagNames).filter { it.isNotBlank() }.distinct().joinToString(",")
                     
+                    if (mergedTagNames.isEmpty() && mergedTagIds.isEmpty()) {
+                        continue
+                    }
+                    
                     val entity = com.example.yumoflatimagemanager.data.local.DeletedImageEntity(
                         originalPath = image.uri.toString(),
                         thumbnailPath = "",
@@ -420,6 +424,10 @@ class MainViewModel(private val context: Context) : ViewModel() {
                         val tag = db.tagDao().getTagById(ref.tagId)
                         tag?.name
                     }.joinToString(",")
+                    
+                    if (tagNames.isEmpty() && tagIds.isEmpty()) {
+                        continue
+                    }
                     
                     val entity = com.example.yumoflatimagemanager.data.local.DeletedImageEntity(
                         originalPath = image.uri.toString(),
