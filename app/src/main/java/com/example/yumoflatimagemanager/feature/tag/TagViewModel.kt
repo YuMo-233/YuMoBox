@@ -150,7 +150,9 @@ class TagViewModel(
             try {
                 val tagId = tagRepo.createTag(name.trim(), parentId = null)
                 println("DEBUG: 成功创建标签: $name, ID: $tagId")
-                onSuccess?.invoke(tagId)
+                withContext(Dispatchers.Main) {
+                    onSuccess?.invoke(tagId)
+                }
             } catch (e: Exception) {
                 println("ERROR: 创建标签失败: ${e.message}")
                 e.printStackTrace()
