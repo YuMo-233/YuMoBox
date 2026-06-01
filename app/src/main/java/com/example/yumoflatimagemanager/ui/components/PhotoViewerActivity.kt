@@ -77,6 +77,7 @@ data class ImageDetailInfo(
     val iso: String?,
     val latitude: Double?,
     val longitude: Double?,
+    val address: String = "",
     val histogramR: IntArray?,
     val histogramG: IntArray?,
     val histogramB: IntArray?
@@ -154,11 +155,6 @@ class PhotoViewerActivity : AppCompatActivity() {
         // 信息按钮
         findViewById<ImageButton>(R.id.btn_info).setOnClickListener {
             toggleInfoPanel()
-        }
-
-        // 遮罩点击关闭面板
-        findViewById<View>(R.id.info_overlay).setOnClickListener {
-            hideInfoPanel()
         }
     }
 
@@ -319,6 +315,44 @@ class PhotoViewerActivity : AppCompatActivity() {
             android.util.Log.e("PhotoViewer", "Failed to read EXIF: ${e.message}")
         }
 
+        // Resolve address from GPS
+        var address = ""
+        if (latitude != null && longitude != null && latitude != 0.0 && longitude != 0.0) {
+            try {
+                val geocoder = android.location.Geocoder(this)
+                if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    geocoder.getFromLocation(latitude, longitude, 1, object : android.location.Geocoder.GeocodeListener {
+                        override fun onGeocode(geocodes: MutableList<android.location.Address>) {
+                            if (geocodes.isNotEmpty()) {
+                                address = formatAddress(geocodes[0])
+                                if (isInfoPanelVisible) {
+                                    val info = ImageDetailInfo(
+                                        fileName = "", fileSize = 0, filePath = "", captureTime = null,
+                                        width = 0, height = 0, cameraMake = null, cameraModel = null,
+                                        focalLength = null, aperture = null, shutterSpeed = null, iso = null,
+                                        latitude = latitude, longitude = longitude, address = address,
+                                        histogramR = null, histogramG = null, histogramB = null
+                                    )
+                                    updateLocationInPanel(address)
+                                }
+                            }
+                        }
+                        override fun onError(errorMessage: String?) {
+                            android.util.Log.w("PhotoViewer", "Geocoder error: $errorMessage")
+                        }
+                    })
+                } else {
+                    @Suppress("DEPRECATION")
+                    val results = geocoder.getFromLocation(latitude, longitude, 1)
+                    if (results?.isNotEmpty() == true) {
+                        address = formatAddress(results[0])
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("PhotoViewer", "Geocoder failed: ${e.message}")
+            }
+        }
+
         // Histogram
         try {
             val bitmap = contentResolver.openInputStream(uri)?.use { stream ->
@@ -379,6 +413,7 @@ class PhotoViewerActivity : AppCompatActivity() {
             iso = iso,
             latitude = latitude,
             longitude = longitude,
+            address = address,
             histogramR = histogramR,
             histogramG = histogramG,
             histogramB = histogramB
@@ -469,11 +504,38 @@ class PhotoViewerActivity : AppCompatActivity() {
 
         // Location
         val rowLocation = findViewById<LinearLayout>(R.id.row_location)
-        val locStr = if (info.latitude != null && info.longitude != null) {
-            "${info.latitude}, ${info.longitude}"
+        val locStr = if (info.address.isNotBlank()) {
+            info.address
+        } else if (info.latitude != null && info.longitude != null) {
+            "${String.format("%.4f", info.latitude)}, ${String.format("%.4f", info.longitude)}"
         } else null
         findViewById<TextView>(R.id.value_location).text = locStr ?: ""
         rowLocation.isVisible = locStr != null
+    }
+
+    private fun formatAddress(addr: android.location.Address): String {
+        return buildString {
+            var first = true
+            addr.countryName?.takeIf { it.isNotBlank() }?.let { append(it); first = false }
+            addr.adminArea?.takeIf { it.isNotBlank() }?.let {
+                if (!first) append("-")
+                append(it)
+                first = false
+            }
+            addr.locality?.takeIf { it.isNotBlank() }?.let {
+                if (!first) append("-")
+                append(it)
+            }
+        }.takeIf { it.isNotBlank() } ?: "${String.format("%.4f", addr.latitude)}, ${String.format("%.4f", addr.longitude)}"
+    }
+
+    private fun updateLocationInPanel(address: String) {
+        runOnUiThread {
+            val tv = findViewById<TextView>(R.id.value_location)
+            val row = findViewById<LinearLayout>(R.id.row_location)
+            tv.text = address
+            row.visibility = android.view.View.VISIBLE
+        }
     }
 
     private fun formatFileSize(size: Long): String {

@@ -3,15 +3,15 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:fillViewport="true"
-    android:maxHeight="420dp"
+    android:maxHeight="320dp"
     android:background="@drawable/info_panel_frosted_bg">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:paddingHorizontal="20dp"
-        android:paddingVertical="18dp">
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="12dp">
 
         <!-- 名称行 -->
         <LinearLayout
@@ -24,18 +24,18 @@
             <TextView
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="0.3"
+                android:layout_weight="0.32"
                 android:text="@string/label_name"
                 android:textColor="#8A8A8A"
-                android:textSize="13sp" />
+                android:textSize="11sp" />
 
             <TextView
                 android:id="@+id/value_name"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="0.7"
+                android:layout_weight="0.68"
                 android:textColor="#1A1A1A"
-                android:textSize="13sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
         <!-- 时间行 -->
@@ -43,25 +43,25 @@
             android:id="@+id/row_time"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="8dp"
             android:orientation="horizontal"
             android:visibility="gone">
 
             <TextView
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="0.3"
+                android:layout_weight="0.32"
                 android:text="@string/label_time"
                 android:textColor="#8A8A8A"
-                android:textSize="13sp" />
+                android:textSize="11sp" />
 
             <TextView
                 android:id="@+id/value_time"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="0.7"
+                android:layout_weight="0.68"
                 android:textColor="#1A1A1A"
-                android:textSize="13sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
         <!-- 大小行 -->
@@ -69,25 +69,25 @@
             android:id="@+id/row_size"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="8dp"
             android:orientation="horizontal"
             android:visibility="gone">
 
             <TextView
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="0.3"
+                android:layout_weight="0.32"
                 android:text="@string/label_size"
                 android:textColor="#8A8A8A"
-                android:textSize="13sp" />
+                android:textSize="11sp" />
 
             <TextView
                 android:id="@+id/value_size"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="0.7"
+                android:layout_weight="0.68"
                 android:textColor="#1A1A1A"
-                android:textSize="13sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
         <!-- 参数行 -->
@@ -95,25 +95,25 @@
             android:id="@+id/row_params"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="8dp"
             android:orientation="horizontal"
             android:visibility="gone">
 
             <TextView
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="0.3"
+                android:layout_weight="0.32"
                 android:text="@string/label_params"
                 android:textColor="#8A8A8A"
-                android:textSize="13sp" />
+                android:textSize="11sp" />
 
             <TextView
                 android:id="@+id/value_params"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="0.7"
+                android:layout_weight="0.68"
                 android:textColor="#1A1A1A"
-                android:textSize="13sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
         <!-- 直方图 -->
@@ -121,7 +121,7 @@
             android:id="@+id/row_histogram"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
+            android:layout_marginTop="10dp"
             android:orientation="vertical"
             android:visibility="gone">
 
@@ -131,15 +131,15 @@
                 android:layout_height="wrap_content"
                 android:text="等效35mm胶片焦距"
                 android:textColor="#8A8A8A"
-                android:textSize="11sp" />
+                android:textSize="9sp" />
 
             <FrameLayout
                 android:layout_width="match_parent"
-                android:layout_height="80dp"
-                android:layout_marginTop="8dp"
+                android:layout_height="60dp"
+                android:layout_marginTop="6dp"
                 android:background="@drawable/histogram_bg"
                 android:paddingHorizontal="8dp"
-                android:paddingVertical="6dp">
+                android:paddingVertical="4dp">
 
                 <com.example.yumoflatimagemanager.ui.components.HistogramView
                     android:id="@+id/histogram_view"
@@ -152,11 +152,11 @@
                 android:id="@+id/row_exif_params"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="4dp"
                 android:background="@drawable/histogram_bg"
                 android:orientation="horizontal"
-                android:paddingHorizontal="12dp"
-                android:paddingVertical="8dp"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="6dp"
                 android:visibility="gone">
 
                 <TextView
@@ -165,7 +165,7 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:textColor="#6A6A6A"
-                    android:textSize="10sp" />
+                    android:textSize="9sp" />
 
                 <TextView
                     android:id="@+id/exif_aperture"
@@ -174,7 +174,7 @@
                     android:layout_weight="1"
                     android:gravity="center"
                     android:textColor="#6A6A6A"
-                    android:textSize="10sp" />
+                    android:textSize="9sp" />
 
                 <TextView
                     android:id="@+id/exif_shutter"
@@ -183,7 +183,7 @@
                     android:layout_weight="1"
                     android:gravity="center"
                     android:textColor="#6A6A6A"
-                    android:textSize="10sp" />
+                    android:textSize="9sp" />
 
                 <TextView
                     android:id="@+id/exif_iso"
@@ -192,14 +192,14 @@
                     android:layout_weight="1"
                     android:gravity="center"
                     android:textColor="#6A6A6A"
-                    android:textSize="10sp" />
+                    android:textSize="9sp" />
 
                 <TextView
                     android:id="@+id/exif_ev"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:textColor="#6A6A6A"
-                    android:textSize="10sp" />
+                    android:textSize="9sp" />
             </LinearLayout>
         </LinearLayout>
 
@@ -208,25 +208,25 @@
             android:id="@+id/row_path"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="8dp"
             android:orientation="horizontal"
             android:visibility="gone">
 
             <TextView
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="0.3"
+                android:layout_weight="0.32"
                 android:text="@string/label_path"
                 android:textColor="#8A8A8A"
-                android:textSize="13sp" />
+                android:textSize="11sp" />
 
             <TextView
                 android:id="@+id/value_path"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="0.7"
+                android:layout_weight="0.68"
                 android:textColor="#1A1A1A"
-                android:textSize="13sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
         <!-- 地点行 -->
@@ -234,25 +234,25 @@
             android:id="@+id/row_location"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="8dp"
             android:orientation="horizontal"
             android:visibility="gone">
 
             <TextView
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="0.3"
+                android:layout_weight="0.32"
                 android:text="@string/label_location"
                 android:textColor="#8A8A8A"
-                android:textSize="13sp" />
+                android:textSize="11sp" />
 
             <TextView
                 android:id="@+id/value_location"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="0.7"
+                android:layout_weight="0.68"
                 android:textColor="#1A1A1A"
-                android:textSize="13sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
     </LinearLayout>
