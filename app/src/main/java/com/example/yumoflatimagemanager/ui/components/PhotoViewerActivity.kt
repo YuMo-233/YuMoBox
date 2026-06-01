@@ -78,6 +78,7 @@ data class ImageDetailInfo(
     val latitude: Double?,
     val longitude: Double?,
     val address: String = "",
+    val tags: List<String> = emptyList(),
     val histogramR: IntArray?,
     val histogramG: IntArray?,
     val histogramB: IntArray?
@@ -176,7 +177,7 @@ class PhotoViewerActivity : AppCompatActivity() {
             .setDuration(250)
             .start()
 
-        val container = findViewById<LinearLayout>(R.id.info_panel_container)
+        val container = findViewById<View>(R.id.info_panel_container)
         container.visibility = View.VISIBLE
         container.translationY = -12f
         container.scaleX = 0.85f
@@ -198,7 +199,7 @@ class PhotoViewerActivity : AppCompatActivity() {
         infoPanelJob?.cancel()
         infoPanelJob = null
 
-        val container = findViewById<LinearLayout>(R.id.info_panel_container)
+        val container = findViewById<View>(R.id.info_panel_container)
         container.animate()
             .translationY(-12f)
             .scaleX(0.85f)
@@ -254,6 +255,7 @@ class PhotoViewerActivity : AppCompatActivity() {
         var histogramR: IntArray? = null
         var histogramG: IntArray? = null
         var histogramB: IntArray? = null
+        var tags: List<String> = emptyList()
 
         try {
             val projection = arrayOf(
@@ -262,7 +264,9 @@ class PhotoViewerActivity : AppCompatActivity() {
                 android.provider.MediaStore.Images.Media.DATA,
                 android.provider.MediaStore.Images.Media.DATE_TAKEN,
                 android.provider.MediaStore.Images.Media.WIDTH,
-                android.provider.MediaStore.Images.Media.HEIGHT
+                android.provider.MediaStore.Images.Media.HEIGHT,
+                android.provider.MediaStore.Images.Media.LATITUDE,
+                android.provider.MediaStore.Images.Media.LONGITUDE
             )
             contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) {
@@ -272,6 +276,8 @@ class PhotoViewerActivity : AppCompatActivity() {
                     val dateIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DATE_TAKEN)
                     val wIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.WIDTH)
                     val hIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.HEIGHT)
+                    val latIdx = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.LATITUDE)
+                    val lonIdx = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.LONGITUDE)
 
                     fileName = cursor.getString(nameIdx) ?: ""
                     fileSize = cursor.getLong(sizeIdx)
@@ -279,6 +285,8 @@ class PhotoViewerActivity : AppCompatActivity() {
                     captureTime = cursor.getLong(dateIdx)
                     width = cursor.getInt(wIdx)
                     height = cursor.getInt(hIdx)
+                    if (latIdx >= 0) latitude = cursor.getDouble(latIdx).takeIf { it != 0.0 }
+                    if (lonIdx >= 0) longitude = cursor.getDouble(lonIdx).takeIf { it != 0.0 }
                 }
             }
         } catch (e: Exception) {
@@ -287,8 +295,8 @@ class PhotoViewerActivity : AppCompatActivity() {
 
         // Read EXIF
         try {
-            contentResolver.openInputStream(uri)?.use { stream ->
-                val exif = ExifInterface(stream)
+            contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                val exif = ExifInterface(pfd.fileDescriptor)
                 if (cameraMake == null) cameraMake = exif.getAttribute(ExifInterface.TAG_MAKE)
                 if (cameraModel == null) cameraModel = exif.getAttribute(ExifInterface.TAG_MODEL)
                 val fl = exif.getAttribute(ExifInterface.TAG_FOCAL_LENGTH)
@@ -302,17 +310,55 @@ class PhotoViewerActivity : AppCompatActivity() {
                     }
                 }
                 iso = exif.getAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY)
+
                 val lat = exif.getAttribute(ExifInterface.TAG_GPS_LATITUDE)
                 val latRef = exif.getAttribute(ExifInterface.TAG_GPS_LATITUDE_REF)
                 val lon = exif.getAttribute(ExifInterface.TAG_GPS_LONGITUDE)
                 val lonRef = exif.getAttribute(ExifInterface.TAG_GPS_LONGITUDE_REF)
+
                 if (lat != null && latRef != null && lon != null && lonRef != null) {
                     latitude = parseGps(lat, latRef)
                     longitude = parseGps(lon, lonRef)
                 }
             }
         } catch (e: Exception) {
-            android.util.Log.e("PhotoViewer", "Failed to read EXIF: ${e.message}")
+            android.util.Log.e("PhotoViewer", "EXIF read failed: ${e.message}", e)
+        }
+
+        // 查询标签：优先用哈希匹配（新方式），回退到路径匹配（旧方式）
+        if (filePath.isNotEmpty()) {
+            tags = try {
+                val db = com.example.yumoflatimagemanager.data.local.AppDatabase.get(this)
+                kotlinx.coroutines.runBlocking {
+                    val allTags = com.example.yumoflatimagemanager.data.model.TagFileManager.getAllTags()
+
+                    // 新方式：通过哈希匹配
+                    val hash = com.example.yumoflatimagemanager.utils.ImageHashCalculator.calculateImageHash(this@PhotoViewerActivity, uri)
+                    if (hash != null) {
+                        val hashMatchedTags = allTags.filter { tag ->
+                            tag.imageHashes.contains(hash) || tag.hashToPathMap.containsKey(hash)
+                        }
+                        if (hashMatchedTags.isNotEmpty()) {
+                            hashMatchedTags.map { it.name }
+                        } else {
+                            // 回退到旧方式：路径匹配
+                            val refs = db.tagDao().getTagsByMediaPath(filePath)
+                            refs.mapNotNull { ref ->
+                                allTags.find { it.id == ref.tagId }?.name
+                            }
+                        }
+                    } else {
+                        // 哈希计算失败，回退到路径匹配
+                        val refs = db.tagDao().getTagsByMediaPath(filePath)
+                        refs.mapNotNull { ref ->
+                            allTags.find { it.id == ref.tagId }?.name
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("PhotoViewer", "Failed to query tags: ${e.message}")
+                emptyList()
+            }
         }
 
         // Resolve address from GPS
@@ -324,17 +370,8 @@ class PhotoViewerActivity : AppCompatActivity() {
                     geocoder.getFromLocation(latitude, longitude, 1, object : android.location.Geocoder.GeocodeListener {
                         override fun onGeocode(geocodes: MutableList<android.location.Address>) {
                             if (geocodes.isNotEmpty()) {
-                                address = formatAddress(geocodes[0])
-                                if (isInfoPanelVisible) {
-                                    val info = ImageDetailInfo(
-                                        fileName = "", fileSize = 0, filePath = "", captureTime = null,
-                                        width = 0, height = 0, cameraMake = null, cameraModel = null,
-                                        focalLength = null, aperture = null, shutterSpeed = null, iso = null,
-                                        latitude = latitude, longitude = longitude, address = address,
-                                        histogramR = null, histogramG = null, histogramB = null
-                                    )
-                                    updateLocationInPanel(address)
-                                }
+                                val addr = formatAddress(geocodes[0])
+                                updateLocationInPanel(addr)
                             }
                         }
                         override fun onError(errorMessage: String?) {
@@ -414,25 +451,41 @@ class PhotoViewerActivity : AppCompatActivity() {
             latitude = latitude,
             longitude = longitude,
             address = address,
+            tags = tags,
             histogramR = histogramR,
             histogramG = histogramG,
             histogramB = histogramB
         )
     }
 
-    private fun parseGps(coord: String, ref: String): Double {
+    private fun parseGps(coord: String, ref: String): Double? {
         return try {
             val parts = coord.split(",")
             if (parts.size == 3) {
-                val d = parts[0].toDouble()
-                val m = parts[1].toDouble()
-                val s = parts[2].toDouble()
-                var decimal = d + m / 60.0 + s / 3600.0
-                if (ref == "S" || ref == "W") decimal = -decimal
-                decimal
-            } else 0.0
+                val d = parseRational(parts[0])
+                val m = parseRational(parts[1])
+                val s = parseRational(parts[2])
+                if (d != null && m != null && s != null) {
+                    var decimal = d + m / 60.0 + s / 3600.0
+                    if (ref == "S" || ref == "W") decimal = -decimal
+                    decimal
+                } else null
+            } else null
         } catch (e: Exception) {
-            0.0
+            null
+        }
+    }
+
+    private fun parseRational(value: String): Double? {
+        return try {
+            if (value.contains("/")) {
+                val (num, den) = value.split("/")
+                num.toDouble() / den.toDouble()
+            } else {
+                value.toDouble()
+            }
+        } catch (e: Exception) {
+            null
         }
     }
 
@@ -504,13 +557,23 @@ class PhotoViewerActivity : AppCompatActivity() {
 
         // Location
         val rowLocation = findViewById<LinearLayout>(R.id.row_location)
-        val locStr = if (info.address.isNotBlank()) {
-            info.address
-        } else if (info.latitude != null && info.longitude != null) {
-            "${String.format("%.4f", info.latitude)}, ${String.format("%.4f", info.longitude)}"
-        } else null
+        val locStr = when {
+            info.address.isNotBlank() -> info.address
+            info.latitude != null && info.longitude != null ->
+                "${String.format("%.4f", info.latitude)}, ${String.format("%.4f", info.longitude)}"
+            else -> null
+        }
         findViewById<TextView>(R.id.value_location).text = locStr ?: ""
         rowLocation.isVisible = locStr != null
+
+        // Tags
+        val rowTags = findViewById<LinearLayout>(R.id.row_tags)
+        if (info.tags.isNotEmpty()) {
+            findViewById<TextView>(R.id.value_tags).text = info.tags.joinToString("  ")
+            rowTags.isVisible = true
+        } else {
+            rowTags.isVisible = false
+        }
     }
 
     private fun formatAddress(addr: android.location.Address): String {

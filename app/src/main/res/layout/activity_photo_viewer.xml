@@ -65,7 +65,7 @@
             <View
                 android:layout_width="0dp"
                 android:layout_height="1dp"
-                android:layout_weight="0.15"
+                android:layout_weight="0.075"
                 android:visibility="invisible" />
 
             <include
@@ -73,12 +73,12 @@
                 layout="@layout/info_panel_layout"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="0.7" />
+                android:layout_weight="0.85" />
 
             <View
                 android:layout_width="0dp"
                 android:layout_height="1dp"
-                android:layout_weight="0.15"
+                android:layout_weight="0.075"
                 android:visibility="invisible" />
         </LinearLayout>
     </FrameLayout>
