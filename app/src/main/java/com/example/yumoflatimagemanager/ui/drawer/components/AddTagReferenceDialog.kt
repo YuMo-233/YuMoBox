@@ -89,15 +89,15 @@ fun AddTagReferenceDialog(
                     Button(
                         onClick = {
                             if (searchQuery.isNotBlank()) {
-                                viewModel?.addTag(
-                                    name = searchQuery.trim(),
-                                    onSuccess = { newTagId ->
-                                        // 创建成功后，将新标签转换为TagEntity对象并触发选择
-                                        val newTag = TagEntity(id = newTagId, name = searchQuery.trim())
-                                        onSelect(newTag)
-                                        onDismiss()
-                                    }
-                                )
+                                val name = searchQuery.trim()
+                                viewModel?.let { vm ->
+                                    val parentTagId = vm.selectedTagForReference ?: return@Button
+                                    vm.createTagAndReferenceImmediate(
+                                        parentTagId = parentTagId,
+                                        tagName = name,
+                                        onDismiss = onDismiss
+                                    )
+                                }
                             }
                         },
                         modifier = Modifier

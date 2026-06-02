@@ -5,39 +5,26 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.data.AlbumType
+import com.example.yumoflatimagemanager.data.PendingAlbumStorage
 import com.example.yumoflatimagemanager.data.SortConfig
+import com.example.yumoflatimagemanager.media.AlbumPathHelper
 import com.example.yumoflatimagemanager.R
 
 /**
  * 相册管理器，负责处理相册相关的状态和逻辑
  */
 interface AlbumManager {
-    // 当前选中的相册
     var selectedAlbum: Album?
-    
-    // 主要相册列表
     var mainAlbums: List<Album>
-    
-    // 自定义相册列表
     var customAlbums: List<Album>
-    
-    // 合并后的相册列表
     var mergedAlbums: List<Album>
     
-    // 切换到指定相册
     fun switchToAlbum(album: Album)
-    
-    // 创建新相册
-    fun createAlbum(name: String): Album
-    
-    // 更新相册排序配置
+    fun createAlbum(name: String, pendingAlbumStorage: PendingAlbumStorage? = null): Album
     fun updateAlbumSortConfig(album: Album, sortConfig: SortConfig): Album
-    
-    // 删除相册
-    fun deleteAlbum(album: Album)
-    
-    // 重命名相册
+    fun deleteAlbum(album: Album, pendingAlbumStorage: PendingAlbumStorage? = null)
     fun renameAlbum(album: Album, newName: String): Boolean
+    fun graduatePendingAlbum(album: Album, pendingAlbumStorage: PendingAlbumStorage): Album
 }
 
 /**
@@ -53,57 +40,76 @@ class AlbumManagerImpl : AlbumManager {
         selectedAlbum = album
     }
     
-    override fun deleteAlbum(album: Album) {
-        // 根据相册类型从相应的列表中移除
+    override fun deleteAlbum(album: Album, pendingAlbumStorage: PendingAlbumStorage?) {
         if (album.type == AlbumType.MAIN) {
             mainAlbums = mainAlbums.filter { it.id != album.id }
         } else {
             customAlbums = customAlbums.filter { it.id != album.id }
         }
         
-        // 从合并后的列表中移除
         mergedAlbums = mergedAlbums.filter { it.id != album.id }
         
-        // 如果删除的是当前选中的相册，清除选中状态
         if (selectedAlbum?.id == album.id) {
             selectedAlbum = null
         }
+        
+        if (album.isPending && album.folderPath != null) {
+            pendingAlbumStorage?.removePendingPath(album.folderPath)
+            AlbumPathHelper.deleteEmptyAlbumFolder(album.folderPath)
+        }
     }
     
-    override fun createAlbum(name: String): Album {
+    override fun createAlbum(name: String, pendingAlbumStorage: PendingAlbumStorage?): Album {
+        val folderPath = AlbumPathHelper.getNewAlbumFolderPath(name)
+        AlbumPathHelper.createAlbumFolder(folderPath)
+        pendingAlbumStorage?.addPendingPath(folderPath)
+        
         val newAlbum = Album(
             id = "custom_${System.currentTimeMillis()}",
             name = name,
-            coverImage = R.drawable.ic_launcher_background, // 默认封面图片
-            coverUri = null, // 初始没有封面
+            coverImage = R.drawable.ic_launcher_background,
+            coverUri = null,
             count = 0,
             type = AlbumType.CUSTOM,
-            sortConfig = SortConfig() // 设置默认排序配置
+            sortConfig = SortConfig(),
+            folderPath = folderPath,
+            isPending = true
         )
         
-        // 更新自定义相册列表
         customAlbums = customAlbums + newAlbum
-        
-        // 更新合并后的相册列表
         mergedAlbums = mergedAlbums + newAlbum
         
         return newAlbum
     }
     
+    override fun graduatePendingAlbum(album: Album, pendingAlbumStorage: PendingAlbumStorage): Album {
+        if (!album.isPending || album.folderPath == null) return album
+        
+        pendingAlbumStorage.removePendingPath(album.folderPath)
+        
+        val graduatedAlbum = album.copy(isPending = false)
+        
+        customAlbums = customAlbums.map { if (it.id == album.id) graduatedAlbum else it }
+        mergedAlbums = mergedAlbums.map { if (it.id == album.id) graduatedAlbum else it }
+        
+        if (selectedAlbum?.id == album.id) {
+            selectedAlbum = graduatedAlbum
+        }
+        
+        return graduatedAlbum
+    }
+    
     override fun updateAlbumSortConfig(album: Album, sortConfig: SortConfig): Album {
         val updatedAlbum = album.copy(sortConfig = sortConfig)
         
-        // 根据相册类型更新相应的列表
         if (album.type == AlbumType.MAIN) {
             mainAlbums = mainAlbums.map { if (it.id == album.id) updatedAlbum else it }
         } else {
             customAlbums = customAlbums.map { if (it.id == album.id) updatedAlbum else it }
         }
         
-        // 更新合并后的相册列表
         mergedAlbums = mergedAlbums.map { if (it.id == album.id) updatedAlbum else it }
         
-        // 如果是当前选中的相册，也更新选中的相册
         if (selectedAlbum?.id == album.id) {
             selectedAlbum = updatedAlbum
         }
@@ -112,21 +118,15 @@ class AlbumManagerImpl : AlbumManager {
     }
     
     override fun renameAlbum(album: Album, newName: String): Boolean {
-        // 主要相册不能重命名
         if (album.type == AlbumType.MAIN) {
             return false
         }
         
-        // 创建重命名后的相册对象
         val renamedAlbum = album.copy(name = newName)
         
-        // 更新自定义相册列表
         customAlbums = customAlbums.map { if (it.id == album.id) renamedAlbum else it }
-        
-        // 更新合并后的相册列表
         mergedAlbums = mergedAlbums.map { if (it.id == album.id) renamedAlbum else it }
         
-        // 如果是当前选中的相册，也更新选中的相册
         if (selectedAlbum?.id == album.id) {
             selectedAlbum = renamedAlbum
         }

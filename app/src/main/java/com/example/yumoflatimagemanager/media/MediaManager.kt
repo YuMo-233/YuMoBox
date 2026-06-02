@@ -11,6 +11,7 @@ import com.example.yumoflatimagemanager.data.SortDirection
 import com.example.yumoflatimagemanager.data.SortType
 import com.example.yumoflatimagemanager.R
 import com.example.yumoflatimagemanager.secure.SecureModeManager
+import com.example.yumoflatimagemanager.utils.naturalCompare
 
 /**
  * 媒体管理器，负责加载和管理设备上的媒体文件
@@ -187,7 +188,11 @@ object MediaManager {
     /**
      * 从设备扫描所有包含图片的文件夹并创建相册
      */
-    fun scanMediaFolders(context: Context, allImages: List<ImageItem>): List<Album> {
+    fun scanMediaFolders(
+        context: Context,
+        allImages: List<ImageItem>,
+        pendingAlbumPaths: Set<String> = emptySet()
+    ): List<Album> {
         val folderMap = mutableMapOf<String, MutableList<ImageItem>>()
         val albums = mutableListOf<Album>()
         
@@ -198,6 +203,11 @@ object MediaManager {
         
         // 为每个文件夹创建相册
         for ((folderPath, images) in folderMap) {
+            // 跳过待转正的临时相册路径
+            if (pendingAlbumPaths.contains(folderPath)) {
+                continue
+            }
+            
             // 提取文件夹名称（处理各种路径格式，包括中文路径）
             val folderName = extractFolderName(folderPath)
             
@@ -262,7 +272,7 @@ object MediaManager {
                 SortType.NAME -> {
                     val name1 = image1.name ?: ""
                     val name2 = image2.name ?: ""
-                    name1.compareTo(name2, ignoreCase = true)
+                    naturalCompare(name1, name2)
                 }
                 SortType.SIZE -> image1.size.compareTo(image2.size)
                 SortType.IMAGE_COUNT -> 0 // 图片数量排序不适用于单个图片

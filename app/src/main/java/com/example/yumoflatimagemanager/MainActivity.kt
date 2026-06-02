@@ -9,19 +9,35 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.zIndex
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
@@ -51,35 +67,22 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.MediaStore
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Text
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.ui.graphics.Color
 import androidx.activity.compose.BackHandler
-import androidx.compose.ui.platform.LocalContext
 import android.app.Activity
 import androidx.core.app.ShareCompat
 import java.util.Date
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import com.example.yumoflatimagemanager.ui.components.AlbumDetailTopAppBar
 import com.example.yumoflatimagemanager.ui.components.SelectionBottomBar
 import com.example.yumoflatimagemanager.ui.components.CreateAlbumDialog
@@ -333,14 +336,11 @@ class MainActivity : ComponentActivity() {
     var showCreateAlbumDialog by remember { mutableStateOf(false) }
     // 移动对话框显示状态
     var showMoveDialog by remember { mutableStateOf(false) }
-    // Snackbar状态
-    val snackbarHostState = remember { SnackbarHostState() }
     val tagViewModel = viewModel.tagViewModel
-    // 监听撤回消息状态
-    val showUndoDeleteMessage = viewModel.showUndoDeleteMessage
-    val deletedTagName = viewModel.deletedTagName
-    val showUndoDeleteTagGroupMessage = tagViewModel.showUndoDeleteTagGroupMessage
-    val deletedTagGroupName = tagViewModel.deletedTagGroupName
+
+    val undoMessageState = remember { mutableStateOf("") }
+    val undoAction = remember { mutableStateOf<(() -> Unit)?>(null) }
+    val undoHideCallback = remember { mutableStateOf<(() -> Unit)?>(null) }
     
         // 检查并请求权限
         CheckAndRequestPermissions(viewModel, manageAllFilesLauncher)
@@ -484,7 +484,8 @@ class MainActivity : ComponentActivity() {
                         viewModel.createNewAlbum(albumName)
                         showCreateAlbumDialog = false
                     },
-                    onCancel = { showCreateAlbumDialog = false }
+                    onCancel = { showCreateAlbumDialog = false },
+                    customAlbums = viewModel.customAlbums
                 )
             }
             
@@ -716,42 +717,158 @@ class MainActivity : ComponentActivity() {
         }
         
         // Snackbar显示 - 移到最外层确保最高层级
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .zIndex(20f)
-        )
-        
-        // 显示标签组撤回删除提示
-        LaunchedEffect(showUndoDeleteTagGroupMessage) {
-            if (showUndoDeleteTagGroupMessage && deletedTagGroupName.isNotEmpty()) {
-                val result = snackbarHostState.showSnackbar(
-                    message = "已删除标签组 $deletedTagGroupName",
-                    actionLabel = "撤回",
-                    duration = androidx.compose.material3.SnackbarDuration.Short
-                )
-                if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
-                    tagViewModel.undoDeleteTagGroup()
-                }
-                tagViewModel.hideUndoDeleteTagGroupMessage()
-            }
-        }
+    var undoMessageId by remember { mutableLongStateOf(0L) }
+    var snackbarTrigger by remember { mutableStateOf(false) }
 
-        // 显示撤回删除提示
-        LaunchedEffect(showUndoDeleteMessage) {
-            if (showUndoDeleteMessage && deletedTagName.isNotEmpty()) {
-                val result = snackbarHostState.showSnackbar(
-                    message = "已删除 $deletedTagName",
-                    actionLabel = "撤回",
-                    duration = androidx.compose.material3.SnackbarDuration.Short
-                )
-                if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
-                    // 用户点击了撤回
-                    viewModel.undoDeleteTag()
+    LaunchedEffect(viewModel.showUndoDeleteMessage, viewModel.deletedTagName) {
+        if (viewModel.showUndoDeleteMessage && viewModel.deletedTagName.isNotEmpty()) {
+            undoMessageId++
+            snackbarTrigger = true
+        }
+    }
+
+    LaunchedEffect(tagViewModel.showUndoDeleteTagGroupMessage, tagViewModel.deletedTagGroupName) {
+        if (tagViewModel.showUndoDeleteTagGroupMessage && tagViewModel.deletedTagGroupName.isNotEmpty()) {
+            undoMessageId++
+            snackbarTrigger = true
+        }
+    }
+
+    UndoSnackbar(
+        messageId = undoMessageId,
+        visible = snackbarTrigger,
+        message = when {
+            viewModel.showUndoDeleteMessage && viewModel.deletedTagName.isNotEmpty() -> "已删除 ${viewModel.deletedTagName}"
+            tagViewModel.showUndoDeleteTagGroupMessage && tagViewModel.deletedTagGroupName.isNotEmpty() -> "已删除标签组 ${tagViewModel.deletedTagGroupName}"
+            else -> ""
+        },
+        onUndo = {
+            when {
+                viewModel.showUndoDeleteMessage -> viewModel.undoDeleteTag()
+                tagViewModel.showUndoDeleteTagGroupMessage -> tagViewModel.undoDeleteTagGroup()
+            }
+        },
+        onDismiss = {
+            snackbarTrigger = false
+            viewModel.hideUndoDeleteMessage()
+            tagViewModel.hideUndoDeleteTagGroupMessage()
+        }
+    )
+    }
+}
+
+/**
+ * 简约风格撤回 Snackbar
+ * 悬浮圆角卡片，深色半透明，带 4 秒倒计时进度条，弹出/关闭有缩放+滑入滑出动画
+ */
+@Composable
+private fun UndoSnackbar(
+    messageId: Long,
+    visible: Boolean,
+    message: String,
+    onUndo: (() -> Unit)?,
+    onDismiss: (() -> Unit)?
+) {
+    val countdownMillis = 4000L
+    val running = remember { mutableStateOf(true) }
+    val remaining = remember { mutableLongStateOf(countdownMillis) }
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            running.value = true
+            remaining.value = countdownMillis
+            val start = System.currentTimeMillis()
+            while (running.value && System.currentTimeMillis() - start < countdownMillis) {
+                remaining.value = countdownMillis - (System.currentTimeMillis() - start)
+                kotlinx.coroutines.delay(16)
+            }
+            if (running.value) {
+                running.value = false
+                onDismiss?.invoke()
+            }
+        } else {
+            running.value = false
+        }
+    }
+
+    LaunchedEffect(messageId) {
+        running.value = true
+        remaining.value = countdownMillis
+    }
+
+    val progress = (remaining.longValue.toFloat() / countdownMillis).coerceIn(0f, 1f)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(20f),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        AnimatedVisibility(
+            visible = visible,
+            enter = slideInVertically(initialOffsetY = { it / 4 }) +
+                    fadeIn(animationSpec = tween(250, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
+                    scaleIn(
+                        initialScale = 0.9f,
+                        animationSpec = tween(250, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                    ),
+            exit = slideOutVertically(targetOffsetY = { it / 4 }) +
+                    fadeOut(animationSpec = tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
+                    scaleOut(
+                        targetScale = 0.95f,
+                        animationSpec = tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                    )
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 20.dp)
+                    .clickable {
+                        running.value = false
+                        onDismiss?.invoke()
+                    },
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xFF1C1C1E).copy(alpha = 0.85f),
+                tonalElevation = 6.dp
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.92f),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        TextButton(
+                            onClick = {
+                                running.value = false
+                                onUndo?.invoke()
+                                onDismiss?.invoke()
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "撤回",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White.copy(alpha = 0.85f)
+                            )
+                        }
+                    }
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .padding(top = 8.dp),
+                        color = Color.White.copy(alpha = 0.5f),
+                        trackColor = Color.Transparent
+                    )
                 }
-                // 重置状态
-                viewModel.hideUndoDeleteMessage()
             }
         }
     }

@@ -61,7 +61,7 @@ class TagCrudManager(
     }
     
     /**
-     * 添加新标签
+     * 添加新标签（带防抖，用于普通创建场景）
      */
     fun addTag(name: String, onSuccess: ((Long) -> Unit)? = null) {
         val trimmedName = name.trim()
@@ -97,6 +97,40 @@ class TagCrudManager(
                         "创建标签失败: ${e.message}",
                         Toast.LENGTH_LONG
                     ).show()
+                }
+            }
+        }
+    }
+    
+    /**
+     * 添加新标签（无防抖，用于引用对话框快速创建）
+     * @return 创建成功后通过回调返回tagId，失败则Toast提示
+     */
+    fun addTagImmediate(name: String, onSuccess: (Long) -> Unit, onError: (String) -> Unit) {
+        val trimmedName = name.trim()
+        if (trimmedName.isBlank()) {
+            onError("标签名称不能为空")
+            return
+        }
+        
+        val validationError = validateTagName(trimmedName)
+        if (validationError != null) {
+            onError(validationError)
+            return
+        }
+        
+        scope.launch {
+            try {
+                val tagId = tagRepo.createTag(trimmedName, parentId = null)
+                println("DEBUG: 成功创建标签(即时): $trimmedName, ID: $tagId")
+                withContext(Dispatchers.Main) {
+                    onSuccess(tagId)
+                }
+            } catch (e: Exception) {
+                println("ERROR: 创建标签失败: ${e.message}")
+                e.printStackTrace()
+                withContext(Dispatchers.Main) {
+                    onError("创建标签失败: ${e.message}")
                 }
             }
         }

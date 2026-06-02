@@ -265,6 +265,37 @@ class TagViewModelNew(
         }
     }
     
+    /**
+     * 在引用对话框中创建新标签并添加引用（乐观更新）
+     * 立即关闭弹窗，后台完成创建+引用
+     */
+    fun createTagAndReferenceImmediate(parentTagId: Long, tagName: String, onDismiss: () -> Unit) {
+        val trimmedName = tagName.trim()
+        if (trimmedName.isBlank()) return
+        
+        // 乐观更新：立即把pending引用加入状态
+        val tempPendingTag = TagEntity(id = -System.currentTimeMillis(), name = trimmedName)
+        tagState.addPendingReference(parentTagId, tempPendingTag)
+        
+        // 立即关闭弹窗
+        hideAddTagReferenceDialog()
+        
+        // 后台创建标签+添加引用
+        crudManager.addTagImmediate(
+            name = trimmedName,
+            onSuccess = { tagId ->
+                // 移除pending，添加真实引用
+                tagState.removePendingReference(parentTagId, tempPendingTag.id)
+                addTagReference(parentTagId, tagId)
+            },
+            onError = { errorMsg ->
+                // 失败回滚
+                tagState.removePendingReference(parentTagId, tempPendingTag.id)
+                android.widget.Toast.makeText(context, errorMsg, android.widget.Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+    
     fun removeTagReference(parentTagId: Long, childTagId: Long) {
         viewModelScope.launch {
             crudManager.removeTagReference(parentTagId, childTagId)

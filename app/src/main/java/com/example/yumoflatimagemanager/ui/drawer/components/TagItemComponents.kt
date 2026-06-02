@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.yumoflatimagemanager.MainViewModel
+import com.example.yumoflatimagemanager.data.local.TagReferenceEntity
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
 import sh.calvin.reorderable.ReorderableCollectionItemScope
 import sh.calvin.reorderable.ReorderableListItemScope
@@ -301,8 +302,20 @@ fun TagItem(
                     tagWithChildren.referencedTags.sortedBy { it.sortOrder }
                 }
                 
+                // 合并pending引用（乐观更新）
+                val pendingRefs = viewModel.pendingTagReferences[tagWithChildren.tag.id] ?: emptyList()
+                val combinedList = remember(referencedTagsList, pendingRefs) {
+                    referencedTagsList + pendingRefs.map { pending ->
+                        TagReferenceEntity(
+                            parentTagId = tagWithChildren.tag.id,
+                            childTagId = pending.id,
+                            sortOrder = Int.MAX_VALUE
+                        )
+                    }
+                }
+                
                 ReorderableColumn(
-                    list = referencedTagsList,
+                    list = combinedList,
                     onSettle = { fromIndex, toIndex ->
                         // 更新引用标签的排序
                         viewModel.moveChildTag(tagWithChildren.tag.id, fromIndex, toIndex)
@@ -311,20 +324,51 @@ fun TagItem(
                 ) { index, ref, isDragging ->
                     key(ref.childTagId) {
                         ReorderableItem {
-                            ReferencedTagTreeItem(
-                                parentTagId = tagWithChildren.tag.id,
-                                childTagId = ref.childTagId,
-                                viewModel = viewModel,
-                                level = level + 1,
-                                useReferencedTagExpansion = true,  // 引用标签始终使用引用展开状态
-                                reorderableScope = this@ReorderableItem
-                            )
+                            if (ref.childTagId < 0) {
+                                // Pending引用：显示loading态
+                                PendingReferenceItem(
+                                    name = pendingRefs.find { it.id == ref.childTagId }?.name ?: "加载中...",
+                                    level = level + 1
+                                )
+                            } else {
+                                ReferencedTagTreeItem(
+                                    parentTagId = tagWithChildren.tag.id,
+                                    childTagId = ref.childTagId,
+                                    viewModel = viewModel,
+                                    level = level + 1,
+                                    useReferencedTagExpansion = true,
+                                    reorderableScope = this@ReorderableItem
+                                )
+                            }
                         }
                     }
                 }
             }
         }
     }
+    }
+}
+
+@Composable
+fun PendingReferenceItem(name: String, level: Int) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = (level * 24).dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(12.dp),
+            strokeWidth = 1.5.dp,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(
+            text = name,
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+            fontStyle = FontStyle.Italic
+        )
     }
 }
 

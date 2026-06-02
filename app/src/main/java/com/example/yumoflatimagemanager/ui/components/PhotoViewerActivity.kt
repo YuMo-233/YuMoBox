@@ -41,6 +41,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -237,7 +239,7 @@ class PhotoViewerActivity : AppCompatActivity() {
         }
     }
 
-    private fun buildImageInfo(uri: Uri): ImageDetailInfo {
+    private suspend fun buildImageInfo(uri: Uri): ImageDetailInfo {
         var fileName = ""
         var fileSize = 0L
         var filePath = ""
@@ -367,17 +369,7 @@ class PhotoViewerActivity : AppCompatActivity() {
             try {
                 val geocoder = android.location.Geocoder(this)
                 if (android.os.Build.VERSION.SDK_INT >= 33) {
-                    geocoder.getFromLocation(latitude, longitude, 1, object : android.location.Geocoder.GeocodeListener {
-                        override fun onGeocode(geocodes: MutableList<android.location.Address>) {
-                            if (geocodes.isNotEmpty()) {
-                                val addr = formatAddress(geocodes[0])
-                                updateLocationInPanel(addr)
-                            }
-                        }
-                        override fun onError(errorMessage: String?) {
-                            android.util.Log.w("PhotoViewer", "Geocoder error: $errorMessage")
-                        }
-                    })
+                    address = resolveAddressGeocoder(geocoder, latitude, longitude)
                 } else {
                     @Suppress("DEPRECATION")
                     val results = geocoder.getFromLocation(latitude, longitude, 1)
@@ -590,6 +582,25 @@ class PhotoViewerActivity : AppCompatActivity() {
                 append(it)
             }
         }.takeIf { it.isNotBlank() } ?: "${String.format("%.4f", addr.latitude)}, ${String.format("%.4f", addr.longitude)}"
+    }
+
+    private suspend fun resolveAddressGeocoder(geocoder: android.location.Geocoder, lat: Double, lon: Double): String {
+        return suspendCancellableCoroutine { cont ->
+            geocoder.getFromLocation(lat, lon, 1, object : android.location.Geocoder.GeocodeListener {
+                override fun onGeocode(geocodes: MutableList<android.location.Address>) {
+                    if (!cont.isCompleted) {
+                        val result = if (geocodes.isNotEmpty()) formatAddress(geocodes[0]) else ""
+                        cont.resume(result) {}
+                    }
+                }
+                override fun onError(errorMessage: String?) {
+                    if (!cont.isCompleted) {
+                        android.util.Log.w("PhotoViewer", "Geocoder error: $errorMessage")
+                        cont.resume("") {}
+                    }
+                }
+            })
+        }
     }
 
     private fun updateLocationInPanel(address: String) {

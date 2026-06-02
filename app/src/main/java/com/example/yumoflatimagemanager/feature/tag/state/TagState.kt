@@ -61,6 +61,10 @@ class TagState {
     var tagReferenceRefreshTrigger by mutableStateOf(0L)
         private set
     
+    /** 待确认的引用（乐观更新用，key=parentTagId, value=list of pending child tags） */
+    var pendingTagReferences by mutableStateOf<Map<Long, List<com.example.yumoflatimagemanager.data.local.TagEntity>>>(emptyMap())
+        private set
+    
     // ==================== 更新方法 ====================
     
     fun updateActiveTagFilterIds(ids: Set<Long>) {
@@ -127,6 +131,31 @@ class TagState {
     
     fun triggerTagReferenceRefresh() {
         tagReferenceRefreshTrigger = System.currentTimeMillis()
+    }
+    
+    fun addPendingReference(parentTagId: Long, childTag: com.example.yumoflatimagemanager.data.local.TagEntity) {
+        val current = pendingTagReferences.toMutableMap()
+        val pending = current.getOrPut(parentTagId) { emptyList() }.toMutableList()
+        pending.add(childTag)
+        current[parentTagId] = pending
+        pendingTagReferences = current
+    }
+    
+    fun removePendingReference(parentTagId: Long, childTagId: Long) {
+        val current = pendingTagReferences.toMutableMap()
+        current[parentTagId]?.let { pending ->
+            val filtered = pending.filter { it.id != childTagId }
+            if (filtered.isEmpty()) {
+                current.remove(parentTagId)
+            } else {
+                current[parentTagId] = filtered
+            }
+            pendingTagReferences = current
+        }
+    }
+    
+    fun clearPendingReferences() {
+        pendingTagReferences = emptyMap()
     }
     
     fun clearAllFilters() {
