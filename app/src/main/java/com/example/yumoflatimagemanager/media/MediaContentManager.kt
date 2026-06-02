@@ -90,7 +90,7 @@ class MediaContentManager(private val context: Context) {
     /**
      * 加载所有媒体内容 - 同步版本
      */
-    fun loadAllMedia(pendingAlbumPaths: Set<String> = emptySet()) {
+    fun loadAllMedia() {
         if (isLoadingMedia) return
         
         isLoadingMedia = true
@@ -102,7 +102,7 @@ class MediaContentManager(private val context: Context) {
         allVideos = MediaManager.loadVideosFromDevice(context)
         
         // 扫描相册
-        scanAlbums(pendingAlbumPaths)
+        scanAlbums()
         
         isLoadingMedia = false
     }
@@ -110,7 +110,7 @@ class MediaContentManager(private val context: Context) {
     /**
      * 异步加载所有媒体内容
      */
-    fun loadAllMediaAsync(pendingAlbumPaths: Set<String> = emptySet()) {
+    fun loadAllMediaAsync() {
         coroutineScope.launch {
             val images = MediaManager.loadImagesFromDevice(context)
             val videos = MediaManager.loadVideosFromDevice(context)
@@ -119,7 +119,7 @@ class MediaContentManager(private val context: Context) {
             withContext(Dispatchers.Main) {
                 allImages = images
                 allVideos = videos
-                scanAlbums(pendingAlbumPaths)
+                scanAlbums()
                 
                 // 通知监听器
                 mediaChangeListener?.onMediaChanged()
@@ -148,12 +148,12 @@ class MediaContentManager(private val context: Context) {
     /**
      * 扫描相册
      */
-    private fun scanAlbums(pendingAlbumPaths: Set<String> = emptySet()) {
+    private fun scanAlbums() {
         // 合并所有图片和视频
         val allMediaItems = allImages + allVideos
         
         // 扫描相册
-        val scannedAlbums = MediaManager.scanMediaFolders(context, allMediaItems, pendingAlbumPaths)
+        val scannedAlbums = MediaManager.scanMediaFolders(context, allMediaItems)
         
         // 创建"所有"相册 - 使用 MediaCoverHelper 获取最佳封面
         val (allCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, allMediaItems)

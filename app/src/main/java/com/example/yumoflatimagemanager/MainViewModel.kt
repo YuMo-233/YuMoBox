@@ -25,7 +25,6 @@ import com.example.yumoflatimagemanager.data.SortConfig
 import com.example.yumoflatimagemanager.data.SortType
 import com.example.yumoflatimagemanager.data.SortDirection
 import com.example.yumoflatimagemanager.media.AlbumPathManager
-import com.example.yumoflatimagemanager.media.AlbumPathHelper
 import com.example.yumoflatimagemanager.media.FileRenameManager
 import com.example.yumoflatimagemanager.media.SimplifiedImageLoaderHelper
 import com.example.yumoflatimagemanager.media.MediaContentManager
@@ -108,11 +107,6 @@ class MainViewModel(private val context: Context) : ViewModel() {
     // 已删除图片缓存管理器
     private val deletedImageCacheManager by lazy {
         com.example.yumoflatimagemanager.data.cache.DeletedImageCacheManager(context)
-    }
-    
-    // 临时相册路径存储管理器
-    private val pendingAlbumStorage by lazy {
-        com.example.yumoflatimagemanager.data.PendingAlbumStorage.getInstance(context)
     }
     
     // 标签组数据流
@@ -1262,12 +1256,11 @@ class MainViewModel(private val context: Context) : ViewModel() {
     
     // 刷新媒体内容
     fun refreshMedia() {
-        val pendingPaths = pendingAlbumStorage.getPendingPaths()
         // 先异步加载所有媒体内容，然后再加载相册数据
         viewModelScope.launch {
             // 在IO线程中异步加载媒体内容
             withContext(Dispatchers.IO) {
-                mediaContentManager.loadAllMedia(pendingPaths)
+                mediaContentManager.loadAllMedia()
             }
 
             // 在主线程中更新UI数据
@@ -1367,9 +1360,6 @@ class MainViewModel(private val context: Context) : ViewModel() {
         
         // 恢复所有标签状态
         restoreAllTagStates()
-        
-        // 恢复临时相册（从持久化存储重建内存中的临时相册对象）
-        restorePendingAlbums()
         
         // 初始化主页面网格列数
         updateAlbumsGridColumnCountForOrientation()
@@ -1634,9 +1624,6 @@ class MainViewModel(private val context: Context) : ViewModel() {
         val mainAlbumsList = allAlbums.filter { it.type == com.example.yumoflatimagemanager.data.AlbumType.MAIN }
         val customAlbumsList = allAlbums.filter { it.type == com.example.yumoflatimagemanager.data.AlbumType.CUSTOM }
 
-        // 保留当前内存中的临时相册（防止被扫描覆盖）
-        val pendingAlbums = albumManager.customAlbums.filter { it.isPending }
-
         // 主要相册应用用户选择的排序配置
         val mainAlbumsSortConfig = ConfigManager.readAlbumConfig().mainAlbumsSortConfig
         val sortedMainAlbums = sortAlbums(mainAlbumsList, mainAlbumsSortConfig)
@@ -1645,20 +1632,17 @@ class MainViewModel(private val context: Context) : ViewModel() {
         val sortConfig = ConfigManager.readAlbumConfig().albumsSortConfig
         val sortedCustomAlbums = sortAlbums(customAlbumsList, sortConfig)
 
-        // 合并排序后的自定义相册和临时相册
-        val mergedCustomAlbums = sortedCustomAlbums + pendingAlbums.filter { pending ->
-            sortedCustomAlbums.none { it.folderPath == pending.folderPath }
-        }
-        val sortedAlbums = sortedMainAlbums + mergedCustomAlbums
+        // 合并排序后的相册列表
+        val sortedAlbums = sortedMainAlbums + sortedCustomAlbums
 
         // 更新相册管理器中的数据
         albumManager.mainAlbums = sortedMainAlbums
-        albumManager.customAlbums = mergedCustomAlbums
+        albumManager.customAlbums = sortedCustomAlbums
         albumManager.mergedAlbums = sortedAlbums
 
         // 更新UI状态变量，触发UI重新渲染
         mainAlbums = sortedMainAlbums
-        customAlbums = mergedCustomAlbums
+        customAlbums = sortedCustomAlbums
         
         android.util.Log.d("MainViewModel", "loadAlbumData完成 - mainAlbums: ${mainAlbums.size}, customAlbums: ${customAlbums.size}")
         android.util.Log.d("MainViewModel", "主要相册保持默认排序，自定义相册应用用户排序配置")
@@ -2211,12 +2195,8 @@ class MainViewModel(private val context: Context) : ViewModel() {
                         }
                     }
                     com.example.yumoflatimagemanager.data.AlbumType.CUSTOM -> {
-                        // 临时相册使用关联的文件夹路径
-                        if (targetAlbum.isPending && targetAlbum.folderPath != null) {
-                            targetAlbum.folderPath
-                        } else {
-                            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).absolutePath + "/" + targetAlbum.name
-                        }
+                        // 自定义相册路径
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).absolutePath + "/" + targetAlbum.name
                     }
                     com.example.yumoflatimagemanager.data.AlbumType.SYSTEM -> {
                         // 系统相册路径
@@ -2248,20 +2228,8 @@ class MainViewModel(private val context: Context) : ViewModel() {
                                     }
                                 }
                                 
-                                // 如果目标是临时相册，有图片移入则转正
-                                if (targetAlbum.isPending && targetAlbum.folderPath != null) {
-                                    albumManager.graduatePendingAlbum(targetAlbum, pendingAlbumStorage)
-                                }
-                                
                                 // 刷新媒体内容
                                 refreshMedia()
-                                
-                                // 检查源相册是否为空，自动删除空文件夹
-                                selectedAlbum?.let { currentAlbum ->
-                                    if (currentAlbum.id != targetAlbum.id) {
-                                        checkAndAutoDeleteEmptyAlbum(currentAlbum.id)
-                                    }
-                                }
                                 
                                 // 刷新标签统计信息
                                 updateAllTagStatistics()
@@ -2408,11 +2376,6 @@ class MainViewModel(private val context: Context) : ViewModel() {
                                 // 刷新媒体内容（包括标签同步）
                                 refreshMedia()
                                 
-                                // 检查当前相册是否为空，自动删除空文件夹
-                                selectedAlbum?.let { currentAlbum ->
-                                    checkAndAutoDeleteEmptyAlbum(currentAlbum.id)
-                                }
-                                
                                 // 刷新标签统计信息
                                 updateAllTagStatistics()
                                 
@@ -2472,29 +2435,19 @@ class MainViewModel(private val context: Context) : ViewModel() {
      * 删除选中的相册
      */
     fun deleteSelectedAlbums() {
+        // 获取选中的相册
         val selectedAlbums = selectionManager.selectedAlbums
         
-        selectedAlbums.forEach { album ->
-            if (album.type == AlbumType.MAIN) {
-                viewModelScope.launch(Dispatchers.Main) {
-                    Toast.makeText(context, "主要相册不能删除", Toast.LENGTH_SHORT).show()
-                }
-            } else if (album.isPending) {
-                albumManager.deleteAlbum(album, pendingAlbumStorage)
-            } else {
-                viewModelScope.launch(Dispatchers.Main) {
-                    Toast.makeText(
-                        context,
-                        "手动移除相册全部图片后自动删除",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            }
+        // 删除每个选中的相册
+        selectedAlbums.forEach {
+            albumManager.deleteAlbum(it)
         }
         
+        // 清除选中状态
         selectionManager.clearSelection()
         selectionManager.toggleSelectionMode()
         
+        // 刷新相册列表
         loadAlbumData()
     }
     
@@ -2502,7 +2455,7 @@ class MainViewModel(private val context: Context) : ViewModel() {
      * 创建新相册
      */
     fun createNewAlbum(name: String) {
-        albumManager.createAlbum(name, pendingAlbumStorage)
+        albumManager.createAlbum(name)
         uiStateManager.hideCreateAlbumDialog()
     }
     
@@ -2525,48 +2478,6 @@ class MainViewModel(private val context: Context) : ViewModel() {
             return selectedAlbums[0]
         }
         return null
-    }
-
-    /**
-     * 恢复临时相册（从持久化存储重建内存中的临时相册对象）
-     */
-    private fun restorePendingAlbums() {
-        val pendingPaths = pendingAlbumStorage.getPendingPaths()
-        for (path in pendingPaths) {
-            val albumName = com.example.yumoflatimagemanager.media.AlbumPathManager.getAlbumDisplayNameFromPath(path)
-            val pendingAlbum = Album(
-                id = "custom_pending_${path.hashCode()}",
-                name = albumName,
-                coverImage = R.drawable.ic_launcher_background,
-                coverUri = null,
-                count = 0,
-                type = com.example.yumoflatimagemanager.data.AlbumType.CUSTOM,
-                sortConfig = SortConfig(),
-                folderPath = path,
-                isPending = true
-            )
-            albumManager.customAlbums = albumManager.customAlbums + pendingAlbum
-            albumManager.mergedAlbums = albumManager.mergedAlbums + pendingAlbum
-        }
-    }
-
-    /**
-     * 检查并自动删除空相册文件夹
-     * 当常态相册所有图片被移除且文件夹为空时，自动删除文件夹并从列表移除
-     */
-    private fun checkAndAutoDeleteEmptyAlbum(albumId: String) {
-        val album = albumManager.customAlbums.find { it.id == albumId }
-        if (album == null || album.isPending || album.folderPath == null) return
-
-        val imagesForAlbum = images
-        if (imagesForAlbum.isNotEmpty()) return
-
-        val folderEmpty = AlbumPathHelper.isFolderEmpty(album.folderPath)
-        if (!folderEmpty) return
-
-        AlbumPathHelper.deleteEmptyAlbumFolder(album.folderPath)
-        albumManager.deleteAlbum(album, pendingAlbumStorage)
-        loadAlbumData()
     }
 
     /**

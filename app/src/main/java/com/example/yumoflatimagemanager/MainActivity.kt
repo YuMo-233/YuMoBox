@@ -484,8 +484,7 @@ class MainActivity : ComponentActivity() {
                         viewModel.createNewAlbum(albumName)
                         showCreateAlbumDialog = false
                     },
-                    onCancel = { showCreateAlbumDialog = false },
-                    customAlbums = viewModel.customAlbums
+                    onCancel = { showCreateAlbumDialog = false }
                 )
             }
             

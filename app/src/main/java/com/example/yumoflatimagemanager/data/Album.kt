@@ -15,12 +15,11 @@ data class Album(
     val coverUri: Uri? = null,
     val count: Int,
     val type: AlbumType,
-    val sortConfig: SortConfig = SortConfig(),
-    val images: List<ImageItem> = emptyList(),
-    val isPrivate: Boolean = false,
-    val folderPath: String? = null,
-    val isPending: Boolean = false
+    val sortConfig: SortConfig = SortConfig(), // 添加排序配置，默认使用标准配置
+    val images: List<ImageItem> = emptyList(), // 添加相册中的图片列表
+    val isPrivate: Boolean = false // 标识相册是否为私密相册
 ) : Serializable {
+    // 创建一个用于缓存的版本，不包含Uri
     fun toCacheable(): AlbumCacheable {
         return AlbumCacheable(
             id = id,
@@ -30,9 +29,7 @@ data class Album(
             count = count,
             type = type,
             sortConfig = sortConfig,
-            isPrivate = isPrivate,
-            folderPath = folderPath,
-            isPending = isPending
+            isPrivate = isPrivate
         )
     }
     
@@ -47,10 +44,8 @@ data class Album(
                 count = cacheable.count,
                 type = cacheable.type,
                 sortConfig = cacheable.sortConfig,
-                images = emptyList(),
-                isPrivate = cacheable.isPrivate,
-                folderPath = cacheable.folderPath,
-                isPending = cacheable.isPending
+                images = emptyList(), // 缓存版本不包含图片列表
+                isPrivate = cacheable.isPrivate
             )
         }
     }
@@ -65,7 +60,5 @@ data class AlbumCacheable(
     val count: Int,
     val type: AlbumType,
     val sortConfig: SortConfig = SortConfig(),
-    val isPrivate: Boolean = false,
-    val folderPath: String? = null,
-    val isPending: Boolean = false
+    val isPrivate: Boolean = false
 ) : Serializable

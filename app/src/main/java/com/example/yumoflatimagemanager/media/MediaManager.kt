@@ -188,11 +188,7 @@ object MediaManager {
     /**
      * 从设备扫描所有包含图片的文件夹并创建相册
      */
-    fun scanMediaFolders(
-        context: Context,
-        allImages: List<ImageItem>,
-        pendingAlbumPaths: Set<String> = emptySet()
-    ): List<Album> {
+    fun scanMediaFolders(context: Context, allImages: List<ImageItem>): List<Album> {
         val folderMap = mutableMapOf<String, MutableList<ImageItem>>()
         val albums = mutableListOf<Album>()
         
@@ -203,11 +199,6 @@ object MediaManager {
         
         // 为每个文件夹创建相册
         for ((folderPath, images) in folderMap) {
-            // 跳过待转正的临时相册路径
-            if (pendingAlbumPaths.contains(folderPath)) {
-                continue
-            }
-            
             // 提取文件夹名称（处理各种路径格式，包括中文路径）
             val folderName = extractFolderName(folderPath)
             
