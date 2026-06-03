@@ -43,12 +43,19 @@ object HomeScreenSnapshotManager {
             return
         }
 
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        // 获取状态栏高度，裁剪掉顶部状态栏区域
+        val statusBarHeight = getStatusBarHeight(activity)
+        val cropHeight = height - statusBarHeight
+        Log.d(TAG, "状态栏高度=${statusBarHeight}px, 裁剪后内容高度=${cropHeight}px")
+
+        val bitmap = Bitmap.createBitmap(width, cropHeight, Bitmap.Config.ARGB_8888)
         val location = IntArray(2)
         decorView.getLocationInWindow(location)
         val rect = Rect(
-            location[0], location[1],
-            location[0] + width, location[1] + height
+            location[0],
+            location[1] + statusBarHeight,
+            location[0] + width,
+            location[1] + height
         )
 
         PixelCopy.request(
@@ -114,5 +121,10 @@ object HomeScreenSnapshotManager {
 
     fun deleteSnapshot() {
         snapshotFile?.delete()
+    }
+
+    private fun getStatusBarHeight(context: Context): Int {
+        val resourceId = context.resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (resourceId > 0) context.resources.getDimensionPixelSize(resourceId) else 0
     }
 }
