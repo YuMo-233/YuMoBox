@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Help
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
@@ -277,7 +278,17 @@ object AppBarMenuHelper {
                 
                 // 添加安全模式开关菜单项
                 DropdownMenuItem(
-                    text = { Text("安全模式") },
+                    text = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("安全模式")
+                            Icon(
+                                imageVector = Icons.Default.Help,
+                                contentDescription = "安全模式说明",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp).padding(start = 4.dp)
+                            )
+                        }
+                    },
                     trailingIcon = {
                         // 使用SecureModeManager的全局处理状态，确保状态持久化
                         var isProcessing by remember {

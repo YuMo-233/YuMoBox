@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -32,6 +33,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.*
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -104,7 +106,6 @@ import com.example.yumoflatimagemanager.ui.components.OperationResultDialog
 import com.example.yumoflatimagemanager.ui.components.DeleteConfirmDialog
 import com.example.yumoflatimagemanager.ui.components.PrivateAlbumConfirmDialog
 import com.example.yumoflatimagemanager.ui.screens.AlbumSelectionScreen
-import com.example.yumoflatimagemanager.auth.MsalAuthManager
 import com.example.yumoflatimagemanager.startup.HomeScreenSnapshotManager
 
 /**
@@ -201,28 +202,15 @@ class MainActivity : ComponentActivity() {
         
         com.example.yumoflatimagemanager.startup.StartupPerformanceMonitor.startStage("Activity创建")
         
-        if (savedInstanceState == null && PermissionsManager.hasRequiredPermissions(this)) {
-            val tempViewModel = MainViewModel(this)
-            tempViewModel.clearScrollPositionOnAppRestart()
-        }
-        
-        com.example.yumoflatimagemanager.startup.StartupPerformanceMonitor.endStage("Activity创建")
-        
         com.example.yumoflatimagemanager.startup.StartupPerformanceMonitor.startStage("ViewModel初始化")
         
-        val newViewModel = MainViewModel(this@MainActivity.application)
+        val newViewModel = MainViewModel(this@MainActivity.application, savedInstanceState == null)
         newViewModel.permissionLauncher = permissionLauncher
         viewModel = newViewModel
         
         android.util.Log.d("MainActivity", "ViewModel设置完成，触发UI更新")
         
         com.example.yumoflatimagemanager.startup.StartupPerformanceMonitor.endStage("ViewModel初始化")
-        
-        lifecycleScope.launch {
-            withContext(Dispatchers.IO) {
-                MsalAuthManager.initialize(this@MainActivity)
-            }
-        }
         
         val contentRoot = findViewById<View>(android.R.id.content) as FrameLayout
         setContent {
@@ -399,6 +387,30 @@ class MainActivity : ComponentActivity() {
         snapshotBitmap?.asImageBitmap()
     }
     
+    // 快照显示时预加载首屏可见量缩略图（约16张），让快照消失后缩略图已就绪
+    var thumbnailPreloadTriggered by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    LaunchedEffect(snapshotVisible) {
+        if (snapshotVisible && !thumbnailPreloadTriggered) {
+            thumbnailPreloadTriggered = true
+            android.util.Log.d("HomeScreenSnapshot", "快照显示，开始预加载首屏缩略图")
+            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val allImages = viewModel.mediaContentManager.allImages
+                val allVideos = viewModel.mediaContentManager.allVideos
+                val firstScreenImages = (allImages + allVideos).take(16)
+                if (firstScreenImages.isNotEmpty()) {
+                    val uris = firstScreenImages.map { it.uri }
+                    com.example.yumoflatimagemanager.media.SimplifiedImageLoaderHelper.preloadImages(
+                        context = context,
+                        uris = uris,
+                        isFastScrolling = false
+                    )
+                    android.util.Log.d("HomeScreenSnapshot", "预加载${uris.size}张首屏缩略图")
+                }
+            }
+        }
+    }
+    
     // 构建应用UI
     Box(modifier = Modifier.fillMaxSize()) {
         android.util.Log.d("HomeScreenSnapshot", "Compose渲染: snapshotVisible=$snapshotVisible, hasImageBitmap=${snapshotImageBitmap != null}")
@@ -406,21 +418,28 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(hasAlbums, snapshotVisible) {
             android.util.Log.d("HomeScreenSnapshot", "LaunchedEffect: hasAlbums=$hasAlbums, snapshotVisible=$snapshotVisible")
             if (hasAlbums && snapshotVisible) {
-                delay(500)
-                android.util.Log.d("HomeScreenSnapshot", "延迟后隐藏快照")
+                android.util.Log.d("HomeScreenSnapshot", "相册数据就绪，立即隐藏快照")
                 snapshotVisible = false
             }
         }
         
-        if (snapshotVisible && snapshotImageBitmap != null) {
-            Image(
-                painter = BitmapPainter(snapshotImageBitmap),
-                contentDescription = null,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .zIndex(1f),
-                contentScale = ContentScale.FillBounds
-            )
+        val snapshotAlpha by animateFloatAsState(
+            targetValue = if (snapshotVisible) 1f else 0f,
+            animationSpec = tween(durationMillis = 300)
+        )
+
+        if (snapshotVisible || snapshotAlpha > 0f) {
+            if (snapshotImageBitmap != null) {
+                Image(
+                    painter = BitmapPainter(snapshotImageBitmap),
+                    contentDescription = null,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(1f)
+                        .alpha(snapshotAlpha),
+                    contentScale = ContentScale.FillBounds
+                )
+            }
         }
         Scaffold(
             topBar = {

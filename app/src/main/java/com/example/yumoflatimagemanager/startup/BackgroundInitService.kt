@@ -1,0 +1,122 @@
+package com.example.yumoflatimagemanager.startup
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import ando.file.core.FileOperator
+import com.example.yumoflatimagemanager.auth.MsalAuthManager
+import com.example.yumoflatimagemanager.data.ConfigMigration
+import com.example.yumoflatimagemanager.data.cache.ImageHashCache
+import com.example.yumoflatimagemanager.data.model.TagDataMigration
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+/**
+ * 后台初始化服务
+ * 将非关键初始化移到后台执行，不阻塞主线程和前台体验
+ */
+class BackgroundInitService : Service() {
+    
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    
+    companion object {
+        private const val CHANNEL_ID = "background_init_channel"
+        private const val NOTIFICATION_ID = 1001
+        
+        fun start(context: Context) {
+            val intent = Intent(context, BackgroundInitService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+    }
+    
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannel()
+        showNotification()
+    }
+    
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        serviceScope.launch {
+            initializeAll()
+            stopSelf()
+        }
+        return START_NOT_STICKY
+    }
+    
+    override fun onBind(intent: Intent?): IBinder? = null
+    
+    private suspend fun initializeAll() {
+        try {
+            // 0. FileOperator库初始化
+            runCatching {
+                FileOperator.init(application, true)
+                android.util.Log.d("BackgroundInitService", "FileOperator初始化完成")
+            }
+            
+            // 1. 配置迁移
+            runCatching {
+                ConfigMigration.migrateConfig(this@BackgroundInitService)
+                android.util.Log.d("BackgroundInitService", "配置迁移完成")
+            }
+            
+            // 2. 标签数据迁移
+            runCatching {
+                if (!TagDataMigration.isTagMigrationCompleted()) {
+                    TagDataMigration.migrateFromDatabase(this@BackgroundInitService)
+                    android.util.Log.d("BackgroundInitService", "标签迁移完成")
+                }
+            }
+            
+            // 3. 图片哈希缓存
+            runCatching {
+                ImageHashCache.initialize(this@BackgroundInitService)
+                android.util.Log.d("BackgroundInitService", "图片哈希缓存初始化完成")
+            }
+            
+            // 4. MSAL认证
+            runCatching {
+                MsalAuthManager.initialize(this@BackgroundInitService)
+                android.util.Log.d("BackgroundInitService", "MSAL初始化完成")
+            }
+            
+            android.util.Log.d("BackgroundInitService", "所有后台初始化完成")
+        } catch (e: Exception) {
+            android.util.Log.e("BackgroundInitService", "后台初始化异常: ${e.message}", e)
+        }
+    }
+    
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "后台初始化",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "应用初始化任务，完成后自动消失"
+            }
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(channel)
+        }
+    }
+    
+    private fun showNotification() {
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("正在初始化...")
+            .setSmallIcon(android.R.drawable.ic_menu_sort_by_size)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setOngoing(true)
+            .build()
+        startForeground(NOTIFICATION_ID, notification)
+    }
+}

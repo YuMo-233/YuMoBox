@@ -63,7 +63,8 @@ fun AlbumDetailGrid(
     isAlbumEmpty: Boolean = false,
     showFilterEmptyHint: Boolean = false,
     onClearTagFilters: () -> Unit = {},
-    onShowResetConfirmation: () -> Unit = {} // 显示重置确认对话框回调
+    onShowResetConfirmation: () -> Unit = {}, // 显示重置确认对话框回调
+    movedImageUris: Set<String> = emptySet() // 已移动图片的URI集合
 ) {
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -255,6 +256,7 @@ fun AlbumDetailGrid(
                             }
                         }
                     },
+                    showMovedBadge = movedImageUris.contains(image.uri.toString()),
                     modifier = Modifier
                         .animateItem()
                 )
@@ -325,6 +327,7 @@ fun AlbumDetailGrid(
                         }
                     }
                 },
+                showMovedBadge = movedImageUris.contains(image.uri.toString()),
                 modifier = Modifier
                     .animateItem()
             )

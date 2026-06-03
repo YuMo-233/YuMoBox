@@ -17,7 +17,7 @@ import java.io.FileOutputStream
 object HomeScreenSnapshotManager {
     private const val TAG = "HomeScreenSnapshot"
     private const val SNAPSHOT_FILE = "home_snapshot.jpg"
-    private const val COMPRESSION_QUALITY = 85
+    private const val COMPRESSION_QUALITY = 60
 
     private var snapshotFile: File? = null
 
@@ -97,7 +97,11 @@ object HomeScreenSnapshotManager {
             }
             val fileSize = file.length()
             Log.d(TAG, "快照文件存在, 大小=${fileSize} bytes")
-            val bitmap = android.graphics.BitmapFactory.decodeFile(file.absolutePath)
+            val options = android.graphics.BitmapFactory.Options().apply {
+                inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+                inSampleSize = 1
+            }
+            val bitmap = android.graphics.BitmapFactory.decodeFile(file.absolutePath, options)
             if (bitmap != null) {
                 Log.d(TAG, "快照加载成功: ${bitmap.width}x${bitmap.height}")
             } else {

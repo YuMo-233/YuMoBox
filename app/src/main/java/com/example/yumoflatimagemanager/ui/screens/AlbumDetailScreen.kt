@@ -222,7 +222,8 @@ fun AlbumDetailScreen(
                         onShowResetConfirmation = { 
                             drawerController.openTagManager()
                             viewModel.showResetConfirmationDialog()
-                        }
+                        },
+                        movedImageUris = viewModel.movedImageUris
                     )
                 }
             }

@@ -165,24 +165,20 @@ object StartupCacheManager {
     }
     
     /**
-     * 预加载关键数据
+     * 预加载关键数据 - 预加载首屏可见量缩略图
      */
     suspend fun preloadCriticalData(context: Context) {
         if (!isInitialized) return
         
         try {
-            // 预加载前20张图片的超低质量缩略图
             val cachedImages = loadImagesCache()
             if (cachedImages != null) {
-                val criticalImages = cachedImages.take(20)
-                criticalImages.forEach { imageItem ->
-                    try {
-                        SimplifiedImageLoaderHelper.getUltraLowQualityThumbnail(context, imageItem.uri)
-                    } catch (e: Exception) {
-                        // 忽略单个图片的预加载失败
-                    }
+                val criticalImages = cachedImages.take(16)
+                if (criticalImages.isNotEmpty()) {
+                    val uris = criticalImages.map { it.uri }
+                    SimplifiedImageLoaderHelper.preloadImages(context, uris, isFastScrolling = false)
+                    Log.d(TAG, "关键数据预加载完成，预加载了${uris.size}张图片")
                 }
-                Log.d(TAG, "关键数据预加载完成，预加载了${criticalImages.size}张图片")
             }
         } catch (e: Exception) {
             Log.e(TAG, "预加载关键数据失败: ${e.message}")

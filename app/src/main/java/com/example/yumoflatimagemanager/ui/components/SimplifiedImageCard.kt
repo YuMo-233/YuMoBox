@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.VideoFile
+import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -79,6 +80,7 @@ fun SimplifiedImageCard(
     columnCount: Int = 4, // 支持动态列数
     shouldLoadImage: Boolean = true,
     onPreviewClick: ((ImageItem) -> Unit)? = null, // 预览按钮点击回调
+    showMovedBadge: Boolean = false, // 显示移动角标
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -247,6 +249,34 @@ fun SimplifiedImageCard(
                     .padding(4.dp)
                     .size(16.dp)
             )
+        }
+        
+        // 移动标记角标 - 右上角，回车箭头图标
+        if (showMovedBadge) {
+            val animatedAlpha by animateFloatAsState(
+                targetValue = 1f,
+                animationSpec = androidx.compose.animation.core.tween(durationMillis = 300),
+                label = "movedBadgeAlpha"
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .size(20.dp)
+                    .alpha(animatedAlpha)
+                    .background(
+                        color = Color.Black.copy(alpha = 0.6f),
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Reply,
+                    contentDescription = "已移动",
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
         }
         
         // 多选模式下的预览按钮 - 显示在右下角，使用方块形状

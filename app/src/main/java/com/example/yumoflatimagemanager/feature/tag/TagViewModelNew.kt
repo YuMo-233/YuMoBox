@@ -363,11 +363,35 @@ class TagViewModelNew(
     fun removeTagFromSelected(targets: List<ImageItem>, tagId: Long) {
         if (targets.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
+            val tagName = try {
+                tagRepo.getTagById(tagId)?.name ?: "未知标签"
+            } catch (e: Exception) {
+                "标签"
+            }
+            
             val result = batchRemoveTagFromMedia(targets, tagId)
             
             if (result.successCount > 0) {
                 statisticsManager.clearTagStatisticsCacheForTag(tagId)
                 statisticsManager.clearTagStatisticsCacheForTag(-1L)
+            }
+            
+            withContext(Dispatchers.Main) {
+                val message = if (result.failureCount > 0) {
+                    if (result.successCount > 0) {
+                        "已从${result.successCount}张图片移除${tagName}，${result.failureCount}张失败"
+                    } else {
+                        "移除失败：${tagName}标签移除失败"
+                    }
+                } else {
+                    "已从${result.successCount}张图片移除${tagName}"
+                }
+                
+                Toast.makeText(
+                    context,
+                    message,
+                    if (result.failureCount > 0) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
+                ).show()
             }
         }
     }

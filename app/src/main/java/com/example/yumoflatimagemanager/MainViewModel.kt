@@ -72,7 +72,7 @@ data class DeletedTagCache(
 /**
  * MainViewModel 用于管理应用的主要状态和逻辑
  */
-class MainViewModel(private val context: Context) : ViewModel() {
+class MainViewModel(private val context: Context, isColdStart: Boolean = false) : ViewModel() {
     // 权限启动器
     lateinit var permissionLauncher: ActivityResultLauncher<Array<String>>
     
@@ -1224,6 +1224,8 @@ class MainViewModel(private val context: Context) : ViewModel() {
     
     // 导航到相册列表
     fun navigateToAlbums() {
+        // 清空移动图片标记
+        clearMovedImages()
         // 只刷新选择模式状态，不刷新所有UI状态
         refreshManager.refreshSelectionMode()
         screenManager.navigateToAlbums()
@@ -1340,6 +1342,18 @@ class MainViewModel(private val context: Context) : ViewModel() {
     val isAlbumDetailNearTop: Boolean
         get() = uiStateManager.isNearTop
     
+    // 已移动图片的URI集合（当前视图有效，离开页面清空）
+    private var _movedImageUris by mutableStateOf<Set<String>>(emptySet())
+    val movedImageUris: Set<String> get() = _movedImageUris
+    
+    fun addMovedImageUri(uri: String) {
+        _movedImageUris = _movedImageUris + uri
+    }
+    
+    fun clearMovedImages() {
+        _movedImageUris = emptySet()
+    }
+    
     // 移动对话框是否显示
     val showMoveDialog: Boolean
         get() = uiStateManager.isMoveDialogVisible
@@ -1355,8 +1369,10 @@ class MainViewModel(private val context: Context) : ViewModel() {
         // 初始化启动缓存管理器
         com.example.yumoflatimagemanager.startup.StartupCacheManager.initialize(context)
         
-        // 只在应用重启时清除滚动位置，应用内导航时保持滚动位置
-        // clearSavedScrollPosition() // 注释掉这行，保持滚动位置
+        // 冷启动时清除滚动位置，热启动时保持
+        if (isColdStart) {
+            clearScrollPositionOnAppRestart()
+        }
         
         // 恢复所有标签状态
         restoreAllTagStates()
@@ -1587,26 +1603,20 @@ class MainViewModel(private val context: Context) : ViewModel() {
     }
 
     /**
-     * 启动预热渲染 - 异步加载超低质量缩略图
+     * 启动预热渲染 - 异步加载首屏可见量缩略图
      */
     private fun startWarmupRendering() {
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                // 获取前20张图片进行预热渲染
                 val allImages = mediaContentManager.allImages
                 val allVideos = mediaContentManager.allVideos
-                val allMedia = (allImages + allVideos).take(20)
+                val allMedia = (allImages + allVideos).take(16)
                 
-                // 并行预热渲染超低质量缩略图
-                allMedia.forEach { mediaItem ->
-                    try {
-                        SimplifiedImageLoaderHelper.getUltraLowQualityThumbnail(context, mediaItem.uri)
-                    } catch (e: Exception) {
-                        // 忽略单个图片的预热失败
-                    }
+                if (allMedia.isNotEmpty()) {
+                    val uris = allMedia.map { it.uri }
+                    SimplifiedImageLoaderHelper.preloadImages(context, uris, isFastScrolling = false)
+                    android.util.Log.d("MainViewModel", "预热渲染完成，已缓存${uris.size}张缩略图")
                 }
-                
-                android.util.Log.d("MainViewModel", "预热渲染完成，已缓存${allMedia.size}张超低质量缩略图")
             } catch (e: Exception) {
                 android.util.Log.e("MainViewModel", "预热渲染失败: ${e.message}")
             }
@@ -2215,6 +2225,13 @@ class MainViewModel(private val context: Context) : ViewModel() {
                         
                         override fun onCompleted(result: com.example.yumoflatimagemanager.media.FileOperationManager.OperationResult) {
                             if (result.success) {
+                                // 记录已移动的图片URI
+                                viewModelScope.launch(Dispatchers.Main) {
+                                    selectedImages.forEach { image ->
+                                        addMovedImageUri(image.uri.toString())
+                                    }
+                                }
+                                
                                 // 同步更新标签中存储的图片位置信息
                                 viewModelScope.launch(Dispatchers.IO) {
                                     try {
