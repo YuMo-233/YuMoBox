@@ -3,11 +3,15 @@ package com.example.yumoflatimagemanager.startup
 import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Canvas
+import android.graphics.Rect
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import android.view.PixelCopy
 import android.view.View
+import android.view.Window
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 
 object HomeScreenSnapshotManager {
@@ -21,56 +25,56 @@ object HomeScreenSnapshotManager {
         snapshotFile = File(context.filesDir, SNAPSHOT_FILE)
     }
 
-    fun captureSnapshot(view: View) {
+    fun captureSnapshot(activity: Activity) {
         val file = snapshotFile ?: run {
             Log.e(TAG, "未初始化，无法截屏")
             return
         }
+        val window = activity.window ?: run {
+            Log.e(TAG, "window为null")
+            return
+        }
+        val decorView = window.decorView
+        val width = decorView.width
+        val height = decorView.height
+        Log.d(TAG, "准备截屏: 尺寸=${width}x${height}, 目标文件=${file.absolutePath}")
+        if (width <= 0 || height <= 0) {
+            Log.w(TAG, "View尺寸无效，跳过截屏")
+            return
+        }
 
-        try {
-            val width = view.width
-            val height = view.height
-            Log.d(TAG, "准备截屏: view尺寸=${width}x${height}, 目标文件=${file.absolutePath}")
-            if (width <= 0 || height <= 0) {
-                Log.w(TAG, "View 尺寸无效，跳过截屏")
-                return
-            }
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val location = IntArray(2)
+        decorView.getLocationInWindow(location)
+        val rect = Rect(
+            location[0], location[1],
+            location[0] + width, location[1] + height
+        )
 
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            try {
-                view.draw(canvas)
-            } catch (e: IllegalArgumentException) {
-                if (e.message?.contains("hardware bitmap") == true) {
-                    Log.w(TAG, "硬件位图冲突，尝试备用方案")
-                    // 尝试先绘制到中间位图再转换
+        PixelCopy.request(
+            window,
+            rect,
+            bitmap,
+            { result ->
+                if (result == PixelCopy.SUCCESS) {
                     try {
-                        view.isDrawingCacheEnabled = true
-                        view.buildDrawingCache(true)
-                        val cacheBitmap = view.drawingCache
-                        if (cacheBitmap != null) {
-                            val swCanvas = Canvas(bitmap)
-                            swCanvas.drawBitmap(cacheBitmap, 0f, 0f, null)
+                        FileOutputStream(file).use { out ->
+                            bitmap.compress(Bitmap.CompressFormat.JPEG, COMPRESSION_QUALITY, out)
                         }
+                        val fileSize = file.length()
+                        Log.d(TAG, "主页快照截屏成功: ${file.absolutePath}, 大小=${fileSize} bytes")
+                    } catch (e: Exception) {
+                        Log.e(TAG, "保存快照失败: ${e.message}", e)
                     } finally {
-                        view.destroyDrawingCache()
-                        view.isDrawingCacheEnabled = false
+                        bitmap.recycle()
                     }
                 } else {
-                    throw e
+                    Log.e(TAG, "PixelCopy失败: result=$result")
+                    bitmap.recycle()
                 }
-            }
-
-            FileOutputStream(file).use { out ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, COMPRESSION_QUALITY, out)
-            }
-            bitmap.recycle()
-            
-            val fileSize = file.length()
-            Log.d(TAG, "主页快照截屏成功: ${file.absolutePath}, 文件大小=${fileSize} bytes")
-        } catch (e: Exception) {
-            Log.e(TAG, "截屏失败: ${e.message}", e)
-        }
+            },
+            Handler(Looper.getMainLooper())
+        )
     }
 
     fun loadSnapshot(): Bitmap? {

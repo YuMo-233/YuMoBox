@@ -67,6 +67,7 @@ import com.example.yumoflatimagemanager.ui.screens.AboutScreen
 import com.example.yumoflatimagemanager.ui.theme.YuMoFlatImageManagerTheme
 
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import android.content.Intent
 import android.net.Uri
 import android.provider.MediaStore
@@ -196,6 +197,7 @@ class MainActivity : ComponentActivity() {
         
         HomeScreenSnapshotManager.initialize(this)
         val snapshotBitmap = HomeScreenSnapshotManager.loadSnapshot()
+    android.util.Log.d("HomeScreenSnapshot", "onCreate: snapshotBitmap=${snapshotBitmap != null}, ${snapshotBitmap?.width}x${snapshotBitmap?.height}")
         
         com.example.yumoflatimagemanager.startup.StartupPerformanceMonitor.startStage("Activity创建")
         
@@ -234,13 +236,8 @@ class MainActivity : ComponentActivity() {
     }
     
     fun captureHomeScreenSnapshot() {
-        val contentRoot = findViewById<View>(android.R.id.content)
-        android.util.Log.d("HomeScreenSnapshot", "captureHomeScreenSnapshot触发, contentRoot=$contentRoot")
-        if (contentRoot != null && contentRoot.width > 0 && contentRoot.height > 0) {
-            HomeScreenSnapshotManager.captureSnapshot(contentRoot)
-        } else {
-            android.util.Log.w("HomeScreenSnapshot", "captureHomeScreenSnapshot: contentRoot无效, width=${contentRoot?.width}, height=${contentRoot?.height}")
-        }
+        android.util.Log.d("HomeScreenSnapshot", "captureHomeScreenSnapshot触发")
+        HomeScreenSnapshotManager.captureSnapshot(this)
     }
     
     override fun onPause() {
@@ -256,17 +253,8 @@ class MainActivity : ComponentActivity() {
         val currentScreen = viewModel?.currentScreen
         android.util.Log.d("HomeScreenSnapshot", "onPause触发截屏, currentScreen=$currentScreen, viewModel=${viewModel != null}")
         if (currentScreen is Screen.Albums) {
-            val contentRoot = findViewById<View>(android.R.id.content)
-            if (contentRoot != null) {
-                android.util.Log.d("HomeScreenSnapshot", "contentRoot尺寸: ${contentRoot.width}x${contentRoot.height}")
-                if (contentRoot.width > 0 && contentRoot.height > 0) {
-                    HomeScreenSnapshotManager.captureSnapshot(contentRoot)
-                } else {
-                    android.util.Log.w("HomeScreenSnapshot", "contentRoot尺寸为0,跳过截屏")
-                }
-            } else {
-                android.util.Log.w("HomeScreenSnapshot", "contentRoot为null")
-            }
+            android.util.Log.d("HomeScreenSnapshot", "在Albums页面,执行截屏")
+            HomeScreenSnapshotManager.captureSnapshot(this)
         } else {
             android.util.Log.d("HomeScreenSnapshot", "当前不在Albums页面,不截屏")
         }
@@ -406,25 +394,33 @@ class MainActivity : ComponentActivity() {
     }
     
     var snapshotVisible by remember { mutableStateOf(snapshotBitmap != null) }
+    android.util.Log.d("HomeScreenSnapshot", "Compose: snapshotBitmap存在=${snapshotBitmap != null}, snapshotVisible=$snapshotVisible")
     val snapshotImageBitmap = remember(snapshotBitmap) {
         snapshotBitmap?.asImageBitmap()
     }
     
     // 构建应用UI
     Box(modifier = Modifier.fillMaxSize()) {
+        android.util.Log.d("HomeScreenSnapshot", "Compose渲染: snapshotVisible=$snapshotVisible, hasImageBitmap=${snapshotImageBitmap != null}")
+        
+        LaunchedEffect(hasAlbums, snapshotVisible) {
+            android.util.Log.d("HomeScreenSnapshot", "LaunchedEffect: hasAlbums=$hasAlbums, snapshotVisible=$snapshotVisible")
+            if (hasAlbums && snapshotVisible) {
+                delay(500)
+                android.util.Log.d("HomeScreenSnapshot", "延迟后隐藏快照")
+                snapshotVisible = false
+            }
+        }
+        
         if (snapshotVisible && snapshotImageBitmap != null) {
             Image(
                 painter = BitmapPainter(snapshotImageBitmap),
                 contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(1f),
                 contentScale = ContentScale.FillBounds
             )
-        }
-        
-        LaunchedEffect(hasAlbums, snapshotVisible) {
-            if (hasAlbums && snapshotVisible) {
-                snapshotVisible = false
-            }
         }
         Scaffold(
             topBar = {
