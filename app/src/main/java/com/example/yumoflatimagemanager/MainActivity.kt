@@ -2,7 +2,10 @@ package com.example.yumoflatimagemanager
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.os.Bundle
+import android.view.View
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -40,6 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.core.content.ContextCompat
+import androidx.core.view.doOnNextLayout
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -67,6 +71,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.MediaStore
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -79,6 +84,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.layout.ContentScale
 import androidx.activity.compose.BackHandler
 import android.app.Activity
 import androidx.core.app.ShareCompat
@@ -96,6 +104,7 @@ import com.example.yumoflatimagemanager.ui.components.DeleteConfirmDialog
 import com.example.yumoflatimagemanager.ui.components.PrivateAlbumConfirmDialog
 import com.example.yumoflatimagemanager.ui.screens.AlbumSelectionScreen
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
+import com.example.yumoflatimagemanager.startup.HomeScreenSnapshotManager
 
 /**
  * 应用的主Activity，使用模块化组件实现图片管理器功能
@@ -185,42 +194,81 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         
-        // 记录启动开始时间
+        HomeScreenSnapshotManager.initialize(this)
+        val snapshotBitmap = HomeScreenSnapshotManager.loadSnapshot()
+        
         com.example.yumoflatimagemanager.startup.StartupPerformanceMonitor.startStage("Activity创建")
         
-        // 应用重启时清除滚动位置（只在真正的应用启动时清除）
         if (savedInstanceState == null && PermissionsManager.hasRequiredPermissions(this)) {
-            // 这是应用的新启动，不是配置变化，且已具备权限才处理滚动位置
             val tempViewModel = MainViewModel(this)
             tempViewModel.clearScrollPositionOnAppRestart()
         }
         
-        // 记录UI设置完成时间
         com.example.yumoflatimagemanager.startup.StartupPerformanceMonitor.endStage("Activity创建")
         
-        // 同步初始化ViewModel，确保缓存数据立即可用
         com.example.yumoflatimagemanager.startup.StartupPerformanceMonitor.startStage("ViewModel初始化")
         
         val newViewModel = MainViewModel(this@MainActivity.application)
         newViewModel.permissionLauncher = permissionLauncher
         viewModel = newViewModel
         
-        // 确保ViewModel设置完成后，立即触发UI更新
-        // 这会触发App组件重新渲染，从StartupScreen切换到主界面
         android.util.Log.d("MainActivity", "ViewModel设置完成，触发UI更新")
         
         com.example.yumoflatimagemanager.startup.StartupPerformanceMonitor.endStage("ViewModel初始化")
-        com.example.yumoflatimagemanager.startup.StartupPerformanceMonitor.logTotalStartupTime()
         
-        // 初始化MSAL身份验证管理器
-        MsalAuthManager.initialize(this)
-        
-        // 设置内容视图，使用Compose状态管理
-        setContent {
-            YuMoFlatImageManagerTheme(selectedPresetId = viewModel!!.selectedThemePresetId) {
-                // 应用主UI组件
-                App(viewModel, drawerController, watermarkPreviewLauncher, manageAllFilesLauncher)
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                MsalAuthManager.initialize(this@MainActivity)
             }
+        }
+        
+        val contentRoot = findViewById<View>(android.R.id.content) as FrameLayout
+        setContent {
+            val activity = this@MainActivity
+            YuMoFlatImageManagerTheme(selectedPresetId = viewModel!!.selectedThemePresetId) {
+                App(viewModel, drawerController, watermarkPreviewLauncher, manageAllFilesLauncher, activity::captureHomeScreenSnapshot, snapshotBitmap)
+            }
+        }
+        
+        com.example.yumoflatimagemanager.startup.StartupPerformanceMonitor.logTotalStartupTime()
+    }
+    
+    fun captureHomeScreenSnapshot() {
+        val contentRoot = findViewById<View>(android.R.id.content)
+        android.util.Log.d("HomeScreenSnapshot", "captureHomeScreenSnapshot触发, contentRoot=$contentRoot")
+        if (contentRoot != null && contentRoot.width > 0 && contentRoot.height > 0) {
+            HomeScreenSnapshotManager.captureSnapshot(contentRoot)
+        } else {
+            android.util.Log.w("HomeScreenSnapshot", "captureHomeScreenSnapshot: contentRoot无效, width=${contentRoot?.width}, height=${contentRoot?.height}")
+        }
+    }
+    
+    override fun onPause() {
+        super.onPause()
+        captureHomeScreenSnapshotIfOnAlbums()
+    }
+    
+    override fun onStop() {
+        super.onStop()
+    }
+    
+    private fun captureHomeScreenSnapshotIfOnAlbums() {
+        val currentScreen = viewModel?.currentScreen
+        android.util.Log.d("HomeScreenSnapshot", "onPause触发截屏, currentScreen=$currentScreen, viewModel=${viewModel != null}")
+        if (currentScreen is Screen.Albums) {
+            val contentRoot = findViewById<View>(android.R.id.content)
+            if (contentRoot != null) {
+                android.util.Log.d("HomeScreenSnapshot", "contentRoot尺寸: ${contentRoot.width}x${contentRoot.height}")
+                if (contentRoot.width > 0 && contentRoot.height > 0) {
+                    HomeScreenSnapshotManager.captureSnapshot(contentRoot)
+                } else {
+                    android.util.Log.w("HomeScreenSnapshot", "contentRoot尺寸为0,跳过截屏")
+                }
+            } else {
+                android.util.Log.w("HomeScreenSnapshot", "contentRoot为null")
+            }
+        } else {
+            android.util.Log.d("HomeScreenSnapshot", "当前不在Albums页面,不截屏")
         }
     }
     
@@ -305,7 +353,7 @@ class MainActivity : ComponentActivity() {
      * 应用的主Compose组件
      */
     @Composable
-    fun App(viewModel: MainViewModel?, drawerController: DrawerController, watermarkPreviewLauncher: ActivityResultLauncher<Intent>, manageAllFilesLauncher: ActivityResultLauncher<Intent>) {
+    fun App(viewModel: MainViewModel?, drawerController: DrawerController, watermarkPreviewLauncher: ActivityResultLauncher<Intent>, manageAllFilesLauncher: ActivityResultLauncher<Intent>, onSnapshotCapture: () -> Unit, snapshotBitmap: Bitmap?) {
         // 如果ViewModel还未初始化，显示加载界面
         if (viewModel == null) {
             Box(
@@ -345,8 +393,39 @@ class MainActivity : ComponentActivity() {
         // 检查并请求权限
         CheckAndRequestPermissions(viewModel, manageAllFilesLauncher)
     
+    // 主页首次加载完成时触发快照截屏
+    val hasAlbums = viewModel.mainAlbums.isNotEmpty() || viewModel.customAlbums.isNotEmpty()
+    var snapshotTriggered by remember { mutableStateOf(false) }
+    LaunchedEffect(hasAlbums) {
+        android.util.Log.d("HomeScreenSnapshot", "LaunchedEffect hasAlbums=$hasAlbums, snapshotTriggered=$snapshotTriggered, hasExistingSnapshot=${HomeScreenSnapshotManager.hasSnapshot()}")
+        if (hasAlbums && !snapshotTriggered && !HomeScreenSnapshotManager.hasSnapshot()) {
+            snapshotTriggered = true
+            android.util.Log.d("HomeScreenSnapshot", "触发首次截屏")
+            onSnapshotCapture()
+        }
+    }
+    
+    var snapshotVisible by remember { mutableStateOf(snapshotBitmap != null) }
+    val snapshotImageBitmap = remember(snapshotBitmap) {
+        snapshotBitmap?.asImageBitmap()
+    }
+    
     // 构建应用UI
     Box(modifier = Modifier.fillMaxSize()) {
+        if (snapshotVisible && snapshotImageBitmap != null) {
+            Image(
+                painter = BitmapPainter(snapshotImageBitmap),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.FillBounds
+            )
+        }
+        
+        LaunchedEffect(hasAlbums, snapshotVisible) {
+            if (hasAlbums && snapshotVisible) {
+                snapshotVisible = false
+            }
+        }
         Scaffold(
             topBar = {
                 if (currentScreen is Screen.Albums) {

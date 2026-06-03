@@ -14,16 +14,21 @@ import kotlinx.coroutines.launch
 class AppApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        // 初始化 FileOperator 库，设置 debug 模式
         FileOperator.init(this, true)
         
-        // 执行配置迁移，将 SharedPreferences 中的配置迁移到文件系统
-        ConfigMigration.migrateConfig(this)
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val migrated = ConfigMigration.migrateConfig(this@AppApplication)
+                if (migrated) {
+                    android.util.Log.d("AppApplication", "配置迁移完成")
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("AppApplication", "配置迁移异常: ${e.message}", e)
+            }
+        }
         
-        // 执行标签数据迁移，将数据库中的标签数据迁移到文件系统
         migrateTagData()
         
-        // 初始化图片哈希缓存
         initializeImageHashCache()
     }
     
