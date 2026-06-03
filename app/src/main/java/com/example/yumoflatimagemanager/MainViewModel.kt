@@ -1342,16 +1342,16 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     val isAlbumDetailNearTop: Boolean
         get() = uiStateManager.isNearTop
     
-    // 已移动图片的URI集合（当前视图有效，离开页面清空）
-    private var _movedImageUris by mutableStateOf<Set<String>>(emptySet())
-    val movedImageUris: Set<String> get() = _movedImageUris
+    // 已移动图片的文件名集合（当前视图有效，离开页面清空）
+    private var _movedImageNames by mutableStateOf<Set<String>>(emptySet())
+    val movedImageNames: Set<String> get() = _movedImageNames
     
-    fun addMovedImageUri(uri: String) {
-        _movedImageUris = _movedImageUris + uri
+    fun addMovedImageName(name: String) {
+        _movedImageNames = _movedImageNames + name
     }
     
     fun clearMovedImages() {
-        _movedImageUris = emptySet()
+        _movedImageNames = emptySet()
     }
     
     // 移动对话框是否显示
@@ -2225,10 +2225,10 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                         
                         override fun onCompleted(result: com.example.yumoflatimagemanager.media.FileOperationManager.OperationResult) {
                             if (result.success) {
-                                // 记录已移动的图片URI
+                                // 记录已移动的图片文件名（移动后不变）
                                 viewModelScope.launch(Dispatchers.Main) {
                                     selectedImages.forEach { image ->
-                                        addMovedImageUri(image.uri.toString())
+                                        addMovedImageName(image.name ?: "")
                                     }
                                 }
                                 
@@ -3501,6 +3501,10 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                             
                             // 如果操作成功，刷新媒体内容并退出选择模式
                             if (result.success) {
+                                // 记录已移动的图片文件名（移动后不变）
+                                selectedImages.forEach { image ->
+                                    addMovedImageName(image.name ?: "")
+                                }
                                 refreshMedia()
                                 selectionManager.toggleSelectionMode()
                                 

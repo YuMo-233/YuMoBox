@@ -223,7 +223,7 @@ fun AlbumDetailScreen(
                             drawerController.openTagManager()
                             viewModel.showResetConfirmationDialog()
                         },
-                        movedImageUris = viewModel.movedImageUris
+                        movedImageNames = viewModel.movedImageNames
                     )
                 }
             }
