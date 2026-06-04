@@ -512,6 +512,19 @@ object FileOperationManager {
                     try {
                         // 获取文件名
                         val fileName = image.name ?: "unknown_${System.currentTimeMillis()}.jpg"
+                        
+                        // 检查文件是否已在目标目录（同目录移动直接跳过）
+                        val sourcePath = getFilePathFromUri(context, image.uri)
+                        if (sourcePath != null) {
+                            val sourceFile = File(sourcePath)
+                            val sourceDir = sourceFile.parentFile
+                            if (sourceDir != null && sourceDir.absolutePath == targetDir.absolutePath) {
+                                // 文件已在目标目录，跳过移动
+                                callback.onProgress(index + 1, images.size, fileName)
+                                return@async Pair(true, null)
+                            }
+                        }
+                        
                         val targetFile = File(targetDir, fileName)
                         
                         // 如果目标文件已存在，生成新名称
