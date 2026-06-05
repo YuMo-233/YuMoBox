@@ -286,7 +286,7 @@ class TagViewModelNew(
             onSuccess = { tagId ->
                 // 移除pending，添加真实引用
                 tagState.removePendingReference(parentTagId, tempPendingTag.id)
-                addTagReference(parentTagId, tagId)
+                addTagReference(parentTagId, tagId, messagePrefix = "创建并引用")
             },
             onError = { errorMsg ->
                 // 失败回滚

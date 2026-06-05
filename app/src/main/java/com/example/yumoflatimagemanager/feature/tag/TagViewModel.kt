@@ -726,13 +726,40 @@ class TagViewModel(
         }
     }
     
+    // 标签引用操作提示
+    var showTagReferenceMessage by mutableStateOf(false)
+        private set
+    var tagReferenceMessage by mutableStateOf("")
+        private set
+    
     // ==================== 标签引用管理 ====================
+    
+    /**
+     * 显示标签引用提示
+     */
+    fun showTagReferenceSnackbar(message: String) {
+        tagReferenceMessage = message
+        showTagReferenceMessage = true
+    }
+    
+    /**
+     * 隐藏标签引用提示
+     */
+    fun hideTagReferenceMessage() {
+        showTagReferenceMessage = false
+        tagReferenceMessage = ""
+    }
     
     /**
      * 添加标签引用（多对多关系）
      */
-    fun addTagReference(parentTagId: Long, childTagId: Long) {
+    fun addTagReference(parentTagId: Long, childTagId: Long, messagePrefix: String = "已引用") {
         viewModelScope.launch {
+            val tagName = try {
+                tagRepo.getTagById(childTagId)?.name ?: "未知标签"
+            } catch (e: Exception) {
+                "标签"
+            }
             val success = tagRepo.addTagReference(parentTagId, childTagId)
             if (!success) {
                 withContext(Dispatchers.Main) {
@@ -748,6 +775,10 @@ class TagViewModel(
                 // 更新相关标签的统计信息
                 updateTagStatistics(parentTagId)
                 updateTagStatistics(childTagId)
+                // 显示引用提示
+                withContext(Dispatchers.Main) {
+                    showTagReferenceSnackbar("$messagePrefix $tagName")
+                }
             }
         }
     }
@@ -801,6 +832,11 @@ class TagViewModel(
     fun addTagReferenceFromDialog(childTagId: Long) {
         selectedTagForReference?.let { parentTagId ->
             viewModelScope.launch {
+                val tagName = try {
+                    tagRepo.getTagById(childTagId)?.name ?: "标签"
+                } catch (e: Exception) {
+                    "标签"
+                }
                 try {
                     val success = tagRepo.addTagReference(parentTagId, childTagId)
                     if (!success) {
@@ -817,6 +853,10 @@ class TagViewModel(
                         // 更新相关标签的统计信息
                         updateTagStatistics(parentTagId)
                         updateTagStatistics(childTagId)
+                        // 显示引用提示
+                        withContext(Dispatchers.Main) {
+                            showTagReferenceSnackbar("已引用 $tagName")
+                        }
                     }
                 } catch (e: Exception) {
                     // 处理循环引用等错误

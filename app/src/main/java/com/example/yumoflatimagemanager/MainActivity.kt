@@ -326,6 +326,94 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
+ * 标签引用提示 Snackbar
+ * 与 UndoSnackbar 同风格，无撤回按钮
+ */
+@Composable
+private fun ReferenceSnackbar(
+    visible: Boolean,
+    message: String,
+    onDismiss: (() -> Unit)?
+) {
+    val countdownMillis = 4000L
+    val running = remember { mutableStateOf(true) }
+    val remaining = remember { mutableLongStateOf(countdownMillis) }
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            running.value = true
+            remaining.value = countdownMillis
+            val start = System.currentTimeMillis()
+            while (running.value && System.currentTimeMillis() - start < countdownMillis) {
+                remaining.value = countdownMillis - (System.currentTimeMillis() - start)
+                kotlinx.coroutines.delay(16)
+            }
+            if (running.value) {
+                running.value = false
+                onDismiss?.invoke()
+            }
+        } else {
+            running.value = false
+        }
+    }
+
+    val progress = (remaining.longValue.toFloat() / countdownMillis).coerceIn(0f, 1f)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(20f),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        AnimatedVisibility(
+            visible = visible,
+            enter = slideInVertically(initialOffsetY = { it / 4 }) +
+                    fadeIn(animationSpec = tween(250, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
+                    scaleIn(
+                        initialScale = 0.9f,
+                        animationSpec = tween(250, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                    ),
+            exit = slideOutVertically(targetOffsetY = { it / 4 }) +
+                    fadeOut(animationSpec = tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
+                    scaleOut(
+                        targetScale = 0.95f,
+                        animationSpec = tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                    )
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 20.dp)
+                    .clickable {
+                        running.value = false
+                        onDismiss?.invoke()
+                    },
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xFF1C1C1E).copy(alpha = 0.85f),
+                tonalElevation = 6.dp
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.92f)
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp),
+                        color = Color.White.copy(alpha = 0.5f),
+                        trackColor = Color.Transparent
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
      * 应用的主Compose组件
      */
     @Composable
@@ -846,6 +934,12 @@ class MainActivity : ComponentActivity() {
             viewModel.hideUndoDeleteMessage()
             tagViewModel.hideUndoDeleteTagGroupMessage()
         }
+    )
+
+    ReferenceSnackbar(
+        visible = viewModel.showTagReferenceMessage,
+        message = viewModel.tagReferenceMessage,
+        onDismiss = { tagViewModel.hideTagReferenceMessage() }
     )
     }
 }

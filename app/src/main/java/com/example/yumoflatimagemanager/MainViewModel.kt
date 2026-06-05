@@ -154,6 +154,8 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     val recentlyDeletedTagGroup: com.example.yumoflatimagemanager.feature.tag.model.DeletedTagGroupCache? get() = _tagViewModel.recentlyDeletedTagGroup
     val showUndoDeleteTagGroupMessage: Boolean get() = _tagViewModel.showUndoDeleteTagGroupMessage
     val deletedTagGroupName: String get() = _tagViewModel.deletedTagGroupName
+    val showTagReferenceMessage: Boolean get() = _tagViewModel.showTagReferenceMessage
+    val tagReferenceMessage: String get() = _tagViewModel.tagReferenceMessage
     // =======================================================
     
     // 主题配置
