@@ -90,6 +90,13 @@ class TagDialogState {
     var deletedTagGroupName by mutableStateOf("")
         private set
     
+    /** 标签引用操作提示 */
+    var showTagReferenceMessage by mutableStateOf(false)
+        private set
+    
+    var tagReferenceMessage by mutableStateOf("")
+        private set
+    
     // ==================== 更新方法 ====================
     
     fun showCreateDialog() {
@@ -212,6 +219,16 @@ class TagDialogState {
         recentlyDeletedTagGroup = null
         deletedTagGroupName = ""
         showUndoDeleteTagGroupMessage = false
+    }
+    
+    fun showTagReferenceSnackbar(message: String) {
+        tagReferenceMessage = message
+        showTagReferenceMessage = true
+    }
+    
+    fun hideTagReferenceMessage() {
+        showTagReferenceMessage = false
+        tagReferenceMessage = ""
     }
 }
 

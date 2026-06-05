@@ -898,6 +898,8 @@ class TagViewModel(
                 clearTagStatisticsCacheForTag(tagId)
                 // 同时清理未分类标签的缓存
                 clearTagStatisticsCacheForTag(-1L)
+                // 清理过滤缓存，确保过滤结果更新
+                clearFilterCache()
             }
             
             // 在主线程显示反馈
@@ -935,6 +937,8 @@ class TagViewModel(
                 clearTagStatisticsCacheForTag(tagId)
                 // 同时清理未分类标签的缓存
                 clearTagStatisticsCacheForTag(-1L)
+                // 清理过滤缓存，确保过滤结果更新
+                clearFilterCache()
             }
         }
     }

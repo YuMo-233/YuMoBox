@@ -136,6 +136,8 @@ class TagViewModelNew(
     val recentlyDeletedTagGroup get() = dialogState.recentlyDeletedTagGroup
     val showUndoDeleteTagGroupMessage: Boolean get() = dialogState.showUndoDeleteTagGroupMessage
     val deletedTagGroupName: String get() = dialogState.deletedTagGroupName
+    val showTagReferenceMessage: Boolean get() = dialogState.showTagReferenceMessage
+    val tagReferenceMessage: String get() = dialogState.tagReferenceMessage
     val showResetConfirmationDialog: Boolean get() = dialogState.showResetConfirmationDialog
     val selectedTagIdsForOperation: Set<Long> get() = dialogState.selectedTagIdsForOperation
     val parentTagForReferenceSort: com.example.yumoflatimagemanager.data.local.TagWithChildren? get() = dialogState.parentTagForReferenceSort
@@ -255,12 +257,28 @@ class TagViewModelNew(
     
     // ==================== 标签引用管理（代理到 crudManager） ====================
     
-    fun addTagReference(parentTagId: Long, childTagId: Long) {
+    fun addTagReference(parentTagId: Long, childTagId: Long, messagePrefix: String = "已引用") {
         viewModelScope.launch {
+            val tagName = try {
+                tagRepo.getTagById(childTagId)?.name ?: "未知标签"
+            } catch (e: Exception) {
+                "标签"
+            }
             val success = crudManager.addTagReference(parentTagId, childTagId)
-            if (success) {
+            if (!success) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(
+                        context,
+                        "添加引用失败：检测到自循环/祖先-子孙循环",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            } else {
                 statisticsManager.updateTagStatistics(parentTagId)
                 statisticsManager.updateTagStatistics(childTagId)
+                withContext(Dispatchers.Main) {
+                    dialogState.showTagReferenceSnackbar("$messagePrefix $tagName")
+                }
             }
         }
     }
@@ -314,6 +332,8 @@ class TagViewModelNew(
     }
     
     fun hideAddTagReferenceDialog() = dialogState.hideAddReferenceDialog()
+    
+    fun hideTagReferenceMessage() = dialogState.hideTagReferenceMessage()
     
     fun addTagReferenceFromDialog(childTagId: Long) {
         dialogState.selectedTagForReference?.let { parentTagId ->

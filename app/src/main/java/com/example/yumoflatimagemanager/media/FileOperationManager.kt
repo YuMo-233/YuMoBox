@@ -698,16 +698,32 @@ object FileOperationManager {
     
     /**
      * 生成唯一的文件名
+     * 智能处理已有 (N) 后缀: image(1).jpg -> image(2).jpg 而非 image(1)(2).jpg
      */
     private fun generateUniqueFileName(directory: File, originalName: String): File {
-        val nameWithoutExt = originalName.substringBeforeLast(".")
         val extension = originalName.substringAfterLast(".", "")
         val extWithDot = if (extension.isNotEmpty()) ".$extension" else ""
+        var nameWithoutExt = originalName.substringBeforeLast(".")
         
-        var counter = 1
+        // 检测并提取已有的 (N) 后缀
+        val suffixPattern = Regex("""\((\d+)\)$""")
+        val match = suffixPattern.find(nameWithoutExt)
+        val baseName: String
+        var startCounter: Int
+        
+        if (match != null) {
+            // 已有 (N) 后缀，提取基数和基础名
+            startCounter = match.groupValues[1].toInt()
+            baseName = nameWithoutExt.substring(0, match.range.first)
+        } else {
+            baseName = nameWithoutExt
+            startCounter = 1
+        }
+        
+        var counter = startCounter
         var newFile: File
         do {
-            val newName = "${nameWithoutExt}($counter)$extWithDot"
+            val newName = "${baseName}($counter)$extWithDot"
             newFile = File(directory, newName)
             counter++
         } while (newFile.exists())
