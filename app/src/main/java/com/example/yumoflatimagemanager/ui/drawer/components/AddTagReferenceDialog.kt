@@ -57,7 +57,7 @@ fun AddTagReferenceDialog(
     ) {
         Card(
             modifier = Modifier
-                .fillMaxWidth()
+                .requiredWidth(350.dp)
                 .padding(16.dp),
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(
