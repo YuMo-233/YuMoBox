@@ -560,10 +560,33 @@ class PhotoViewerActivity : AppCompatActivity() {
 
         // Tags
         val rowTags = findViewById<LinearLayout>(R.id.row_tags)
+        val tagsContainer = findViewById<LinearLayout>(R.id.tags_container)
         if (info.tags.isNotEmpty()) {
-            findViewById<TextView>(R.id.value_tags).text = info.tags.joinToString("  ")
+            tagsContainer.removeAllViews()
+            info.tags.forEach { tag ->
+                val chip = TextView(this).apply {
+                    text = tag
+                    textSize = 10f
+                    setBackgroundResource(R.drawable.tag_chip_bg)
+                    setTextColor(Color.parseColor("#4A3D5C"))
+                    setPadding(
+                        (8 * resources.displayMetrics.density).toInt(),
+                        (3 * resources.displayMetrics.density).toInt(),
+                        (8 * resources.displayMetrics.density).toInt(),
+                        (3 * resources.displayMetrics.density).toInt()
+                    )
+                }
+                val params = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    setMargins(0, 0, (6 * resources.displayMetrics.density).toInt(), 0)
+                }
+                tagsContainer.addView(chip, params)
+            }
             rowTags.isVisible = true
         } else {
+            tagsContainer.removeAllViews()
             rowTags.isVisible = false
         }
     }
