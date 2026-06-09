@@ -272,13 +272,19 @@
                 android:textColor="#8A8A8A"
                 android:textSize="11sp" />
 
-            <TextView
-                android:id="@+id/value_tags"
+            <HorizontalScrollView
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="0.68"
-                android:textColor="#1A1A1A"
-                android:textSize="11sp" />
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/tags_container"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical" />
+            </HorizontalScrollView>
         </LinearLayout>
 
     </LinearLayout>
