@@ -330,6 +330,8 @@ class MediaContentManager(private val context: Context) {
      * 媒体内容变化回调
      */
     private fun onMediaContentChanged() {
+        // 清空"全部"相册封面缓存，确保下次显示时刷新
+        SimplifiedImageLoaderHelper.invalidateAllAlbumCoverCache()
         // 使用防抖机制避免频繁刷新
         debounceMediaUpdate()
     }

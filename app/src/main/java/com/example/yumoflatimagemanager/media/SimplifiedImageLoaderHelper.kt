@@ -250,26 +250,55 @@ object SimplifiedImageLoaderHelper {
         return usedMemory.toFloat() / maxMemory.toFloat()
     }
     
+    // "全部" 相册封面缓存（持久化于 object 级别，不受 Composable 重组影响）
+    @Volatile
+    private var allAlbumCoverCache: List<com.example.yumoflatimagemanager.data.ImageItem>? = null
+    
     /**
-     * 获取相册封面缓存（简化版本，返回null）
+     * 设置相册封面缓存（供 Composable 首次加载后写入）
+     */
+    fun setAllAlbumCoverCache(images: List<com.example.yumoflatimagemanager.data.ImageItem>) {
+        allAlbumCoverCache = images.take(4)
+    }
+    
+    /**
+     * 清空相册封面缓存（媒体库变化时调用）
+     */
+    fun invalidateAllAlbumCoverCache() {
+        allAlbumCoverCache = null
+        Log.d(TAG, "All album cover cache invalidated")
+    }
+    
+    /**
+     * 获取相册封面缓存
      */
     fun getAllAlbumCoverCache(context: Context): List<com.example.yumoflatimagemanager.data.ImageItem>? {
-        // 简化版本不实现复杂的相册封面缓存
-        return null
+        return allAlbumCoverCache
     }
     
     /**
-     * 检查是否有相册封面缓存（简化版本，总是返回false）
+     * 检查是否有相册封面缓存
      */
     fun hasAllAlbumCoverCache(): Boolean {
-        return false
+        return allAlbumCoverCache != null
     }
     
     /**
-     * 强制更新相册封面缓存（简化版本，空实现）
+     * 强制更新相册封面缓存（异步）
      */
     fun forceUpdateAllAlbumCoverCache(context: Context) {
-        // 简化版本不实现复杂的相册封面缓存
+        imageLoadScope.launch {
+            try {
+                val images = withContext(Dispatchers.IO) {
+                    com.example.yumoflatimagemanager.media.MediaManager.loadImagesFromDevice(context)
+                }
+                // 只缓存前4张用于封面预览
+                allAlbumCoverCache = images.take(4)
+                Log.d(TAG, "All album cover cache updated: ${allAlbumCoverCache?.size} images")
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to update all album cover cache: ${e.message}")
+            }
+        }
     }
     
     /**

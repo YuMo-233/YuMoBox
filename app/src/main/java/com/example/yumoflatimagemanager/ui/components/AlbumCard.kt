@@ -99,16 +99,21 @@ fun AlbumCard(
                         modifier = Modifier.fillMaxSize()
                     )
                 } else if (album.id == "all") {
-                    var allImagesPreview by remember { mutableStateOf<List<ImageItem>?>(null) }
-
-                    LaunchedEffect(Unit) {
-                        val cachedImages = SimplifiedImageLoaderHelper.getAllAlbumCoverCache(context)
-                        if (cachedImages != null) {
-                            allImagesPreview = cachedImages
+                    val allImagesPreview by produceState<List<ImageItem>?>(
+                        initialValue = null,
+                        key1 = album.count
+                    ) {
+                        val cached = SimplifiedImageLoaderHelper.getAllAlbumCoverCache(context)
+                        if (cached != null) {
+                            value = cached
                         } else {
-                            allImagesPreview = withContext(Dispatchers.IO) {
+                            // 首次加载：获取并缓存
+                            val images = withContext(Dispatchers.IO) {
                                 MediaManager.loadImagesFromDevice(context)
                             }
+                            // 只缓存前4张用于封面
+                            SimplifiedImageLoaderHelper.setAllAlbumCoverCache(images)
+                            value = images
                         }
                     }
 
