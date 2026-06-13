@@ -44,19 +44,6 @@ class TagCrudManager(
             return "标签名称不能为空"
         }
         
-        // 检查是否包含非法字符
-        val illegalChars = "<>:\"/\\|?*"
-        for (char in illegalChars) {
-            if (name.contains(char)) {
-                return "标签名称不能包含特殊字符：$illegalChars"
-            }
-        }
-        
-        // 检查长度限制
-        if (name.length > 50) {
-            return "标签名称不能超过50个字符"
-        }
-        
         return null
     }
     
