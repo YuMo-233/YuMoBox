@@ -379,6 +379,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
      */
     private suspend fun cacheDeletedImages(imagesToDelete: List<com.example.yumoflatimagemanager.data.ImageItem>) {
         val dao = db.deletedImageDao()
+        val tagFileManager = com.example.yumoflatimagemanager.data.model.TagFileManager
         
         for (image in imagesToDelete) {
             try {
@@ -387,6 +388,13 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 
                 val existingByHash = dao.getByHash(hash)
                 
+                // 用 TagFileManager 查标签（标签实际存在文件系统，非 DB cross-ref）
+                fun findTagsByHash(h: String): Pair<String, String> {
+                    val matched = tagFileManager.getAllTags().filter { it.imageHashes.contains(h) }
+                    return matched.map { it.id.toString() }.joinToString(",") to
+                           matched.map { it.name }.joinToString(",")
+                }
+                
                 if (existingByHash != null) {
                     val tagIdsForExisting = db.tagDao().getTagsByImageHash(hash).map { it.id }.joinToString(",")
                     val tagNamesForExisting = db.tagDao().getTagsByImageHash(hash).map { it.name }.joinToString(",")
@@ -394,12 +402,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                     dao.deleteByHash(hash)
                     deletedImageCacheManager.deleteThumbnail(existingByHash.id)
                     
-                    val crossRefs = db.tagDao().getTagsByMediaPath(image.uri.toString())
-                    val crossRefTagIds = crossRefs.map { it.tagId }.joinToString(",")
-                    val crossRefTagNames = crossRefs.mapNotNull { ref ->
-                        val tag = db.tagDao().getTagById(ref.tagId)
-                        tag?.name
-                    }.joinToString(",")
+                    val (crossRefTagIds, crossRefTagNames) = findTagsByHash(hash)
                     
                     val mergedTagIds = listOf(tagIdsForExisting, crossRefTagIds).filter { it.isNotBlank() }.distinct().joinToString(",")
                     val mergedTagNames = listOf(tagNamesForExisting, crossRefTagNames).filter { it.isNotBlank() }.distinct().joinToString(",")
@@ -420,12 +423,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                     val thumbnailPath = deletedImageCacheManager.saveThumbnail(insertedId, image.uri)
                     dao.updateThumbnailPath(insertedId, thumbnailPath)
                 } else {
-                    val crossRefs = db.tagDao().getTagsByMediaPath(image.uri.toString())
-                    val tagIds = crossRefs.map { it.tagId }.joinToString(",")
-                    val tagNames = crossRefs.mapNotNull { ref ->
-                        val tag = db.tagDao().getTagById(ref.tagId)
-                        tag?.name
-                    }.joinToString(",")
+                    val (tagIds, tagNames) = findTagsByHash(hash)
                     
                     if (tagNames.isEmpty() && tagIds.isEmpty()) {
                         continue
