@@ -30,7 +30,8 @@ import sh.calvin.reorderable.rememberReorderableLazyListState
 fun TagListContent(
     viewModel: MainViewModel,
     filteredTags: List<TagWithChildren>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenSubTagAlbum: ((Long) -> Unit)? = null
 ) {
     // 分组显示有引用标签和无引用标签的标签
     val tagsWithReferences = remember(filteredTags) {
@@ -45,7 +46,8 @@ fun TagListContent(
         viewModel = viewModel,
         modifier = modifier,
         tagsWithReferences = tagsWithReferences,
-        tagsWithoutReferences = tagsWithoutReferences
+        tagsWithoutReferences = tagsWithoutReferences,
+        onOpenSubTagAlbum = onOpenSubTagAlbum
     )
 }
 
@@ -55,7 +57,8 @@ private fun ReorderableSectionedTagList(
     viewModel: MainViewModel,
     modifier: Modifier = Modifier,
     tagsWithReferences: List<TagWithChildren>,
-    tagsWithoutReferences: List<TagWithChildren>
+    tagsWithoutReferences: List<TagWithChildren>,
+    onOpenSubTagAlbum: ((Long) -> Unit)? = null
 ) {
     // 独立的本地状态，避免拖拽时外部流更新导致抖动
     var localWithRefs by remember(tagsWithReferences) { mutableStateOf(tagsWithReferences) }
@@ -199,7 +202,8 @@ private fun ReorderableSectionedTagList(
                         onDelete = { tag -> viewModel.deleteTagWithUndo(tag) },
                         useReferencedTagExpansion = false,
                         isDragging = isDragging,
-                        reorderableScope = this
+                        reorderableScope = this,
+                        onOpenSubTagAlbum = onOpenSubTagAlbum
                     )
                 }
             }
@@ -235,7 +239,8 @@ private fun ReorderableSectionedTagList(
                         onDelete = { tag -> viewModel.deleteTagWithUndo(tag) },
                         useReferencedTagExpansion = false,
                         isDragging = isDragging,
-                        reorderableScope = this
+                        reorderableScope = this,
+                        onOpenSubTagAlbum = onOpenSubTagAlbum
                     )
                 }
             }

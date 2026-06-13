@@ -1820,7 +1820,23 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         // 预热加载整个相册的最低质量缩略图
         preloadAlbumImages(album)
     }
-    
+
+    /**
+     * 以标签相册模式打开标签
+     * 设置该标签为唯一激活过滤，并切换到相册详情页
+     */
+    fun openTagAsAlbum(tagId: Long) {
+        clearAllTagFilters()
+        tagViewModel.toggleTagFilter(tagId)
+        val allAlbum = mainAlbums.firstOrNull { it.id == "all" }
+        if (allAlbum != null) {
+            screenManager.navigateToAlbumDetail()
+            albumManager.switchToAlbum(allAlbum)
+            loadAlbumImages(allAlbum)
+            preloadAlbumImages(allAlbum)
+        }
+    }
+
     /**
      * 处理图片点击
      */

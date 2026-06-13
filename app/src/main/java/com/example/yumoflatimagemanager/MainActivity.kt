@@ -266,6 +266,12 @@ class MainActivity : ComponentActivity() {
                 // 如果ViewModel还未初始化，直接返回
                 val currentViewModel = viewModel ?: return
                 
+                // 优先检查子标签相册是否打开，如果打开则先关闭
+                if (drawerController.isSubTagAlbumOpen) {
+                    drawerController.closeSubTagAlbum()
+                    return
+                }
+                
                 // 优先检查删除归档覆盖层是否打开，如果打开则先关闭覆盖层
                 if (drawerController.isDeletedImagesOverlayOpen) {
                     drawerController.closeDeletedImagesOverlay()
@@ -897,6 +903,24 @@ private fun ReferenceSnackbar(
             )
         }
         
+        // 子标签相册全屏模态界面
+        AnimatedVisibility(
+            visible = drawerController.isSubTagAlbumOpen,
+            enter = fadeIn(animationSpec = tween(200)),
+            exit = fadeOut(animationSpec = tween(200)),
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(200f)
+        ) {
+            drawerController.subTagAlbumParentId?.let { parentTagId ->
+                com.example.yumoflatimagemanager.ui.screens.SubTagAlbumScreen(
+                    viewModel = viewModel,
+                    initialParentTagId = parentTagId,
+                    onDismiss = { drawerController.closeSubTagAlbum() }
+                )
+            }
+        }
+
         // Snackbar显示 - 移到最外层确保最高层级
     var undoMessageId by remember { mutableLongStateOf(0L) }
     var snackbarTrigger by remember { mutableStateOf(false) }

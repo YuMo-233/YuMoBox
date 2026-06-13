@@ -50,7 +50,8 @@ fun TagItem(
     level: Int = 0,
     onClickOutside: (() -> Unit)? = null,
     useReferencedTagExpansion: Boolean = false,
-    reorderableScope: Any? = null  // 支持 ReorderableCollectionItemScope 或 ReorderableListItemScope
+    reorderableScope: Any? = null,  // 支持 ReorderableCollectionItemScope 或 ReorderableListItemScope
+    onOpenSubTagAlbum: ((Long) -> Unit)? = null
 ) {
     
     val tag = tagWithChildren.tag
@@ -124,6 +125,25 @@ fun TagItem(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f)
             ) {
+                // 子标签相册网格按钮（有子标签时才显示，在展开按钮的左边）
+                if (hasChildren) {
+                    IconButton(
+                        onClick = {
+                            onOpenSubTagAlbum?.invoke(tag.id)
+                        },
+                        modifier = Modifier.size(20.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Dashboard,
+                            contentDescription = "子标签相册",
+                            modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.width(20.dp))
+                }
+
                 // 展开/折叠图标
                 if (hasChildren) {
                     IconButton(
@@ -379,7 +399,8 @@ fun ReferencedTagTreeItem(
     viewModel: MainViewModel,
     level: Int,
     useReferencedTagExpansion: Boolean = false,
-    reorderableScope: ReorderableListItemScope? = null
+    reorderableScope: ReorderableListItemScope? = null,
+    onOpenSubTagAlbum: ((Long) -> Unit)? = null
 ) {
     var childWithChildren by remember(childTagId) { mutableStateOf<TagWithChildren?>(null) }
     // 监听标签引用刷新触发器，当添加或移除引用时重新加载数据
@@ -417,7 +438,8 @@ fun ReferencedTagTreeItem(
         tagWithChildren = childWithChildren!!,
         viewModel = viewModel,
         useReferencedTagExpansion = useReferencedTagExpansion,
-        reorderableScope = reorderableScope
+        reorderableScope = reorderableScope,
+        onOpenSubTagAlbum = onOpenSubTagAlbum
     )
 }
 
@@ -428,7 +450,8 @@ fun SwipeToRemoveReferenceItem(
     tagWithChildren: TagWithChildren,
     viewModel: MainViewModel,
     useReferencedTagExpansion: Boolean = false,
-    reorderableScope: ReorderableListItemScope? = null
+    reorderableScope: ReorderableListItemScope? = null,
+    onOpenSubTagAlbum: ((Long) -> Unit)? = null
 ) {
     var offsetX by remember { mutableStateOf(0f) }
     var isReveal by remember { mutableStateOf(false) }
@@ -494,7 +517,8 @@ fun SwipeToRemoveReferenceItem(
                 viewModel = viewModel,
                 level = 1,
                 useReferencedTagExpansion = useReferencedTagExpansion,
-                reorderableScope = reorderableScope
+                reorderableScope = reorderableScope,
+                onOpenSubTagAlbum = onOpenSubTagAlbum
             )
         }
     }

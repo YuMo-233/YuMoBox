@@ -313,7 +313,8 @@ private fun TagManagerContent(
             TagListContent(
                 viewModel = viewModel,
                 filteredTags = filteredTags,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
+                onOpenSubTagAlbum = { tagId -> drawerController.openSubTagAlbum(tagId) }
             )
             
             Spacer(modifier = Modifier.height(16.dp))
