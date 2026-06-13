@@ -39,6 +39,8 @@ fun YuMoFlatImageManagerTheme(
             surfaceVariant = activeTheme.backgroundColor.copy(alpha = 0.8f),
             onSurfaceVariant = activeTheme.auxiliaryTextColor,
             outline = activeTheme.primaryStrokeColor,
+            primaryContainer = activeTheme.accentColor.copy(alpha = 0.3f),
+            onPrimaryContainer = Color.White,
         )
     } else {
         lightColorScheme(
@@ -55,6 +57,8 @@ fun YuMoFlatImageManagerTheme(
             surfaceVariant = activeTheme.backgroundColor.copy(alpha = 0.8f),
             onSurfaceVariant = activeTheme.auxiliaryTextColor,
             outline = activeTheme.primaryStrokeColor,
+            primaryContainer = activeTheme.accentColor.copy(alpha = 0.15f),
+            onPrimaryContainer = activeTheme.accentColor,
         )
     }
     

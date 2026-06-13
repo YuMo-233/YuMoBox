@@ -567,7 +567,7 @@ class PhotoViewerActivity : AppCompatActivity() {
             // 从主题获取 colorPrimaryContainer 颜色
             val typedValue = android.util.TypedValue()
             theme.resolveAttribute(R.attr.colorPrimaryContainer, typedValue, true)
-            val chipBg = typedValue.data
+            val chipBg = getThemeColor(typedValue)
             val primaryContainer = android.graphics.drawable.GradientDrawable().apply {
                 setColor(chipBg)
                 cornerRadius = 12f * density
@@ -580,7 +580,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                     // 从主题获取文字颜色
                     val textTypedValue = android.util.TypedValue()
                     theme.resolveAttribute(R.attr.colorOnPrimaryContainer, textTypedValue, true)
-                    setTextColor(textTypedValue.data)
+                    setTextColor(getThemeColor(textTypedValue))
                     setPadding(
                         (8 * density).toInt(),
                         (3 * density).toInt(),
@@ -635,6 +635,20 @@ class PhotoViewerActivity : AppCompatActivity() {
                     }
                 }
             })
+        }
+    }
+
+    /**
+     * 从 TypedValue 解析颜色值（处理 reference 和 direct color 两种情况）
+     */
+    private fun getThemeColor(typedValue: android.util.TypedValue): Int {
+        return if (typedValue.type >= android.util.TypedValue.TYPE_FIRST_COLOR_INT &&
+            typedValue.type <= android.util.TypedValue.TYPE_LAST_COLOR_INT) {
+            // 直接颜色值
+            typedValue.data
+        } else {
+            // 颜色引用，使用 ContextCompat 解析
+            androidx.core.content.ContextCompat.getColor(this, typedValue.resourceId)
         }
     }
 
