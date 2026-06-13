@@ -563,24 +563,32 @@ class PhotoViewerActivity : AppCompatActivity() {
         val tagsContainer = findViewById<LinearLayout>(R.id.tags_container)
         if (info.tags.isNotEmpty()) {
             tagsContainer.removeAllViews()
+            val density = resources.displayMetrics.density
+            val primaryContainer = android.graphics.drawable.GradientDrawable().apply {
+                val attrs = intArrayOf(androidx.appcompat.R.attr.colorPrimaryContainer)
+                val ta = theme.obtainStyledAttributes(attrs)
+                setColor(ta.getColor(0, 0xFFE8E0F0.toInt()))
+                ta.recycle()
+                cornerRadius = (12 * density).toInt()
+            }
             info.tags.forEach { tag ->
                 val chip = TextView(this).apply {
                     text = tag
                     textSize = 10f
-                    setBackgroundResource(R.drawable.tag_chip_bg)
+                    background = primaryContainer.mutate()
                     setTextColor(Color.parseColor("#4A3D5C"))
                     setPadding(
-                        (8 * resources.displayMetrics.density).toInt(),
-                        (3 * resources.displayMetrics.density).toInt(),
-                        (8 * resources.displayMetrics.density).toInt(),
-                        (3 * resources.displayMetrics.density).toInt()
+                        (8 * density).toInt(),
+                        (3 * density).toInt(),
+                        (8 * density).toInt(),
+                        (3 * density).toInt()
                     )
                 }
                 val params = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    setMargins(0, 0, (6 * resources.displayMetrics.density).toInt(), 0)
+                    setMargins(0, 0, (6 * density).toInt(), 0)
                 }
                 tagsContainer.addView(chip, params)
             }
