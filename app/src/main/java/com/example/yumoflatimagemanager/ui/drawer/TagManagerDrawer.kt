@@ -314,7 +314,7 @@ private fun TagManagerContent(
                 viewModel = viewModel,
                 filteredTags = filteredTags,
                 modifier = Modifier.weight(1f),
-                onOpenSubTagAlbum = { tagId -> drawerController.openSubTagAlbum(tagId) }
+                onOpenSubTagAlbum = { tagId -> drawerController.openSubTagAlbum(tagId, tags.find { it.tag.id == tagId }?.tag?.name ?: "标签相册") }
             )
             
             Spacer(modifier = Modifier.height(16.dp))

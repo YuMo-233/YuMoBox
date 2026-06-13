@@ -17,6 +17,9 @@ class DrawerController {
     var subTagAlbumParentId by mutableStateOf<Long?>(null)
         private set
 
+    var subTagAlbumParentName by mutableStateOf<String?>(null)
+        private set
+
     fun openTagManager() {
         isTagManagerOpen = true
     }
@@ -37,13 +40,15 @@ class DrawerController {
         isDeletedImagesOverlayOpen = false
     }
 
-    fun openSubTagAlbum(parentTagId: Long) {
+    fun openSubTagAlbum(parentTagId: Long, parentTagName: String) {
         subTagAlbumParentId = parentTagId
+        subTagAlbumParentName = parentTagName
         isSubTagAlbumOpen = true
     }
 
     fun closeSubTagAlbum() {
         isSubTagAlbumOpen = false
         subTagAlbumParentId = null
+        subTagAlbumParentName = null
     }
 }

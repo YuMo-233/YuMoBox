@@ -916,6 +916,7 @@ private fun ReferenceSnackbar(
                 com.example.yumoflatimagemanager.ui.screens.SubTagAlbumScreen(
                     viewModel = viewModel,
                     initialParentTagId = parentTagId,
+                    initialParentTagName = drawerController.subTagAlbumParentName ?: "",
                     onDismiss = { drawerController.closeSubTagAlbum() }
                 )
             }

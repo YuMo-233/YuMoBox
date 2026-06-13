@@ -52,6 +52,7 @@ import kotlinx.coroutines.withContext
 fun SubTagAlbumScreen(
     viewModel: MainViewModel,
     initialParentTagId: Long,
+    initialParentTagName: String = "",
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -60,6 +61,10 @@ fun SubTagAlbumScreen(
     val currentTagId = navStack.last()
 
     var currentTag by remember(currentTagId) { mutableStateOf<TagEntity?>(null) }
+    // 顶层标签用传入的名称，避免异步加载前的空白
+    var currentTagName by remember(currentTagId) {
+        mutableStateOf(if (navStack.size == 1 && initialParentTagName.isNotBlank()) initialParentTagName else "")
+    }
     var childTags by remember(currentTagId) { mutableStateOf<List<TagWithChildren>>(emptyList()) }
     var currentTagStats by remember(currentTagId) { mutableStateOf<Pair<Int, Int>?>(null) }
     var showSortMenu by remember { mutableStateOf(false) }
@@ -71,14 +76,19 @@ fun SubTagAlbumScreen(
             val db = com.example.yumoflatimagemanager.data.local.AppDatabase.get(context)
             val dao = db.tagDao()
             val tag = dao.getTagById(tagId)
-            val children = dao.getTagsByParentId(tagId)
-            val childWithChildren = children.map { child ->
+            val directChildren = dao.getTagsByParentId(tagId)
+            val refEntities = dao.getTagReferencesByParentId(tagId)
+            val refChildTags = refEntities.mapNotNull { ref ->
+                try { dao.getTagById(ref.childTagId) } catch (_: Exception) { null }
+            }
+            val allChildren = (directChildren + refChildTags).distinctBy { it.id }
+            val childWithChildren = allChildren.map { child ->
                 val grandChildren = dao.getTagsByParentId(child.id)
-                val refs = dao.getTagReferencesByParentId(child.id)
+                val childRefs = dao.getTagReferencesByParentId(child.id)
                 TagWithChildren(
                     tag = child,
                     children = grandChildren,
-                    referencedTags = refs
+                    referencedTags = childRefs
                 )
             }
             val stats = viewModel.tagStatistics[tagId]
@@ -86,6 +96,7 @@ fun SubTagAlbumScreen(
             val totalCount = stats?.totalImageCount ?: 0
             withContext(Dispatchers.Main) {
                 currentTag = tag
+                if (tag != null) currentTagName = tag.name
                 childTags = childWithChildren
                 currentTagStats = directCount to totalCount
             }
@@ -125,7 +136,7 @@ fun SubTagAlbumScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = currentTag?.name ?: "标签相册",
+                                text = currentTagName.ifBlank { "标签相册" },
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
