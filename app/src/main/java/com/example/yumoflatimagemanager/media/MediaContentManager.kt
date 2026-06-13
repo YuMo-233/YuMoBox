@@ -184,7 +184,7 @@ class MediaContentManager(private val context: Context) {
         
         // 分离截图和录屏文件
         val screenshotItems = allMediaItems.filter { item ->
-            !item.isVideo && (isScreenshotFolder(item.albumId ?: "") || isScreenshotFile(item.name ?: ""))
+            !item.isVideo && isScreenshotFolder(item.albumId ?: "")
         }
         
         val screenRecordingItems = allMediaItems.filter { item ->
@@ -314,7 +314,7 @@ class MediaContentManager(private val context: Context) {
             "all" -> allMediaItems
             "video" -> allVideos
             "screenshots" -> allMediaItems.filter { item ->
-                !item.isVideo && (isScreenshotFolder(item.albumId ?: "") || isScreenshotFile(item.name ?: ""))
+                !item.isVideo && isScreenshotFolder(item.albumId ?: "")
             }
             "screen_recordings" -> allMediaItems.filter { item ->
                 item.isVideo && (isScreenRecordingFolder(item.albumId ?: "") || isScreenRecordingFile(item.name ?: ""))
