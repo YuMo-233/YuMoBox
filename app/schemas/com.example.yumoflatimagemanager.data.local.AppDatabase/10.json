@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 10,
-    "identityHash": "64b3205a03f90ca0c00476fe303ec84d",
+    "identityHash": "7b3d1e62564c4d886d07822f781d8561",
     "entities": [
       {
         "tableName": "tags",
@@ -169,113 +169,6 @@
           }
         ],
         "foreignKeys": []
-      },
-      {
-        "tableName": "tag_groups",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `sortOrder` INTEGER NOT NULL, `isDefault` INTEGER NOT NULL)",
-        "fields": [
-          {
-            "fieldPath": "id",
-            "columnName": "id",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "name",
-            "columnName": "name",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "sortOrder",
-            "columnName": "sortOrder",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "isDefault",
-            "columnName": "isDefault",
-            "affinity": "INTEGER",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": true,
-          "columnNames": [
-            "id"
-          ]
-        },
-        "indices": [],
-        "foreignKeys": []
-      },
-      {
-        "tableName": "tag_group_tag_cross_ref",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`tagGroupId` INTEGER NOT NULL, `tagId` INTEGER NOT NULL, PRIMARY KEY(`tagGroupId`, `tagId`), FOREIGN KEY(`tagGroupId`) REFERENCES `tag_groups`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`tagId`) REFERENCES `tags`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
-        "fields": [
-          {
-            "fieldPath": "tagGroupId",
-            "columnName": "tagGroupId",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "tagId",
-            "columnName": "tagId",
-            "affinity": "INTEGER",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "tagGroupId",
-            "tagId"
-          ]
-        },
-        "indices": [
-          {
-            "name": "index_tag_group_tag_cross_ref_tagGroupId",
-            "unique": false,
-            "columnNames": [
-              "tagGroupId"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_tag_group_tag_cross_ref_tagGroupId` ON `${TABLE_NAME}` (`tagGroupId`)"
-          },
-          {
-            "name": "index_tag_group_tag_cross_ref_tagId",
-            "unique": false,
-            "columnNames": [
-              "tagId"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_tag_group_tag_cross_ref_tagId` ON `${TABLE_NAME}` (`tagId`)"
-          }
-        ],
-        "foreignKeys": [
-          {
-            "table": "tag_groups",
-            "onDelete": "CASCADE",
-            "onUpdate": "NO ACTION",
-            "columns": [
-              "tagGroupId"
-            ],
-            "referencedColumns": [
-              "id"
-            ]
-          },
-          {
-            "table": "tags",
-            "onDelete": "CASCADE",
-            "onUpdate": "NO ACTION",
-            "columns": [
-              "tagId"
-            ],
-            "referencedColumns": [
-              "id"
-            ]
-          }
-        ]
       },
       {
         "tableName": "watermark_presets",
@@ -457,7 +350,7 @@
     "views": [],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '64b3205a03f90ca0c00476fe303ec84d')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '7b3d1e62564c4d886d07822f781d8561')"
     ]
   }
 }

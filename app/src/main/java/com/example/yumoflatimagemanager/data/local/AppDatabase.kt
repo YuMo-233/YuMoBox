@@ -10,7 +10,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import java.io.File
 
 @Database(
-    entities = [TagEntity::class, MediaTagCrossRef::class, TagReferenceEntity::class, TagGroupEntity::class, TagGroupTagCrossRef::class, com.example.yumoflatimagemanager.data.WatermarkPreset::class, DeletedImageEntity::class],
+    entities = [TagEntity::class, MediaTagCrossRef::class, TagReferenceEntity::class, com.example.yumoflatimagemanager.data.WatermarkPreset::class, DeletedImageEntity::class],
     version = 10,  // 升级到版本 10，添加已删除图片缓存表
     exportSchema = true
 )

@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagEntity
-import com.example.yumoflatimagemanager.data.local.TagGroupEntity
+import com.example.yumoflatimagemanager.data.model.TagGroupData
 import com.example.yumoflatimagemanager.feature.tag.TagViewModelNew
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -67,7 +67,7 @@ fun TagGroupNavigationBar(
     
     // 标签组编辑对话框状态
     var showRenameDialog by remember { mutableStateOf(false) }
-    var selectedTagGroup by remember { mutableStateOf<TagGroupEntity?>(null) }
+    var selectedTagGroup by remember { mutableStateOf<TagGroupData?>(null) }
     var renameGroupName by remember { mutableStateOf("") }
     
     // 标签选择相关状态
@@ -505,11 +505,11 @@ fun TagGroupNavigationBar(
  */
 @Composable
 private fun ReorderableTagGroupGrid(
-    tagGroups: List<TagGroupEntity>,
+    tagGroups: List<TagGroupData>,
     tagViewModel: TagViewModelNew,
     selectedTagGroupId: Long?,
-    onTagGroupClick: (TagGroupEntity) -> Unit,
-    onTagGroupDoubleClick: (TagGroupEntity) -> Unit,
+    onTagGroupClick: (TagGroupData) -> Unit,
+    onTagGroupDoubleClick: (TagGroupData) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val gridState = rememberLazyGridState()
@@ -592,7 +592,7 @@ private fun ReorderableTagGroupGrid(
  */
 @Composable
 private fun TagGroupItem(
-    tagGroup: TagGroupEntity,
+    tagGroup: TagGroupData,
     isSelected: Boolean,
     onClick: () -> Unit,
     onDoubleClick: (() -> Unit)? = null,

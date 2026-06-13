@@ -66,9 +66,6 @@
 -keepclassmembers class com.example.yumoflatimagemanager.data.local.MediaTagCrossRef { *; }
 -keepclassmembers class com.example.yumoflatimagemanager.data.local.TagReferenceEntity { *; }
 -keepclassmembers class com.example.yumoflatimagemanager.data.local.TagWithChildren { *; }
--keepclassmembers class com.example.yumoflatimagemanager.data.local.TagGroupEntity { *; }
--keepclassmembers class com.example.yumoflatimagemanager.data.local.TagGroupTagCrossRef { *; }
--keepclassmembers class com.example.yumoflatimagemanager.data.local.TagGroupWithTags { *; }
 -keepclassmembers class com.example.yumoflatimagemanager.data.WatermarkPreset { *; }
 
 # Generic Room keep rule for annotated members

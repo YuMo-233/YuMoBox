@@ -6,7 +6,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.local.TagEntity
-import com.example.yumoflatimagemanager.data.local.TagGroupEntity
 import com.example.yumoflatimagemanager.data.local.TagStatistics
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
 import com.example.yumoflatimagemanager.data.model.TagGroupData
@@ -64,7 +63,7 @@ class TagViewModelNew(
     val tagsFlow: Flow<List<com.example.yumoflatimagemanager.data.local.TagWithChildren>> = ObserveTagsUseCase(tagRepo).invoke()
     
     // 标签组流 - 从文件系统获取
-    val tagGroupsFlow: Flow<List<com.example.yumoflatimagemanager.data.local.TagGroupEntity>> = flow {
+    val tagGroupsFlow: Flow<List<TagGroupData>> = flow {
         // 初始加载
         emit(getAllTagGroupsFromFiles())
         
@@ -500,26 +499,9 @@ class TagViewModelNew(
     
     // ==================== 标签组管理 ====================
     
-    // 从TagGroupData转换为TagGroupEntity
-    private fun TagGroupData.toTagGroupEntity() = com.example.yumoflatimagemanager.data.local.TagGroupEntity(
-        id = id,
-        name = name,
-        sortOrder = sortOrder,
-        isDefault = isDefault
-    )
-    
-    // 从TagGroupEntity转换为TagGroupData
-    private fun com.example.yumoflatimagemanager.data.local.TagGroupEntity.toTagGroupData(tagIds: List<Long> = emptyList()) = TagGroupData(
-        id = id,
-        name = name,
-        sortOrder = sortOrder,
-        isDefault = isDefault,
-        tagIds = tagIds
-    )
-    
     // 从文件系统获取所有标签组
-    private fun getAllTagGroupsFromFiles(): List<com.example.yumoflatimagemanager.data.local.TagGroupEntity> {
-        return TagGroupFileManager.getAllTagGroups().map { it.toTagGroupEntity() }
+    private fun getAllTagGroupsFromFiles(): List<TagGroupData> {
+        return TagGroupFileManager.getAllTagGroups()
     }
     
     // 标签组状态操作
@@ -568,7 +550,7 @@ class TagViewModelNew(
         }
     }
     
-    fun renameTagGroup(tagGroup: com.example.yumoflatimagemanager.data.local.TagGroupEntity, newName: String) {
+    fun renameTagGroup(tagGroup: TagGroupData, newName: String) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val tagGroupData = TagGroupFileManager.readTagGroup(tagGroup.id)
@@ -585,7 +567,7 @@ class TagViewModelNew(
         }
     }
     
-    fun deleteTagGroup(tagGroup: com.example.yumoflatimagemanager.data.local.TagGroupEntity) {
+    fun deleteTagGroup(tagGroup: TagGroupData) {
         if (tagGroup.isDefault) return // 不可删除默认组
         
         viewModelScope.launch(Dispatchers.IO) {
@@ -600,7 +582,7 @@ class TagViewModelNew(
         }
     }
 
-    fun deleteTagGroupWithUndo(tagGroup: com.example.yumoflatimagemanager.data.local.TagGroupEntity) {
+    fun deleteTagGroupWithUndo(tagGroup: TagGroupData) {
         if (tagGroup.isDefault) return
 
         undoDeleteTagGroupJob?.cancel()
@@ -736,7 +718,7 @@ class TagViewModelNew(
     }
     
     // 标签组拖拽排序
-    fun reorderTagGroups(tagGroups: List<com.example.yumoflatimagemanager.data.local.TagGroupEntity>) {
+    fun reorderTagGroups(tagGroups: List<TagGroupData>) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 for ((index, tagGroup) in tagGroups.withIndex()) {
@@ -779,10 +761,9 @@ class TagViewModelNew(
     }
     
     // 获取标签所属的标签组
-    suspend fun getTagGroupsByTagId(tagId: Long): List<com.example.yumoflatimagemanager.data.local.TagGroupEntity> {
+    suspend fun getTagGroupsByTagId(tagId: Long): List<TagGroupData> {
         return try {
-            val tagGroupsData = TagGroupFileManager.getTagGroupsByTagId(tagId)
-            tagGroupsData.map { it.toTagGroupEntity() }
+            TagGroupFileManager.getTagGroupsByTagId(tagId)
         } catch (e: Exception) {
             e.printStackTrace()
             emptyList()
