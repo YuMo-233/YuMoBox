@@ -99,7 +99,7 @@ fun SubTagAlbumScreen(
     }
 
     BackHandler(enabled = navStack.size > 1) {
-        navStack.removeLast()
+        navStack.removeAt(navStack.lastIndex)
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
