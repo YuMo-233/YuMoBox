@@ -1729,6 +1729,10 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
      * 加载指定相册的图片
      */
     fun loadAlbumImages(album: Album) {
+        if (album.id.startsWith("tag_")) {
+            loadTagAlbumImages(album)
+            return
+        }
         // 尝试从偏好设置中获取该相册的排序配置
         val savedSortConfig = ConfigManager.readAlbumConfig().sortConfigs[album.id] ?: SortConfig()
         val sortConfig = savedSortConfig ?: album.sortConfig
@@ -1864,15 +1868,51 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
      * 以标签相册模式打开标签
      * 设置该标签为唯一激活过滤，并切换到相册详情页
      */
-    fun openTagAsAlbum(tagId: Long) {
+    fun openTagAsAlbum(tagId: Long) = openTagAsAlbum(tagId, "")
+    
+    fun openTagAsAlbum(tagId: Long, tagName: String) {
         clearAllTagFilters()
-        tagViewModel.toggleTagFilter(tagId)
-        val allAlbum = mainAlbums.firstOrNull { it.id == "all" }
-        if (allAlbum != null) {
-            screenManager.navigateToAlbumDetail()
-            albumManager.switchToAlbum(allAlbum)
-            loadAlbumImages(allAlbum)
-            preloadAlbumImages(allAlbum)
+        
+        val tagAlbum = Album(
+            id = "tag_$tagId",
+            name = tagName,
+            coverImage = R.drawable.ic_launcher_foreground,
+            count = 0,
+            type = AlbumType.CUSTOM
+        )
+        
+        screenManager.navigateToAlbumDetail()
+        albumManager.switchToAlbum(tagAlbum)
+        images = emptyList()
+        
+        loadTagAlbumImages(tagAlbum)
+    }
+    
+    private fun loadTagAlbumImages(album: Album) {
+        viewModelScope.launch {
+            val tagId = album.id.removePrefix("tag_").toLongOrNull() ?: return@launch
+            val savedSortConfig = ConfigManager.readAlbumConfig().sortConfigs[album.id] ?: SortConfig()
+            val sortConfig = savedSortConfig
+            
+            updateGridColumnCountForOrientation(album)
+            
+            // 异步获取标签及其后代的媒体路径
+            val descendantIds = withContext(Dispatchers.IO) { tagRepo.getDescendantTagIds(tagId) }
+            val allIds = listOf(tagId) + descendantIds
+            val mediaPaths = withContext(Dispatchers.IO) { tagRepo.getMediaPathsByAnyTag(allIds) }
+            
+            val allMedia = mediaContentManager.allImages + mediaContentManager.allVideos
+            val pathSet = mediaPaths.toHashSet()
+            val filtered = allMedia.filter { it.uri.toString() in pathSet }
+            
+            images = com.example.yumoflatimagemanager.media.MediaManager.sortImages(filtered, sortConfig)
+            
+            // 更新相册计数
+            if (albumManager.selectedAlbum?.id == album.id) {
+                albumManager.switchToAlbum(album.copy(count = images.size, name = album.name.ifBlank {
+                    runCatching { kotlinx.coroutines.runBlocking(Dispatchers.IO) { tagRepo.getTagById(tagId) }?.name ?: "" }.getOrDefault("")
+                }))
+            }
         }
     }
 

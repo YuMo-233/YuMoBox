@@ -249,7 +249,7 @@ fun SubTagAlbumScreen(
                                         onCardClick = {
                                             isNavigatingForward = true
                                             onEnterAlbumFromSubTagAlbum?.invoke(navStack.toList())
-                                            viewModel.openTagAsAlbum(tagWithChildren.tag.id)
+                                            viewModel.openTagAsAlbum(tagWithChildren.tag.id, tagWithChildren.tag.name)
                                             onDismiss()
                                         },
                                         onGridClick = {
