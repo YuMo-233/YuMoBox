@@ -1873,12 +1873,15 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     fun openTagAsAlbum(tagId: Long, tagName: String) {
         clearAllTagFilters()
         
+        val savedSortConfig = ConfigManager.readAlbumConfig().sortConfigs["tag_$tagId"] ?: SortConfig()
+        
         val tagAlbum = Album(
             id = "tag_$tagId",
             name = tagName,
             coverImage = R.drawable.ic_launcher_foreground,
             count = 0,
-            type = AlbumType.CUSTOM
+            type = AlbumType.CUSTOM,
+            sortConfig = savedSortConfig
         )
         
         screenManager.navigateToAlbumDetail()
@@ -1907,11 +1910,15 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             
             images = com.example.yumoflatimagemanager.media.MediaManager.sortImages(filtered, sortConfig)
             
-            // 更新相册计数
+            // 更新相册计数和排序配置
             if (albumManager.selectedAlbum?.id == album.id) {
-                albumManager.switchToAlbum(album.copy(count = images.size, name = album.name.ifBlank {
-                    runCatching { kotlinx.coroutines.runBlocking(Dispatchers.IO) { tagRepo.getTagById(tagId) }?.name ?: "" }.getOrDefault("")
-                }))
+                albumManager.switchToAlbum(album.copy(
+                    count = images.size,
+                    name = album.name.ifBlank {
+                        runCatching { kotlinx.coroutines.runBlocking(Dispatchers.IO) { tagRepo.getTagById(tagId) }?.name ?: "" }.getOrDefault("")
+                    },
+                    sortConfig = sortConfig
+                ))
             }
         }
     }
@@ -2727,6 +2734,9 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         albumConfig.sortConfigs[album.id] = sortConfig
         // 保存回配置文件
         ConfigManager.writeAlbumConfig(albumConfig)
+        
+        // 清除过滤缓存，确保排序变更后重新计算
+        lastFilterState = ""
         
         // 重新加载相册图片
         loadAlbumImages(updatedAlbum)
