@@ -1109,19 +1109,19 @@ class PhotoViewerActivity : AppCompatActivity() {
                             val x = e.x
                             val y = e.y
                             
-                            // 优化的双击缩放逻辑 - 参考PictureSelector
+                            // 3级循环缩放: 1x -> mediumScale -> maxScale -> 1x
                             when {
-                                photoView.scale > photoView.mediumScale -> {
-                                    // 如果已经放大超过mediumScale，则回到原始大小
-                                    photoView.setScale(1.0f, x, y, true)
-                                }
-                                photoView.scale > 1.0f -> {
-                                    // 如果已经放大但未超过mediumScale，则放大到mediumScale
+                                photoView.scale < photoView.mediumScale - 0.01f -> {
+                                    // 1级 -> 2级
                                     photoView.setScale(photoView.mediumScale, x, y, true)
+                                }
+                                photoView.scale <= photoView.mediumScale + 0.01f -> {
+                                    // 2级 -> 3级
+                                    photoView.setScale(photoView.maximumScale, x, y, true)
                                 }
                                 else -> {
-                                    // 如果未放大，则放大到mediumScale
-                                    photoView.setScale(photoView.mediumScale, x, y, true)
+                                    // 3级 -> 回到1级
+                                    photoView.setScale(1.0f, x, y, true)
                                 }
                             }
                         } catch (ex: Exception) {
@@ -1136,8 +1136,13 @@ class PhotoViewerActivity : AppCompatActivity() {
                     }
                     
                     override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                        // 单击退出
-                        finish()
+                        // 如果详情页打开，先关闭详情页
+                        if (isInfoPanelVisible) {
+                            hideInfoPanel()
+                        } else {
+                            // 否则退出
+                            finish()
+                        }
                         return true
                     }
                 })
