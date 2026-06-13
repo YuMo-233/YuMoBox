@@ -24,6 +24,8 @@ class DrawerController {
     // 返回时用于恢复子标签相册
     var subTagAlbumDrilldownActive by mutableStateOf(false)
         private set
+    var subTagAlbumReturnedFromDrilldown by mutableStateOf(false)
+        private set
     var drilldownRestoreNavStack by mutableStateOf<List<Long>?>(null)
     private var drilldownSavedParentId: Long? = null
     private var drilldownSavedParentName: String? = null
@@ -62,6 +64,7 @@ class DrawerController {
 
     fun setSubTagAlbumDrilldown(currentNavStack: List<Long> = emptyList()) {
         subTagAlbumDrilldownActive = true
+        subTagAlbumReturnedFromDrilldown = false
         drilldownSavedParentId = subTagAlbumParentId
         drilldownSavedParentName = subTagAlbumParentName
         drilldownSavedNavStack = currentNavStack
@@ -86,6 +89,11 @@ class DrawerController {
             openSubTagAlbum(id, name)
         }
         drilldownRestoreNavStack = navStack
+        subTagAlbumReturnedFromDrilldown = true
         return navStack
+    }
+
+    fun clearReturnedFromDrilldown() {
+        subTagAlbumReturnedFromDrilldown = false
     }
 }

@@ -268,7 +268,14 @@ class MainActivity : ComponentActivity() {
                 
                 // 优先检查子标签相册是否打开，如果打开则先关闭
                 if (drawerController.isSubTagAlbumOpen) {
-                    drawerController.closeSubTagAlbum()
+                    // 如果是从钻取返回的子标签相册，关闭时直接回到相册列表
+                    if (drawerController.subTagAlbumReturnedFromDrilldown) {
+                        drawerController.closeSubTagAlbum()
+                        drawerController.clearReturnedFromDrilldown()
+                        currentViewModel.navigateToAlbums()
+                    } else {
+                        drawerController.closeSubTagAlbum()
+                    }
                     return
                 }
                 
@@ -941,7 +948,16 @@ private fun ReferenceSnackbar(
                         initialParentTagId = parentTagId,
                         initialParentTagName = drawerController.subTagAlbumParentName ?: "",
                         restoreNavStack = restoreNavStack,
-                        onDismiss = { drawerController.closeSubTagAlbum() },
+                        onDismiss = {
+                            // 如果是从钻取返回的，关闭子标签相册后导航回相册列表
+                            if (drawerController.subTagAlbumReturnedFromDrilldown) {
+                                drawerController.clearReturnedFromDrilldown()
+                                drawerController.closeSubTagAlbum()
+                                viewModel.navigateToAlbums()
+                            } else {
+                                drawerController.closeSubTagAlbum()
+                            }
+                        },
                         onEnterAlbumFromSubTagAlbum = { navStack ->
                             drawerController.setSubTagAlbumDrilldown(navStack)
                         }
