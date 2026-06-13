@@ -73,30 +73,33 @@ fun SubTagAlbumScreen(
 
     fun loadTagData(tagId: Long) {
         scope.launch(Dispatchers.IO) {
-            val db = com.example.yumoflatimagemanager.data.local.AppDatabase.get(context)
-            val dao = db.tagDao()
-            val tag = dao.getTagById(tagId)
-            val directChildren = dao.getTagsByParentId(tagId)
-            val refEntities = dao.getTagReferencesByParentId(tagId)
-            val refChildTags = refEntities.mapNotNull { ref ->
-                try { dao.getTagById(ref.childTagId) } catch (_: Exception) { null }
+            val parentData = viewModel.getTagWithChildrenForUi(tagId)
+            if (parentData == null) {
+                withContext(Dispatchers.Main) {
+                    currentTag = null
+                    currentTagName = ""
+                    childTags = emptyList()
+                    currentTagStats = null
+                }
+                return@launch
             }
-            val allChildren = (directChildren + refChildTags).distinctBy { it.id }
+            val refChildTags = parentData.referencedTags.mapNotNull { ref ->
+                viewModel.getTagWithChildrenForUi(ref.childTagId)?.tag
+            }
+            val allChildren = (parentData.children + refChildTags).distinctBy { it.id }
             val childWithChildren = allChildren.map { child ->
-                val grandChildren = dao.getTagsByParentId(child.id)
-                val childRefs = dao.getTagReferencesByParentId(child.id)
-                TagWithChildren(
+                viewModel.getTagWithChildrenForUi(child.id) ?: TagWithChildren(
                     tag = child,
-                    children = grandChildren,
-                    referencedTags = childRefs
+                    children = emptyList(),
+                    referencedTags = emptyList()
                 )
             }
             val stats = viewModel.tagStatistics[tagId]
             val directCount = stats?.directImageCount ?: 0
             val totalCount = stats?.totalImageCount ?: 0
             withContext(Dispatchers.Main) {
-                currentTag = tag
-                if (tag != null) currentTagName = tag.name
+                currentTag = parentData.tag
+                currentTagName = parentData.tag.name
                 childTags = childWithChildren
                 currentTagStats = directCount to totalCount
             }

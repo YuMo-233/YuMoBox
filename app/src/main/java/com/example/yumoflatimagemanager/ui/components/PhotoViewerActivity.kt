@@ -573,7 +573,7 @@ class PhotoViewerActivity : AppCompatActivity() {
             tagsContainer.removeAllViews()
             val density = resources.displayMetrics.density
             val typedValue = android.util.TypedValue()
-            theme.resolveAttribute(R.attr.colorPrimary, typedValue, true)
+            theme.resolveAttribute(android.R.attr.colorPrimary, typedValue, true)
             val primaryColor = getThemeColor(typedValue)
             val alphaBg = android.graphics.drawable.GradientDrawable().apply {
                 setColor(android.graphics.Color.argb(31, android.graphics.Color.red(primaryColor), android.graphics.Color.green(primaryColor), android.graphics.Color.blue(primaryColor)))
