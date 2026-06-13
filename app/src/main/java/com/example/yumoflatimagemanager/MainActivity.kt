@@ -927,14 +927,26 @@ private fun ReferenceSnackbar(
                 .fillMaxSize()
                 .zIndex(200f)
         ) {
-            drawerController.subTagAlbumParentId?.let { parentTagId ->
-                com.example.yumoflatimagemanager.ui.screens.SubTagAlbumScreen(
-                    viewModel = viewModel,
-                    initialParentTagId = parentTagId,
-                    initialParentTagName = drawerController.subTagAlbumParentName ?: "",
-                    onDismiss = { drawerController.closeSubTagAlbum() },
-                    onEnterAlbumFromSubTagAlbum = { drawerController.setSubTagAlbumDrilldown() }
-                )
+            key(drawerController.subTagAlbumParentId ?: 0L) {
+                val restoreNavStack = drawerController.drilldownRestoreNavStack
+                // 消费后立即清除，避免后续重建时复用
+                LaunchedEffect(restoreNavStack) {
+                    if (restoreNavStack != null) {
+                        drawerController.drilldownRestoreNavStack = null
+                    }
+                }
+                drawerController.subTagAlbumParentId?.let { parentTagId ->
+                    com.example.yumoflatimagemanager.ui.screens.SubTagAlbumScreen(
+                        viewModel = viewModel,
+                        initialParentTagId = parentTagId,
+                        initialParentTagName = drawerController.subTagAlbumParentName ?: "",
+                        restoreNavStack = restoreNavStack,
+                        onDismiss = { drawerController.closeSubTagAlbum() },
+                        onEnterAlbumFromSubTagAlbum = { navStack ->
+                            drawerController.setSubTagAlbumDrilldown(navStack)
+                        }
+                    )
+                }
             }
         }
 

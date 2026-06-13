@@ -24,8 +24,10 @@ class DrawerController {
     // 返回时用于恢复子标签相册
     var subTagAlbumDrilldownActive by mutableStateOf(false)
         private set
+    var drilldownRestoreNavStack by mutableStateOf<List<Long>?>(null)
     private var drilldownSavedParentId: Long? = null
     private var drilldownSavedParentName: String? = null
+    private var drilldownSavedNavStack: List<Long>? = null
 
     fun openTagManager() {
         isTagManagerOpen = true
@@ -55,28 +57,35 @@ class DrawerController {
 
     fun closeSubTagAlbum() {
         isSubTagAlbumOpen = false
-        subTagAlbumParentId = null
-        subTagAlbumParentName = null
+        // 不清空 parentId — AnimatedVisibility 退出动画期间需要内容
     }
 
-    fun setSubTagAlbumDrilldown() {
+    fun setSubTagAlbumDrilldown(currentNavStack: List<Long> = emptyList()) {
         subTagAlbumDrilldownActive = true
         drilldownSavedParentId = subTagAlbumParentId
         drilldownSavedParentName = subTagAlbumParentName
+        drilldownSavedNavStack = currentNavStack
     }
 
     fun clearSubTagAlbumDrilldown() {
         subTagAlbumDrilldownActive = false
         drilldownSavedParentId = null
         drilldownSavedParentName = null
+        drilldownSavedNavStack = null
     }
 
-    fun reopenSubTagAlbumFromDrilldown() {
+    fun reopenSubTagAlbumFromDrilldown(): List<Long>? {
         subTagAlbumDrilldownActive = false
-        val id = drilldownSavedParentId ?: return
+        val id = drilldownSavedParentId ?: return null
         val name = drilldownSavedParentName ?: ""
+        val navStack = drilldownSavedNavStack
         drilldownSavedParentId = null
         drilldownSavedParentName = null
-        openSubTagAlbum(id, name)
+        drilldownSavedNavStack = null
+        if (id != subTagAlbumParentId || !isSubTagAlbumOpen) {
+            openSubTagAlbum(id, name)
+        }
+        drilldownRestoreNavStack = navStack
+        return navStack
     }
 }

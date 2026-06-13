@@ -59,11 +59,19 @@ fun SubTagAlbumScreen(
     viewModel: MainViewModel,
     initialParentTagId: Long,
     initialParentTagName: String = "",
+    restoreNavStack: List<Long>? = null,
     onDismiss: () -> Unit,
-    onEnterAlbumFromSubTagAlbum: () -> Unit = {}
+    onEnterAlbumFromSubTagAlbum: ((navStackSnapshot: List<Long>) -> Unit)? = null
 ) {
     val context = LocalContext.current
-    val navStack = remember { mutableStateListOf(initialParentTagId) }
+    val navStack = remember {
+        mutableStateListOf<Long>().also {
+            it.addAll(
+                if (restoreNavStack != null && restoreNavStack.isNotEmpty()) restoreNavStack
+                else listOf(initialParentTagId)
+            )
+        }
+    }
     val currentTagId = navStack.last()
     var isNavigatingForward by remember { mutableStateOf(true) }
 
@@ -240,7 +248,7 @@ fun SubTagAlbumScreen(
                                         viewModel = viewModel,
                                         onCardClick = {
                                             isNavigatingForward = true
-                                            onEnterAlbumFromSubTagAlbum()
+                                            onEnterAlbumFromSubTagAlbum?.invoke(navStack.toList())
                                             viewModel.openTagAsAlbum(tagWithChildren.tag.id)
                                             onDismiss()
                                         },
