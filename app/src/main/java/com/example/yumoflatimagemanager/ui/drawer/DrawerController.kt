@@ -20,6 +20,13 @@ class DrawerController {
     var subTagAlbumParentName by mutableStateOf<String?>(null)
         private set
 
+    // 子标签相册钻取状态：从子标签相册点击卡片进入相册详情时记录
+    // 返回时用于恢复子标签相册
+    var subTagAlbumDrilldownActive by mutableStateOf(false)
+        private set
+    private var drilldownSavedParentId: Long? = null
+    private var drilldownSavedParentName: String? = null
+
     fun openTagManager() {
         isTagManagerOpen = true
     }
@@ -50,5 +57,26 @@ class DrawerController {
         isSubTagAlbumOpen = false
         subTagAlbumParentId = null
         subTagAlbumParentName = null
+    }
+
+    fun setSubTagAlbumDrilldown() {
+        subTagAlbumDrilldownActive = true
+        drilldownSavedParentId = subTagAlbumParentId
+        drilldownSavedParentName = subTagAlbumParentName
+    }
+
+    fun clearSubTagAlbumDrilldown() {
+        subTagAlbumDrilldownActive = false
+        drilldownSavedParentId = null
+        drilldownSavedParentName = null
+    }
+
+    fun reopenSubTagAlbumFromDrilldown() {
+        subTagAlbumDrilldownActive = false
+        val id = drilldownSavedParentId ?: return
+        val name = drilldownSavedParentName ?: ""
+        drilldownSavedParentId = null
+        drilldownSavedParentName = null
+        openSubTagAlbum(id, name)
     }
 }

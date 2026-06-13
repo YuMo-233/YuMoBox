@@ -1052,6 +1052,14 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 }
             }
         } catch (_: Exception) { }
+        // 4. 回退：查后代标签（子标签有图片则用子标签的图片做封面）
+        try {
+            val descendantIds = tagRepo.getDescendantTagIds(tagId).filter { it != tagId }
+            if (descendantIds.isNotEmpty()) {
+                val descendantPaths = tagRepo.getMediaPathsByAnyTag(descendantIds)
+                if (descendantPaths.isNotEmpty()) return descendantPaths.first()
+            }
+        } catch (_: Exception) { }
         return null
     }
     

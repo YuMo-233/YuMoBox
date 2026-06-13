@@ -134,7 +134,7 @@ fun TagItem(
                         modifier = Modifier.size(20.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Dashboard,
+                            imageVector = Icons.Default.GridView,
                             contentDescription = "子标签相册",
                             modifier = Modifier.size(14.dp),
                             tint = MaterialTheme.colorScheme.primary

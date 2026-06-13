@@ -289,8 +289,13 @@ class MainActivity : ComponentActivity() {
                 
                 // 如果在相册详情页
                 if (currentScreen is Screen.AlbumDetail) {
-                    // 直接调用 navigateToAlbums，与顶部栏返回按钮保持一致
-                    currentViewModel.navigateToAlbums()
+                    // 如果是从子标签相册钻取过来的，返回子标签相册
+                    if (drawerController.subTagAlbumDrilldownActive) {
+                        drawerController.reopenSubTagAlbumFromDrilldown()
+                    } else {
+                        // 直接调用 navigateToAlbums，与顶部栏返回按钮保持一致
+                        currentViewModel.navigateToAlbums()
+                    }
                 } else {
                     // 检查是否处于多选模式
                     val wasInSelectionMode = currentViewModel.isSelectionMode
@@ -917,7 +922,8 @@ private fun ReferenceSnackbar(
                     viewModel = viewModel,
                     initialParentTagId = parentTagId,
                     initialParentTagName = drawerController.subTagAlbumParentName ?: "",
-                    onDismiss = { drawerController.closeSubTagAlbum() }
+                    onDismiss = { drawerController.closeSubTagAlbum() },
+                    onEnterAlbumFromSubTagAlbum = { drawerController.setSubTagAlbumDrilldown() }
                 )
             }
         }

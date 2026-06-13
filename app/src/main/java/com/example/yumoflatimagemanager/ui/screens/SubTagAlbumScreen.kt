@@ -53,7 +53,8 @@ fun SubTagAlbumScreen(
     viewModel: MainViewModel,
     initialParentTagId: Long,
     initialParentTagName: String = "",
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onEnterAlbumFromSubTagAlbum: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val navStack = remember { mutableStateListOf(initialParentTagId) }
@@ -219,6 +220,7 @@ fun SubTagAlbumScreen(
                                     totalCount = totalCount,
                                     viewModel = viewModel,
                                     onCardClick = {
+                                        onEnterAlbumFromSubTagAlbum()
                                         viewModel.openTagAsAlbum(tagWithChildren.tag.id)
                                         onDismiss()
                                     },
@@ -319,15 +321,7 @@ private fun SubTagAlbumCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
-                        Text(
-                            text = tagWithChildren.tag.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                         if (hasGrandChildren) {
-                            Spacer(modifier = Modifier.width(4.dp))
                             IconButton(
                                 onClick = onGridClick,
                                 modifier = Modifier.size(18.dp)
@@ -335,11 +329,18 @@ private fun SubTagAlbumCard(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                     contentDescription = "查看子标签",
-                                    modifier = Modifier.size(14.dp),
-                                    tint = MaterialTheme.colorScheme.primary
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
+                            Spacer(modifier = Modifier.width(4.dp))
                         }
+                        Text(
+                            text = tagWithChildren.tag.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
