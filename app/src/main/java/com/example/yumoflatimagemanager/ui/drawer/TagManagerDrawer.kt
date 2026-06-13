@@ -74,6 +74,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.window.Dialog
 import com.example.yumoflatimagemanager.data.local.TagEntity
+import com.example.yumoflatimagemanager.utils.PinyinUtils
 
 /**
  * 标签管理抽屉组件
@@ -228,26 +229,25 @@ private fun TagManagerContent(
         val filteredTags by remember(tags, tagGroupFilteredTags, selectedTagGroupId, searchQuery) {
             derivedStateOf {
                 if (searchQuery.isBlank()) {
-                    // 没有搜索时沿用当前分组过滤结果
                     return@derivedStateOf tagGroupFilteredTags
                 }
 
-                // 搜索时基于所有标签匹配
-                val matched = tags.filter { tagWithChildren ->
-                    tagWithChildren.tag.name.contains(searchQuery, ignoreCase = true)
+                // 搜索时基于所有标签，使用拼音匹配 + 相似度排序
+                val scored = tags.mapNotNull { tagWithChildren ->
+                    val result = PinyinUtils.matchWithScore(tagWithChildren.tag.name, searchQuery)
+                    if (result.matched) tagWithChildren to result.score else null
                 }
 
-                // 将当前分组内的匹配项排在前面
                 val inGroupIds = if (selectedTagGroupId == null) {
                     emptySet<Long>()
                 } else {
                     tagGroupFilteredTags.map { it.tag.id }.toSet()
                 }
 
-                matched.sortedWith(
-                    compareBy<TagWithChildren> { !inGroupIds.contains(it.tag.id) }
-                        .thenBy { it.tag.name.lowercase() }
-                )
+                scored.sortedWith(
+                    compareByDescending<Pair<TagWithChildren, Int>> { it.second }
+                        .thenBy { !inGroupIds.contains(it.first.tag.id) }
+                ).map { it.first }
             }
         }
         

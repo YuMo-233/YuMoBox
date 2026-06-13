@@ -22,6 +22,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagEntity
+import com.example.yumoflatimagemanager.utils.PinyinUtils
 
 /**
  * 添加标签引用对话框
@@ -37,14 +38,15 @@ fun AddTagReferenceDialog(
     var searchQuery by remember { mutableStateOf("") }
     val keyboardController = LocalSoftwareKeyboardController.current
     
-    // 过滤后的标签列表
+    // 过滤后的标签列表（带拼音搜索 + 相似度排序）
     val filteredTags = remember(available, searchQuery) {
         if (searchQuery.isBlank()) {
             available
         } else {
-            available.filter { tag ->
-                tag.name.contains(searchQuery, ignoreCase = true)
-            }
+            available.mapNotNull { tag ->
+                val result = PinyinUtils.matchWithScore(tag.name, searchQuery)
+                if (result.matched) tag to result.score else null
+            }.sortedByDescending { it.second }.map { it.first }
         }
     }
     

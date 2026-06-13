@@ -38,6 +38,7 @@ import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import com.example.yumoflatimagemanager.utils.PinyinUtils
 
 /**
  * 全屏标签选择页面
@@ -228,13 +229,16 @@ fun TagSelectionScreen(
                         }
                         splitByRefs(filtered)
                     } else {
-                        // 跨组搜索
-                        val matched = tags.filter { matchesTree(it, searchQuery) }
+                        // 拼音搜索，按相似度排序
+                        val scored = tags.mapNotNull { twc ->
+                            val result = matchTreeWithScore(twc, searchQuery)
+                            if (result.matched) twc to result.score else null
+                        }
                         val inGroupIds = if (selectedTagGroupId == null) emptySet<Long>() else currentGroupTagIds
-                        val sorted = matched.sortedWith(
-                            compareBy<TagWithChildren> { !inGroupIds.contains(it.tag.id) }
-                                .thenBy { it.tag.name.lowercase() }
-                        )
+                        val sorted = scored.sortedWith(
+                            compareByDescending<Pair<TagWithChildren, Int>> { it.second }
+                                .thenBy { !inGroupIds.contains(it.first.tag.id) }
+                        ).map { it.first }
                         splitByRefs(sorted)
                     }
                 }
@@ -1049,10 +1053,27 @@ private fun splitByRefs(list: List<TagWithChildren>): Pair<List<TagWithChildren>
     return Pair(withRefs, withoutRefs)
 }
 
-// 工具：树匹配（名称包含任一层）
+// 工具：树匹配（名称包含任一层），带拼音评分
+private fun matchTreeWithScore(node: TagWithChildren, query: String): PinyinUtils.PinyinMatchResult {
+    var bestResult = PinyinUtils.PinyinMatchResult(false, 0)
+
+    // 匹配主标签
+    val mainResult = PinyinUtils.matchWithScore(node.tag.name, query)
+    if (mainResult.matched) bestResult = mainResult
+
+    // 匹配子标签
+    for (child in node.children) {
+        val childResult = PinyinUtils.matchWithScore(child.name, query)
+        if (childResult.matched && childResult.score > bestResult.score) {
+            bestResult = childResult
+        }
+    }
+
+    return bestResult
+}
+
+// 工具：树匹配（名称包含任一层），兼容旧调用
 private fun matchesTree(node: TagWithChildren, query: String): Boolean {
-    if (node.tag.name.contains(query, ignoreCase = true)) return true
-    if (node.children.any { it.name.contains(query, ignoreCase = true) }) return true
-    return false
+    return matchTreeWithScore(node, query).matched
 }
 

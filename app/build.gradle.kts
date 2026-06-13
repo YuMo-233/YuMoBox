@@ -155,4 +155,7 @@ dependencies {
     // MSAL (Microsoft Authentication Library) for Android
     implementation("com.microsoft.identity.client:msal:5.3.1")
     implementation("androidx.browser:browser:1.8.0")
+    
+    // tiny-pinyin for pinyin search
+    implementation("com.belerweb:pinyin4j:2.5.0")
 }

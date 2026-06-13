@@ -1,0 +1,127 @@
+package com.example.yumoflatimagemanager.utils
+
+import net.sourceforge.pinyin4j.PinyinHelper
+
+/**
+ * 拼音搜索工具类（基于 pinyin4j）
+ * 
+ * 支持：
+ * - 拼音搜索（"zhongwen" → "中文"）
+ * - 首字母缩写搜索（"zw" → "中文"）
+ * - 部分拼音匹配（"zhonw" → "中文"）
+ * - 三级相似度排序
+ */
+object PinyinUtils {
+
+    private const val SCORE_NO_MATCH = 0
+    private const val SCORE_FIRST_LETTER = 100
+    private const val SCORE_PARTIAL_PINYIN = 500
+    private const val SCORE_FULL_PINYIN_PREFIX = 1000
+    private const val SCORE_EXACT_PINYIN = 2000
+
+    data class PinyinMatchResult(
+        val matched: Boolean,
+        val score: Int,
+        val matchPosition: Int = -1
+    )
+
+    fun matchWithScore(text: String, query: String): PinyinMatchResult {
+        if (query.isBlank()) return PinyinMatchResult(true, SCORE_EXACT_PINYIN, 0)
+        if (text.isBlank()) return PinyinMatchResult(false, SCORE_NO_MATCH)
+
+        val queryLower = query.lowercase()
+
+        // 1. 先试原文本直接包含
+        if (text.lowercase().contains(queryLower)) {
+            return PinyinMatchResult(true, SCORE_EXACT_PINYIN + 100, text.lowercase().indexOf(queryLower))
+        }
+
+        // 2. 获取完整拼音（小写）和首字母缩写
+        val pinyinChars = getPinyinArray(text)
+        val fullPinyin = pinyinChars.joinToString("").lowercase()
+        val firstLetters = pinyinChars.map { it.first() }.joinToString("").lowercase()
+
+        // 3. 完全匹配拼音
+        if (fullPinyin == queryLower) {
+            return PinyinMatchResult(true, SCORE_EXACT_PINYIN, 0)
+        }
+
+        // 4. 拼音前缀匹配
+        if (fullPinyin.startsWith(queryLower)) {
+            return PinyinMatchResult(true, SCORE_FULL_PINYIN_PREFIX, 0)
+        }
+
+        // 5. 拼音子串匹配
+        val pinyinPos = fullPinyin.indexOf(queryLower)
+        if (pinyinPos >= 0) {
+            return PinyinMatchResult(true, SCORE_PARTIAL_PINYIN - pinyinPos, pinyinPos)
+        }
+
+        // 6. 首字母缩写匹配
+        val letterPos = fuzzyMatch(firstLetters, queryLower)
+        if (letterPos >= 0) {
+            return PinyinMatchResult(true, SCORE_FIRST_LETTER - letterPos, letterPos)
+        }
+
+        // 7. 混合匹配
+        val mixedScore = mixedPinyinMatch(fullPinyin, firstLetters, queryLower)
+        if (mixedScore > 0) {
+            return PinyinMatchResult(true, mixedScore, 0)
+        }
+
+        return PinyinMatchResult(false, SCORE_NO_MATCH)
+    }
+
+    /**
+     * 获取拼音数组
+     * "中文" → ["zhong", "wen"]
+     * 非汉字保留原字符
+     */
+    private fun getPinyinArray(text: String): Array<String> {
+        return text.map { ch ->
+            if (ch.toInt() >= 19968 && ch.toInt() <= 40869) {
+                val pinyinArray = PinyinHelper.toHanyuPinyinStringArray(ch)
+                if (pinyinArray != null && pinyinArray.isNotEmpty()) {
+                    // 去掉声调数字
+                    pinyinArray[0].replace(Regex("[0-9]"), "")
+                } else {
+                    ch.toString()
+                }
+            } else {
+                ch.toString()
+            }
+        }.toTypedArray()
+    }
+
+    private fun fuzzyMatch(target: String, query: String): Int {
+        var targetIdx = 0
+        var firstPos = -1
+        for (qChar in query) {
+            val pos = target.indexOf(qChar, targetIdx)
+            if (pos < 0) return -1
+            if (firstPos < 0) firstPos = pos
+            targetIdx = pos + 1
+        }
+        return firstPos
+    }
+
+    private fun mixedPinyinMatch(fullPinyin: String, firstLetters: String, query: String): Int {
+        if (query.length < 2) return 0
+
+        for (len in query.length downTo 2) {
+            val prefix = query.substring(0, len)
+            val pinyinPos = fullPinyin.indexOf(prefix)
+            if (pinyinPos >= 0) {
+                val remaining = query.substring(len)
+                if (remaining.isEmpty()) {
+                    return SCORE_PARTIAL_PINYIN - pinyinPos
+                }
+                val letterMatchPos = fuzzyMatch(firstLetters, remaining)
+                if (letterMatchPos >= 0) {
+                    return SCORE_PARTIAL_PINYIN - pinyinPos - letterMatchPos
+                }
+            }
+        }
+        return 0
+    }
+}
