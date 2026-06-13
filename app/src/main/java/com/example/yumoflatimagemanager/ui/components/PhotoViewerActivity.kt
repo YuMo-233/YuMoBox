@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.GestureDetector
+import android.view.GestureDetector.SimpleOnGestureListener
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -265,6 +266,8 @@ class PhotoViewerActivity : AppCompatActivity() {
                 android.provider.MediaStore.Images.Media.SIZE,
                 android.provider.MediaStore.Images.Media.DATA,
                 android.provider.MediaStore.Images.Media.DATE_TAKEN,
+                android.provider.MediaStore.Images.Media.DATE_ADDED,
+                android.provider.MediaStore.Images.Media.DATE_MODIFIED,
                 android.provider.MediaStore.Images.Media.WIDTH,
                 android.provider.MediaStore.Images.Media.HEIGHT,
                 android.provider.MediaStore.Images.Media.LATITUDE,
@@ -275,7 +278,9 @@ class PhotoViewerActivity : AppCompatActivity() {
                     val nameIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DISPLAY_NAME)
                     val sizeIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.SIZE)
                     val dataIdx = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.DATA)
-                    val dateIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DATE_TAKEN)
+                    val dateTakenIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DATE_TAKEN)
+                    val dateAddedIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DATE_ADDED)
+                    val dateModifiedIdx = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.DATE_MODIFIED)
                     val wIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.WIDTH)
                     val hIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.HEIGHT)
                     val latIdx = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.LATITUDE)
@@ -284,7 +289,10 @@ class PhotoViewerActivity : AppCompatActivity() {
                     fileName = cursor.getString(nameIdx) ?: ""
                     fileSize = cursor.getLong(sizeIdx)
                     filePath = cursor.getString(dataIdx) ?: ""
-                    captureTime = cursor.getLong(dateIdx)
+                    val dateTakenMs = cursor.getLong(dateTakenIdx)
+                    val dateAddedMs = cursor.getLong(dateAddedIdx) * 1000L
+                    val dateModifiedMs = if (dateModifiedIdx >= 0) cursor.getLong(dateModifiedIdx) * 1000L else 0L
+                    captureTime = if (dateTakenMs > 0) dateTakenMs else if (dateAddedMs > 0) dateAddedMs else dateModifiedMs
                     width = cursor.getInt(wIdx)
                     height = cursor.getInt(hIdx)
                     if (latIdx >= 0) latitude = cursor.getDouble(latIdx).takeIf { it != 0.0 }
@@ -743,6 +751,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                         if (viewHolder.adapterPosition != position) {
                             viewHolder.player?.playWhenReady = false
                             viewHolder.setVideoContainerVisible(false)
+                            viewHolder.exitFullscreenSilent() // 页面切换时退出全屏
                         } else {
                             viewHolder.setVideoContainerVisible(true)
                         }
@@ -1782,136 +1791,112 @@ class PhotoViewerActivity : AppCompatActivity() {
             }
         }
 
+        // 当前全屏的视频 ViewHolder（用于状态管理）
+        private var currentFullscreenVideoHolder: VideoViewHolder? = null
+
         inner class VideoViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
             val playerView: PlayerView = itemView.findViewById(R.id.player_view)
             val videoContainer: FrameLayout = itemView.findViewById(R.id.video_container)
             val fullscreenButton: ImageButton = itemView.findViewById(R.id.fullscreen_button)
             var player: SimpleExoPlayer? = null
-            
+            private var _isFullscreen = false
+
+            // 双击手势检测器
+            private val gestureDetector: GestureDetector by lazy {
+                GestureDetector(this@PhotoViewerActivity, object : SimpleOnGestureListener() {
+                    override fun onDoubleTap(e: MotionEvent): Boolean {
+                        toggleFullscreen()
+                        return true
+                    }
+                })
+            }
+
             init {
-                // 设置全屏按钮点击事件
+                // 按钮点击事件
                 fullscreenButton.setOnClickListener {
                     toggleFullscreen()
                 }
+
+                // 播放器区域双击事件
+                playerView.setOnTouchListener { _, event ->
+                    gestureDetector.onTouchEvent(event)
+                    false // 不拦截事件，让 ExoPlayer 继续处理
+                }
             }
-            
+
             /**
              * 设置视频容器的可见性
-             * 当视频不是当前页面时，隐藏容器以避免阻挡
              */
             fun setVideoContainerVisible(visible: Boolean) {
                 videoContainer.visibility = if (visible) View.VISIBLE else View.INVISIBLE
             }
-            
+
+            /**
+             * 切换全屏状态（按钮+手势双入口）
+             */
             private fun toggleFullscreen() {
+                _isFullscreen = !_isFullscreen
+                applyFullscreen()
+            }
+
+            /**
+             * 应用全屏状态
+             */
+            private fun applyFullscreen() {
                 val activity = this@PhotoViewerActivity
                 val window = activity.window
-                val decorView = window.decorView
-                
-                // 判断是否是HarmonyOS设备
-                val isHarmonyOS = try {
-                    val buildExClass = Class.forName("com.huawei.system.BuildEx")
-                    val osBrandField = buildExClass.getDeclaredField("OS_BRAND")
-                    osBrandField.isAccessible = true
-                    val brand = osBrandField.get(null).toString()
-                    "harmony".equals(brand, ignoreCase = true)
-                } catch (e: Exception) {
-                    false
-                }
-                
-                // 判断是否是旧机型
-                val isOldDevice = Build.VERSION.SDK_INT < Build.VERSION_CODES.O
-                
-                try {
-                    if (isFullscreen) {
-                        // 退出全屏
-                        val attrs = activity.window.attributes
-                        attrs.flags = attrs.flags and WindowManager.LayoutParams.FLAG_FULLSCREEN.inv()
-                        window.attributes = attrs
-                        
-                        // 根据系统版本适配UI隐藏方式
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                            // Android 11及以上版本
-                            window.insetsController?.show(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-                        } else {
-                            // 旧版本Android
-                            decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
-                        }
-                        fullscreenButton.setImageResource(android.R.drawable.ic_menu_crop)
-                    } else {
-                        // 进入全屏
-                        val attrs = activity.window.attributes
-                        attrs.flags = attrs.flags or WindowManager.LayoutParams.FLAG_FULLSCREEN
-                        window.attributes = attrs
-                        
-                        // 根据系统版本和设备类型适配UI隐藏方式
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                            // Android 11及以上版本
-                            window.insetsController?.apply {
-                                hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-                                systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                            }
-                        } else if (isHarmonyOS) {
-                            // HarmonyOS特定适配
-                            decorView.systemUiVisibility = (
-                                View.SYSTEM_UI_FLAG_IMMERSIVE
-                                or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                                or View.SYSTEM_UI_FLAG_FULLSCREEN
-                            )
-                        } else if (isOldDevice) {
-                            // 旧机型适配：使用更简单的UI隐藏方式
-                            decorView.systemUiVisibility = (
-                                View.SYSTEM_UI_FLAG_FULLSCREEN
-                            )
-                        } else {
-                            // 标准Android设备
-                            decorView.systemUiVisibility = (
-                                View.SYSTEM_UI_FLAG_IMMERSIVE
-                                or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                                or View.SYSTEM_UI_FLAG_FULLSCREEN
-                            )
-                        }
-                        fullscreenButton.setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
-                    }
-                    
-                    // 通知Activity屏幕方向可能需要改变
-                    activity.onFullscreenChanged(isFullscreen)
-                } catch (e: Exception) {
-                    // 捕获并处理可能的异常，确保在任何机型上都不会崩溃
+
+                if (_isFullscreen) {
+                    // 进入全屏
+                    currentFullscreenVideoHolder = this
+                    window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                    hideSystemUI()
+                    fullscreenButton.setImageResource(R.drawable.ic_fullscreen_exit)
+                    activity.onFullscreenChanged(true)
+                } else {
+                    // 退出全屏
+                    currentFullscreenVideoHolder = null
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                    showSystemUI()
+                    fullscreenButton.setImageResource(R.drawable.ic_fullscreen_enter)
+                    activity.onFullscreenChanged(false)
                 }
             }
-            
-            private val isFullscreen: Boolean
-                get() {
-                    val activity = this@PhotoViewerActivity
-                    // 根据系统版本适配全屏检测方式
-                    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        // Android 11及以上版本
-                        try {
-                            val decorView = activity.window.decorView
-                            val windowInsets = decorView.rootWindowInsets
-                            windowInsets == null || 
-                            (windowInsets.isVisible(WindowInsets.Type.statusBars()) && 
-                             windowInsets.isVisible(WindowInsets.Type.navigationBars()))
-                        } catch (e: Exception) {
-                            // 如果使用WindowInsets失败，回退到旧的检测方式
-                            val decorView = activity.window.decorView
-                            val uiOptions = decorView.systemUiVisibility
-                            uiOptions and View.SYSTEM_UI_FLAG_FULLSCREEN != 0
-                        }
-                    } else {
-                        // 旧版本Android
-                        val decorView = activity.window.decorView
-                        val uiOptions = decorView.systemUiVisibility
-                        uiOptions and View.SYSTEM_UI_FLAG_FULLSCREEN != 0
-                    }
+
+            /**
+             * 外部调用：强制退出全屏（页面切换时）
+             */
+            fun exitFullscreenSilent() {
+                if (_isFullscreen) {
+                    _isFullscreen = false
+                    currentFullscreenVideoHolder = null
+                    this@PhotoViewerActivity.window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                    fullscreenButton.setImageResource(R.drawable.ic_fullscreen_enter)
                 }
-            
+            }
+
             fun releasePlayer() {
+                if (_isFullscreen) {
+                    _isFullscreen = false
+                    currentFullscreenVideoHolder = null
+                    this@PhotoViewerActivity.window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                }
                 playerView.player = null
                 player?.release()
                 player = null
             }
+        }
+    }
+
+    /**
+     * 隐藏系统UI（沉浸式影院模式）
+     */
+    private fun showSystemUI() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.insetsController?.show(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         }
     }
 

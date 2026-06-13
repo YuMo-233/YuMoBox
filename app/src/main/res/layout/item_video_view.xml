@@ -1,13 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 沉浸式影院风格视频布局 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:background="#000000">
 
+    <!-- 视频容器 - 全屏展示 -->
     <FrameLayout
         android:id="@+id/video_container"
         android:layout_width="match_parent"
         android:layout_height="match_parent">
 
+        <!-- ExoPlayer 播放器视图 -->
         <com.google.android.exoplayer2.ui.PlayerView
             android:id="@+id/player_view"
             android:layout_width="match_parent"
@@ -16,17 +20,17 @@
 
     </FrameLayout>
 
-    <!-- 全屏切换按钮 -->
+    <!-- 右下角全屏切换按钮 - 沉浸式悬浮设计 -->
     <ImageButton
         android:id="@+id/fullscreen_button"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:layout_gravity="right|bottom"
-        android:layout_margin="16dp"
-        android:backgroundTint="#70000000"
-        android:src="@android:drawable/ic_menu_crop"
-        android:contentDescription="切换全屏" />
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:layout_gravity="bottom|end"
+        android:layout_margin="20dp"
+        android:background="@drawable/video_control_button_bg"
+        android:contentDescription="@string/video_fullscreen"
+        android:padding="10dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_fullscreen_enter" />
 
 </FrameLayout>
-
-

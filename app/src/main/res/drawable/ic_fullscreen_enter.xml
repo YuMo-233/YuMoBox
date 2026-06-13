@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 进入全屏图标 - 四角箭头向外扩展 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M7,14H5v5h5v-2H7V14zM7,5h5v2H7v5H5V5C5,3.9 5.9,3 7,3zM17,19h-5v-2h5v-5h2v5C21,20.1 20.1,21 19,21zM17,5h-5V3h5c1.1,0 2,0.9 2,2v5h-2V5z" />
+</vector>
