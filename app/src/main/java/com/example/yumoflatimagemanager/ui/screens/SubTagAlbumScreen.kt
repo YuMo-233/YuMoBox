@@ -56,12 +56,10 @@ fun SubTagAlbumScreen(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val navStack = remember { mutableStateListOf(initialParentTagId) }
     val currentTagId = navStack.last()
 
     var currentTag by remember(currentTagId) { mutableStateOf<TagEntity?>(null) }
-    // 顶层标签用传入的名称，避免异步加载前的空白
     var currentTagName by remember(currentTagId) {
         mutableStateOf(if (navStack.size == 1 && initialParentTagName.isNotBlank()) initialParentTagName else "")
     }
@@ -71,43 +69,33 @@ fun SubTagAlbumScreen(
 
     val gridState = rememberLazyGridState()
 
-    fun loadTagData(tagId: Long) {
-        scope.launch(Dispatchers.IO) {
-            val parentData = viewModel.getTagWithChildrenForUi(tagId)
-            if (parentData == null) {
-                withContext(Dispatchers.Main) {
-                    currentTag = null
-                    currentTagName = ""
-                    childTags = emptyList()
-                    currentTagStats = null
-                }
-                return@launch
-            }
-            val refChildTags = parentData.referencedTags.mapNotNull { ref ->
-                viewModel.getTagWithChildrenForUi(ref.childTagId)?.tag
-            }
-            val allChildren = (parentData.children + refChildTags).distinctBy { it.id }
-            val childWithChildren = allChildren.map { child ->
-                viewModel.getTagWithChildrenForUi(child.id) ?: TagWithChildren(
-                    tag = child,
-                    children = emptyList(),
-                    referencedTags = emptyList()
-                )
-            }
-            val stats = viewModel.tagStatistics[tagId]
-            val directCount = stats?.directImageCount ?: 0
-            val totalCount = stats?.totalImageCount ?: 0
-            withContext(Dispatchers.Main) {
-                currentTag = parentData.tag
-                currentTagName = parentData.tag.name
-                childTags = childWithChildren
-                currentTagStats = directCount to totalCount
-            }
-        }
-    }
-
     LaunchedEffect(currentTagId) {
-        loadTagData(currentTagId)
+        val parentData = viewModel.getTagWithChildrenForUi(currentTagId)
+        if (parentData == null) {
+            currentTag = null
+            currentTagName = ""
+            childTags = emptyList()
+            currentTagStats = null
+            return@LaunchedEffect
+        }
+        val refChildTags = parentData.referencedTags.mapNotNull { ref ->
+            viewModel.getTagWithChildrenForUi(ref.childTagId)?.tag
+        }
+        val allChildren = (parentData.children + refChildTags).distinctBy { it.id }
+        val childWithChildren = allChildren.map { child ->
+            viewModel.getTagWithChildrenForUi(child.id) ?: TagWithChildren(
+                tag = child,
+                children = emptyList(),
+                referencedTags = emptyList()
+            )
+        }
+        val stats = viewModel.tagStatistics[currentTagId]
+        val directCount = stats?.directImageCount ?: 0
+        val totalCount = stats?.totalImageCount ?: 0
+        currentTag = parentData.tag
+        currentTagName = parentData.tag.name
+        childTags = childWithChildren
+        currentTagStats = directCount to totalCount
     }
 
     BackHandler(enabled = navStack.size > 1) {
@@ -176,20 +164,15 @@ fun SubTagAlbumScreen(
                             DropdownMenuItem(
                                 text = { Text("按名称排序") },
                                 onClick = {
-                                    scope.launch {
-                                        childTags = childTags.sortedBy { it.tag.name }
-                                    }
+                                    childTags = childTags.sortedBy { it.tag.name }
                                     showSortMenu = false
                                 }
                             )
                             DropdownMenuItem(
                                 text = { Text("按图片数量排序") },
                                 onClick = {
-                                    scope.launch {
-                                        val sorted = childTags.sortedByDescending { tc ->
-                                            viewModel.tagStatistics[tc.tag.id]?.totalImageCount ?: 0
-                                        }
-                                        childTags = sorted
+                                    childTags = childTags.sortedByDescending { tc ->
+                                        viewModel.tagStatistics[tc.tag.id]?.totalImageCount ?: 0
                                     }
                                     showSortMenu = false
                                 }
