@@ -270,15 +270,13 @@ private fun SubTagAlbumCard(
     var coverUri by remember { mutableStateOf<Uri?>(null) }
 
     LaunchedEffect(tagWithChildren.tag.id) {
-        val paths = withContext(Dispatchers.IO) {
+        val path = withContext(Dispatchers.IO) {
             try {
-                val db = com.example.yumoflatimagemanager.data.local.AppDatabase.get(context)
-                val dao = db.tagDao()
-                val refs = dao.getMediaPathsByTagId(tagWithChildren.tag.id)
-                refs.firstOrNull()?.let { Uri.parse(it.mediaPath) }
+                viewModel.getFirstMediaPathForTag(tagWithChildren.tag.id)
+                    ?.let { Uri.parse(it) }
             } catch (_: Exception) { null }
         }
-        coverUri = paths
+        coverUri = path
     }
 
     Card(

@@ -1023,6 +1023,12 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         }
         return com.example.yumoflatimagemanager.data.local.TagWithChildren(tag, children, tagReferenceEntities)
     }
+
+    // 获取标签的第一张图片路径（用于标签相册封面）
+    suspend fun getFirstMediaPathForTag(tagId: Long): String? {
+        val paths = tagRepo.getMediaPathsByAnyTag(listOf(tagId))
+        return paths.firstOrNull()
+    }
     
     // 标签选择对话框（委托）
     fun showTagSelectionDialog() {
