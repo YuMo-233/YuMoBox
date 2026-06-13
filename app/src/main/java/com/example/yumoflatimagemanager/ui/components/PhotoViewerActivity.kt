@@ -565,11 +565,11 @@ class PhotoViewerActivity : AppCompatActivity() {
             tagsContainer.removeAllViews()
             val density = resources.displayMetrics.density
             val primaryContainer = android.graphics.drawable.GradientDrawable().apply {
-                val attrs = intArrayOf(androidx.appcompat.R.attr.colorPrimaryContainer)
+                val attrs = intArrayOf(android.R.attr.colorPrimaryContainer)
                 val ta = theme.obtainStyledAttributes(attrs)
                 setColor(ta.getColor(0, 0xFFE8E0F0.toInt()))
                 ta.recycle()
-                cornerRadius = (12 * density).toInt()
+                cornerRadius = 12f * density
             }
             info.tags.forEach { tag ->
                 val chip = TextView(this).apply {
