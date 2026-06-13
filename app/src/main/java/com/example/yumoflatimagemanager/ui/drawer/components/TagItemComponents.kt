@@ -357,7 +357,8 @@ fun TagItem(
                                     viewModel = viewModel,
                                     level = level + 1,
                                     useReferencedTagExpansion = true,
-                                    reorderableScope = this@ReorderableItem
+                                    reorderableScope = this@ReorderableItem,
+                                    onOpenSubTagAlbum = onOpenSubTagAlbum
                                 )
                             }
                         }

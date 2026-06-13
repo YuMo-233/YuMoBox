@@ -219,12 +219,8 @@ fun SubTagAlbumScreen(
                                     totalCount = totalCount,
                                     viewModel = viewModel,
                                     onCardClick = {
-                                        if (hasGrandChildren) {
-                                            navStack.add(tagWithChildren.tag.id)
-                                        } else {
-                                            viewModel.openTagAsAlbum(tagWithChildren.tag.id)
-                                            onDismiss()
-                                        }
+                                        viewModel.openTagAsAlbum(tagWithChildren.tag.id)
+                                        onDismiss()
                                     },
                                     onGridClick = {
                                         navStack.add(tagWithChildren.tag.id)

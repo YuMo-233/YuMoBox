@@ -77,6 +77,27 @@ import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.utils.PinyinUtils
 
 /**
+ * 在标签树中递归查找标签名称
+ */
+private fun findTagNameRecursive(tags: List<TagWithChildren>, tagId: Long): String? {
+    for (tagWithChildren in tags) {
+        if (tagWithChildren.tag.id == tagId) return tagWithChildren.tag.name
+        for (child in tagWithChildren.children) {
+            if (child.id == tagId) return child.name
+        }
+        for (ref in tagWithChildren.referencedTags) {
+            if (ref.childTagId == tagId) {
+                // 从标签引用中无法直接获取名称，延迟到下一级递归
+                // 但递归查 childTagId 等于 tagId 的引用标签需要查询 tagRepo
+                // 对于引用标签，我们跳过深层递归以避免复杂度，使用默认回退
+                return null
+            }
+        }
+    }
+    return null
+}
+
+/**
  * 标签管理抽屉组件
  */
 @Composable
@@ -314,7 +335,10 @@ private fun TagManagerContent(
                 viewModel = viewModel,
                 filteredTags = filteredTags,
                 modifier = Modifier.weight(1f),
-                onOpenSubTagAlbum = { tagId -> drawerController.openSubTagAlbum(tagId, tags.find { it.tag.id == tagId }?.tag?.name ?: "标签相册") }
+                onOpenSubTagAlbum = { tagId ->
+                    val tagName = findTagNameRecursive(tags, tagId)
+                    drawerController.openSubTagAlbum(tagId, tagName ?: "标签相册")
+                }
             )
             
             Spacer(modifier = Modifier.height(16.dp))

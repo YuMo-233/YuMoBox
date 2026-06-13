@@ -1026,8 +1026,33 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
 
     // 获取标签的第一张图片路径（用于标签相册封面）
     suspend fun getFirstMediaPathForTag(tagId: Long): String? {
+        // 1. 先查 media_tag_cross_ref（最快）
         val paths = tagRepo.getMediaPathsByAnyTag(listOf(tagId))
-        return paths.firstOrNull()
+        if (paths.isNotEmpty()) return paths.first()
+        // 2. 查 TagEntity.hashToPathMap
+        try {
+            val tag = tagRepo.getTagById(tagId) ?: return null
+            if (tag.hashToPathMap.isNotBlank() && tag.hashToPathMap != "{}") {
+                val map = com.google.gson.Gson().fromJson(tag.hashToPathMap, Map::class.java)
+                if (map is Map<*, *> && map.isNotEmpty()) {
+                    val first = map.values.firstOrNull()?.toString()
+                    if (first != null) return first
+                }
+            }
+        } catch (_: Exception) { }
+        // 3. 查文件存储的 TagData
+        try {
+            val tagData = com.example.yumoflatimagemanager.data.model.TagFileManager.readTag(tagId)
+            if (tagData != null) {
+                if (tagData.hashToPathMap.isNotEmpty()) {
+                    return tagData.hashToPathMap.values.first()
+                }
+                if (tagData.mediaPaths.isNotEmpty()) {
+                    return tagData.mediaPaths.first()
+                }
+            }
+        } catch (_: Exception) { }
+        return null
     }
     
     // 标签选择对话框（委托）
