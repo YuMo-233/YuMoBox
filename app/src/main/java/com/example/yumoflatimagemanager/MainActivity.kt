@@ -908,11 +908,21 @@ private fun ReferenceSnackbar(
             )
         }
         
-        // 子标签相册全屏模态界面
+        // 子标签相册全屏页面 - 从右侧滑入，与相册详情页切换动画保持一致
         AnimatedVisibility(
             visible = drawerController.isSubTagAlbumOpen,
-            enter = fadeIn(animationSpec = tween(200)),
-            exit = fadeOut(animationSpec = tween(200)),
+            enter = slideInHorizontally(
+                initialOffsetX = { it },
+                animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            ) + fadeIn(
+                animationSpec = tween(durationMillis = 200)
+            ),
+            exit = slideOutHorizontally(
+                targetOffsetX = { it },
+                animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            ) + fadeOut(
+                animationSpec = tween(durationMillis = 200)
+            ),
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(200f)

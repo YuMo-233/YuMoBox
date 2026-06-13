@@ -2,10 +2,15 @@ package com.example.yumoflatimagemanager.ui.screens
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,6 +34,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -59,6 +65,7 @@ fun SubTagAlbumScreen(
     val context = LocalContext.current
     val navStack = remember { mutableStateListOf(initialParentTagId) }
     val currentTagId = navStack.last()
+    var isNavigatingForward by remember { mutableStateOf(true) }
 
     var currentTag by remember(currentTagId) { mutableStateOf<TagEntity?>(null) }
     var currentTagName by remember(currentTagId) {
@@ -100,6 +107,7 @@ fun SubTagAlbumScreen(
     }
 
     BackHandler(enabled = navStack.size > 1) {
+        isNavigatingForward = false
         navStack.removeAt(navStack.lastIndex)
     }
 
@@ -185,52 +193,66 @@ fun SubTagAlbumScreen(
                     )
                 )
 
-                if (childTags.isEmpty()) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "暂无子标签",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                AnimatedContent(
+                    targetState = currentTagId,
+                    transitionSpec = {
+                        val direction = if (isNavigatingForward) 1 else -1
+                        ContentTransform(
+                            targetContentEnter = slideInHorizontally(
+                                animationSpec = tween(300),
+                                initialOffsetX = { fullWidth -> direction * fullWidth }
+                            ) + fadeIn(animationSpec = tween(200)),
+                            initialContentExit = slideOutHorizontally(
+                                animationSpec = tween(300),
+                                targetOffsetX = { fullWidth -> -direction * fullWidth }
+                            ) + fadeOut(animationSpec = tween(200)),
+                            sizeTransform = SizeTransform(clip = false)
+                        )
+                    },
+                    label = "navContent"
+                ) { _ ->
+                    if (childTags.isEmpty()) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "暂无子标签",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            state = gridState,
+                            columns = GridCells.Fixed(viewModel.albumsGridColumnCount),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            content = {
+                                items(childTags, key = { it.tag.id }) { tagWithChildren ->
+                                    SubTagAlbumCard(
+                                        tagWithChildren = tagWithChildren,
+                                        hasGrandChildren = tagWithChildren.children.isNotEmpty() ||
+                                                tagWithChildren.referencedTags.isNotEmpty(),
+                                        viewModel = viewModel,
+                                        onCardClick = {
+                                            isNavigatingForward = true
+                                            onEnterAlbumFromSubTagAlbum()
+                                            viewModel.openTagAsAlbum(tagWithChildren.tag.id)
+                                            onDismiss()
+                                        },
+                                        onGridClick = {
+                                            isNavigatingForward = true
+                                            navStack.add(tagWithChildren.tag.id)
+                                        }
+                                    )
+                                }
+                            }
                         )
                     }
-                } else {
-                    LazyVerticalGrid(
-                        state = gridState,
-                        columns = GridCells.Fixed(viewModel.albumsGridColumnCount),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        content = {
-                            items(childTags, key = { it.tag.id }) { tagWithChildren ->
-                                val hasGrandChildren = tagWithChildren.children.isNotEmpty() ||
-                                        tagWithChildren.referencedTags.isNotEmpty()
-                                val stats = viewModel.tagStatistics[tagWithChildren.tag.id]
-                                val directCount = stats?.directImageCount ?: 0
-                                val totalCount = stats?.totalImageCount ?: 0
-
-                                SubTagAlbumCard(
-                                    tagWithChildren = tagWithChildren,
-                                    hasGrandChildren = hasGrandChildren,
-                                    directCount = directCount,
-                                    totalCount = totalCount,
-                                    viewModel = viewModel,
-                                    onCardClick = {
-                                        onEnterAlbumFromSubTagAlbum()
-                                        viewModel.openTagAsAlbum(tagWithChildren.tag.id)
-                                        onDismiss()
-                                    },
-                                    onGridClick = {
-                                        navStack.add(tagWithChildren.tag.id)
-                                    }
-                                )
-                            }
-                        }
-                    )
                 }
             }
         }
@@ -241,8 +263,6 @@ fun SubTagAlbumScreen(
 private fun SubTagAlbumCard(
     tagWithChildren: TagWithChildren,
     hasGrandChildren: Boolean,
-    directCount: Int,
-    totalCount: Int,
     viewModel: MainViewModel,
     onCardClick: () -> Unit,
     onGridClick: () -> Unit
@@ -260,10 +280,28 @@ private fun SubTagAlbumCard(
         coverUri = path
     }
 
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        visible = true
+    }
+    val cardAlpha by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(300)
+    )
+    val cardScale by animateFloatAsState(
+        targetValue = if (visible) 1f else 0.95f,
+        animationSpec = tween(300)
+    )
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .height(160.dp)
+            .graphicsLayer(
+                alpha = cardAlpha,
+                scaleX = cardScale,
+                scaleY = cardScale
+            )
             .clickable(onClick = onCardClick),
         shape = RoundedCornerShape(20.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
@@ -344,7 +382,7 @@ private fun SubTagAlbumCard(
                     }
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "$totalCount 个项目",
+                        text = "${viewModel.tagStatistics[tagWithChildren.tag.id]?.totalImageCount ?: 0} 个项目",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
