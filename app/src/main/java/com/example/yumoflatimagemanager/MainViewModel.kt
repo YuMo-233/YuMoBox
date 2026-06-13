@@ -611,17 +611,21 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             }
             // 情况2：只有排除过滤（所有选中标签都是排除模式）
             else if (filters.isEmpty() && excludes.isNotEmpty()) {
-                // 获取所有需要排除的媒体路径（包含子孙标签）
                 val excludedPaths = mutableSetOf<String>()
                 
                 for (excludeTagId in excludes) {
+                    if (excludeTagId == -1L) {
+                        // 排除未分类 = 只保留有标签的图片
+                        val taggedPaths = tagRepo.getAllTaggedMediaPaths()
+                        val taggedPathSet = taggedPaths.toHashSet()
+                        return result.filter { taggedPathSet.contains(it.uri.toString()) }
+                    }
                     val descendants = tagRepo.getDescendantTagIds(excludeTagId)
                     val allExcludeTagIds = (descendants + excludeTagId).toSet()
                     val paths = tagRepo.getMediaPathsByAnyTag(allExcludeTagIds.toList())
                     excludedPaths.addAll(paths)
                 }
                 
-                // 从所有图片中排除这些路径
                 result = result.filter { !excludedPaths.contains(it.uri.toString()) }
             }
             // 情况3：同时有激活过滤和排除过滤
@@ -656,13 +660,19 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 // 再处理排除模式
                 val excludedPaths = mutableSetOf<String>()
                 for (excludeTagId in excludes) {
+                    if (excludeTagId == -1L) {
+                        // 排除未分类 = 只保留有标签的图片（在已过滤结果上再过滤）
+                        val taggedPaths = tagRepo.getAllTaggedMediaPaths()
+                        val taggedPathSet = taggedPaths.toHashSet()
+                        result = result.filter { taggedPathSet.contains(it.uri.toString()) }
+                        continue
+                    }
                     val descendants = tagRepo.getDescendantTagIds(excludeTagId)
                     val allExcludeTagIds = (descendants + excludeTagId).toSet()
                     val paths = tagRepo.getMediaPathsByAnyTag(allExcludeTagIds.toList())
                     excludedPaths.addAll(paths)
                 }
                 
-                // 从当前结果中排除这些路径
                 result = result.filter { !excludedPaths.contains(it.uri.toString()) }
             }
         }
