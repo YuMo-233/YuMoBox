@@ -573,10 +573,10 @@ class PhotoViewerActivity : AppCompatActivity() {
             tagsContainer.removeAllViews()
             val density = resources.displayMetrics.density
             val typedValue = android.util.TypedValue()
-            theme.resolveAttribute(android.R.attr.colorPrimary, typedValue, true)
-            val primaryColor = getThemeColor(typedValue)
+            theme.resolveAttribute(R.attr.colorOnPrimaryContainer, typedValue, true)
+            val chipTextColor = getThemeColor(typedValue)
             val alphaBg = android.graphics.drawable.GradientDrawable().apply {
-                setColor(android.graphics.Color.argb(31, android.graphics.Color.red(primaryColor), android.graphics.Color.green(primaryColor), android.graphics.Color.blue(primaryColor)))
+                setColor(android.graphics.Color.argb(31, android.graphics.Color.red(chipTextColor), android.graphics.Color.green(chipTextColor), android.graphics.Color.blue(chipTextColor)))
                 cornerRadius = 12f * density
             }
             info.tags.forEach { tag ->
@@ -584,7 +584,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                     text = tag
                     textSize = 11f
                     background = alphaBg.mutate()
-                    setTextColor(primaryColor)
+                    setTextColor(chipTextColor)
                     setPadding(
                         (6 * density).toInt(),
                         (2 * density).toInt(),
