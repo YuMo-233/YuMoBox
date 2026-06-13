@@ -1743,6 +1743,11 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         // 使用媒体内容管理器获取相册中的图片
         images = mediaContentManager.getImagesByAlbumId(album.id, sortConfig)
         
+        // 同步 selectedAlbum.sortConfig，确保 UI 排序菜单显示正确状态
+        if (albumManager.selectedAlbum?.id == album.id) {
+            albumManager.switchToAlbum(album.copy(sortConfig = sortConfig))
+        }
+        
         // 触发过滤更新，确保标签过滤状态应用到新相册的图片上
         triggerFilterUpdate()
     }
