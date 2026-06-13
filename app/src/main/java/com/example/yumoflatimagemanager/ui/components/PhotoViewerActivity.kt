@@ -572,28 +572,24 @@ class PhotoViewerActivity : AppCompatActivity() {
         if (info.tags.isNotEmpty()) {
             tagsContainer.removeAllViews()
             val density = resources.displayMetrics.density
-            // 从主题获取 colorPrimaryContainer 颜色
             val typedValue = android.util.TypedValue()
-            theme.resolveAttribute(R.attr.colorPrimaryContainer, typedValue, true)
-            val chipBg = getThemeColor(typedValue)
-            val primaryContainer = android.graphics.drawable.GradientDrawable().apply {
-                setColor(chipBg)
+            theme.resolveAttribute(R.attr.colorPrimary, typedValue, true)
+            val primaryColor = getThemeColor(typedValue)
+            val alphaBg = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.argb(31, android.graphics.Color.red(primaryColor), android.graphics.Color.green(primaryColor), android.graphics.Color.blue(primaryColor)))
                 cornerRadius = 12f * density
             }
             info.tags.forEach { tag ->
                 val chip = TextView(this).apply {
                     text = tag
-                    textSize = 10f
-                    background = primaryContainer.mutate()
-                    // 从主题获取文字颜色
-                    val textTypedValue = android.util.TypedValue()
-                    theme.resolveAttribute(R.attr.colorOnPrimaryContainer, textTypedValue, true)
-                    setTextColor(getThemeColor(textTypedValue))
+                    textSize = 11f
+                    background = alphaBg.mutate()
+                    setTextColor(primaryColor)
                     setPadding(
-                        (8 * density).toInt(),
-                        (3 * density).toInt(),
-                        (8 * density).toInt(),
-                        (3 * density).toInt()
+                        (6 * density).toInt(),
+                        (2 * density).toInt(),
+                        (6 * density).toInt(),
+                        (2 * density).toInt()
                     )
                 }
                 val params = LinearLayout.LayoutParams(
