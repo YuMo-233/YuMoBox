@@ -564,8 +564,12 @@ class PhotoViewerActivity : AppCompatActivity() {
         if (info.tags.isNotEmpty()) {
             tagsContainer.removeAllViews()
             val density = resources.displayMetrics.density
+            // 从主题获取 colorPrimaryContainer 颜色
+            val typedValue = android.util.TypedValue()
+            theme.resolveAttribute(R.attr.colorPrimaryContainer, typedValue, true)
+            val chipBg = typedValue.data
             val primaryContainer = android.graphics.drawable.GradientDrawable().apply {
-                setColor(0xFFE8E0F0.toInt())
+                setColor(chipBg)
                 cornerRadius = 12f * density
             }
             info.tags.forEach { tag ->
@@ -573,7 +577,10 @@ class PhotoViewerActivity : AppCompatActivity() {
                     text = tag
                     textSize = 10f
                     background = primaryContainer.mutate()
-                    setTextColor(Color.parseColor("#4A3D5C"))
+                    // 从主题获取文字颜色
+                    val textTypedValue = android.util.TypedValue()
+                    theme.resolveAttribute(R.attr.colorOnPrimaryContainer, textTypedValue, true)
+                    setTextColor(textTypedValue.data)
                     setPadding(
                         (8 * density).toInt(),
                         (3 * density).toInt(),

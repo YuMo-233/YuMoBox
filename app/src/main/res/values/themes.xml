@@ -3,6 +3,8 @@
 
     <!-- Base application theme. -->
     <style name="Theme.YumoBox" parent="Theme.AppCompat.Light.NoActionBar">
-        <!-- Customize your theme here. -->
+        <!-- 主题色 -->
+        <item name="colorPrimaryContainer">@color/primary_container</item>
+        <item name="colorOnPrimaryContainer">@color/on_primary_container</item>
     </style>
 </resources>

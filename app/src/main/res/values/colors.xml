@@ -7,4 +7,7 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+    <!-- 主题色相关 -->
+    <color name="primary_container">#FFE8E0F0</color>
+    <color name="on_primary_container">#FF4A3D5C</color>
 </resources>
