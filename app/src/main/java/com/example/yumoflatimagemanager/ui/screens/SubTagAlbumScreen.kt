@@ -210,29 +210,87 @@ fun SubTagAlbumScreen(
                             }
                         },
                         actions = {
-                            IconButton(onClick = { showSortMenu = true }) {
-                                Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "排序")
-                            }
-                            DropdownMenu(
-                                expanded = showSortMenu,
-                                onDismissRequest = { showSortMenu = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("按名称排序") },
-                                    onClick = {
-                                        childTags = childTags.sortedBy { it.tag.name }
-                                        showSortMenu = false
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("按图片数量排序") },
-                                    onClick = {
-                                        childTags = childTags.sortedByDescending { tc ->
-                                            viewModel.tagStatistics[tc.tag.id]?.totalImageCount ?: 0
+                            Box {
+                                IconButton(onClick = { showSortMenu = true }) {
+                                    Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "排序")
+                                }
+                                DropdownMenu(
+                                    expanded = showSortMenu,
+                                    onDismissRequest = { showSortMenu = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text("按名称")
+                                                if (sortConfig.type == SortType.NAME) {
+                                                    Icon(
+                                                        Icons.Filled.Check,
+                                                        contentDescription = "当前排序",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onClick = {
+                                            updateSort(SortConfig(SortType.NAME, sortConfig.direction))
+                                            showSortMenu = false
                                         }
-                                        showSortMenu = false
-                                    }
-                                )
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text("按图片数量")
+                                                if (sortConfig.type == SortType.IMAGE_COUNT) {
+                                                    Icon(
+                                                        Icons.Filled.Check,
+                                                        contentDescription = "当前排序",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onClick = {
+                                            updateSort(SortConfig(SortType.IMAGE_COUNT, sortConfig.direction))
+                                            showSortMenu = false
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text("排序方向")
+                                                Icon(
+                                                    if (sortConfig.direction == SortDirection.ASCENDING) {
+                                                        Icons.Filled.KeyboardArrowUp
+                                                    } else {
+                                                        Icons.Filled.KeyboardArrowDown
+                                                    },
+                                                    contentDescription = "当前排序方向",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            val newDirection = if (sortConfig.direction == SortDirection.ASCENDING) SortDirection.DESCENDING else SortDirection.ASCENDING
+                                            updateSort(SortConfig(sortConfig.type, newDirection))
+                                            showSortMenu = false
+                                        }
+                                    )
+                                }
                             }
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
@@ -279,7 +337,7 @@ fun SubTagAlbumScreen(
                                     .fillMaxSize()
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                                 content = {
-                                    items(childTags, key = { it.tag.id }) { tagWithChildren ->
+                                    items(sortedChildTags, key = { it.tag.id }) { tagWithChildren ->
                                         SubTagAlbumCard(
                                             tagWithChildren = tagWithChildren,
                                             hasGrandChildren = tagWithChildren.children.isNotEmpty() ||
