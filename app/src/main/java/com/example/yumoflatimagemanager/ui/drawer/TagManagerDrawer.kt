@@ -106,7 +106,8 @@ fun TagManagerDrawer(
     drawerController: DrawerController,
     isOpen: Boolean,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showSubTagAlbumButton: Boolean = true
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     
@@ -164,7 +165,8 @@ fun TagManagerDrawer(
             viewModel = viewModel,
             drawerController = drawerController,
             onClose = onClose,
-            dragChannel = dragChannel
+            dragChannel = dragChannel,
+            showSubTagAlbumButton = showSubTagAlbumButton
         )
     }
 }
@@ -177,7 +179,8 @@ private fun TagManagerContent(
     viewModel: MainViewModel,
     drawerController: DrawerController,
     onClose: () -> Unit,
-    dragChannel: Channel<Float>
+    dragChannel: Channel<Float>,
+    showSubTagAlbumButton: Boolean = true
 ) {
     val coroutineScope = rememberCoroutineScope()
     val tags by viewModel.tagsFlow.collectAsState(initial = emptyList())
@@ -335,10 +338,10 @@ private fun TagManagerContent(
                 viewModel = viewModel,
                 filteredTags = filteredTags,
                 modifier = Modifier.weight(1f),
-                onOpenSubTagAlbum = { tagId ->
+                onOpenSubTagAlbum = if (showSubTagAlbumButton) { { tagId ->
                     val tagName = findTagNameRecursive(tags, tagId)
                     drawerController.openSubTagAlbum(tagId, tagName ?: "标签相册")
-                }
+                } } else null
             )
             
             Spacer(modifier = Modifier.height(16.dp))

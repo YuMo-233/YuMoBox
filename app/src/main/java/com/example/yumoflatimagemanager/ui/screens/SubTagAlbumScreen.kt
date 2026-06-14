@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -40,6 +41,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
 import com.example.yumoflatimagemanager.MainViewModel
@@ -49,6 +51,8 @@ import com.example.yumoflatimagemanager.data.SortDirection
 import com.example.yumoflatimagemanager.data.SortType
 import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
+import com.example.yumoflatimagemanager.ui.drawer.DrawerController
+import com.example.yumoflatimagemanager.ui.drawer.TagManagerDrawer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -57,15 +61,16 @@ import kotlinx.coroutines.withContext
 @Composable
 fun SubTagAlbumScreen(
     viewModel: MainViewModel,
+    drawerController: DrawerController,
     initialParentTagId: Long,
     initialParentTagName: String = "",
-    onDismiss: () -> Unit,
-    onEnterAlbumFromSubTagAlbum: (() -> Unit)? = null
+    onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val navStack = remember { mutableStateListOf(initialParentTagId) }
     val currentTagId = navStack.last()
     var isNavigatingForward by remember { mutableStateOf(true) }
+    var isTagDrawerOpen by remember { mutableStateOf(false) }
 
     var currentTag by remember(currentTagId) { mutableStateOf<TagEntity?>(null) }
     var currentTagName by remember(currentTagId) {
@@ -163,6 +168,9 @@ fun SubTagAlbumScreen(
                         }
                     },
                     actions = {
+                        IconButton(onClick = { isTagDrawerOpen = true }) {
+                            Icon(Icons.Default.Menu, contentDescription = "标签抽屉")
+                        }
                         IconButton(onClick = { showSortMenu = true }) {
                             Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "排序")
                         }
@@ -240,9 +248,10 @@ fun SubTagAlbumScreen(
                                         viewModel = viewModel,
                                         onCardClick = {
                                             isNavigatingForward = true
-                                            onEnterAlbumFromSubTagAlbum?.invoke()
-                                            viewModel.openTagAsAlbum(tagWithChildren.tag.id, tagWithChildren.tag.name)
-                                            // 不调用 onDismiss()：钻取隐藏由 onEnterAlbumFromSubTagAlbum 处理
+                                            drawerController.openVirtualAlbum(
+                                                tagWithChildren.tag.id,
+                                                tagWithChildren.tag.name
+                                            )
                                         },
                                         onGridClick = {
                                             isNavigatingForward = true
@@ -256,6 +265,15 @@ fun SubTagAlbumScreen(
                 }
             }
         }
+
+        // 内部标签抽屉（独立实例）
+        TagManagerDrawer(
+            viewModel = viewModel,
+            drawerController = drawerController,
+            isOpen = isTagDrawerOpen,
+            onClose = { isTagDrawerOpen = false },
+            modifier = Modifier.zIndex(10f)
+        )
     }
 }
 

@@ -1939,6 +1939,23 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     }
 
     /**
+     * 获取标签相册的图片列表（无副作用，供 TagVirtualAlbumScreen 使用）
+     */
+    suspend fun getTagAlbumImages(
+        tagId: Long,
+        sortConfig: SortConfig = ConfigManager.readAlbumConfig().sortConfigs["tag_$tagId"] ?: SortConfig()
+    ): List<ImageItem> = withContext(Dispatchers.IO) {
+        val descendantIds = tagRepo.getDescendantTagIds(tagId)
+        val allIds = listOf(tagId) + descendantIds
+        val mediaPaths = tagRepo.getMediaPathsByAnyTag(allIds)
+        val pathSet = mediaPaths.toHashSet()
+
+        val allMedia = mediaContentManager.allImages + mediaContentManager.allVideos
+        val filtered = allMedia.filter { it.uri.toString() in pathSet }
+        com.example.yumoflatimagemanager.media.MediaManager.sortImages(filtered, sortConfig)
+    }
+
+    /**
      * 处理图片点击
      */
     fun onImageClick(image: ImageItem) {

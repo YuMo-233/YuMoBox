@@ -20,17 +20,15 @@ class DrawerController {
     var subTagAlbumParentName by mutableStateOf<String?>(null)
         private set
 
-    // 钻取时保留子标签相册内容不被销毁
-    var subTagAlbumKeepAlive by mutableStateOf(false)
+    // 虚拟相册（tag_）叠加层
+    var isVirtualAlbumOpen by mutableStateOf(false)
         private set
 
-    // 子标签相册钻取状态：从子标签相册点击卡片进入相册详情时记录
-    var subTagAlbumDrilldownActive by mutableStateOf(false)
+    var virtualAlbumTagId by mutableStateOf<Long?>(null)
         private set
-    var subTagAlbumReturnedFromDrilldown by mutableStateOf(false)
+
+    var virtualAlbumTagName by mutableStateOf<String?>(null)
         private set
-    private var drilldownSavedParentId: Long? = null
-    private var drilldownSavedParentName: String? = null
 
     fun openTagManager() {
         isTagManagerOpen = true
@@ -60,41 +58,15 @@ class DrawerController {
 
     fun closeSubTagAlbum() {
         isSubTagAlbumOpen = false
-        subTagAlbumKeepAlive = false
     }
 
-    fun setSubTagAlbumDrilldown() {
-        subTagAlbumDrilldownActive = true
-        subTagAlbumReturnedFromDrilldown = false
-        drilldownSavedParentId = subTagAlbumParentId
-        drilldownSavedParentName = subTagAlbumParentName
+    fun openVirtualAlbum(tagId: Long, tagName: String) {
+        virtualAlbumTagId = tagId
+        virtualAlbumTagName = tagName
+        isVirtualAlbumOpen = true
     }
 
-    fun clearSubTagAlbumDrilldown() {
-        subTagAlbumDrilldownActive = false
-        drilldownSavedParentId = null
-        drilldownSavedParentName = null
-    }
-
-    /**
-     * 钻取进入相册详情，隐藏但不销毁子标签相册内容
-     */
-    fun hideSubTagAlbumForDrilldown() {
-        subTagAlbumKeepAlive = true
-        isSubTagAlbumOpen = false
-        subTagAlbumReturnedFromDrilldown = true
-        subTagAlbumDrilldownActive = false
-    }
-
-    /**
-     * 从钻取返回，重新显示子标签相册
-     */
-    fun showSubTagAlbumFromDrilldown() {
-        subTagAlbumKeepAlive = false
-        isSubTagAlbumOpen = true
-    }
-
-    fun clearReturnedFromDrilldown() {
-        subTagAlbumReturnedFromDrilldown = false
+    fun closeVirtualAlbum() {
+        isVirtualAlbumOpen = false
     }
 }

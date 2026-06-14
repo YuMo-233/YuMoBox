@@ -267,16 +267,15 @@ class MainActivity : ComponentActivity() {
                 // 如果ViewModel还未初始化，直接返回
                 val currentViewModel = viewModel ?: return
                 
-                // 优先检查子标签相册是否打开，如果打开则先关闭
+                // 优先检查虚拟相册是否打开
+                if (drawerController.isVirtualAlbumOpen) {
+                    drawerController.closeVirtualAlbum()
+                    return
+                }
+
+                // 检查子标签相册是否打开
                 if (drawerController.isSubTagAlbumOpen) {
-                    // 如果是从钻取返回的子标签相册，关闭时直接回到相册列表
-                    if (drawerController.subTagAlbumReturnedFromDrilldown) {
-                        drawerController.closeSubTagAlbum()
-                        drawerController.clearReturnedFromDrilldown()
-                        currentViewModel.navigateToAlbums()
-                    } else {
-                        drawerController.closeSubTagAlbum()
-                    }
+                    drawerController.closeSubTagAlbum()
                     return
                 }
                 
@@ -294,13 +293,6 @@ class MainActivity : ComponentActivity() {
                 
                 // 检查当前屏幕
                 val currentScreen = currentViewModel.currentScreen
-                
-                // 如果在相册详情页且子标签相册在钻取隐藏中，返回子标签相册（内容已存活）
-                if (currentScreen is com.example.yumoflatimagemanager.ui.screens.Screen.AlbumDetail 
-                    && drawerController.subTagAlbumKeepAlive) {
-                    drawerController.showSubTagAlbumFromDrilldown()
-                    return
-                }
                 
                 // 如果在相册详情页
                 if (currentScreen is Screen.AlbumDetail) {
@@ -918,62 +910,55 @@ private fun ReferenceSnackbar(
             )
         }
         
-        // 子标签相册全屏页面 - 从右侧滑入、滑出
-        // keepAlive 时保留在 composition 中不被销毁，避免钻取返回时重新加载
-        Box(modifier = Modifier
-            .fillMaxSize()
-            .zIndex(200f)
+        // 子标签相册全屏页面 - 叠加层，从右侧滑入滑出
+        AnimatedVisibility(
+            visible = drawerController.isSubTagAlbumOpen,
+            enter = slideInHorizontally(
+                initialOffsetX = { it },
+                animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            ) + fadeIn(animationSpec = tween(durationMillis = 200)),
+            exit = slideOutHorizontally(
+                targetOffsetX = { it },
+                animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            ) + fadeOut(animationSpec = tween(durationMillis = 200)),
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(200f)
         ) {
-            val animProgress = remember { androidx.compose.animation.core.Animatable(0f) }
-            
-            LaunchedEffect(drawerController.isSubTagAlbumOpen, drawerController.subTagAlbumKeepAlive) {
-                if (drawerController.isSubTagAlbumOpen) {
-                    // 打开或钻取返回：滑入
-                    animProgress.snapTo(0f)
-                    animProgress.animateTo(
-                        targetValue = 1f,
-                        animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                    )
-                } else if (!drawerController.subTagAlbumKeepAlive) {
-                    // 真实关闭：滑出
-                    animProgress.animateTo(
-                        targetValue = 0f,
-                        animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                    )
-                } else {
-                    // 钻取隐藏：立即隐藏，不播放动画
-                    animProgress.snapTo(0f)
-                }
+            drawerController.subTagAlbumParentId?.let { parentTagId ->
+                com.example.yumoflatimagemanager.ui.screens.SubTagAlbumScreen(
+                    viewModel = viewModel,
+                    drawerController = drawerController,
+                    initialParentTagId = parentTagId,
+                    initialParentTagName = drawerController.subTagAlbumParentName ?: "",
+                    onDismiss = { drawerController.closeSubTagAlbum() }
+                )
             }
-            
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        alpha = animProgress.value
-                        translationX = (1f - animProgress.value) * size.width
-                    }
-            ) {
-                drawerController.subTagAlbumParentId?.let { parentTagId ->
-                    com.example.yumoflatimagemanager.ui.screens.SubTagAlbumScreen(
-                        viewModel = viewModel,
-                        initialParentTagId = parentTagId,
-                        initialParentTagName = drawerController.subTagAlbumParentName ?: "",
-                        onDismiss = {
-                            if (drawerController.subTagAlbumReturnedFromDrilldown) {
-                                drawerController.clearReturnedFromDrilldown()
-                                drawerController.closeSubTagAlbum()
-                                viewModel.navigateToAlbums()
-                            } else {
-                                drawerController.closeSubTagAlbum()
-                            }
-                        },
-                        onEnterAlbumFromSubTagAlbum = {
-                            drawerController.setSubTagAlbumDrilldown()
-                            drawerController.hideSubTagAlbumForDrilldown()
-                        }
-                    )
-                }
+        }
+
+        // 虚拟相册全屏页面 - 叠加在子标签相册之上，独立标签抽屉
+        AnimatedVisibility(
+            visible = drawerController.isVirtualAlbumOpen,
+            enter = slideInHorizontally(
+                initialOffsetX = { it },
+                animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            ) + fadeIn(animationSpec = tween(durationMillis = 200)),
+            exit = slideOutHorizontally(
+                targetOffsetX = { it },
+                animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            ) + fadeOut(animationSpec = tween(durationMillis = 200)),
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(250f)
+        ) {
+            drawerController.virtualAlbumTagId?.let { tagId ->
+                com.example.yumoflatimagemanager.ui.screens.TagVirtualAlbumScreen(
+                    viewModel = viewModel,
+                    drawerController = drawerController,
+                    tagId = tagId,
+                    tagName = drawerController.virtualAlbumTagName ?: "",
+                    onDismiss = { drawerController.closeVirtualAlbum() }
+                )
             }
         }
 
