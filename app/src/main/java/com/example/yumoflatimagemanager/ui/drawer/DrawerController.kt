@@ -20,16 +20,17 @@ class DrawerController {
     var subTagAlbumParentName by mutableStateOf<String?>(null)
         private set
 
+    // 钻取时保留子标签相册内容不被销毁
+    var subTagAlbumKeepAlive by mutableStateOf(false)
+        private set
+
     // 子标签相册钻取状态：从子标签相册点击卡片进入相册详情时记录
-    // 返回时用于恢复子标签相册
     var subTagAlbumDrilldownActive by mutableStateOf(false)
         private set
     var subTagAlbumReturnedFromDrilldown by mutableStateOf(false)
         private set
-    var drilldownRestoreNavStack by mutableStateOf<List<Long>?>(null)
     private var drilldownSavedParentId: Long? = null
     private var drilldownSavedParentName: String? = null
-    private var drilldownSavedNavStack: List<Long>? = null
 
     fun openTagManager() {
         isTagManagerOpen = true
@@ -59,38 +60,38 @@ class DrawerController {
 
     fun closeSubTagAlbum() {
         isSubTagAlbumOpen = false
-        // 不清空 parentId — AnimatedVisibility 退出动画期间需要内容
+        subTagAlbumKeepAlive = false
     }
 
-    fun setSubTagAlbumDrilldown(currentNavStack: List<Long> = emptyList()) {
+    fun setSubTagAlbumDrilldown() {
         subTagAlbumDrilldownActive = true
         subTagAlbumReturnedFromDrilldown = false
         drilldownSavedParentId = subTagAlbumParentId
         drilldownSavedParentName = subTagAlbumParentName
-        drilldownSavedNavStack = currentNavStack
     }
 
     fun clearSubTagAlbumDrilldown() {
         subTagAlbumDrilldownActive = false
         drilldownSavedParentId = null
         drilldownSavedParentName = null
-        drilldownSavedNavStack = null
     }
 
-    fun reopenSubTagAlbumFromDrilldown(): List<Long>? {
-        subTagAlbumDrilldownActive = false
-        val id = drilldownSavedParentId ?: return null
-        val name = drilldownSavedParentName ?: ""
-        val navStack = drilldownSavedNavStack
-        drilldownSavedParentId = null
-        drilldownSavedParentName = null
-        drilldownSavedNavStack = null
-        if (id != subTagAlbumParentId || !isSubTagAlbumOpen) {
-            openSubTagAlbum(id, name)
-        }
-        drilldownRestoreNavStack = navStack
+    /**
+     * 钻取进入相册详情，隐藏但不销毁子标签相册内容
+     */
+    fun hideSubTagAlbumForDrilldown() {
+        subTagAlbumKeepAlive = true
+        isSubTagAlbumOpen = false
         subTagAlbumReturnedFromDrilldown = true
-        return navStack
+        subTagAlbumDrilldownActive = false
+    }
+
+    /**
+     * 从钻取返回，重新显示子标签相册
+     */
+    fun showSubTagAlbumFromDrilldown() {
+        subTagAlbumKeepAlive = false
+        isSubTagAlbumOpen = true
     }
 
     fun clearReturnedFromDrilldown() {

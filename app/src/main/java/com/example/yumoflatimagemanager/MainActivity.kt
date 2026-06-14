@@ -88,6 +88,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.activity.compose.BackHandler
@@ -294,15 +295,17 @@ class MainActivity : ComponentActivity() {
                 // 检查当前屏幕
                 val currentScreen = currentViewModel.currentScreen
                 
+                // 如果在相册详情页且子标签相册在钻取隐藏中，返回子标签相册（内容已存活）
+                if (currentScreen is com.example.yumoflatimagemanager.ui.screens.Screen.AlbumDetail 
+                    && drawerController.subTagAlbumKeepAlive) {
+                    drawerController.showSubTagAlbumFromDrilldown()
+                    return
+                }
+                
                 // 如果在相册详情页
                 if (currentScreen is Screen.AlbumDetail) {
-                    // 如果是从子标签相册钻取过来的，返回子标签相册
-                    if (drawerController.subTagAlbumDrilldownActive) {
-                        drawerController.reopenSubTagAlbumFromDrilldown()
-                    } else {
-                        // 直接调用 navigateToAlbums，与顶部栏返回按钮保持一致
-                        currentViewModel.navigateToAlbums()
-                    }
+                    // 直接调用 navigateToAlbums，与顶部栏返回按钮保持一致
+                    currentViewModel.navigateToAlbums()
                 } else {
                     // 检查是否处于多选模式
                     val wasInSelectionMode = currentViewModel.isSelectionMode
@@ -915,41 +918,48 @@ private fun ReferenceSnackbar(
             )
         }
         
-        // 子标签相册全屏页面 - 从右侧滑入，与相册详情页切换动画保持一致
-        AnimatedVisibility(
-            visible = drawerController.isSubTagAlbumOpen,
-            enter = slideInHorizontally(
-                initialOffsetX = { it },
-                animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-            ) + fadeIn(
-                animationSpec = tween(durationMillis = 200)
-            ),
-            exit = slideOutHorizontally(
-                targetOffsetX = { it },
-                animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-            ) + fadeOut(
-                animationSpec = tween(durationMillis = 200)
-            ),
-            modifier = Modifier
-                .fillMaxSize()
-                .zIndex(200f)
+        // 子标签相册全屏页面 - 从右侧滑入、滑出
+        // keepAlive 时保留在 composition 中不被销毁，避免钻取返回时重新加载
+        Box(modifier = Modifier
+            .fillMaxSize()
+            .zIndex(200f)
         ) {
-            key(drawerController.subTagAlbumParentId ?: 0L) {
-                val restoreNavStack = drawerController.drilldownRestoreNavStack
-                // 消费后立即清除，避免后续重建时复用
-                LaunchedEffect(restoreNavStack) {
-                    if (restoreNavStack != null) {
-                        drawerController.drilldownRestoreNavStack = null
-                    }
+            val animProgress = remember { androidx.compose.animation.core.Animatable(0f) }
+            
+            LaunchedEffect(drawerController.isSubTagAlbumOpen, drawerController.subTagAlbumKeepAlive) {
+                if (drawerController.isSubTagAlbumOpen) {
+                    // 打开或钻取返回：滑入
+                    animProgress.snapTo(0f)
+                    animProgress.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                    )
+                } else if (!drawerController.subTagAlbumKeepAlive) {
+                    // 真实关闭：滑出
+                    animProgress.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                    )
+                } else {
+                    // 钻取隐藏：立即隐藏，不播放动画
+                    animProgress.snapTo(0f)
                 }
+            }
+            
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = animProgress.value
+                        translationX = (1f - animProgress.value) * size.width
+                    }
+            ) {
                 drawerController.subTagAlbumParentId?.let { parentTagId ->
                     com.example.yumoflatimagemanager.ui.screens.SubTagAlbumScreen(
                         viewModel = viewModel,
                         initialParentTagId = parentTagId,
                         initialParentTagName = drawerController.subTagAlbumParentName ?: "",
-                        restoreNavStack = restoreNavStack,
                         onDismiss = {
-                            // 如果是从钻取返回的，关闭子标签相册后导航回相册列表
                             if (drawerController.subTagAlbumReturnedFromDrilldown) {
                                 drawerController.clearReturnedFromDrilldown()
                                 drawerController.closeSubTagAlbum()
@@ -958,8 +968,9 @@ private fun ReferenceSnackbar(
                                 drawerController.closeSubTagAlbum()
                             }
                         },
-                        onEnterAlbumFromSubTagAlbum = { navStack ->
-                            drawerController.setSubTagAlbumDrilldown(navStack)
+                        onEnterAlbumFromSubTagAlbum = {
+                            drawerController.setSubTagAlbumDrilldown()
+                            drawerController.hideSubTagAlbumForDrilldown()
                         }
                     )
                 }
