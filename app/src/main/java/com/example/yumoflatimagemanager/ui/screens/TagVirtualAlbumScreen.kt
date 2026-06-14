@@ -35,7 +35,7 @@ import com.example.yumoflatimagemanager.secure.SecureModeManager
 import com.example.yumoflatimagemanager.ui.components.AppBarMenuHelper
 import com.example.yumoflatimagemanager.ui.components.PhotoViewerActivity
 import com.example.yumoflatimagemanager.ui.drawer.DrawerController
-import com.example.yumoflatimagemanager.ui.drawer.TagManagerDrawer
+import com.example.yumoflatimagemanager.ui.drawer.TagDrawerHost
 import com.example.yumoflatimagemanager.ui.createSelectionManager
 import com.example.yumoflatimagemanager.ui.selection.createSelectionManagerFacade
 
@@ -64,11 +64,6 @@ fun TagVirtualAlbumScreen(
 
     val baseSelectionManager = remember { createSelectionManager() }
     val selectionManager = remember { createSelectionManagerFacade(baseSelectionManager) }
-
-    // 抽屉返回键优先
-    BackHandler(enabled = isTagDrawerOpen) {
-        isTagDrawerOpen = false
-    }
 
     BackHandler(enabled = selectionManager.isSelectionMode) {
         selectionManager.clearSelection()
@@ -101,178 +96,142 @@ fun TagVirtualAlbumScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            TopAppBar(
-                navigationIcon = {
-                    if (selectionManager.isSelectionMode) {
-                        TextButton(onClick = {
-                            selectionManager.clearSelection()
-                            selectionManager.toggleSelectionMode()
-                        }) {
-                            Text("取消", color = MaterialTheme.colorScheme.onSurface)
-                        }
-                    } else {
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = "关闭")
-                        }
-                    }
-                },
-                title = {
-                    Text(
-                        text = if (selectionManager.isSelectionMode) {
-                            "已选择 ${selectionManager.selectedImages.size} 项"
-                        } else {
-                            tagName
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                actions = {
-                    if (selectionManager.isSelectionMode) {
-                        TextButton(onClick = {
-                            if (selectionManager.selectedImages.size == images.size) {
+        TagDrawerHost(
+            viewModel = viewModel,
+            drawerController = drawerController,
+            isOpen = isTagDrawerOpen,
+            onOpen = { isTagDrawerOpen = true },
+            onClose = { isTagDrawerOpen = false },
+            showSubTagAlbumButton = false,
+            showFab = !selectionManager.isSelectionMode
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                TopAppBar(
+                    navigationIcon = {
+                        if (selectionManager.isSelectionMode) {
+                            TextButton(onClick = {
                                 selectionManager.clearSelection()
-                            } else {
-                                images.forEach { selectionManager.selectImage(it) }
+                                selectionManager.toggleSelectionMode()
+                            }) {
+                                Text("取消", color = MaterialTheme.colorScheme.onSurface)
                             }
-                        }) {
-                            Text("全选", color = MaterialTheme.colorScheme.onSurface)
+                        } else {
+                            IconButton(onClick = onDismiss) {
+                                Icon(Icons.Default.Close, contentDescription = "关闭")
+                            }
                         }
-                    } else {
-                        IconButton(onClick = {
-                            selectionManager.toggleSelectionMode()
-                        }) {
-                            Icon(Icons.Default.Check, contentDescription = "选择")
-                        }
-                    }
-                    AppBarMenuHelper.SortMenuButton(
-                        viewModel = viewModel,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        sortConfig = sortConfig,
-                        onSortChange = updateSort
-                    )
-                    // 更多按钮
-                    Box {
-                        IconButton(onClick = { showMoreMenu = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "更多")
-                        }
-                        DropdownMenu(
-                            expanded = showMoreMenu,
-                            onDismissRequest = { showMoreMenu = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("网格列数") },
-                                onClick = {
-                                    showMoreMenu = false
-                                    showGridDialog = true
+                    },
+                    title = {
+                        Text(
+                            text = if (selectionManager.isSelectionMode) {
+                                "已选择 ${selectionManager.selectedImages.size} 项"
+                            } else {
+                                tagName
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    actions = {
+                        if (selectionManager.isSelectionMode) {
+                            TextButton(onClick = {
+                                if (selectionManager.selectedImages.size == images.size) {
+                                    selectionManager.clearSelection()
+                                } else {
+                                    images.forEach { selectionManager.selectImage(it) }
                                 }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text("安全模式")
-                                        IconButton(
-                                            onClick = { /* 显示说明 */ },
-                                            modifier = Modifier.size(20.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Help,
-                                                contentDescription = "安全模式说明",
-                                                modifier = Modifier.size(16.dp),
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                },
-                                trailingIcon = {
-                                    Switch(
-                                        checked = isSecureMode,
-                                        onCheckedChange = { newValue ->
-                                            SecureModeManager.toggleSecureModeAsync(context, newValue) { success ->
-                                                if (success) {
-                                                    isSecureMode = newValue
-                                                    viewModel.refreshMedia()
-                                                }
-                                            }
-                                        },
-                                        enabled = !SecureModeManager.isProcessing()
-                                    )
-                                },
-                                onClick = { }
-                            )
+                            }) {
+                                Text("全选", color = MaterialTheme.colorScheme.onSurface)
+                            }
+                        } else {
+                            IconButton(onClick = {
+                                selectionManager.toggleSelectionMode()
+                            }) {
+                                Icon(Icons.Default.Check, contentDescription = "选择")
+                            }
                         }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
+                        AppBarMenuHelper.SortMenuButton(
+                            viewModel = viewModel,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            sortConfig = sortConfig,
+                            onSortChange = updateSort
+                        )
+                        Box {
+                            IconButton(onClick = { showMoreMenu = true }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "更多")
+                            }
+                            DropdownMenu(
+                                expanded = showMoreMenu,
+                                onDismissRequest = { showMoreMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("网格列数") },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showGridDialog = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("安全模式")
+                                            IconButton(
+                                                onClick = { /* 显示说明 */ },
+                                                modifier = Modifier.size(20.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Help,
+                                                    contentDescription = "安全模式说明",
+                                                    modifier = Modifier.size(16.dp),
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    },
+                                    trailingIcon = {
+                                        Switch(
+                                            checked = isSecureMode,
+                                            onCheckedChange = { newValue ->
+                                                SecureModeManager.toggleSecureModeAsync(context, newValue) { success ->
+                                                    if (success) {
+                                                        isSecureMode = newValue
+                                                        viewModel.refreshMedia()
+                                                    }
+                                                }
+                                            },
+                                            enabled = !SecureModeManager.isProcessing()
+                                        )
+                                    },
+                                    onClick = { }
+                                )
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background
+                    )
                 )
-            )
 
-            AlbumGridScreen(
-                viewModel = viewModel,
-                images = images,
-                isLoading = isLoading,
-                gridColumnCount = gridColumns,
-                selectionManager = selectionManager,
-                onSelectionModeChange = { },
-                onImageClick = onImageClick,
-                onImageLongClick = { },
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        // FAB 标签抽屉按钮 - 和外部样式一致
-        if (!selectionManager.isSelectionMode) {
-            FloatingActionButton(
-                onClick = { isTagDrawerOpen = true },
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(16.dp),
-                shape = RoundedCornerShape(12.dp),
-                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
-                contentColor = MaterialTheme.colorScheme.onSurface
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Menu,
-                    contentDescription = "标签抽屉",
-                    modifier = Modifier.size(24.dp)
+                AlbumGridScreen(
+                    viewModel = viewModel,
+                    images = images,
+                    isLoading = isLoading,
+                    gridColumnCount = gridColumns,
+                    selectionManager = selectionManager,
+                    onSelectionModeChange = { },
+                    onImageClick = onImageClick,
+                    onImageLongClick = { },
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
 
-        // 局部遮罩（供抽屉关闭用）
-        AnimatedVisibility(
-            visible = isTagDrawerOpen,
-            enter = fadeIn(animationSpec = tween(200)),
-            exit = fadeOut(animationSpec = tween(200))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.3f))
-                    .clickable { isTagDrawerOpen = false }
-                    .zIndex(9f)
-            )
-        }
-
-        TagManagerDrawer(
-            viewModel = viewModel,
-            drawerController = drawerController,
-            isOpen = isTagDrawerOpen,
-            onClose = { isTagDrawerOpen = false },
-            showSubTagAlbumButton = false,
-            showScrim = false,
-            modifier = Modifier.zIndex(10f)
-        )
-
-        // 网格列数设置对话框
         if (showGridDialog) {
             AlertDialog(
                 onDismissRequest = { showGridDialog = false },
@@ -294,7 +253,6 @@ fun TagVirtualAlbumScreen(
                 },
                 confirmButton = {
                     TextButton(onClick = {
-                        // 保存列数到通用配置
                         val config = ConfigManager.readAlbumConfig()
                         val orientationColumns = config.gridColumns.getOrPut(albumId) {
                             com.example.yumoflatimagemanager.data.OrientationGridColumns()

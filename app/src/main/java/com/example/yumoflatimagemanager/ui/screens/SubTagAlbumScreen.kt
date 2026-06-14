@@ -28,7 +28,8 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Sort
+
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -41,7 +42,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
 import com.example.yumoflatimagemanager.MainViewModel
@@ -52,7 +52,7 @@ import com.example.yumoflatimagemanager.data.SortType
 import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
 import com.example.yumoflatimagemanager.ui.drawer.DrawerController
-import com.example.yumoflatimagemanager.ui.drawer.TagManagerDrawer
+import com.example.yumoflatimagemanager.ui.drawer.TagDrawerHost
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -78,6 +78,13 @@ fun SubTagAlbumScreen(
     }
     var childTags by remember(currentTagId) { mutableStateOf<List<TagWithChildren>>(emptyList()) }
     var currentTagStats by remember(currentTagId) { mutableStateOf<Pair<Int, Int>?>(null) }
+    var sortConfig by remember(currentTagId) {
+        mutableStateOf(
+            ConfigManager.readAlbumConfig().sortConfigs["subtag_$currentTagId"]
+                ?: SortConfig(SortType.NAME, SortDirection.ASCENDING)
+        )
+    }
+    var sortedChildTags by remember { mutableStateOf<List<TagWithChildren>>(emptyList()) }
     var showSortMenu by remember { mutableStateOf(false) }
 
     val gridState = rememberLazyGridState()
@@ -111,170 +118,193 @@ fun SubTagAlbumScreen(
         currentTagStats = directCount to totalCount
     }
 
-    BackHandler(enabled = navStack.size > 1) {
+    val updateSort: (SortConfig) -> Unit = { newConfig ->
+        sortConfig = newConfig
+        val albumConfig = ConfigManager.readAlbumConfig()
+        albumConfig.sortConfigs["subtag_$currentTagId"] = newConfig
+        ConfigManager.writeAlbumConfig(albumConfig)
+    }
+
+    LaunchedEffect(childTags, sortConfig) {
+        sortedChildTags = when (sortConfig.type) {
+            SortType.NAME -> {
+                if (sortConfig.direction == SortDirection.ASCENDING) {
+                    childTags.sortedBy { it.tag.name }
+                } else {
+                    childTags.sortedByDescending { it.tag.name }
+                }
+            }
+            SortType.IMAGE_COUNT -> {
+                if (sortConfig.direction == SortDirection.ASCENDING) {
+                    childTags.sortedBy { viewModel.tagStatistics[it.tag.id]?.totalImageCount ?: 0 }
+                } else {
+                    childTags.sortedByDescending { viewModel.tagStatistics[it.tag.id]?.totalImageCount ?: 0 }
+                }
+            }
+            else -> childTags
+        }
+    }
+
+    BackHandler(enabled = navStack.size > 1 && !isTagDrawerOpen) {
         isNavigatingForward = false
         navStack.removeAt(navStack.lastIndex)
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background
+        TagDrawerHost(
+            viewModel = viewModel,
+            drawerController = drawerController,
+            isOpen = isTagDrawerOpen,
+            onOpen = { isTagDrawerOpen = true },
+            onClose = { isTagDrawerOpen = false },
+            showSubTagAlbumButton = false
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                TopAppBar(
-                    navigationIcon = {
-                        IconButton(onClick = onDismiss) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "关闭"
-                            )
-                        }
-                    },
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Dashboard,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = currentTagName.ifBlank { "标签相册" },
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            val (direct, total) = currentTagStats ?: (0 to 0)
-                            if (direct > 0) {
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "($direct)",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = Color(0xFFFFC107),
-                                    fontWeight = FontWeight.Medium
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    TopAppBar(
+                        navigationIcon = {
+                            IconButton(onClick = onDismiss) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "关闭"
                                 )
                             }
-                            if (total > 0) {
-                                Spacer(modifier = Modifier.width(2.dp))
-                                Text(
-                                    text = "($total)",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                        },
+                        title = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.Dashboard,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
                                 )
-                            }
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = { isTagDrawerOpen = true }) {
-                            Icon(Icons.Default.Menu, contentDescription = "标签抽屉")
-                        }
-                        IconButton(onClick = { showSortMenu = true }) {
-                            Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "排序")
-                        }
-                        DropdownMenu(
-                            expanded = showSortMenu,
-                            onDismissRequest = { showSortMenu = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("按名称排序") },
-                                onClick = {
-                                    childTags = childTags.sortedBy { it.tag.name }
-                                    showSortMenu = false
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = currentTagName.ifBlank { "标签相册" },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val (direct, total) = currentTagStats ?: (0 to 0)
+                                if (direct > 0) {
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "($direct)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = Color(0xFFFFC107),
+                                        fontWeight = FontWeight.Medium
+                                    )
                                 }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("按图片数量排序") },
-                                onClick = {
-                                    childTags = childTags.sortedByDescending { tc ->
-                                        viewModel.tagStatistics[tc.tag.id]?.totalImageCount ?: 0
-                                    }
-                                    showSortMenu = false
-                                }
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background
-                    )
-                )
-
-                AnimatedContent(
-                    targetState = currentTagId,
-                    transitionSpec = {
-                        val direction = if (isNavigatingForward) 1 else -1
-                        ContentTransform(
-                            targetContentEnter = slideInHorizontally(
-                                animationSpec = tween(300),
-                                initialOffsetX = { fullWidth -> direction * fullWidth }
-                            ) + fadeIn(animationSpec = tween(200)),
-                            initialContentExit = slideOutHorizontally(
-                                animationSpec = tween(300),
-                                targetOffsetX = { fullWidth -> -direction * fullWidth }
-                            ) + fadeOut(animationSpec = tween(200)),
-                            sizeTransform = SizeTransform(clip = false)
-                        )
-                    },
-                    label = "navContent"
-                ) { _ ->
-                    if (childTags.isEmpty()) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "暂无子标签",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    } else {
-                        LazyVerticalGrid(
-                            state = gridState,
-                            columns = GridCells.Fixed(viewModel.albumsGridColumnCount),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            content = {
-                                items(childTags, key = { it.tag.id }) { tagWithChildren ->
-                                    SubTagAlbumCard(
-                                        tagWithChildren = tagWithChildren,
-                                        hasGrandChildren = tagWithChildren.children.isNotEmpty() ||
-                                                tagWithChildren.referencedTags.isNotEmpty(),
-                                        viewModel = viewModel,
-                                        onCardClick = {
-                                            isNavigatingForward = true
-                                            drawerController.openVirtualAlbum(
-                                                tagWithChildren.tag.id,
-                                                tagWithChildren.tag.name
-                                            )
-                                        },
-                                        onGridClick = {
-                                            isNavigatingForward = true
-                                            navStack.add(tagWithChildren.tag.id)
-                                        }
+                                if (total > 0) {
+                                    Spacer(modifier = Modifier.width(2.dp))
+                                    Text(
+                                        text = "($total)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                                     )
                                 }
                             }
+                        },
+                        actions = {
+                            IconButton(onClick = { showSortMenu = true }) {
+                                Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "排序")
+                            }
+                            DropdownMenu(
+                                expanded = showSortMenu,
+                                onDismissRequest = { showSortMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("按名称排序") },
+                                    onClick = {
+                                        childTags = childTags.sortedBy { it.tag.name }
+                                        showSortMenu = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("按图片数量排序") },
+                                    onClick = {
+                                        childTags = childTags.sortedByDescending { tc ->
+                                            viewModel.tagStatistics[tc.tag.id]?.totalImageCount ?: 0
+                                        }
+                                        showSortMenu = false
+                                    }
+                                )
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.background
                         )
+                    )
+
+                    AnimatedContent(
+                        targetState = currentTagId,
+                        transitionSpec = {
+                            val direction = if (isNavigatingForward) 1 else -1
+                            ContentTransform(
+                                targetContentEnter = slideInHorizontally(
+                                    animationSpec = tween(300),
+                                    initialOffsetX = { fullWidth -> direction * fullWidth }
+                                ) + fadeIn(animationSpec = tween(200)),
+                                initialContentExit = slideOutHorizontally(
+                                    animationSpec = tween(300),
+                                    targetOffsetX = { fullWidth -> -direction * fullWidth }
+                                ) + fadeOut(animationSpec = tween(200)),
+                                sizeTransform = SizeTransform(clip = false)
+                            )
+                        },
+                        label = "navContent"
+                    ) { _ ->
+                        if (childTags.isEmpty()) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "暂无子标签",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else {
+                            LazyVerticalGrid(
+                                state = gridState,
+                                columns = GridCells.Fixed(viewModel.albumsGridColumnCount),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                content = {
+                                    items(childTags, key = { it.tag.id }) { tagWithChildren ->
+                                        SubTagAlbumCard(
+                                            tagWithChildren = tagWithChildren,
+                                            hasGrandChildren = tagWithChildren.children.isNotEmpty() ||
+                                                    tagWithChildren.referencedTags.isNotEmpty(),
+                                            viewModel = viewModel,
+                                            onCardClick = {
+                                                isNavigatingForward = true
+                                                drawerController.openVirtualAlbum(
+                                                    tagWithChildren.tag.id,
+                                                    tagWithChildren.tag.name
+                                                )
+                                            },
+                                            onGridClick = {
+                                                isNavigatingForward = true
+                                                navStack.add(tagWithChildren.tag.id)
+                                            }
+                                        )
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }
         }
-
-        // 内部标签抽屉（独立实例，无全屏遮罩）
-        TagManagerDrawer(
-            viewModel = viewModel,
-            drawerController = drawerController,
-            isOpen = isTagDrawerOpen,
-            onClose = { isTagDrawerOpen = false },
-            showScrim = false,
-            modifier = Modifier.zIndex(10f)
-        )
     }
 }
 
