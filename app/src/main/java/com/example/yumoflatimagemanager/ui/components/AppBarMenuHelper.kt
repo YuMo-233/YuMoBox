@@ -378,7 +378,7 @@ object AppBarMenuHelper {
     ) {
         var showMoreMenu by remember { mutableStateOf(false) }
         var showGridColumnsDialog by remember { mutableStateOf(false) }
-        var currentGridColumns by remember { mutableStateOf(3) }
+        var currentGridColumns by remember { mutableStateOf(4) }
         var showSecureModeInfoDialog by remember { mutableStateOf(false) }
         val context = LocalContext.current
         val configuration = LocalConfiguration.current

@@ -19,7 +19,7 @@ data class SecurityConfig(
  */
 data class OrientationGridColumns(
     // 竖屏时的网格列数
-    var portrait: Int = 3,
+    var portrait: Int = 4,
     // 横屏时的网格列数
     var landscape: Int = 6
 )

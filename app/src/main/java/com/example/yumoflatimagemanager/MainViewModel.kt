@@ -1365,10 +1365,10 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     }
     
     // 当前相册的网格列数
-    var gridColumnCount by mutableStateOf(3)
+    var gridColumnCount by mutableStateOf(4)
     
     // 主页面相册列表的网格列数
-    var albumsGridColumnCount by mutableStateOf(3)
+    var albumsGridColumnCount by mutableStateOf(4)
 
     private fun hasStoragePermission(): Boolean {
         return PermissionsManager.hasRequiredPermissions(context)
@@ -1412,7 +1412,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 gridColumns?.landscape ?: 6
             }
             else -> {
-                gridColumns?.portrait ?: 3
+                gridColumns?.portrait ?: 4
             }
         }
     }
@@ -2910,6 +2910,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         config.groupedAlbumChildIds.addAll(ids)
         ConfigManager.writeAlbumConfig(config)
         loadAlbumData()
+        android.widget.Toast.makeText(context, "分类相册已保存", android.widget.Toast.LENGTH_SHORT).show()
     }
 
     /**

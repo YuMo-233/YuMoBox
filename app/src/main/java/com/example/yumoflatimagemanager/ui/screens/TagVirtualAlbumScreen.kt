@@ -60,7 +60,7 @@ fun TagVirtualAlbumScreen(
     val orientation = LocalConfiguration.current.orientation
     var showMoreMenu by remember { mutableStateOf(false) }
     var showGridDialog by remember { mutableStateOf(false) }
-    var gridColumns by remember { mutableIntStateOf(if (orientation == Configuration.ORIENTATION_LANDSCAPE) 5 else 3) }
+    var gridColumns by remember { mutableIntStateOf(if (orientation == Configuration.ORIENTATION_LANDSCAPE) 5 else 4) }
     var isSecureMode by remember { mutableStateOf(SecureModeManager.isSecureModeEnabled(context)) }
 
     val selectionManager = remember { createSelectionManagerFacade(viewModel.selectionManager) }
