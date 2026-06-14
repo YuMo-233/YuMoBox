@@ -36,12 +36,22 @@ object AppBarMenuHelper {
      * 排序按钮及其下拉菜单组件
      * @param viewModel 主视图模型
      * @param contentColor 内容颜色
+     * @param sortConfig 外部传入的排序配置（为 null 时从 viewModel.selectedAlbum 读取）
+     * @param onSortChange 外部排序变更回调（为 null 时调用 viewModel.updateAlbumSortConfig）
      */
     @Composable
-    fun SortMenuButton(viewModel: MainViewModel, contentColor: Color) {
+    fun SortMenuButton(
+        viewModel: MainViewModel,
+        contentColor: Color,
+        sortConfig: SortConfig? = null,
+        onSortChange: ((SortConfig) -> Unit)? = null
+    ) {
         var showSortSubMenu by remember { mutableStateOf(false) }
         val selectedAlbum = viewModel.selectedAlbum
-        
+
+        val currentSortConfig = sortConfig ?: selectedAlbum?.sortConfig ?: return
+        val currentAlbum = selectedAlbum
+
         Box {
             IconButton(onClick = { showSortSubMenu = true }) {
                 Icon(
@@ -50,170 +60,158 @@ object AppBarMenuHelper {
                     tint = contentColor
                 )
             }
-            
-            // 排序子菜单
+
             DropdownMenu(
                 expanded = showSortSubMenu,
                 onDismissRequest = { showSortSubMenu = false }
             ) {
-                selectedAlbum?.let { album ->
-                    val currentSortConfig = album.sortConfig
-                    
-                    DropdownMenuItem(
-                        text = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("按拍摄时间")
-                                if (currentSortConfig.type == SortType.CAPTURE_TIME) {
-                                    Icon(
-                                        Icons.Filled.Check,
-                                        contentDescription = "当前排序",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        },
-                        onClick = {
-                            val newSortConfig = SortConfig(SortType.CAPTURE_TIME, currentSortConfig.direction)
-                            viewModel.updateAlbumSortConfig(album, newSortConfig)
-                            showSortSubMenu = false
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("按修改时间")
-                                if (currentSortConfig.type == SortType.MODIFY_TIME) {
-                                    Icon(
-                                        Icons.Filled.Check,
-                                        contentDescription = "当前排序",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        },
-                        onClick = {
-                            val newSortConfig = SortConfig(SortType.MODIFY_TIME, currentSortConfig.direction)
-                            viewModel.updateAlbumSortConfig(album, newSortConfig)
-                            showSortSubMenu = false
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("按创建时间")
-                                if (currentSortConfig.type == SortType.CREATE_TIME) {
-                                    Icon(
-                                        Icons.Filled.Check,
-                                        contentDescription = "当前排序",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        },
-                        onClick = {
-                            val newSortConfig = SortConfig(SortType.CREATE_TIME, currentSortConfig.direction)
-                            viewModel.updateAlbumSortConfig(album, newSortConfig)
-                            showSortSubMenu = false
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("按名称")
-                                if (currentSortConfig.type == SortType.NAME) {
-                                    Icon(
-                                        Icons.Filled.Check,
-                                        contentDescription = "当前排序",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        },
-                        onClick = {
-                            val newSortConfig = SortConfig(SortType.NAME, currentSortConfig.direction)
-                            viewModel.updateAlbumSortConfig(album, newSortConfig)
-                            showSortSubMenu = false
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("按大小")
-                                if (currentSortConfig.type == SortType.SIZE) {
-                                    Icon(
-                                        Icons.Filled.Check,
-                                        contentDescription = "当前排序",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        },
-                        onClick = {
-                            val newSortConfig = SortConfig(SortType.SIZE, currentSortConfig.direction)
-                            viewModel.updateAlbumSortConfig(album, newSortConfig)
-                            showSortSubMenu = false
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("排序方向")
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("按拍摄时间")
+                            if (currentSortConfig.type == SortType.CAPTURE_TIME) {
                                 Icon(
-                                    if (currentSortConfig.direction == SortDirection.ASCENDING) {
-                                        Icons.Filled.KeyboardArrowUp
-                                    } else {
-                                        Icons.Filled.KeyboardArrowDown
-                                    },
-                                    contentDescription = "当前排序方向",
+                                    Icons.Filled.Check,
+                                    contentDescription = "当前排序",
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
-                        },
-                        onClick = {
-                            val newDirection = if (currentSortConfig.direction == SortDirection.ASCENDING) {
-                                SortDirection.DESCENDING
-                            } else {
-                                SortDirection.ASCENDING
-                            }
-                            val newSortConfig = SortConfig(
-                                currentSortConfig.type,
-                                newDirection
-                            )
-                            viewModel.updateAlbumSortConfig(album, newSortConfig)
-                            showSortSubMenu = false
                         }
-                    )
-                }
+                    },
+                    onClick = {
+                        val newConfig = SortConfig(SortType.CAPTURE_TIME, currentSortConfig.direction)
+                        if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
+                        showSortSubMenu = false
+                    }
+                )
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("按修改时间")
+                            if (currentSortConfig.type == SortType.MODIFY_TIME) {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = "当前排序",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    },
+                    onClick = {
+                        val newConfig = SortConfig(SortType.MODIFY_TIME, currentSortConfig.direction)
+                        if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
+                        showSortSubMenu = false
+                    }
+                )
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("按创建时间")
+                            if (currentSortConfig.type == SortType.CREATE_TIME) {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = "当前排序",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    },
+                    onClick = {
+                        val newConfig = SortConfig(SortType.CREATE_TIME, currentSortConfig.direction)
+                        if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
+                        showSortSubMenu = false
+                    }
+                )
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("按名称")
+                            if (currentSortConfig.type == SortType.NAME) {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = "当前排序",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    },
+                    onClick = {
+                        val newConfig = SortConfig(SortType.NAME, currentSortConfig.direction)
+                        if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
+                        showSortSubMenu = false
+                    }
+                )
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("按大小")
+                            if (currentSortConfig.type == SortType.SIZE) {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = "当前排序",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    },
+                    onClick = {
+                        val newConfig = SortConfig(SortType.SIZE, currentSortConfig.direction)
+                        if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
+                        showSortSubMenu = false
+                    }
+                )
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("排序方向")
+                            Icon(
+                                if (currentSortConfig.direction == SortDirection.ASCENDING) {
+                                    Icons.Filled.KeyboardArrowUp
+                                } else {
+                                    Icons.Filled.KeyboardArrowDown
+                                },
+                                contentDescription = "当前排序方向",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    },
+                    onClick = {
+                        val newDirection = if (currentSortConfig.direction == SortDirection.ASCENDING) SortDirection.DESCENDING else SortDirection.ASCENDING
+                        val newConfig = SortConfig(currentSortConfig.type, newDirection)
+                        if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
+                        showSortSubMenu = false
+                    }
+                )
             }
         }
     }

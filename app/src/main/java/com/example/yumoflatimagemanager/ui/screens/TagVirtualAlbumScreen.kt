@@ -7,12 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -36,8 +32,7 @@ import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.SortConfig
-import com.example.yumoflatimagemanager.data.SortType
-import com.example.yumoflatimagemanager.data.SortDirection
+import com.example.yumoflatimagemanager.ui.components.AppBarMenuHelper
 import com.example.yumoflatimagemanager.ui.components.ScrollProgressBar
 import com.example.yumoflatimagemanager.ui.components.SelectionBottomBar
 import com.example.yumoflatimagemanager.ui.components.SelectionPageType
@@ -67,7 +62,6 @@ fun TagVirtualAlbumScreen(
     // 排序状态
     val albumId = "tag_$tagId"
     var sortConfig by remember { mutableStateOf(ConfigManager.readAlbumConfig().sortConfigs[albumId] ?: SortConfig()) }
-    var showSortMenu by remember { mutableStateOf(false) }
 
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -110,7 +104,6 @@ fun TagVirtualAlbumScreen(
         val albumConfig = ConfigManager.readAlbumConfig()
         albumConfig.sortConfigs[albumId] = newConfig
         ConfigManager.writeAlbumConfig(albumConfig)
-        showSortMenu = false
     }
 
     // 加载数据
@@ -192,111 +185,12 @@ fun TagVirtualAlbumScreen(
                     IconButton(onClick = { isTagDrawerOpen = true }) {
                         Icon(Icons.Default.Menu, contentDescription = "标签抽屉")
                     }
-                    IconButton(onClick = { showSortMenu = true }) {
-                        Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "排序")
-                    }
-                    DropdownMenu(
-                        expanded = showSortMenu,
-                        onDismissRequest = { showSortMenu = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("按拍摄时间")
-                                    if (sortConfig.type == SortType.CAPTURE_TIME) {
-                                        Icon(Icons.Filled.Check, contentDescription = "当前排序", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                            },
-                            onClick = { updateSort(SortConfig(SortType.CAPTURE_TIME, sortConfig.direction)) }
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("按修改时间")
-                                    if (sortConfig.type == SortType.MODIFY_TIME) {
-                                        Icon(Icons.Filled.Check, contentDescription = "当前排序", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                            },
-                            onClick = { updateSort(SortConfig(SortType.MODIFY_TIME, sortConfig.direction)) }
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("按创建时间")
-                                    if (sortConfig.type == SortType.CREATE_TIME) {
-                                        Icon(Icons.Filled.Check, contentDescription = "当前排序", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                            },
-                            onClick = { updateSort(SortConfig(SortType.CREATE_TIME, sortConfig.direction)) }
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("按名称")
-                                    if (sortConfig.type == SortType.NAME) {
-                                        Icon(Icons.Filled.Check, contentDescription = "当前排序", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                            },
-                            onClick = { updateSort(SortConfig(SortType.NAME, sortConfig.direction)) }
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("按大小")
-                                    if (sortConfig.type == SortType.SIZE) {
-                                        Icon(Icons.Filled.Check, contentDescription = "当前排序", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                            },
-                            onClick = { updateSort(SortConfig(SortType.SIZE, sortConfig.direction)) }
-                        )
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("排序方向")
-                                    Icon(
-                                        if (sortConfig.direction == SortDirection.ASCENDING) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                                        contentDescription = "当前排序方向",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            },
-                            onClick = {
-                                val newDirection = if (sortConfig.direction == SortDirection.ASCENDING) SortDirection.DESCENDING else SortDirection.ASCENDING
-                                updateSort(SortConfig(sortConfig.type, newDirection))
-                            }
-                        )
-                    }
+                    AppBarMenuHelper.SortMenuButton(
+                        viewModel = viewModel,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        sortConfig = sortConfig,
+                        onSortChange = updateSort
+                    )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
