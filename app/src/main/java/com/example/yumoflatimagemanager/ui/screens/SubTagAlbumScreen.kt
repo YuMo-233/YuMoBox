@@ -339,6 +339,7 @@ fun SubTagAlbumScreen(
                                 content = {
                                     items(sortedChildTags, key = { it.tag.id }) { tagWithChildren ->
                                         SubTagAlbumCard(
+                                            modifier = Modifier.animateItem(),
                                             tagWithChildren = tagWithChildren,
                                             hasGrandChildren = tagWithChildren.children.isNotEmpty() ||
                                                     tagWithChildren.referencedTags.isNotEmpty(),
@@ -368,6 +369,7 @@ fun SubTagAlbumScreen(
 
 @Composable
 private fun SubTagAlbumCard(
+    modifier: Modifier = Modifier,
     tagWithChildren: TagWithChildren,
     hasGrandChildren: Boolean,
     viewModel: MainViewModel,
@@ -375,11 +377,14 @@ private fun SubTagAlbumCard(
     onGridClick: () -> Unit
 ) {
     val context = LocalContext.current
+    val tagId = tagWithChildren.tag.id
     var coverUri by remember { mutableStateOf<Uri?>(null) }
 
-    LaunchedEffect(tagWithChildren.tag.id) {
-        val tagId = tagWithChildren.tag.id
-        val tagSortConfig = ConfigManager.readAlbumConfig().sortConfigs["subtag_$tagId"]
+    // 响应 ViewModel 中的标签封面变化（排序变更时自动更新）
+    val vmCoverUri = viewModel.tagCoverUris[tagId]
+
+    LaunchedEffect(tagId) {
+        val tagSortConfig = ConfigManager.readAlbumConfig().sortConfigs["tag_$tagId"]
             ?: com.example.yumoflatimagemanager.data.SortConfig(
                 com.example.yumoflatimagemanager.data.SortType.NAME,
                 com.example.yumoflatimagemanager.data.SortDirection.ASCENDING
@@ -390,6 +395,13 @@ private fun SubTagAlbumCard(
             } catch (_: Exception) { null }
         }
         coverUri = uri
+    }
+
+    // ViewModel封面变化时覆盖本地加载的封面
+    LaunchedEffect(vmCoverUri) {
+        if (vmCoverUri != null) {
+            coverUri = vmCoverUri
+        }
     }
 
     var visible by remember { mutableStateOf(false) }
@@ -406,7 +418,7 @@ private fun SubTagAlbumCard(
     )
 
     Card(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(160.dp)
             .graphicsLayer(

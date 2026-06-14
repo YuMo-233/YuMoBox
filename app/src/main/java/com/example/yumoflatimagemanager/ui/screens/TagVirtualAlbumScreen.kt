@@ -27,6 +27,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.ConfigManager
@@ -38,6 +39,7 @@ import com.example.yumoflatimagemanager.ui.drawer.DrawerController
 import com.example.yumoflatimagemanager.ui.drawer.TagDrawerHost
 import com.example.yumoflatimagemanager.ui.createSelectionManager
 import com.example.yumoflatimagemanager.ui.selection.createSelectionManagerFacade
+import com.example.yumoflatimagemanager.ui.selection.SlideSelectionHandler
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -64,6 +66,15 @@ fun TagVirtualAlbumScreen(
 
     val baseSelectionManager = remember { createSelectionManager() }
     val selectionManager = remember { createSelectionManagerFacade(baseSelectionManager) }
+    val lazyGridState = rememberLazyGridState()
+    val slideSelectionHandler = remember(selectionManager, lazyGridState, context) {
+        SlideSelectionHandler(
+            selectionManager = selectionManager,
+            gridState = lazyGridState,
+            context = context,
+            onSelectionChange = { }
+        )
+    }
 
     BackHandler(enabled = selectionManager.isSelectionMode) {
         selectionManager.clearSelection()
@@ -75,6 +86,7 @@ fun TagVirtualAlbumScreen(
         val albumConfig = ConfigManager.readAlbumConfig()
         albumConfig.sortConfigs[albumId] = newConfig
         ConfigManager.writeAlbumConfig(albumConfig)
+        viewModel.updateVirtualAlbumCover(tagId, newConfig)
     }
 
     LaunchedEffect(tagId, sortConfig) {
@@ -227,6 +239,7 @@ fun TagVirtualAlbumScreen(
                     onSelectionModeChange = { },
                     onImageClick = onImageClick,
                     onImageLongClick = { },
+                    slideSelectionHandler = slideSelectionHandler,
                     modifier = Modifier.weight(1f)
                 )
             }

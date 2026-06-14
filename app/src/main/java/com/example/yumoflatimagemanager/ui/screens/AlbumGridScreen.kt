@@ -1,5 +1,6 @@
 package com.example.yumoflatimagemanager.ui.screens
 
+import android.app.Activity
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.lazy.grid.items
@@ -7,6 +8,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -21,7 +26,11 @@ import com.example.yumoflatimagemanager.ui.components.SelectionBottomBar
 import com.example.yumoflatimagemanager.ui.components.PrivacyButtonState
 import com.example.yumoflatimagemanager.ui.components.SelectionPageType
 import com.example.yumoflatimagemanager.ui.components.SimplifiedImageCard
+import com.example.yumoflatimagemanager.ui.components.PhotoViewerActivity
 import com.example.yumoflatimagemanager.ui.selection.SelectionManagerFacade
+import com.example.yumoflatimagemanager.ui.selection.SlideSelectionHandler
+import com.example.yumoflatimagemanager.ui.selection.detectSlideSelection
+import kotlinx.coroutines.launch
 
 @Composable
 fun AlbumGridScreen(
@@ -36,10 +45,15 @@ fun AlbumGridScreen(
     onScrollPositionChange: (Boolean) -> Unit = {},
     privacyButtonState: PrivacyButtonState = PrivacyButtonState.HIDDEN,
     floatingActionButton: @Composable () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    slideSelectionHandler: SlideSelectionHandler? = null
 ) {
     val scrollProgress = remember { mutableFloatStateOf(0f) }
     val lazyGridState = rememberLazyGridState()
+    val context = LocalContext.current
+    val density = LocalDensity.current.density
+    val spacingPx = with(LocalDensity.current) { 3.dp.toPx() }
+    val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(lazyGridState.firstVisibleItemIndex, lazyGridState.firstVisibleItemScrollOffset) {
         val newIsNearTop = lazyGridState.firstVisibleItemIndex == 0 &&
@@ -54,6 +68,15 @@ fun AlbumGridScreen(
 
     LaunchedEffect(selectionManager.isSelectionMode) {
         onSelectionModeChange(selectionManager.isSelectionMode)
+        if (!selectionManager.isSelectionMode) {
+            slideSelectionHandler?.end()
+        }
+    }
+
+    LaunchedEffect(images) {
+        if (slideSelectionHandler?.isActive == true) {
+            slideSelectionHandler.end()
+        }
     }
 
     Scaffold(
@@ -113,37 +136,78 @@ fun AlbumGridScreen(
                             Text("暂无图片", style = MaterialTheme.typography.bodyLarge)
                         }
                     } else {
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(gridColumnCount),
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                            state = lazyGridState,
+                        Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(start = 3.dp, end = 3.dp, bottom = 3.dp)
-                        ) {
-                            items(images, key = { it.uri.toString() }) { image ->
-                                SimplifiedImageCard(
-                                    image = image,
-                                    onImageClick = {
-                                        if (selectionManager.isSelectionMode) {
-                                            selectionManager.selectImage(image)
-                                        } else {
-                                            onImageClick(image)
+                                .then(
+                                    if (slideSelectionHandler != null) {
+                                        Modifier.pointerInput(images) {
+                                            detectSlideSelection(
+                                                handler = slideSelectionHandler,
+                                                images = { images },
+                                                findItemAtPosition = { position: Offset ->
+                                                    findItemAtPosition(
+                                                        position = position,
+                                                        spanCount = gridColumnCount,
+                                                        images = images,
+                                                        spacing = spacingPx,
+                                                        topBarHeight = 0f,
+                                                        gridState = lazyGridState
+                                                    )
+                                                },
+                                                density = density
+                                            )
                                         }
-                                    },
-                                    onImageLongClick = {
-                                        if (!selectionManager.isSelectionMode) {
-                                            selectionManager.toggleSelectionMode()
-                                            selectionManager.selectImage(image)
-                                            onImageLongClick(image)
-                                        }
-                                    },
-                                    isSelected = selectionManager.selectedImages.contains(image),
-                                    isSelectionMode = selectionManager.isSelectionMode,
-                                    columnCount = gridColumnCount,
-                                    shouldLoadImage = true
+                                    } else Modifier
                                 )
+                        ) {
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(gridColumnCount),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                                state = lazyGridState,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(start = 3.dp, end = 3.dp, bottom = 3.dp)
+                            ) {
+                                items(images, key = { it.uri.toString() }) { image ->
+                                    SimplifiedImageCard(
+                                        image = image,
+                                        onImageClick = {
+                                            if (selectionManager.isSelectionMode) {
+                                                selectionManager.selectImage(image)
+                                            } else {
+                                                onImageClick(image)
+                                            }
+                                        },
+                                        onImageLongClick = {
+                                            if (!selectionManager.isSelectionMode) {
+                                                selectionManager.toggleSelectionMode()
+                                                selectionManager.selectImage(image)
+                                                onImageLongClick(image)
+                                                val index = images.indexOf(image)
+                                                if (index >= 0) {
+                                                    slideSelectionHandler?.start(index, images, triggerHaptic = false)
+                                                }
+                                            }
+                                        },
+                                        isSelected = selectionManager.selectedImages.contains(image),
+                                        isSelectionMode = selectionManager.isSelectionMode,
+                                        columnCount = gridColumnCount,
+                                        shouldLoadImage = true,
+                                        onPreviewClick = { previewImage ->
+                                            val activity = context as? Activity
+                                            if (activity != null) {
+                                                val position = images.indexOf(previewImage)
+                                                if (position >= 0) {
+                                                    val uris = images.map { it.uri }
+                                                    PhotoViewerActivity.start(activity, uris, position)
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.animateItem()
+                                    )
+                                }
                             }
                         }
                     }
@@ -153,4 +217,55 @@ fun AlbumGridScreen(
             floatingActionButton()
         }
     }
+}
+
+/**
+ * 在网格中根据触摸位置查找对应的图片索引
+ */
+private fun findItemAtPosition(
+    position: Offset,
+    spanCount: Int,
+    images: List<ImageItem>,
+    spacing: Float,
+    topBarHeight: Float,
+    gridState: LazyGridState
+): Int? {
+    val layoutInfo = gridState.layoutInfo
+    val adjustedY = position.y - topBarHeight
+    val visibleItems = layoutInfo.visibleItemsInfo
+    if (visibleItems.isEmpty()) return null
+
+    val tolerance = spacing * 2f
+
+    for (itemInfo in visibleItems) {
+        val itemLeft = itemInfo.offset.x.toFloat()
+        val itemTop = itemInfo.offset.y.toFloat()
+        val itemRight = itemLeft + itemInfo.size.width
+        val itemBottom = itemTop + itemInfo.size.height
+        if (position.x >= itemLeft && position.x <= itemRight &&
+            adjustedY >= itemTop && adjustedY <= itemBottom
+        ) {
+            return itemInfo.index
+        }
+    }
+
+    val nearestItem = visibleItems.minByOrNull { itemInfo ->
+        val itemCenterX = itemInfo.offset.x + itemInfo.size.width / 2f
+        val itemCenterY = itemInfo.offset.y + itemInfo.size.height / 2f
+        val dx = position.x - itemCenterX
+        val dy = adjustedY - itemCenterY
+        kotlin.math.sqrt(dx * dx * 0.5f + dy * dy * 1.5f)
+    }
+
+    if (nearestItem != null) {
+        val itemCenterX = nearestItem.offset.x + nearestItem.size.width / 2f
+        val itemCenterY = nearestItem.offset.y + nearestItem.size.height / 2f
+        val dx = kotlin.math.abs(position.x - itemCenterX)
+        val dy = kotlin.math.abs(adjustedY - itemCenterY)
+        val maxDistance = kotlin.math.max(nearestItem.size.width, nearestItem.size.height) * 1.5f
+        if (dx <= maxDistance && dy <= maxDistance) {
+            return nearestItem.index
+        }
+    }
+    return null
 }

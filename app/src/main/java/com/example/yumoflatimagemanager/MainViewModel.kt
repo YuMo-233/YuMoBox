@@ -1288,6 +1288,10 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     var customAlbums: List<Album> by mutableStateOf(emptyList())
         private set
     
+    // 标签相册封面URI映射（tagId -> coverUri），排序变化后自动更新
+    var tagCoverUris: Map<Long, Uri?> by mutableStateOf(emptyMap())
+        private set
+    
     val mergedAlbums: List<Album>
         get() = albumManager.mergedAlbums
     
@@ -2960,18 +2964,42 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             }
 
             if (newCoverUri != null) {
-                when (album.type) {
-                    AlbumType.MAIN, AlbumType.GROUPED -> {
-                        mainAlbums = mainAlbums.map {
-                            if (it.id == album.id) it.copy(coverUri = newCoverUri) else it
-                        }
+                if (album.id.startsWith("tag_")) {
+                    val tagId = album.id.removePrefix("tag_").toLongOrNull()
+                    if (tagId != null) {
+                        tagCoverUris = tagCoverUris + (tagId to newCoverUri)
                     }
-                    else -> {
-                        customAlbums = customAlbums.map {
-                            if (it.id == album.id) it.copy(coverUri = newCoverUri) else it
+                } else {
+                    when (album.type) {
+                        AlbumType.MAIN, AlbumType.GROUPED -> {
+                            mainAlbums = mainAlbums.map {
+                                if (it.id == album.id) it.copy(coverUri = newCoverUri) else it
+                            }
+                        }
+                        else -> {
+                            customAlbums = customAlbums.map {
+                                if (it.id == album.id) it.copy(coverUri = newCoverUri) else it
+                            }
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /**
+     * 更新虚拟相册（标签相册）的排序封面缓存
+     * 供 TagVirtualAlbumScreen 排序变更时调用
+     */
+    fun updateVirtualAlbumCover(tagId: Long, sortConfig: SortConfig) {
+        viewModelScope.launch {
+            val newCoverUri = withContext(Dispatchers.IO) {
+                try {
+                    getFirstMediaUriForTag(tagId, sortConfig)
+                } catch (e: Exception) { null }
+            }
+            if (newCoverUri != null) {
+                tagCoverUris = tagCoverUris + (tagId to newCoverUri)
             }
         }
     }
