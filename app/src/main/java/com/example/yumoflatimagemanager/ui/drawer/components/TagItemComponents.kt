@@ -125,8 +125,8 @@ fun TagItem(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f)
             ) {
-                // 子标签相册网格按钮（有子标签时才显示，在展开按钮的左边）
-                if (hasChildren) {
+                // 子标签相册网格按钮（有子标签且可打开时才显示）
+                if (hasChildren && onOpenSubTagAlbum != null) {
                     IconButton(
                         onClick = {
                             onOpenSubTagAlbum?.invoke(tag.id)

@@ -203,6 +203,7 @@ class TagViewModelNew(
     fun toggleTagFilter(tagId: Long) {
         filterManager.toggleTagFilter(tagId)
         persistenceManager.saveActiveTagFilters()
+        persistenceManager.saveExcludedTags()
         // 更新未分类标签统计
         if (tagId == -1L) {
             statisticsManager.updateTagStatistics(-1L)

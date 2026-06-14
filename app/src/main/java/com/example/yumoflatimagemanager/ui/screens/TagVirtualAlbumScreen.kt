@@ -1,50 +1,43 @@
 package com.example.yumoflatimagemanager.ui.screens
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Help
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalContext
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.SortConfig
+import com.example.yumoflatimagemanager.secure.SecureModeManager
 import com.example.yumoflatimagemanager.ui.components.AppBarMenuHelper
-import com.example.yumoflatimagemanager.ui.components.ScrollProgressBar
-import com.example.yumoflatimagemanager.ui.components.SelectionBottomBar
-import com.example.yumoflatimagemanager.ui.components.SelectionPageType
-import com.example.yumoflatimagemanager.ui.components.SimplifiedImageCard
 import com.example.yumoflatimagemanager.ui.components.PhotoViewerActivity
 import com.example.yumoflatimagemanager.ui.drawer.DrawerController
 import com.example.yumoflatimagemanager.ui.drawer.TagManagerDrawer
-import com.example.yumoflatimagemanager.ui.selection.SelectionManagerFacade
 import com.example.yumoflatimagemanager.ui.createSelectionManager
 import com.example.yumoflatimagemanager.ui.selection.createSelectionManagerFacade
-import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,46 +52,29 @@ fun TagVirtualAlbumScreen(
     var isLoading by remember { mutableStateOf(true) }
     var isTagDrawerOpen by remember { mutableStateOf(false) }
 
-    // 排序状态
     val albumId = "tag_$tagId"
     var sortConfig by remember { mutableStateOf(ConfigManager.readAlbumConfig().sortConfigs[albumId] ?: SortConfig()) }
 
-    val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
+    val orientation = LocalConfiguration.current.orientation
+    var showMoreMenu by remember { mutableStateOf(false) }
+    var showGridDialog by remember { mutableStateOf(false) }
+    var gridColumns by remember { mutableIntStateOf(if (orientation == Configuration.ORIENTATION_LANDSCAPE) 5 else 3) }
+    var isSecureMode by remember { mutableStateOf(SecureModeManager.isSecureModeEnabled(context)) }
 
-    // 选择管理器
     val baseSelectionManager = remember { createSelectionManager() }
     val selectionManager = remember { createSelectionManagerFacade(baseSelectionManager) }
-    var isSelectionMode by remember { mutableStateOf(false) }
-    var selectedImages by remember { mutableStateOf<List<ImageItem>>(emptyList()) }
 
-    // 滚动状态
-    val lazyGridState = rememberLazyGridState()
-    var scrollProgress by remember { mutableStateOf(0f) }
-    var isNearTop by remember { mutableStateOf(true) }
-
-    // 初始化选择模式同步
-    LaunchedEffect(isSelectionMode, selectedImages) {
-        if (selectionManager.isSelectionMode != isSelectionMode) {
-            selectionManager.toggleSelectionMode()
-        }
-        val currentSelected = selectionManager.selectedImages
-        if (currentSelected != selectedImages) {
-            selectionManager.clearSelection()
-            if (selectedImages.isNotEmpty()) {
-                selectionManager.selectImages(selectedImages)
-            }
-        }
+    // 抽屉返回键优先
+    BackHandler(enabled = isTagDrawerOpen) {
+        isTagDrawerOpen = false
     }
 
-    BackHandler(enabled = isSelectionMode) {
-        isSelectionMode = false
-        selectedImages = emptyList()
+    BackHandler(enabled = selectionManager.isSelectionMode) {
         selectionManager.clearSelection()
         selectionManager.toggleSelectionMode()
     }
 
-    // 更新排序
     val updateSort: (SortConfig) -> Unit = { newConfig ->
         sortConfig = newConfig
         val albumConfig = ConfigManager.readAlbumConfig()
@@ -106,7 +82,6 @@ fun TagVirtualAlbumScreen(
         ConfigManager.writeAlbumConfig(albumConfig)
     }
 
-    // 加载数据
     LaunchedEffect(tagId, sortConfig) {
         isLoading = true
         val result = viewModel.getTagAlbumImages(tagId, sortConfig)
@@ -114,67 +89,41 @@ fun TagVirtualAlbumScreen(
         isLoading = false
     }
 
-    // 图片点击
     val onImageClick: (ImageItem) -> Unit = { image ->
-        if (isSelectionMode) {
-            selectionManager.selectImage(image)
-            selectedImages = selectionManager.selectedImages
-            if (selectedImages.isEmpty()) {
-                isSelectionMode = false
-            }
-        } else {
-            val position = images.indexOf(image)
-            if (position >= 0) {
-                val uris = images.map { it.uri }
-                val activity = context as? android.app.Activity
-                if (activity != null) {
-                    PhotoViewerActivity.start(activity, uris, position)
-                }
+        val position = images.indexOf(image)
+        if (position >= 0) {
+            val uris = images.map { it.uri }
+            val activity = context as? android.app.Activity
+            if (activity != null) {
+                PhotoViewerActivity.start(activity, uris, position)
             }
         }
     }
 
-    val onImageLongClick: (ImageItem) -> Unit = { image ->
-        if (!isSelectionMode) {
-            isSelectionMode = true
-            selectionManager.toggleSelectionMode()
-            selectionManager.selectImage(image)
-            selectedImages = selectionManager.selectedImages
-        }
-    }
-
-    val onImageDragSelect: (List<ImageItem>) -> Unit = { draggedImages ->
-        selectedImages = draggedImages
-    }
-
-    // 滚动进度更新
-    LaunchedEffect(lazyGridState.firstVisibleItemIndex, lazyGridState.firstVisibleItemScrollOffset) {
-        val newIsNearTop = lazyGridState.firstVisibleItemIndex == 0 &&
-                lazyGridState.firstVisibleItemScrollOffset < 100
-        if (newIsNearTop != isNearTop) {
-            isNearTop = newIsNearTop
-        }
-        val totalItems = images.size
-        val visibleItems = lazyGridState.layoutInfo.visibleItemsInfo.size
-        if (totalItems > 0) {
-            scrollProgress = (lazyGridState.firstVisibleItemIndex + visibleItems / 2f) / totalItems
-        }
-    }
-
-    // 获取列数
-    val gridColumnCount = if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) 5 else 3
-
-    Scaffold(
-        topBar = {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "关闭")
+                    if (selectionManager.isSelectionMode) {
+                        TextButton(onClick = {
+                            selectionManager.clearSelection()
+                            selectionManager.toggleSelectionMode()
+                        }) {
+                            Text("取消", color = MaterialTheme.colorScheme.onSurface)
+                        }
+                    } else {
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Default.Close, contentDescription = "关闭")
+                        }
                     }
                 },
                 title = {
                     Text(
-                        text = tagName,
+                        text = if (selectionManager.isSelectionMode) {
+                            "已选择 ${selectionManager.selectedImages.size} 项"
+                        } else {
+                            tagName
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -182,8 +131,22 @@ fun TagVirtualAlbumScreen(
                     )
                 },
                 actions = {
-                    IconButton(onClick = { isTagDrawerOpen = true }) {
-                        Icon(Icons.Default.Menu, contentDescription = "标签抽屉")
+                    if (selectionManager.isSelectionMode) {
+                        TextButton(onClick = {
+                            if (selectionManager.selectedImages.size == images.size) {
+                                selectionManager.clearSelection()
+                            } else {
+                                images.forEach { selectionManager.selectImage(it) }
+                            }
+                        }) {
+                            Text("全选", color = MaterialTheme.colorScheme.onSurface)
+                        }
+                    } else {
+                        IconButton(onClick = {
+                            selectionManager.toggleSelectionMode()
+                        }) {
+                            Icon(Icons.Default.Check, contentDescription = "选择")
+                        }
                     }
                     AppBarMenuHelper.SortMenuButton(
                         viewModel = viewModel,
@@ -191,104 +154,169 @@ fun TagVirtualAlbumScreen(
                         sortConfig = sortConfig,
                         onSortChange = updateSort
                     )
+                    // 更多按钮
+                    Box {
+                        IconButton(onClick = { showMoreMenu = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "更多")
+                        }
+                        DropdownMenu(
+                            expanded = showMoreMenu,
+                            onDismissRequest = { showMoreMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("网格列数") },
+                                onClick = {
+                                    showMoreMenu = false
+                                    showGridDialog = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("安全模式")
+                                        IconButton(
+                                            onClick = { /* 显示说明 */ },
+                                            modifier = Modifier.size(20.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Help,
+                                                contentDescription = "安全模式说明",
+                                                modifier = Modifier.size(16.dp),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                },
+                                trailingIcon = {
+                                    Switch(
+                                        checked = isSecureMode,
+                                        onCheckedChange = { newValue ->
+                                            SecureModeManager.toggleSecureModeAsync(context, newValue) { success ->
+                                                if (success) {
+                                                    isSecureMode = newValue
+                                                    viewModel.refreshMedia()
+                                                }
+                                            }
+                                        },
+                                        enabled = !SecureModeManager.isProcessing()
+                                    )
+                                },
+                                onClick = { }
+                            )
+                        }
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
                 )
             )
-        },
-        bottomBar = {
-            AnimatedVisibility(
-                visible = isSelectionMode,
-                enter = slideInVertically(
-                    initialOffsetY = { it },
-                    animationSpec = tween(durationMillis = 300)
-                ) + fadeIn(animationSpec = tween(durationMillis = 200)),
-                exit = slideOutVertically(
-                    targetOffsetY = { it },
-                    animationSpec = tween(durationMillis = 300)
-                ) + fadeOut(animationSpec = tween(durationMillis = 150))
+
+            AlbumGridScreen(
+                viewModel = viewModel,
+                images = images,
+                isLoading = isLoading,
+                gridColumnCount = gridColumns,
+                selectionManager = selectionManager,
+                onSelectionModeChange = { },
+                onImageClick = onImageClick,
+                onImageLongClick = { },
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        // FAB 标签抽屉按钮 - 和外部样式一致
+        if (!selectionManager.isSelectionMode) {
+            FloatingActionButton(
+                onClick = { isTagDrawerOpen = true },
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(16.dp),
+                shape = RoundedCornerShape(12.dp),
+                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                contentColor = MaterialTheme.colorScheme.onSurface
             ) {
-                SelectionBottomBar(
-                    onShare = { viewModel.shareSelectedImages() },
-                    onAddTo = { viewModel.showAlbumSelection() },
-                    onDelete = { viewModel.deleteSelectedImages() },
-                    onTag = { viewModel.showTagSelectionDialog() },
-                    onMore = {},
-                    pageType = SelectionPageType.ALBUM_DETAIL,
-                    viewModel = viewModel
+                Icon(
+                    imageVector = Icons.Default.Menu,
+                    contentDescription = "标签抽屉",
+                    modifier = Modifier.size(24.dp)
                 )
             }
         }
-    ) { paddingValues ->
-        Box(modifier = Modifier.fillMaxSize()) {
-            ScrollProgressBar(
-                scrollProgress = scrollProgress,
-                enabled = images.isNotEmpty()
-            )
 
-            Column(
+        // 局部遮罩（供抽屉关闭用）
+        AnimatedVisibility(
+            visible = isTagDrawerOpen,
+            enter = fadeIn(animationSpec = tween(200)),
+            exit = fadeOut(animationSpec = tween(200))
+        ) {
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(paddingValues)
-            ) {
-                if (isLoading) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator()
-                    }
-                } else if (images.isEmpty()) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "暂无图片",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    .background(Color.Black.copy(alpha = 0.3f))
+                    .clickable { isTagDrawerOpen = false }
+                    .zIndex(9f)
+            )
+        }
+
+        TagManagerDrawer(
+            viewModel = viewModel,
+            drawerController = drawerController,
+            isOpen = isTagDrawerOpen,
+            onClose = { isTagDrawerOpen = false },
+            showSubTagAlbumButton = false,
+            showScrim = false,
+            modifier = Modifier.zIndex(10f)
+        )
+
+        // 网格列数设置对话框
+        if (showGridDialog) {
+            AlertDialog(
+                onDismissRequest = { showGridDialog = false },
+                title = {
+                    Text(
+                        if (orientation == Configuration.ORIENTATION_LANDSCAPE) "调整网格列数（横屏）" else "调整网格列数（竖屏）"
+                    )
+                },
+                text = {
+                    Column {
+                        Text("当前列数: $gridColumns")
+                        Slider(
+                            value = gridColumns.toFloat(),
+                            onValueChange = { gridColumns = it.toInt() },
+                            valueRange = 2f..8f,
+                            steps = 6
                         )
                     }
-                } else {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(gridColumnCount),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                        state = lazyGridState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(start = 3.dp, end = 3.dp, bottom = 3.dp),
-                        content = {
-                            items(images, key = { it.uri.toString() }) { image ->
-                                SimplifiedImageCard(
-                                    image = image,
-                                    onImageClick = { onImageClick(image) },
-                                    onImageLongClick = { onImageLongClick(image) },
-                                    isSelected = selectionManager.isImageSelected(image),
-                                    isSelectionMode = isSelectionMode,
-                                    columnCount = gridColumnCount,
-                                    shouldLoadImage = true,
-                                    modifier = Modifier
-                                        .aspectRatio(1f)
-                                        .fillMaxWidth()
-                                )
-                            }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        // 保存列数到通用配置
+                        val config = ConfigManager.readAlbumConfig()
+                        val orientationColumns = config.gridColumns.getOrPut(albumId) {
+                            com.example.yumoflatimagemanager.data.OrientationGridColumns()
                         }
-                    )
+                        if (orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                            orientationColumns.landscape = gridColumns
+                        } else {
+                            orientationColumns.portrait = gridColumns
+                        }
+                        config.gridColumns[albumId] = orientationColumns
+                        ConfigManager.writeAlbumConfig(config)
+                        showGridDialog = false
+                    }) {
+                        Text("确定")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showGridDialog = false }) {
+                        Text("取消")
+                    }
                 }
-            }
+            )
         }
     }
-
-    // 内部标签抽屉（独立实例，无"打开标签相册"按钮，无全屏遮罩）
-    TagManagerDrawer(
-        viewModel = viewModel,
-        drawerController = drawerController,
-        isOpen = isTagDrawerOpen,
-        onClose = { isTagDrawerOpen = false },
-        showSubTagAlbumButton = false,
-        showScrim = false,
-        modifier = Modifier.zIndex(10f)
-    )
 }
