@@ -305,6 +305,27 @@ class MediaContentManager(private val context: Context) {
     }
     
     /**
+     * 根据多个相册ID获取合并后的图片（去重）
+     */
+    fun getImagesByAlbumIds(albumIds: List<String>, sortConfig: SortConfig): List<ImageItem> {
+        val allMediaItems = allImages + allVideos
+
+        val result = mutableListOf<ImageItem>()
+        val seenUris = mutableSetOf<String>()
+
+        for (albumId in albumIds) {
+            val items = getImagesByAlbumId(albumId, SortConfig())
+            for (item in items) {
+                if (seenUris.add(item.uri.toString())) {
+                    result.add(item)
+                }
+            }
+        }
+
+        return MediaManager.sortImages(result, sortConfig)
+    }
+
+    /**
      * 根据相册ID获取相册中的图片
      */
     fun getImagesByAlbumId(albumId: String, sortConfig: SortConfig): List<ImageItem> {

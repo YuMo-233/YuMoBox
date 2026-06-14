@@ -51,6 +51,13 @@ fun AlbumsScreen(
     val albumToRename = remember { mutableStateOf<Album?>(null) }
     val totalAlbumCount = mainAlbums.size + customAlbums.size
 
+    val showEditAlbum = remember {
+        derivedStateOf {
+            val selectedAlbums = viewModel.getSelectedAlbumsList()
+            selectedAlbums.size == 1 && selectedAlbums[0].type == AlbumType.GROUPED
+        }
+    }
+
     val gridState = rememberLazyGridState()
     val configuration = LocalConfiguration.current
 
@@ -72,7 +79,7 @@ fun AlbumsScreen(
     val privacyButtonState = remember { derivedStateOf {
         val selectedAlbums = viewModel.getSelectedAlbumsList()
 
-        if (selectedAlbums.isEmpty() || selectedAlbums.any { it.type == AlbumType.MAIN } || selectedAlbums.any { it.type == AlbumType.SYSTEM }) {
+        if (selectedAlbums.isEmpty() || selectedAlbums.any { it.type == AlbumType.MAIN } || selectedAlbums.any { it.type == AlbumType.SYSTEM } || selectedAlbums.any { it.type == AlbumType.GROUPED }) {
             return@derivedStateOf PrivacyButtonState.DISABLED
         }
 
@@ -119,7 +126,11 @@ fun AlbumsScreen(
                             showRenameDialog.value = true
                         }
                     },
+                    onEditAlbum = {
+                        viewModel.navigateToAlbumEdit()
+                    },
                     canRename = viewModel.canRenameSelectedAlbum(),
+                    showEditAlbum = showEditAlbum.value,
                     onTogglePrivacy = { viewModel.toggleSelectedAlbumsPrivacy() },
                     privacyButtonState = privacyButtonState.value,
                     pageType = SelectionPageType.ALBUM_LIST

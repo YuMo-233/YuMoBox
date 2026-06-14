@@ -244,6 +244,7 @@ object MediaManager {
         return albums.sortedWith(compareBy {
             when (it.type) {
                 AlbumType.MAIN -> 0
+                AlbumType.GROUPED -> 0
                 AlbumType.SYSTEM -> 1
                 AlbumType.CUSTOM -> 2
             }

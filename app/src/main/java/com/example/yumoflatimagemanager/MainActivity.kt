@@ -106,6 +106,7 @@ import com.example.yumoflatimagemanager.ui.components.OperationProgressDialog
 import com.example.yumoflatimagemanager.ui.components.OperationResultDialog
 import com.example.yumoflatimagemanager.ui.components.DeleteConfirmDialog
 import com.example.yumoflatimagemanager.ui.components.PrivateAlbumConfirmDialog
+import com.example.yumoflatimagemanager.ui.screens.AlbumEditScreen
 import com.example.yumoflatimagemanager.ui.screens.AlbumSelectionScreen
 import com.example.yumoflatimagemanager.startup.HomeScreenSnapshotManager
 
@@ -793,6 +794,34 @@ private fun ReferenceSnackbar(
                     onCancel = { viewModel.hideTagSelectionDialog() },
                     onCreateTag = {}, // 不再使用，直接在组件内处理
                     viewModel = viewModel
+                )
+            }
+
+            // 分类相册编辑页面
+            AnimatedVisibility(
+                visible = currentScreen is Screen.AlbumEdit,
+                enter = slideInHorizontally(
+                    initialOffsetX = { it },
+                    animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                ) + fadeIn(
+                    animationSpec = tween(durationMillis = 200)
+                ),
+                exit = slideOutHorizontally(
+                    targetOffsetX = { it },
+                    animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                ) + fadeOut(
+                    animationSpec = tween(durationMillis = 200)
+                ),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(1000f)
+            ) {
+                AlbumEditScreen(
+                    viewModel = viewModel,
+                    onNavigateBack = { viewModel.navigateToAlbums() },
+                    onSave = { ids ->
+                        viewModel.saveGroupedAlbumChildIds(ids)
+                    }
                 )
             }
         }

@@ -17,5 +17,10 @@ enum class AlbumType {
     /**
      * 系统相册（由系统创建和管理的相册）
      */
-    SYSTEM
+    SYSTEM,
+
+    /**
+     * 分类相册（由用户配置包含多个子相册内容的聚合相册）
+     */
+    GROUPED
 }

@@ -46,8 +46,10 @@ fun SelectionBottomBar(
     onTag: () -> Unit,
     onMore: () -> Unit,
     onRename: () -> Unit = {},
+    onEditAlbum: () -> Unit = {},
     onTogglePrivacy: () -> Unit = {},
     canRename: Boolean = false,
+    showEditAlbum: Boolean = false,
     privacyButtonState: PrivacyButtonState = PrivacyButtonState.HIDDEN,
     pageType: SelectionPageType = SelectionPageType.ALBUM_LIST,
     modifier: Modifier = Modifier,
@@ -83,7 +85,7 @@ fun SelectionBottomBar(
             ) {
             when (pageType) {
                 SelectionPageType.ALBUM_LIST -> {
-                    // 主页面（相册列表）的按钮组合：删除、重命名、设为隐私、更多
+                    // 主页面（相册列表）的按钮组合：删除、重命名/编辑相册、设为隐私、更多
                     
                     // 删除
                     SelectionActionButton(
@@ -92,13 +94,22 @@ fun SelectionBottomBar(
                         onClick = onDelete
                     )
                     
-                    // 重命名
-                    SelectionActionButton(
-                        icon = Icons.Filled.Edit,
-                        label = "重命名",
-                        onClick = onRename,
-                        enabled = canRename
-                    )
+                    if (showEditAlbum) {
+                        // 编辑相册（分类相册专用）
+                        SelectionActionButton(
+                            icon = Icons.Filled.Edit,
+                            label = "编辑相册",
+                            onClick = onEditAlbum
+                        )
+                    } else {
+                        // 重命名
+                        SelectionActionButton(
+                            icon = Icons.Filled.Edit,
+                            label = "重命名",
+                            onClick = onRename,
+                            enabled = canRename
+                        )
+                    }
                     
                     // 私密相册相关按钮
                     when (privacyButtonState) {

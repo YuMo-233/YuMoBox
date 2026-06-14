@@ -54,7 +54,7 @@ fun AlbumSelectionScreen(
     
     // 过滤掉"全部"相册，只显示可选择的相册
     val selectableAlbums = remember(albums) {
-        albums.filter { it.id != "all" && it.type != AlbumType.MAIN }
+        albums.filter { it.id != "all" && it.type != AlbumType.MAIN && it.type != AlbumType.GROUPED }
     }
     
     // 处理系统返回键

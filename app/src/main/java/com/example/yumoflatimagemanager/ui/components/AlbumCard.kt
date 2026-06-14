@@ -46,7 +46,7 @@ fun AlbumCard(
     var imageLoadError by remember { mutableStateOf(false) }
     val hapticFeedback = LocalHapticFeedback.current
 
-    val baseStrokeColor = if (album.type == AlbumType.MAIN) {
+    val baseStrokeColor = if (album.type == AlbumType.MAIN || album.type == AlbumType.GROUPED) {
         MaterialTheme.colorScheme.secondary
     } else {
         MaterialTheme.colorScheme.tertiary

@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import com.example.yumoflatimagemanager.data.Album
+import com.example.yumoflatimagemanager.R
 import com.example.yumoflatimagemanager.data.AlbumType
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.ConfigManager
@@ -1299,6 +1300,12 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         refreshManager.refreshSelectionMode()
         screenManager.navigateToDeletedImages()
     }
+
+    // 导航到分类相册编辑页面
+    fun navigateToAlbumEdit() {
+        refreshManager.refreshSelectionMode()
+        screenManager.navigateToAlbumEdit()
+    }
     
     // 更新滚动位置
     fun updateScrollPosition(isNearTop: Boolean) {
@@ -1685,22 +1692,46 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
 
         // 主要相册应用用户选择的排序配置
         val mainAlbumsSortConfig = ConfigManager.readAlbumConfig().mainAlbumsSortConfig
-        val sortedMainAlbums = sortAlbums(mainAlbumsList, mainAlbumsSortConfig)
+        val sortedMainAlbums = sortAlbums(mainAlbumsList, mainAlbumsSortConfig).toMutableList()
+
+        // 插入分类相册到主要相册列表，参与统一排序
+        val groupedAlbumName = "分类相册"
+        val config = ConfigManager.readAlbumConfig()
+        val childIds = config.groupedAlbumChildIds
+        val childAlbums = allAlbums.filter { it.id in childIds }
+        val totalCount = childAlbums.sumOf { it.count }
+        val firstChildCover = childAlbums.firstOrNull()?.coverUri
+
+        val existingGrouped = sortedMainAlbums.find { it.type == AlbumType.GROUPED }
+        if (existingGrouped == null) {
+            val groupedAlbum = Album(
+                id = "grouped",
+                name = groupedAlbumName,
+                coverImage = R.drawable.ic_launcher_foreground,
+                coverUri = firstChildCover,
+                count = totalCount,
+                type = AlbumType.GROUPED,
+                sortConfig = SortConfig()
+            )
+            sortedMainAlbums.add(groupedAlbum)
+        }
+        // 加入分类相册后重新排序
+        val reSortedMainAlbums = sortAlbums(sortedMainAlbums, mainAlbumsSortConfig).toMutableList()
 
         // 自定义相册应用用户选择的排序配置
         val sortConfig = ConfigManager.readAlbumConfig().albumsSortConfig
         val sortedCustomAlbums = sortAlbums(customAlbumsList, sortConfig)
 
         // 合并排序后的相册列表
-        val sortedAlbums = sortedMainAlbums + sortedCustomAlbums
+        val sortedAlbums = reSortedMainAlbums + sortedCustomAlbums
 
         // 更新相册管理器中的数据
-        albumManager.mainAlbums = sortedMainAlbums
+        albumManager.mainAlbums = reSortedMainAlbums
         albumManager.customAlbums = sortedCustomAlbums
         albumManager.mergedAlbums = sortedAlbums
 
         // 更新UI状态变量，触发UI重新渲染
-        mainAlbums = sortedMainAlbums
+        mainAlbums = reSortedMainAlbums
         customAlbums = sortedCustomAlbums
         
         android.util.Log.d("MainViewModel", "loadAlbumData完成 - mainAlbums: ${mainAlbums.size}, customAlbums: ${customAlbums.size}")
@@ -1743,6 +1774,10 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             loadTagAlbumImages(album)
             return
         }
+        if (album.type == AlbumType.GROUPED) {
+            loadGroupedAlbumImages(album)
+            return
+        }
         // 尝试从偏好设置中获取该相册的排序配置
         val savedSortConfig = ConfigManager.readAlbumConfig().sortConfigs[album.id] ?: SortConfig()
         val sortConfig = savedSortConfig ?: album.sortConfig
@@ -1761,7 +1796,31 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         // 触发过滤更新，确保标签过滤状态应用到新相册的图片上
         triggerFilterUpdate()
     }
-    
+
+    /**
+     * 加载分类相册的合并图片
+     */
+    private fun loadGroupedAlbumImages(album: Album) {
+        val config = ConfigManager.readAlbumConfig()
+        val childIds = config.groupedAlbumChildIds
+        val savedSortConfig = config.sortConfigs[album.id] ?: SortConfig()
+        val sortConfig = savedSortConfig
+
+        updateGridColumnCountForOrientation(album)
+
+        images = if (childIds.isEmpty()) {
+            emptyList()
+        } else {
+            mediaContentManager.getImagesByAlbumIds(childIds, sortConfig)
+        }
+
+        if (albumManager.selectedAlbum?.id == album.id) {
+            albumManager.switchToAlbum(album.copy(sortConfig = sortConfig))
+        }
+
+        triggerFilterUpdate()
+    }
+
     /**
      * 预热加载相册图片
      */
@@ -1860,6 +1919,15 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
      * 处理相册点击
      */
     fun onAlbumClick(album: Album) {
+        // 分类相册：首次无配置时进入编辑页
+        if (album.type == AlbumType.GROUPED) {
+            val childIds = ConfigManager.readAlbumConfig().groupedAlbumChildIds
+            if (childIds.isEmpty()) {
+                screenManager.navigateToAlbumEdit()
+                return
+            }
+        }
+
         // 只刷新选择模式状态，不刷新所有UI状态
         refreshManager.refreshSelectionMode()
         
@@ -2346,6 +2414,10 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                         // 系统相册路径
                         Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).absolutePath
                     }
+                    com.example.yumoflatimagemanager.data.AlbumType.GROUPED -> {
+                        // 分类相册是虚拟相册，使用默认图片路径
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).absolutePath
+                    }
                 }
                 
                 com.example.yumoflatimagemanager.media.FileOperationManager.moveFilesToAlbum(
@@ -2753,6 +2825,32 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         return appRenamed
     }
     
+    /**
+     * 检查是否可以编辑选中的相册（选中单个分类相册）
+     */
+    fun canEditSelectedAlbum(): Boolean {
+        val selectedAlbums = selectionManager.selectedAlbums
+        return selectedAlbums.size == 1 && selectedAlbums[0].type == AlbumType.GROUPED
+    }
+
+    /**
+     * 保存分类相册的子相册ID列表
+     */
+    fun saveGroupedAlbumChildIds(ids: List<String>) {
+        val config = ConfigManager.readAlbumConfig()
+        config.groupedAlbumChildIds.clear()
+        config.groupedAlbumChildIds.addAll(ids)
+        ConfigManager.writeAlbumConfig(config)
+        loadAlbumData()
+    }
+
+    /**
+     * 读取分类相册的子相册ID列表
+     */
+    fun getGroupedAlbumChildIds(): List<String> {
+        return ConfigManager.readAlbumConfig().groupedAlbumChildIds.toList()
+    }
+
     /**
      * 更新相册排序配置
      */

@@ -28,4 +28,9 @@ sealed class Screen {
      * 已删除图片管理页面
      */
     object DeletedImages : Screen()
+
+    /**
+     * 分类相册编辑页面
+     */
+    object AlbumEdit : Screen()
 }

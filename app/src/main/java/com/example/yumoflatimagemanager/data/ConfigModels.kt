@@ -39,7 +39,9 @@ data class AlbumConfig(
     // 主页面相册列表网格列数配置（区分横竖屏）
     var albumsGridColumns: OrientationGridColumns = OrientationGridColumns(),
     // 网格滚动位置配置
-    val gridScrollPositions: MutableMap<String, ScrollPosition> = mutableMapOf()
+    val gridScrollPositions: MutableMap<String, ScrollPosition> = mutableMapOf(),
+    // 分类相册包含的子相册ID列表
+    val groupedAlbumChildIds: MutableList<String> = mutableListOf()
 )
 
 /**
