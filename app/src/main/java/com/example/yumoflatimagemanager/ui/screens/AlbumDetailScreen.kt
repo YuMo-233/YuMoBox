@@ -34,7 +34,6 @@ import com.example.yumoflatimagemanager.ui.components.SelectionBottomBar
 import com.example.yumoflatimagemanager.ui.components.PrivacyButtonState
 import com.example.yumoflatimagemanager.ui.components.SelectionPageType
 import com.example.yumoflatimagemanager.ui.selection.SelectionManagerFacade
-import com.example.yumoflatimagemanager.ui.createSelectionManager
 import com.example.yumoflatimagemanager.ui.selection.createSelectionManagerFacade
 import com.example.yumoflatimagemanager.ui.drawer.DrawerController
 import kotlinx.coroutines.launch
@@ -58,36 +57,12 @@ fun AlbumDetailScreen(
     modifier: Modifier = Modifier,
     onScrollPositionChange: (Boolean) -> Unit = {}
 ) {
-    // 初始化选择管理器
-    val baseSelectionManager = remember { createSelectionManager() }
-    val selectionManager = remember { createSelectionManagerFacade(baseSelectionManager) }
-    
-    // 同步外部状态到内部状态
-    LaunchedEffect(isSelectionMode, selectedImages) {
-        // 同步选择模式状态
-        if (selectionManager.isSelectionMode != isSelectionMode) {
-            selectionManager.toggleSelectionMode()
-        }
-        // 同步选中的图片
-        val currentSelected = selectionManager.selectedImages
-        if (currentSelected != selectedImages) {
-            selectionManager.clearSelection()
-            if (selectedImages.isNotEmpty()) {
-                selectionManager.selectImages(selectedImages)
-            }
-        }
-    }
-    
-    // 新的滑动选择系统已集成到 SelectionManagerFacade 中
+    val selectionManager = remember { createSelectionManagerFacade(viewModel.selectionManager) }
     
     // 处理系统返回键
     BackHandler(enabled = selectionManager.isSelectionMode) {
-        // 调用外部ViewModel的toggleSelectionMode，确保状态同步
-        viewModel.toggleSelectionMode()
-        // 清空选中的图片
         selectionManager.clearSelection()
-        // 同步状态到外部，确保上端菜单正确更新
-        onImageDragSelect(selectionManager.selectedImages)
+        selectionManager.toggleSelectionMode()
     }
     
     // 内部状态管理

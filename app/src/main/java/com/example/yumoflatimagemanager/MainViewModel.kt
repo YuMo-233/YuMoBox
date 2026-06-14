@@ -84,7 +84,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     private val albumManager = AlbumManagerImpl()
     
     // 选择管理器
-    private val selectionManager = SelectionManagerImpl()
+    val selectionManager = SelectionManagerImpl()
     
     // 屏幕管理器
     private val screenManager = ScreenManagerImpl()
