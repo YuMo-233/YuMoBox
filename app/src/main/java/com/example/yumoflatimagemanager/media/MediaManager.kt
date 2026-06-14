@@ -325,6 +325,9 @@ object MediaManager {
         val seed = if (useManualSeed) manualSeed else getDailySeed()
         val rng = java.util.Random(seed)
 
+        // 先按 URI 排序，确保相同图片集输入顺序一致，不受集合来源影响
+        val sortedImages = images.sortedBy { it.uri.toString() }
+
         // 检测新图片（根据已有缓存判断）
         val knowIds = imagesKnownIdsCache
         val newImages: MutableList<ImageItem>
@@ -332,10 +335,10 @@ object MediaManager {
 
         if (knowIds.isEmpty()) {
             newImages = mutableListOf()
-            oldImages = images.toMutableList()
+            oldImages = sortedImages.toMutableList()
         } else {
-            newImages = images.filter { it.id.toString() !in knowIds }.toMutableList()
-            oldImages = images.filter { it.id.toString() in knowIds }.toMutableList()
+            newImages = sortedImages.filter { it.id.toString() !in knowIds }.toMutableList()
+            oldImages = sortedImages.filter { it.id.toString() in knowIds }.toMutableList()
         }
 
         // 旧图 Fisher-Yates 洗牌
