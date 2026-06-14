@@ -10,7 +10,7 @@ cd /d "%~dp0" || (
 
 rem Use Gradle wrapper to build the signed release APK
 echo [INFO] Starting release build...
-call "%~dp0gradlew.bat" clean assembleRelease
+call "%~dp0gradlew.bat" assembleRelease
 if errorlevel 1 (
     echo [ERROR] Build failed.
     pause
