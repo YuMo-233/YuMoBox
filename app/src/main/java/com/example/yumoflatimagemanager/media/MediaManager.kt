@@ -240,7 +240,7 @@ object MediaManager {
                     coverUri = coverUri,
                     count = images.size,
                     type = albumType,
-                    sortConfig = SortConfig(), // 设置默认排序配置
+                    sortConfig = savedSortConfig, // 使用已保存排序配置，与封面一致
                     isPrivate = isPrivate // 设置相册的私密状态
                 )
             )

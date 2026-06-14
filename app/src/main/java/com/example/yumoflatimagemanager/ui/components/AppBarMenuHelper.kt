@@ -120,8 +120,8 @@ object AppBarMenuHelper {
                             }
                         },
                         onClick = {
-                            val newRandomConfig = (currentSortConfig.randomConfig ?: com.example.yumoflatimagemanager.data.ConfigManager.readAlbumConfig().randomConfig ?: RandomConfig())
-                                .copy(mode = RandomMode.FULL_RANDOM)
+                            val globalRandomConfig = com.example.yumoflatimagemanager.data.ConfigManager.readAlbumConfig().randomConfig ?: RandomConfig()
+                            val newRandomConfig = globalRandomConfig.copy(mode = RandomMode.FULL_RANDOM)
                             val newConfig = SortConfig(SortType.RANDOM, currentSortConfig.direction, newRandomConfig)
                             if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
                             showSortSubMenu = false
@@ -147,8 +147,8 @@ object AppBarMenuHelper {
                             }
                         },
                         onClick = {
-                            val newRandomConfig = (currentSortConfig.randomConfig ?: com.example.yumoflatimagemanager.data.ConfigManager.readAlbumConfig().randomConfig ?: RandomConfig())
-                                .copy(mode = RandomMode.RELEVANCE_RANDOM)
+                            val globalRandomConfig = com.example.yumoflatimagemanager.data.ConfigManager.readAlbumConfig().randomConfig ?: RandomConfig()
+                            val newRandomConfig = globalRandomConfig.copy(mode = RandomMode.RELEVANCE_RANDOM)
                             val newConfig = SortConfig(SortType.RANDOM, currentSortConfig.direction, newRandomConfig)
                             if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
                             showSortSubMenu = false

@@ -1801,9 +1801,12 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             loadGroupedAlbumImages(album)
             return
         }
-        // 尝试从偏好设置中获取该相册的排序配置
         val savedSortConfig = ConfigManager.readAlbumConfig().sortConfigs[album.id] ?: SortConfig()
-        val sortConfig = savedSortConfig ?: album.sortConfig
+        val sortConfig = if (savedSortConfig.type == SortType.RANDOM) {
+            savedSortConfig.copy(randomConfig = ConfigManager.readAlbumConfig().randomConfig)
+        } else {
+            savedSortConfig
+        }
         
         // 根据当前屏幕方向获取该相册的网格列数配置
         updateGridColumnCountForOrientation(album)
@@ -1827,7 +1830,11 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         val config = ConfigManager.readAlbumConfig()
         val childIds = config.groupedAlbumChildIds
         val savedSortConfig = config.sortConfigs[album.id] ?: SortConfig()
-        val sortConfig = savedSortConfig
+        val sortConfig = if (savedSortConfig.type == SortType.RANDOM) {
+            savedSortConfig.copy(randomConfig = ConfigManager.readAlbumConfig().randomConfig)
+        } else {
+            savedSortConfig
+        }
 
         updateGridColumnCountForOrientation(album)
 
@@ -2015,7 +2022,11 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         viewModelScope.launch {
             val tagId = album.id.removePrefix("tag_").toLongOrNull() ?: return@launch
             val savedSortConfig = ConfigManager.readAlbumConfig().sortConfigs[album.id] ?: SortConfig()
-            val sortConfig = savedSortConfig
+            val sortConfig = if (savedSortConfig.type == SortType.RANDOM) {
+                savedSortConfig.copy(randomConfig = ConfigManager.readAlbumConfig().randomConfig)
+            } else {
+                savedSortConfig
+            }
             
             updateGridColumnCountForOrientation(album)
             
@@ -2907,6 +2918,62 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         
         // 重新加载相册图片
         loadAlbumImages(updatedAlbum)
+
+        // 排序变更后，重新计算相册封面并更新主界面
+        recomputeAlbumCover(album, sortConfig)
+    }
+
+    /**
+     * 排序变更时重新计算相册封面并更新主界面
+     */
+    private fun recomputeAlbumCover(album: Album, sortConfig: SortConfig) {
+        viewModelScope.launch {
+            val newCoverUri = withContext(Dispatchers.IO) {
+                try {
+                    when {
+                        album.id.startsWith("tag_") -> {
+                            val tagId = album.id.removePrefix("tag_").toLongOrNull()
+                            if (tagId != null) getFirstMediaUriForTag(tagId, sortConfig) else null
+                        }
+                        album.type == AlbumType.GROUPED -> {
+                            val config = ConfigManager.readAlbumConfig()
+                            val childIds = config.groupedAlbumChildIds
+                            val childAlbums = mediaContentManager.albums.filter { it.id in childIds }
+                            val allChildMedia = mutableListOf<com.example.yumoflatimagemanager.data.ImageItem>()
+                            for (child in childAlbums) {
+                                allChildMedia.addAll(mediaContentManager.getImagesByAlbumId(child.id, sortConfig))
+                            }
+                            com.example.yumoflatimagemanager.media.MediaCoverHelper.getBestCoverFromMediaList(
+                                context, allChildMedia, sortConfig
+                            ).first
+                        }
+                        else -> {
+                            val images = mediaContentManager.getImagesByAlbumId(album.id, sortConfig)
+                            com.example.yumoflatimagemanager.media.MediaCoverHelper.getBestCoverFromMediaList(
+                                context, images, sortConfig
+                            ).first
+                        }
+                    }
+                } catch (e: Exception) {
+                    null
+                }
+            }
+
+            if (newCoverUri != null) {
+                when (album.type) {
+                    AlbumType.MAIN, AlbumType.GROUPED -> {
+                        mainAlbums = mainAlbums.map {
+                            if (it.id == album.id) it.copy(coverUri = newCoverUri) else it
+                        }
+                    }
+                    else -> {
+                        customAlbums = customAlbums.map {
+                            if (it.id == album.id) it.copy(coverUri = newCoverUri) else it
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /**

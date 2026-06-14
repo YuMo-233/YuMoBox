@@ -380,7 +380,10 @@ private fun SubTagAlbumCard(
     LaunchedEffect(tagWithChildren.tag.id) {
         val tagId = tagWithChildren.tag.id
         val tagSortConfig = ConfigManager.readAlbumConfig().sortConfigs["subtag_$tagId"]
-            ?: com.example.yumoflatimagemanager.data.SortConfig()
+            ?: com.example.yumoflatimagemanager.data.SortConfig(
+                com.example.yumoflatimagemanager.data.SortType.NAME,
+                com.example.yumoflatimagemanager.data.SortDirection.ASCENDING
+            )
         val uri = withContext(Dispatchers.IO) {
             try {
                 viewModel.getFirstMediaUriForTag(tagId, tagSortConfig)

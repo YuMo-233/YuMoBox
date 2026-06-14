@@ -156,7 +156,7 @@ class MediaContentManager(private val context: Context) {
         val scannedAlbums = MediaManager.scanMediaFolders(context, allMediaItems)
         
         // 创建"所有"相册 - 使用 MediaCoverHelper 获取最佳封面
-        val (allCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, allMediaItems)
+        val (allCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, allMediaItems, SortConfig())
         val allAlbum = Album(
             id = "all",
             name = "所有",
@@ -168,7 +168,7 @@ class MediaContentManager(private val context: Context) {
         )
         
         // 创建"视频"相册 - 使用 MediaCoverHelper 获取最佳封面
-        val (videoCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, allVideos)
+        val (videoCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, allVideos, SortConfig())
         val videoAlbum = Album(
             id = "video",
             name = "视频",
@@ -193,7 +193,7 @@ class MediaContentManager(private val context: Context) {
         
         // 创建截图相册 - 使用 MediaCoverHelper 获取最佳封面
         val screenshotsAlbum = if (screenshotItems.isNotEmpty()) {
-            val (screenshotCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, screenshotItems)
+            val (screenshotCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, screenshotItems, SortConfig())
             Album(
                 id = "screenshots",
                 name = "截图",
@@ -209,7 +209,7 @@ class MediaContentManager(private val context: Context) {
         
         // 创建录屏相册 - 使用 MediaCoverHelper 获取最佳封面
         val screenRecordingAlbum = if (screenRecordingItems.isNotEmpty()) {
-            val (screenRecordingCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, screenRecordingItems)
+            val (screenRecordingCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, screenRecordingItems, SortConfig())
             Album(
                 id = "screen_recordings",
                 name = "录屏",
