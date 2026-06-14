@@ -1822,6 +1822,20 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     }
 
     /**
+     * 触发随机排序的种子刷新（用户点击设置中的"重新随机排序"按钮时调用）
+     */
+    fun triggerRandomRefresh() {
+        com.example.yumoflatimagemanager.media.MediaManager.triggerManualRefresh()
+        selectedAlbum?.let { album ->
+            // 将全局 RandomConfig 同步到当前相册的 sortConfig
+            val globalRandomConfig = ConfigManager.readAlbumConfig().randomConfig
+            val updatedConfig = album.sortConfig.copy(randomConfig = globalRandomConfig)
+            updateAlbumSortConfig(album, updatedConfig)
+        }
+        Toast.makeText(context, "已刷新随机排序", Toast.LENGTH_SHORT).show()
+    }
+
+    /**
      * 预热加载相册图片
      */
     private fun preloadAlbumImages(album: Album) {

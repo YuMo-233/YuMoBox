@@ -11,7 +11,8 @@ enum class SortType {
     CREATE_TIME,     // 按创建时间
     NAME,            // 按名称
     SIZE,            // 按大小
-    IMAGE_COUNT      // 按图片数量
+    IMAGE_COUNT,      // 按图片数量
+    RANDOM            // 随机排序
 }
 
 /**
@@ -23,9 +24,36 @@ enum class SortDirection {
 }
 
 /**
+ * 随机排序模式
+ */
+enum class RandomMode {
+    FULL_RANDOM,           // 完全随机：每个图片位置完全随机
+    RELEVANCE_RANDOM       // 相关性随机：按时间窗+内容相似度聚类后打乱
+}
+
+/**
+ * 新增图片位置
+ */
+enum class NewImagePosition {
+    TOP,       // 新图在顶部
+    BOTTOM     // 新图在底部
+}
+
+/**
+ * 随机排序子配置
+ */
+data class RandomConfig(
+    val mode: RandomMode = RandomMode.FULL_RANDOM,
+    val timeWindowHours: Int = 1,
+    val similarityThreshold: Float = 0.8f,
+    val newImagePosition: NewImagePosition = NewImagePosition.TOP
+) : Serializable
+
+/**
  * 排序配置数据类，包含排序类型和方向
  */
 data class SortConfig(
     val type: SortType = SortType.CAPTURE_TIME,
-    val direction: SortDirection = SortDirection.DESCENDING
+    val direction: SortDirection = SortDirection.DESCENDING,
+    val randomConfig: RandomConfig? = null
 ) : Serializable

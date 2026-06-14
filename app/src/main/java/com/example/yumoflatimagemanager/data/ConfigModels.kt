@@ -41,7 +41,9 @@ data class AlbumConfig(
     // 网格滚动位置配置
     val gridScrollPositions: MutableMap<String, ScrollPosition> = mutableMapOf(),
     // 分类相册包含的子相册ID列表
-    val groupedAlbumChildIds: MutableList<String> = mutableListOf()
+    val groupedAlbumChildIds: MutableList<String> = mutableListOf(),
+    // 随机排序全局默认配置
+    var randomConfig: RandomConfig = RandomConfig()
 )
 
 /**

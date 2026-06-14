@@ -9,11 +9,16 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,10 +28,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
+import com.example.yumoflatimagemanager.data.ConfigManager
+import com.example.yumoflatimagemanager.data.NewImagePosition
+import com.example.yumoflatimagemanager.data.RandomConfig
+import com.example.yumoflatimagemanager.data.RandomMode
 import com.example.yumoflatimagemanager.data.ThemePresets
 import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.DriveQuotaInfo
@@ -67,28 +77,164 @@ fun SettingsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
 
             HorizontalDivider()
 
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(1),
-                modifier = Modifier.fillMaxSize()
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
             ) {
-                item {
-                    MicrosoftAuthSection()
-                }
+                MicrosoftAuthSection()
 
-                item {
-                    ThemeSection(viewModel)
-                }
+                ThemeSection(viewModel)
 
-                item {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(text = "隐私", style = MaterialTheme.typography.titleMedium)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(text = "这里可以放置隐私相关设置，如安全模式、备份等。")
-                    }
-                }
+                RandomSortConfigSection(viewModel)
             }
         }
     }
+}
+
+@Composable
+private fun RandomSortConfigSection(viewModel: MainViewModel) {
+    var config by remember { mutableStateOf(ConfigManager.readAlbumConfig().randomConfig) }
+    var expanded by remember { mutableStateOf(false) }
+
+    Column(modifier = Modifier.padding(16.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "随机排序",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                contentDescription = if (expanded) "收起" else "展开"
+            )
+        }
+
+        if (expanded) {
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Text(
+                text = "排序模式",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SortModeChip(
+                    label = "完全随机",
+                    selected = config.mode == RandomMode.FULL_RANDOM,
+                    onClick = {
+                        config = config.copy(mode = RandomMode.FULL_RANDOM)
+                        saveConfig(config)
+                    }
+                )
+                SortModeChip(
+                    label = "时间相关性随机",
+                    selected = config.mode == RandomMode.RELEVANCE_RANDOM,
+                    onClick = {
+                        config = config.copy(mode = RandomMode.RELEVANCE_RANDOM)
+                        saveConfig(config)
+                    }
+                )
+            }
+
+            if (config.mode == RandomMode.RELEVANCE_RANDOM) {
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Text(
+                    text = "时间窗口（小时）",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                OutlinedTextField(
+                    value = config.timeWindowHours.toString(),
+                    onValueChange = { value ->
+                        val hours = value.toIntOrNull()
+                        if (hours != null && hours > 0) {
+                            config = config.copy(timeWindowHours = hours)
+                            saveConfig(config)
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.width(120.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                text = "新增图片位置",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SortModeChip(
+                    label = "顶部",
+                    selected = config.newImagePosition == NewImagePosition.TOP,
+                    onClick = {
+                        config = config.copy(newImagePosition = NewImagePosition.TOP)
+                        saveConfig(config)
+                    }
+                )
+                SortModeChip(
+                    label = "底部",
+                    selected = config.newImagePosition == NewImagePosition.BOTTOM,
+                    onClick = {
+                        config = config.copy(newImagePosition = NewImagePosition.BOTTOM)
+                        saveConfig(config)
+                    }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Button(
+                onClick = {
+                    viewModel.triggerRandomRefresh()
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium
+            ) {
+                Icon(
+                    Icons.Default.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("重新随机排序")
+            }
+        }
+    }
+}
+
+@Composable
+private fun SortModeChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label) }
+    )
+}
+
+private fun saveConfig(config: RandomConfig) {
+    val albumConfig = ConfigManager.readAlbumConfig()
+    albumConfig.randomConfig = config
+    ConfigManager.writeAlbumConfig(albumConfig)
 }
 
 @Composable

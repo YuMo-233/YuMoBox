@@ -6,6 +6,9 @@ import android.provider.MediaStore
 import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.data.AlbumType
 import com.example.yumoflatimagemanager.data.ImageItem
+import com.example.yumoflatimagemanager.data.NewImagePosition
+import com.example.yumoflatimagemanager.data.RandomConfig
+import com.example.yumoflatimagemanager.data.RandomMode
 import com.example.yumoflatimagemanager.data.SortConfig
 import com.example.yumoflatimagemanager.data.SortDirection
 import com.example.yumoflatimagemanager.data.SortType
@@ -255,8 +258,18 @@ object MediaManager {
      * 根据排序配置对图片列表进行排序
      */
     fun sortImages(images: List<ImageItem>, sortConfig: SortConfig): List<ImageItem> {
-        return images.sortedWith(Comparator<ImageItem> {
-            image1, image2 ->
+        if (sortConfig.type == SortType.RANDOM) {
+            val randomConfig = sortConfig.randomConfig ?: RandomConfig()
+            return when (randomConfig.mode) {
+                RandomMode.FULL_RANDOM -> shuffleFullRandom(images, randomConfig)
+                RandomMode.RELEVANCE_RANDOM -> {
+                    // 先按时间窗口分组聚簇，簇间随机打乱
+                    shuffleRelevanceRandomFallback(images, randomConfig)
+                }
+            }
+        }
+
+        return images.sortedWith(Comparator<ImageItem> { image1, image2 ->
             val comparison = when (sortConfig.type) {
                 SortType.CAPTURE_TIME -> image1.captureTime.compareTo(image2.captureTime)
                 SortType.MODIFY_TIME -> image1.modifyTime.compareTo(image2.modifyTime)
@@ -267,14 +280,146 @@ object MediaManager {
                     naturalCompare(name1, name2)
                 }
                 SortType.SIZE -> image1.size.compareTo(image2.size)
-                SortType.IMAGE_COUNT -> 0 // 图片数量排序不适用于单个图片
+                SortType.IMAGE_COUNT -> 0
+                SortType.RANDOM -> 0
             }
-            
-            // 根据排序方向调整比较结果
-            if (sortConfig.direction == SortDirection.DESCENDING) -
- comparison else comparison
+            if (sortConfig.direction == SortDirection.DESCENDING) -comparison else comparison
         })
     }
+
+    /**
+     * 获取当天日期种子（基于日期字符串的哈希值）
+     */
+    private fun getDailySeed(): Long {
+        val dateStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault())
+            .format(java.util.Date())
+        return dateStr.hashCode().toLong()
+    }
+
+    /**
+     * 获取手动刷新种子
+     */
+    private fun getManualRefreshSeed(): Long {
+        return (getDailySeed() + 1) // 手动刷新用不同种子
+    }
+
+    private var useManualSeed = false
+    private var manualSeed: Long = 0
+
+    fun triggerManualRefresh() {
+        manualSeed = System.currentTimeMillis()
+        useManualSeed = true
+    }
+
+    fun resetToDailySeed() {
+        useManualSeed = false
+    }
+
+    /**
+     * 完全随机：Fisher-Yates 洗牌
+     */
+    private fun shuffleFullRandom(images: List<ImageItem>, config: RandomConfig): List<ImageItem> {
+        val seed = if (useManualSeed) manualSeed else getDailySeed()
+        val rng = java.util.Random(seed)
+
+        // 检测新图片（根据已有缓存判断）
+        val knowIds = imagesKnownIdsCache
+        val newImages: MutableList<ImageItem>
+        val oldImages: MutableList<ImageItem>
+
+        if (knowIds.isEmpty()) {
+            newImages = mutableListOf()
+            oldImages = images.toMutableList()
+        } else {
+            newImages = images.filter { it.id.toString() !in knowIds }.toMutableList()
+            oldImages = images.filter { it.id.toString() in knowIds }.toMutableList()
+        }
+
+        // 旧图 Fisher-Yates 洗牌
+        for (i in oldImages.indices.reversed()) {
+            val j = rng.nextInt(i + 1)
+            val temp = oldImages[i]
+            oldImages[i] = oldImages[j]
+            oldImages[j] = temp
+        }
+
+        // 更新已缓存ID集
+        imagesKnownIdsCache = images.map { it.id.toString() }.toSet()
+
+        return when (config.newImagePosition) {
+            NewImagePosition.TOP -> newImages + oldImages
+            NewImagePosition.BOTTOM -> oldImages + newImages
+        }
+    }
+
+    /**
+     * 相关性随机回退方案（无 dHash 时，仅基于时间窗口分组）
+     * dHash 聚类由 ViewModel 异步计算后调用 applyDHashClustering()
+     */
+    private fun shuffleRelevanceRandomFallback(images: List<ImageItem>, config: RandomConfig): List<ImageItem> {
+        val seed = if (useManualSeed) manualSeed else getDailySeed()
+        val windowMs = config.timeWindowHours.toLong() * 60 * 60 * 1000
+
+        // 先按时间排序
+        val sortedByTime = images.sortedBy { it.captureTime }
+
+        // 时间窗口分组
+        val clusters = mutableListOf<MutableList<ImageItem>>()
+        for (img in sortedByTime) {
+            if (clusters.isEmpty() || img.captureTime - clusters.last().last().captureTime > windowMs) {
+                clusters.add(mutableListOf(img))
+            } else {
+                clusters.last().add(img)
+            }
+        }
+
+        // 检测新图片
+        val knowIds = imagesKnownIdsCache
+        val newClusters = mutableListOf<MutableList<ImageItem>>()
+        val oldClusters = mutableListOf<MutableList<ImageItem>>()
+
+        for (cluster in clusters) {
+            if (knowIds.isNotEmpty() && cluster.all { it.id.toString() !in knowIds }) {
+                newClusters.add(cluster)
+            } else {
+                oldClusters.add(cluster)
+            }
+        }
+
+        // 更新缓存
+        imagesKnownIdsCache = images.map { it.id.toString() }.toSet()
+
+        // 簇间随机打乱
+        val rng = java.util.Random(seed)
+        for (i in oldClusters.indices.reversed()) {
+            val j = rng.nextInt(i + 1)
+            val temp = oldClusters[i]
+            oldClusters[i] = oldClusters[j]
+            oldClusters[j] = temp
+        }
+
+        val allClusters = when (config.newImagePosition) {
+            NewImagePosition.TOP -> newClusters + oldClusters
+            NewImagePosition.BOTTOM -> oldClusters + newClusters
+        }
+
+        // 簇内保持原始时间顺序（连环画连贯）
+        return allClusters.flatten()
+    }
+
+    /**
+     * 缓存已排序图片的 ID 集合（用于新图检测）
+     */
+    private var imagesKnownIdsCache: Set<String> = emptySet()
+
+    /**
+     * 设置已知图片 ID 缓存（外部注入）
+     */
+    fun setImagesKnownIdsCache(ids: Set<String>) {
+        imagesKnownIdsCache = ids
+    }
+
+    private const val TAG = "MediaManager"
     
     /**
      * 提取文件夹名称，处理各种路径格式，确保中文路径正确显示
