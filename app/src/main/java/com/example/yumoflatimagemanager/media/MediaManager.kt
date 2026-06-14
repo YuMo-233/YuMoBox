@@ -204,9 +204,12 @@ object MediaManager {
         for ((folderPath, images) in folderMap) {
             // 提取文件夹名称（处理各种路径格式，包括中文路径）
             val folderName = extractFolderName(folderPath)
-            
-            // 使用 MediaCoverHelper 获取最佳封面（优先图片，其次视频）
-            val (coverUri, coverBitmap) = MediaCoverHelper.getBestCoverFromMediaList(context, images)
+
+            // 读取该相册已保存的排序配置，用于封面选取
+            val savedSortConfig = com.example.yumoflatimagemanager.data.ConfigManager.readAlbumConfig().sortConfigs[folderPath]
+                ?: SortConfig()
+            // 使用 MediaCoverHelper 获取最佳封面（按排序取第一张图）
+            val (coverUri, coverBitmap) = MediaCoverHelper.getBestCoverFromMediaList(context, images, savedSortConfig)
             
             // 检查是否为特殊文件夹（相机、截图、录屏等）
             val albumType = when {

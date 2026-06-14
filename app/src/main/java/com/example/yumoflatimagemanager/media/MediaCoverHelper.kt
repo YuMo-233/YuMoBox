@@ -22,18 +22,27 @@ object MediaCoverHelper {
      * 
      * @param context 上下文
      * @param mediaItems 媒体项目列表
+     * @param sortConfig 排序配置（不为null时按排序后取第一张作为封面）
      * @return Pair<Uri?, Bitmap?> 最佳封面的 URI 和 Bitmap（如果是视频则返回 Bitmap）
      */
     fun getBestCoverFromMediaList(
         context: Context,
-        mediaItems: List<ImageItem>
+        mediaItems: List<ImageItem>,
+        sortConfig: com.example.yumoflatimagemanager.data.SortConfig? = null
     ): Pair<Uri?, Bitmap?> {
         if (mediaItems.isEmpty()) {
             return Pair(null, null)
         }
         
+        // 如果提供了排序配置，先排序再取第一张非视频作为封面
+        val sortedItems = if (sortConfig != null) {
+            MediaManager.sortImages(mediaItems, sortConfig)
+        } else {
+            mediaItems
+        }
+        
         // 首先尝试获取图片作为封面（图片加载更快，不需要解码视频）
-        for (imageItem in mediaItems) {
+        for (imageItem in sortedItems) {
             if (!imageItem.isVideo) {
                 // 图片直接返回 URI，由 Coil 加载
                 return Pair(imageItem.uri, null)

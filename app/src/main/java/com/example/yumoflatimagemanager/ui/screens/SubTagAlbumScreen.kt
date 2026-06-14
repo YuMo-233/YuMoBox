@@ -378,13 +378,15 @@ private fun SubTagAlbumCard(
     var coverUri by remember { mutableStateOf<Uri?>(null) }
 
     LaunchedEffect(tagWithChildren.tag.id) {
-        val path = withContext(Dispatchers.IO) {
+        val tagId = tagWithChildren.tag.id
+        val tagSortConfig = ConfigManager.readAlbumConfig().sortConfigs["subtag_$tagId"]
+            ?: com.example.yumoflatimagemanager.data.SortConfig()
+        val uri = withContext(Dispatchers.IO) {
             try {
-                viewModel.getFirstMediaPathForTag(tagWithChildren.tag.id)
-                    ?.let { Uri.parse(it) }
+                viewModel.getFirstMediaUriForTag(tagId, tagSortConfig)
             } catch (_: Exception) { null }
         }
-        coverUri = path
+        coverUri = uri
     }
 
     var visible by remember { mutableStateOf(false) }

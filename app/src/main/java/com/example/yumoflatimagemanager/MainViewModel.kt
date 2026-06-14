@@ -1073,7 +1073,30 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         } catch (_: Exception) { }
         return null
     }
-    
+
+    /**
+     * 获取标签相册排序后的第一张图片URI（用于封面）
+     * 根据标签的sortConfig排序后取第一张
+     */
+    suspend fun getFirstMediaUriForTag(tagId: Long, sortConfig: com.example.yumoflatimagemanager.data.SortConfig): Uri? {
+        return withContext(Dispatchers.IO) {
+            val descendantIds = tagRepo.getDescendantTagIds(tagId)
+            val allIds = listOf(tagId) + descendantIds
+            val mediaPaths = tagRepo.getMediaPathsByAnyTag(allIds)
+            val pathSet = mediaPaths.toHashSet()
+
+            val allMedia = mediaContentManager.allImages + mediaContentManager.allVideos
+            val filtered = allMedia.filter { it.uri.toString() in pathSet }
+            val sorted = com.example.yumoflatimagemanager.media.MediaManager.sortImages(filtered, sortConfig)
+
+            // 取第一张非视频图片作为封面
+            for (item in sorted) {
+                if (!item.isVideo) return@withContext item.uri
+            }
+            sorted.firstOrNull()?.uri
+        }
+    }
+
     // 标签选择对话框（委托）
     fun showTagSelectionDialog() {
         _tagViewModel.showTagSelectionDialog()
