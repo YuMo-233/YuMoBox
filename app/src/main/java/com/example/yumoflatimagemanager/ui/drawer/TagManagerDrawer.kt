@@ -107,7 +107,8 @@ fun TagManagerDrawer(
     isOpen: Boolean,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
-    showSubTagAlbumButton: Boolean = true
+    showSubTagAlbumButton: Boolean = true,
+    showScrim: Boolean = true
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     
@@ -137,9 +138,9 @@ fun TagManagerDrawer(
     )
     
     // 背景遮罩 - 使用offset和alpha实现显示/隐藏
-    if (alpha > 0f) {
+    if (showScrim && alpha > 0f) {
         Box(
-            modifier = modifier
+            modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = alpha))
                 .clickable {

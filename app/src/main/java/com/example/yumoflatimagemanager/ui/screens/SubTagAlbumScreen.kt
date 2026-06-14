@@ -266,12 +266,13 @@ fun SubTagAlbumScreen(
             }
         }
 
-        // 内部标签抽屉（独立实例）
+        // 内部标签抽屉（独立实例，无全屏遮罩）
         TagManagerDrawer(
             viewModel = viewModel,
             drawerController = drawerController,
             isOpen = isTagDrawerOpen,
             onClose = { isTagDrawerOpen = false },
+            showScrim = false,
             modifier = Modifier.zIndex(10f)
         )
     }
