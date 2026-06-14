@@ -36,7 +36,6 @@ import com.example.yumoflatimagemanager.auth.MsalAuthManager
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.NewImagePosition
 import com.example.yumoflatimagemanager.data.RandomConfig
-import com.example.yumoflatimagemanager.data.RandomMode
 import com.example.yumoflatimagemanager.data.ThemePresets
 import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.DriveQuotaInfo
@@ -120,54 +119,24 @@ private fun RandomSortConfigSection(viewModel: MainViewModel) {
             Spacer(modifier = Modifier.height(12.dp))
 
             Text(
-                text = "排序模式",
+                text = "时间窗口（小时）",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SortModeChip(
-                    label = "完全随机",
-                    selected = config.mode == RandomMode.FULL_RANDOM,
-                    onClick = {
-                        config = config.copy(mode = RandomMode.FULL_RANDOM)
+            Spacer(modifier = Modifier.height(4.dp))
+            OutlinedTextField(
+                value = config.timeWindowHours.toString(),
+                onValueChange = { value ->
+                    val hours = value.toIntOrNull()
+                    if (hours != null && hours > 0) {
+                        config = config.copy(timeWindowHours = hours)
                         saveConfig(config)
                     }
-                )
-                SortModeChip(
-                    label = "时间相关性随机",
-                    selected = config.mode == RandomMode.RELEVANCE_RANDOM,
-                    onClick = {
-                        config = config.copy(mode = RandomMode.RELEVANCE_RANDOM)
-                        saveConfig(config)
-                    }
-                )
-            }
-
-            if (config.mode == RandomMode.RELEVANCE_RANDOM) {
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Text(
-                    text = "时间窗口（小时）",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                OutlinedTextField(
-                    value = config.timeWindowHours.toString(),
-                    onValueChange = { value ->
-                        val hours = value.toIntOrNull()
-                        if (hours != null && hours > 0) {
-                            config = config.copy(timeWindowHours = hours)
-                            saveConfig(config)
-                        }
-                    },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.width(120.dp)
-                )
-            }
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.width(120.dp)
+            )
 
             Spacer(modifier = Modifier.height(16.dp))
 

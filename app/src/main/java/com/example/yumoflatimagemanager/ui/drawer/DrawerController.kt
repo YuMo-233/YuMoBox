@@ -1,5 +1,7 @@
 package com.example.yumoflatimagemanager.ui.drawer
 
+import android.app.Activity
+import android.view.WindowManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -20,7 +22,6 @@ class DrawerController {
     var subTagAlbumParentName by mutableStateOf<String?>(null)
         private set
 
-    // 虚拟相册（tag_）叠加层
     var isVirtualAlbumOpen by mutableStateOf(false)
         private set
 
@@ -30,16 +31,31 @@ class DrawerController {
     var virtualAlbumTagName by mutableStateOf<String?>(null)
         private set
 
+    private var savedSoftInputMode: Int? = null
+    private var activity: Activity? = null
+
+    fun attach(activity: Activity) {
+        this.activity = activity
+    }
+
+    fun detach() {
+        restoreSoftInputMode()
+        this.activity = null
+    }
+
     fun openTagManager() {
         isTagManagerOpen = true
+        setAdjustNothing()
     }
 
     fun closeTagManager() {
         isTagManagerOpen = false
+        restoreSoftInputMode()
     }
 
     fun toggleTagManager() {
         isTagManagerOpen = !isTagManagerOpen
+        if (isTagManagerOpen) setAdjustNothing() else restoreSoftInputMode()
     }
 
     fun openDeletedImagesOverlay() {
@@ -68,5 +84,20 @@ class DrawerController {
 
     fun closeVirtualAlbum() {
         isVirtualAlbumOpen = false
+    }
+
+    private fun setAdjustNothing() {
+        val act = activity ?: return
+        if (savedSoftInputMode == null) {
+            savedSoftInputMode = act.window?.attributes?.softInputMode
+        }
+        act.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+    }
+
+    private fun restoreSoftInputMode() {
+        val act = activity ?: return
+        val mode = savedSoftInputMode ?: return
+        savedSoftInputMode = null
+        act.window?.setSoftInputMode(mode)
     }
 }

@@ -1,6 +1,7 @@
 package com.example.yumoflatimagemanager.ui.drawer
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -280,6 +281,7 @@ private fun TagManagerContent(
         Column(
             modifier = Modifier
             .fillMaxSize()
+            .imePadding()
             .padding(16.dp)
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(

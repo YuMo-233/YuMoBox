@@ -198,6 +198,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         
+        drawerController.attach(this)
+        
         HomeScreenSnapshotManager.initialize(this)
         val snapshotBitmap = HomeScreenSnapshotManager.loadSnapshot()
     android.util.Log.d("HomeScreenSnapshot", "onCreate: snapshotBitmap=${snapshotBitmap != null}, ${snapshotBitmap?.width}x${snapshotBitmap?.height}")
@@ -237,6 +239,11 @@ class MainActivity : ComponentActivity() {
     
     override fun onStop() {
         super.onStop()
+    }
+    
+    override fun onDestroy() {
+        super.onDestroy()
+        drawerController.detach()
     }
     
     private fun captureHomeScreenSnapshotIfOnAlbums() {

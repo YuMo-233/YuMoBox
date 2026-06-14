@@ -1726,7 +1726,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         val config = ConfigManager.readAlbumConfig()
         val childIds = config.groupedAlbumChildIds
         val childAlbums = allAlbums.filter { it.id in childIds }
-        val totalCount = childAlbums.sumOf { it.count }
+        val totalCount = mediaContentManager.getImagesByAlbumIds(childIds, com.example.yumoflatimagemanager.data.SortConfig()).size
         val firstChildCover = childAlbums.firstOrNull()?.coverUri
 
         val existingGrouped = sortedMainAlbums.find { it.type == AlbumType.GROUPED }
@@ -1807,7 +1807,13 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         }
         val savedSortConfig = ConfigManager.readAlbumConfig().sortConfigs[album.id] ?: SortConfig()
         val sortConfig = if (savedSortConfig.type == SortType.RANDOM) {
-            savedSortConfig.copy(randomConfig = ConfigManager.readAlbumConfig().randomConfig)
+            val globalRandomConfig = ConfigManager.readAlbumConfig().randomConfig ?: com.example.yumoflatimagemanager.data.RandomConfig()
+            val albumRandomConfig = savedSortConfig.randomConfig ?: com.example.yumoflatimagemanager.data.RandomConfig()
+            val mergedRandomConfig = albumRandomConfig.copy(
+                timeWindowHours = globalRandomConfig.timeWindowHours,
+                newImagePosition = globalRandomConfig.newImagePosition
+            )
+            savedSortConfig.copy(randomConfig = mergedRandomConfig)
         } else {
             savedSortConfig
         }
@@ -1835,7 +1841,13 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         val childIds = config.groupedAlbumChildIds
         val savedSortConfig = config.sortConfigs[album.id] ?: SortConfig()
         val sortConfig = if (savedSortConfig.type == SortType.RANDOM) {
-            savedSortConfig.copy(randomConfig = ConfigManager.readAlbumConfig().randomConfig)
+            val globalRandomConfig = config.randomConfig ?: com.example.yumoflatimagemanager.data.RandomConfig()
+            val albumRandomConfig = savedSortConfig.randomConfig ?: com.example.yumoflatimagemanager.data.RandomConfig()
+            val mergedRandomConfig = albumRandomConfig.copy(
+                timeWindowHours = globalRandomConfig.timeWindowHours,
+                newImagePosition = globalRandomConfig.newImagePosition
+            )
+            savedSortConfig.copy(randomConfig = mergedRandomConfig)
         } else {
             savedSortConfig
         }
@@ -1861,9 +1873,13 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     fun triggerRandomRefresh() {
         com.example.yumoflatimagemanager.media.MediaManager.triggerManualRefresh()
         selectedAlbum?.let { album ->
-            // 将全局 RandomConfig 同步到当前相册的 sortConfig
-            val globalRandomConfig = ConfigManager.readAlbumConfig().randomConfig
-            val updatedConfig = album.sortConfig.copy(randomConfig = globalRandomConfig)
+            val globalRandomConfig = ConfigManager.readAlbumConfig().randomConfig ?: com.example.yumoflatimagemanager.data.RandomConfig()
+            val currentRandomConfig = album.sortConfig.randomConfig ?: com.example.yumoflatimagemanager.data.RandomConfig()
+            val mergedRandomConfig = currentRandomConfig.copy(
+                timeWindowHours = globalRandomConfig.timeWindowHours,
+                newImagePosition = globalRandomConfig.newImagePosition
+            )
+            val updatedConfig = album.sortConfig.copy(randomConfig = mergedRandomConfig)
             updateAlbumSortConfig(album, updatedConfig)
         }
         Toast.makeText(context, "已刷新随机排序", Toast.LENGTH_SHORT).show()
