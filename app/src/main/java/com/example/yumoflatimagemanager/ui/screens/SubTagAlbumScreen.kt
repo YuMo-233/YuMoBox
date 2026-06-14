@@ -378,13 +378,19 @@ private fun SubTagAlbumCard(
 ) {
     val context = LocalContext.current
     val tagId = tagWithChildren.tag.id
-    var coverUri by remember { mutableStateOf<Uri?>(null) }
+    val tagAlbumKey = "tag_$tagId"
 
-    // 响应 ViewModel 中的标签封面变化（排序变更时自动更新）
+    // 优先：从持久化配置读取已计算的封面URI
+    val persistedUri = remember(tagId) {
+        ConfigManager.readAlbumConfig().tagCoverUris[tagAlbumKey]?.let { Uri.parse(it) }
+    }
+    var coverUri by remember { mutableStateOf(persistedUri) }
+
     val vmCoverUri = viewModel.tagCoverUris[tagId]
 
     LaunchedEffect(tagId) {
-        val tagSortConfig = ConfigManager.readAlbumConfig().sortConfigs["tag_$tagId"]
+        if (persistedUri != null) return@LaunchedEffect
+        val tagSortConfig = ConfigManager.readAlbumConfig().sortConfigs[tagAlbumKey]
             ?: com.example.yumoflatimagemanager.data.SortConfig(
                 com.example.yumoflatimagemanager.data.SortType.NAME,
                 com.example.yumoflatimagemanager.data.SortDirection.ASCENDING
@@ -397,7 +403,6 @@ private fun SubTagAlbumCard(
         coverUri = uri
     }
 
-    // ViewModel封面变化时覆盖本地加载的封面
     LaunchedEffect(vmCoverUri) {
         if (vmCoverUri != null) {
             coverUri = vmCoverUri

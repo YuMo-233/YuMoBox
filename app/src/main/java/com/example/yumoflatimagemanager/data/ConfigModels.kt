@@ -32,6 +32,8 @@ data class AlbumConfig(
     val gridColumns: MutableMap<String, OrientationGridColumns> = mutableMapOf(),
     // 相册排序配置，key为相册ID，value为排序配置
     val sortConfigs: MutableMap<String, SortConfig> = mutableMapOf(),
+    // 标签相册封面URI缓存，key为 "tag_$tagId"，value为封面URI字符串
+    val tagCoverUris: MutableMap<String, String> = mutableMapOf(),
     // 相册列表排序配置（自定义相册）
     var albumsSortConfig: SortConfig = SortConfig(SortType.MODIFY_TIME, SortDirection.DESCENDING),
     // 主要相册排序配置

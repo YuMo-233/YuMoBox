@@ -2968,6 +2968,9 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                     val tagId = album.id.removePrefix("tag_").toLongOrNull()
                     if (tagId != null) {
                         tagCoverUris = tagCoverUris + (tagId to newCoverUri)
+                        val cfg = ConfigManager.readAlbumConfig()
+                        cfg.tagCoverUris[album.id] = newCoverUri.toString()
+                        ConfigManager.writeAlbumConfig(cfg)
                     }
                 } else {
                     when (album.type) {
@@ -3000,6 +3003,9 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             }
             if (newCoverUri != null) {
                 tagCoverUris = tagCoverUris + (tagId to newCoverUri)
+                val albumConfig = ConfigManager.readAlbumConfig()
+                albumConfig.tagCoverUris["tag_$tagId"] = newCoverUri.toString()
+                ConfigManager.writeAlbumConfig(albumConfig)
             }
         }
     }
