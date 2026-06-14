@@ -57,6 +57,7 @@ object AppBarMenuHelper {
 
         val currentSortConfig = sortConfig ?: selectedAlbum?.sortConfig ?: return
         val currentAlbum = selectedAlbum
+        val context = LocalContext.current
 
         Box {
             IconButton(onClick = {
@@ -124,6 +125,7 @@ object AppBarMenuHelper {
                             val newRandomConfig = globalRandomConfig.copy(mode = RandomMode.FULL_RANDOM)
                             val newConfig = SortConfig(SortType.RANDOM, currentSortConfig.direction, newRandomConfig)
                             if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
+                            android.widget.Toast.makeText(context, "完全随机", android.widget.Toast.LENGTH_SHORT).show()
                             showSortSubMenu = false
                             showRandomSubMenu = false
                         }
@@ -151,6 +153,7 @@ object AppBarMenuHelper {
                             val newRandomConfig = globalRandomConfig.copy(mode = RandomMode.RELEVANCE_RANDOM)
                             val newConfig = SortConfig(SortType.RANDOM, currentSortConfig.direction, newRandomConfig)
                             if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
+                            android.widget.Toast.makeText(context, "时间相关性随机", android.widget.Toast.LENGTH_SHORT).show()
                             showSortSubMenu = false
                             showRandomSubMenu = false
                         }
@@ -178,6 +181,7 @@ object AppBarMenuHelper {
                                 if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
                             }
                             viewModel.triggerRandomRefresh()
+                            android.widget.Toast.makeText(context, "重新随机排序", android.widget.Toast.LENGTH_SHORT).show()
                             showSortSubMenu = false
                             showRandomSubMenu = false
                         }
@@ -205,6 +209,7 @@ object AppBarMenuHelper {
                         onClick = {
                             val newConfig = SortConfig(SortType.CAPTURE_TIME, currentSortConfig.direction)
                             if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
+                            android.widget.Toast.makeText(context, "按拍摄时间", android.widget.Toast.LENGTH_SHORT).show()
                             showSortSubMenu = false
                         }
                     )
@@ -229,6 +234,7 @@ object AppBarMenuHelper {
                         onClick = {
                             val newConfig = SortConfig(SortType.MODIFY_TIME, currentSortConfig.direction)
                             if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
+                            android.widget.Toast.makeText(context, "按修改时间", android.widget.Toast.LENGTH_SHORT).show()
                             showSortSubMenu = false
                         }
                     )
@@ -253,6 +259,7 @@ object AppBarMenuHelper {
                         onClick = {
                             val newConfig = SortConfig(SortType.CREATE_TIME, currentSortConfig.direction)
                             if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
+                            android.widget.Toast.makeText(context, "按创建时间", android.widget.Toast.LENGTH_SHORT).show()
                             showSortSubMenu = false
                         }
                     )
@@ -277,6 +284,7 @@ object AppBarMenuHelper {
                         onClick = {
                             val newConfig = SortConfig(SortType.NAME, currentSortConfig.direction)
                             if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
+                            android.widget.Toast.makeText(context, "按名称", android.widget.Toast.LENGTH_SHORT).show()
                             showSortSubMenu = false
                         }
                     )
@@ -301,6 +309,7 @@ object AppBarMenuHelper {
                         onClick = {
                             val newConfig = SortConfig(SortType.SIZE, currentSortConfig.direction)
                             if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
+                            android.widget.Toast.makeText(context, "按大小", android.widget.Toast.LENGTH_SHORT).show()
                             showSortSubMenu = false
                         }
                     )
@@ -356,6 +365,8 @@ object AppBarMenuHelper {
                             val newDirection = if (currentSortConfig.direction == SortDirection.ASCENDING) SortDirection.DESCENDING else SortDirection.ASCENDING
                             val newConfig = SortConfig(currentSortConfig.type, newDirection)
                             if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
+                            val directionText = if (newDirection == SortDirection.ASCENDING) "正序 ↑" else "倒序 ↓"
+                            android.widget.Toast.makeText(context, directionText, android.widget.Toast.LENGTH_SHORT).show()
                             showSortSubMenu = false
                         }
                     )
