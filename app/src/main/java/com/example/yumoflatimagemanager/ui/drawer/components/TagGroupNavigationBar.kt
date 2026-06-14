@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -89,6 +90,7 @@ fun TagGroupNavigationBar(
     var tagSearchQuery by remember { mutableStateOf("") }
 
     var isManagementExpanded by remember { mutableStateOf(false) }
+    var showHelpDialog by remember { mutableStateOf(false) }
 
     val coroutineScope = rememberCoroutineScope()
 
@@ -211,6 +213,17 @@ fun TagGroupNavigationBar(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f)
                     )
+                    IconButton(
+                        onClick = { showHelpDialog = true },
+                        modifier = Modifier.size(24.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+                            contentDescription = "帮助",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                     TextButton(
                         onClick = { isManagementExpanded = false }
                     ) {
@@ -454,6 +467,61 @@ fun TagGroupNavigationBar(
                 }
             },
             dismissButton = null
+        )
+    }
+
+    if (showHelpDialog) {
+        AlertDialog(
+            onDismissRequest = { showHelpDialog = false },
+            title = {
+                Text(
+                    text = "标签组管理",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    HelpItem(
+                        title = "筛选标签",
+                        description = "单击某个标签组，抽屉只显示该组标签"
+                    )
+                    HelpItem(
+                        title = "管理标签组",
+                        description = "面板中可拖拽排序、新建、重命名或删除"
+                    )
+                    HelpItem(
+                        title = "编辑标签组",
+                        description = "双击标签组（默认组除外），可分配或移除标签"
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showHelpDialog = false }) {
+                    Text("知道了")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun HelpItem(
+    title: String,
+    description: String
+) {
+    Column {
+        Text(
+            text = title,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = description,
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
