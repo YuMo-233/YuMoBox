@@ -339,6 +339,18 @@ fun TagGroupNavigationBar(
 
                     val tagScrollState = rememberScrollState()
 
+                    // 拼音搜索匹配
+                    val matchedTags = remember(tagSearchQuery, allTags) {
+                        if (tagSearchQuery.isBlank()) {
+                            allTags
+                        } else {
+                            allTags.mapNotNull { tag ->
+                                val result = com.example.yumoflatimagemanager.utils.PinyinUtils.matchWithScore(tag.name, tagSearchQuery)
+                                if (result.matched) tag to result.score else null
+                            }.sortedByDescending { it.second }.map { it.first }
+                        }
+                    }
+
                     @OptIn(ExperimentalLayoutApi::class)
                     FlowRow(
                         modifier = Modifier
@@ -347,8 +359,7 @@ fun TagGroupNavigationBar(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        allTags.forEach { tag ->
-                            if (tagSearchQuery.isBlank() || tag.name.contains(tagSearchQuery, ignoreCase = true)) {
+                        matchedTags.forEach { tag ->
                                 val isSelected = selectedTags.contains(tag.id)
                                 val backgroundColor = if (isSelected) {
                                     MaterialTheme.colorScheme.primary
@@ -382,7 +393,6 @@ fun TagGroupNavigationBar(
                                 }
                             }
                         }
-                    }
 
                     Spacer(modifier = Modifier.height(12.dp))
                 }
