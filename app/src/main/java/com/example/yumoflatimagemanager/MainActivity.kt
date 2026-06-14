@@ -684,58 +684,6 @@ private fun ReferenceSnackbar(
                 )
             }
             
-            // 显示相册选择屏幕 - 使用AnimatedVisibility添加动画
-            AnimatedVisibility(
-                visible = viewModel.showAlbumSelectionScreen,
-                enter = slideInHorizontally(
-                    initialOffsetX = { -it },
-                    animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                ) + fadeIn(
-                    animationSpec = tween(durationMillis = 200)
-                ),
-                exit = when (viewModel.albumSelectionExitAnimation) {
-                    AlbumSelectionExitAnimation.SLIDE_OUT -> slideOutHorizontally(
-                        targetOffsetX = { -it },
-                        animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                    ) + fadeOut(
-                        animationSpec = tween(durationMillis = 200)
-                    )
-                    AlbumSelectionExitAnimation.FADE_OUT -> fadeOut(
-                        animationSpec = tween(durationMillis = 250, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                    )
-                },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .zIndex(1000f) // 确保在最顶层
-            ) {
-                AlbumSelectionScreen(
-                    albums = viewModel.albums,
-                    onAlbumSelected = { album ->
-                        viewModel.selectTargetAlbum(album)
-                    },
-                    onCancel = {
-                        viewModel.hideAlbumSelection()
-                    }
-                )
-            }
-            
-            // 显示移动/复制选择对话框
-            if (viewModel.showMoveCopyDialog && viewModel.selectedTargetAlbum != null) {
-                MoveCopyDialog(
-                    targetAlbum = viewModel.selectedTargetAlbum!!,
-                    selectedCount = viewModel.selectedImages.size,
-                    onMove = {
-                        viewModel.performMoveOperation()
-                    },
-                    onCopy = {
-                        viewModel.performCopyOperation()
-                    },
-                    onCancel = {
-                        viewModel.hideMoveCopyDialog()
-                    }
-                )
-            }
-            
             // 显示操作进度对话框
             if (viewModel.showOperationProgressDialog) {
                 OperationProgressDialog(
@@ -776,27 +724,6 @@ private fun ReferenceSnackbar(
             }
             
             
-            // 标签选择全屏页面
-            AnimatedVisibility(
-                visible = viewModel.showTagSelectionDialog,
-                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .zIndex(1000f) // 确保在最顶层
-            ) {
-                TagSelectionScreen(
-                    tagsFlow = viewModel.tagsFlow,
-                    selectedTagIds = viewModel.selectedTagIdsForOperation,
-                    onToggleTag = { viewModel.toggleTagSelection(it) },
-                    onConfirm = { viewModel.addSelectedTagsToImages() },
-                    onRemove = { viewModel.removeSelectedTagsFromImages() },
-                    onCancel = { viewModel.hideTagSelectionDialog() },
-                    onCreateTag = {}, // 不再使用，直接在组件内处理
-                    viewModel = viewModel
-                )
-            }
-
             // 分类相册编辑页面
             AnimatedVisibility(
                 visible = currentScreen is Screen.AlbumEdit,
@@ -989,6 +916,79 @@ private fun ReferenceSnackbar(
                     onDismiss = { drawerController.closeVirtualAlbum() }
                 )
             }
+        }
+
+        // 相册选择全屏页面 - 放在外层 Box 确保覆盖虚拟相册
+        AnimatedVisibility(
+            visible = viewModel.showAlbumSelectionScreen,
+            enter = slideInHorizontally(
+                initialOffsetX = { -it },
+                animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            ) + fadeIn(
+                animationSpec = tween(durationMillis = 200)
+            ),
+            exit = when (viewModel.albumSelectionExitAnimation) {
+                AlbumSelectionExitAnimation.SLIDE_OUT -> slideOutHorizontally(
+                    targetOffsetX = { -it },
+                    animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                ) + fadeOut(
+                    animationSpec = tween(durationMillis = 200)
+                )
+                AlbumSelectionExitAnimation.FADE_OUT -> fadeOut(
+                    animationSpec = tween(durationMillis = 250, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                )
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(300f)
+        ) {
+            AlbumSelectionScreen(
+                albums = viewModel.albums,
+                onAlbumSelected = { album ->
+                    viewModel.selectTargetAlbum(album)
+                },
+                onCancel = {
+                    viewModel.hideAlbumSelection()
+                }
+            )
+        }
+
+        // 移动/复制选择对话框 - 放在外层 Box 确保覆盖虚拟相册
+        if (viewModel.showMoveCopyDialog && viewModel.selectedTargetAlbum != null) {
+            MoveCopyDialog(
+                targetAlbum = viewModel.selectedTargetAlbum!!,
+                selectedCount = viewModel.selectedImages.size,
+                onMove = {
+                    viewModel.performMoveOperation()
+                },
+                onCopy = {
+                    viewModel.performCopyOperation()
+                },
+                onCancel = {
+                    viewModel.hideMoveCopyDialog()
+                }
+            )
+        }
+
+        // 标签选择全屏页面 - 放在外层 Box 确保覆盖虚拟相册
+        AnimatedVisibility(
+            visible = viewModel.showTagSelectionDialog,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(300f)
+        ) {
+            TagSelectionScreen(
+                tagsFlow = viewModel.tagsFlow,
+                selectedTagIds = viewModel.selectedTagIdsForOperation,
+                onToggleTag = { viewModel.toggleTagSelection(it) },
+                onConfirm = { viewModel.addSelectedTagsToImages() },
+                onRemove = { viewModel.removeSelectedTagsFromImages() },
+                onCancel = { viewModel.hideTagSelectionDialog() },
+                onCreateTag = {}, // 不再使用，直接在组件内处理
+                viewModel = viewModel
+            )
         }
 
         // Snackbar显示 - 移到最外层确保最高层级
