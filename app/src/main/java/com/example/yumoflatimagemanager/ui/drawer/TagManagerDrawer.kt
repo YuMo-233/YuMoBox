@@ -157,7 +157,8 @@ fun TagManagerDrawer(
             .fillMaxHeight()
             .width(320.dp)
             .offset(x = offsetX.dp)
-            .zIndex(10f),
+            .zIndex(10f)
+            .imePadding(),
         shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp), // 改为右边圆角
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 8.dp
