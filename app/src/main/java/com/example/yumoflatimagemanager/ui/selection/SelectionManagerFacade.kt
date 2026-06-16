@@ -57,12 +57,6 @@ interface SelectionManagerFacade : SelectionManager {
     
     // 是否正在拖拽
     val isDragging: Boolean
-    
-    // 图片点击处理器
-    val imageClickHandler: Any?
-    
-    // 拖拽选择处理器
-    val dragSelectionHandler: Any?
 }
 
 /**
@@ -81,10 +75,6 @@ class SelectionManagerFacadeImpl(
     // 回调函数
     private var onImageView: ((ImageItem) -> Unit)? = null
     private var onSelectionChange: ((List<ImageItem>) -> Unit)? = null
-    
-    // 处理器引用
-    override val imageClickHandler: Any? = null
-    override val dragSelectionHandler: Any? = null
     
     enum class DragMode { SELECT, DESELECT }
     

@@ -33,7 +33,7 @@ fun AlbumDetailLayout(
     drawerController: DrawerController
 ) {
     // 获取当前Activity实例
-    val activity = LocalContext.current as Activity
+    val activity = LocalContext.current as? Activity ?: return
     
     // 收集过滤后的图片 StateFlow
     val filteredImages by viewModel.filteredImagesFlow.collectAsState()
