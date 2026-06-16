@@ -12,9 +12,11 @@
 /build
 /captures
 /.trae
+/.reasonix
 /platform-tools
 .externalNativeBuild
 .cxx
 *.log
 *.salive
 local.properties
+
