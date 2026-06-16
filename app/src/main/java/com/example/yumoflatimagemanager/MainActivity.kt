@@ -72,7 +72,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import android.content.Intent
 import android.net.Uri
-import androidx.core.view.WindowCompat
 import android.provider.MediaStore
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
@@ -196,7 +195,6 @@ class MainActivity : ComponentActivity() {
     
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
         
         drawerController.attach(this)
         
