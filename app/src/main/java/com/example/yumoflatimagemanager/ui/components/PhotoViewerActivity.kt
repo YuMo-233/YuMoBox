@@ -1091,7 +1091,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                 val imageHeight = drawable.intrinsicHeight
 
                 val threshold = ConfigManager.readAlbumConfig().pixelArtThreshold
-                if (minOf(imageWidth, imageHeight) < threshold) {
+                if (minOf(imageWidth, imageHeight) <= threshold) {
                     val bd = drawable as? android.graphics.drawable.BitmapDrawable
                     if (bd != null) {
                         bd.paint.isFilterBitmap = false
@@ -1394,12 +1394,17 @@ class PhotoViewerActivity : AppCompatActivity() {
                 
                 listener(
                     onSuccess = { _, _ ->
-                        // 图片加载完成后，延迟设置缩放参数避免与用户操作冲突
+                        val d = photoView.drawable
+                        if (d is android.graphics.drawable.BitmapDrawable) {
+                            val t = ConfigManager.readAlbumConfig().pixelArtThreshold
+                            if (minOf(d.intrinsicWidth, d.intrinsicHeight) <= t) {
+                                d.paint.isFilterBitmap = false
+                            }
+                        }
                         photoView.postDelayed({
                             setupPhotoViewScaling(photoView)
-                        }, 100) // 100ms延迟，确保图片完全渲染
+                        }, 100)
                         
-                        // 根据内存情况决定是否加载高分辨率版本
                         if (shouldLoadHighRes) {
                             loadHighResolutionVersion(photoView, uri, imageInfo, holder)
                         } else {
@@ -1503,7 +1508,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                     
                     inDither = true
                     val pixelArtThreshold = ConfigManager.readAlbumConfig().pixelArtThreshold
-                    val isPixelArt = minOf(imageInfo.width, imageInfo.height) < pixelArtThreshold
+                    val isPixelArt = minOf(imageInfo.width, imageInfo.height) <= pixelArtThreshold
                     inScaled = !isPixelArt
                     inPurgeable = false // 禁用可回收，保证质量
                     inInputShareable = false // 禁用共享，保证质量
@@ -1585,10 +1590,16 @@ class PhotoViewerActivity : AppCompatActivity() {
                         placeholder(R.drawable.ic_launcher_foreground)
                 listener(
                     onSuccess = { _, _ ->
-                        // 图片加载完成后，延迟设置缩放参数避免与用户操作冲突
+                        val d = photoView.drawable
+                        if (d is android.graphics.drawable.BitmapDrawable) {
+                            val t = ConfigManager.readAlbumConfig().pixelArtThreshold
+                            if (minOf(d.intrinsicWidth, d.intrinsicHeight) <= t) {
+                                d.paint.isFilterBitmap = false
+                            }
+                        }
                         photoView.postDelayed({
                             setupPhotoViewScaling(photoView)
-                        }, 100) // 100ms延迟，确保图片完全渲染
+                        }, 100)
                     },
                     onError = { _, _ ->
                         android.util.Log.e("PhotoViewer", "Failed to load standard image: $uri")
@@ -1694,7 +1705,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                             inPreferredConfig = Bitmap.Config.ARGB_8888 // 使用最高质量
                             inDither = true
                             val pixelArtThreshold = ConfigManager.readAlbumConfig().pixelArtThreshold
-                            inScaled = minOf(options.outWidth, options.outHeight) >= pixelArtThreshold
+                            inScaled = !(minOf(options.outWidth, options.outHeight) <= pixelArtThreshold)
                             inPurgeable = false
                             inInputShareable = false
                         }
@@ -1918,7 +1929,7 @@ class PhotoViewerActivity : AppCompatActivity() {
         if (bitmap == null) return
         val threshold = ConfigManager.readAlbumConfig().pixelArtThreshold
         val shortestSide = minOf(bitmap.width, bitmap.height)
-        if (shortestSide < threshold) {
+        if (shortestSide <= threshold) {
             val drawable = BitmapDrawable(resources, bitmap)
             drawable.paint.isFilterBitmap = false
             photoView.setImageDrawable(drawable)
