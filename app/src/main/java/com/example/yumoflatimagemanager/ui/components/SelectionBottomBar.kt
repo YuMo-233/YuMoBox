@@ -63,7 +63,9 @@ fun SelectionBottomBar(
         showSecondaryMenu = false
     }
     
-    Box(modifier = modifier.fillMaxWidth()) {
+    Box(modifier = modifier
+        .fillMaxWidth()
+        .navigationBarsPadding()) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
