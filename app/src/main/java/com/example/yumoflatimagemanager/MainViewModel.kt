@@ -1374,9 +1374,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     // 主页面相册列表的网格列数
     var albumsGridColumnCount by mutableStateOf(4)
 
-    private fun hasStoragePermission(): Boolean {
-        return PermissionsManager.hasRequiredPermissions(context)
-    }
     
     /**
      * 获取当前屏幕方向
