@@ -46,20 +46,15 @@ fun UntaggedTagItem(
                 val isDoubleClick = currentTime - lastClickTime < 300
                 onClickTimeUpdate(currentTime)
                 
-                if (viewModel.selectedImages.isEmpty()) {
-                    val isExcluded = viewModel.excludedTagIds.contains(-1L)
-                    val isActive = viewModel.activeTagFilterIds.contains(-1L)
-                    
-                    if (isDoubleClick) {
-                        // 双击：切换排除模式
-                        viewModel.toggleTagExclusion(-1L)
-                    } else if (isExcluded || isActive) {
-                        // 单击：如果已处于排除或激活状态，取消选择
-                        viewModel.toggleTagFilter(-1L)
-                    } else {
-                        // 单击：未选择状态，进入激活模式
-                        viewModel.toggleTagFilter(-1L)
-                    }
+                val isExcluded = viewModel.excludedTagIds.contains(-1L)
+                val isActive = viewModel.activeTagFilterIds.contains(-1L)
+                
+                if (isDoubleClick) {
+                    viewModel.toggleTagExclusion(-1L)
+                } else if (isExcluded || isActive) {
+                    viewModel.toggleTagFilter(-1L)
+                } else {
+                    viewModel.toggleTagFilter(-1L)
                 }
             }
             .padding(horizontal = 8.dp, vertical = 6.dp),

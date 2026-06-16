@@ -93,28 +93,18 @@ fun TagItem(
                     val isDoubleClick = currentTime - lastClickTime < 300 // 300ms内为双击
                     lastClickTime = currentTime
                     
-                    if (viewModel.selectedImages.isNotEmpty()) {
-                        // 如果有选中的图片，点击标签可以添加或移除标签
-                        if (isTagApplied.value) {
-                            viewModel.removeTagFromSelected(tag.id)
-                        } else {
-                            viewModel.addTagToSelected(tag.id)
-                        }
+                    val isExcluded = viewModel.excludedTagIds.contains(tag.id)
+                    val isActive = viewModel.activeTagFilterIds.contains(tag.id)
+                    
+                    if (isDoubleClick) {
+                        // 双击：切换排除模式
+                        viewModel.toggleTagExclusion(tag.id)
+                    } else if (isExcluded || isActive) {
+                        // 单击：如果已处于排除或激活状态，取消选择
+                        viewModel.toggleTagFilter(tag.id)
                     } else {
-                        // 如果没有选中的图片，处理标签过滤/排除逻辑
-                        val isExcluded = viewModel.excludedTagIds.contains(tag.id)
-                        val isActive = viewModel.activeTagFilterIds.contains(tag.id)
-                        
-                        if (isDoubleClick) {
-                            // 双击：切换排除模式
-                            viewModel.toggleTagExclusion(tag.id)
-                        } else if (isExcluded || isActive) {
-                            // 单击：如果已处于排除或激活状态，取消选择
-                            viewModel.toggleTagFilter(tag.id)
-                        } else {
-                            // 单击：未选择状态，进入激活模式
-                            viewModel.toggleTagFilter(tag.id)
-                        }
+                        // 单击：未选择状态，进入激活模式
+                        viewModel.toggleTagFilter(tag.id)
                     }
                 }
                 .padding(horizontal = 8.dp, vertical = 6.dp),
