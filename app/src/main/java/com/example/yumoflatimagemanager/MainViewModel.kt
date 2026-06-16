@@ -1054,7 +1054,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                     if (first != null) return first
                 }
             }
-        } catch (_: Exception) { }
+        } catch (e: Exception) { Log.e("MainViewModel", "获取标签封面路径(JSON解析)失败", e) }
         // 3. 查文件存储的 TagData
         try {
             val tagData = com.example.yumoflatimagemanager.data.model.TagFileManager.readTag(tagId)
@@ -1066,7 +1066,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                     return tagData.mediaPaths.first()
                 }
             }
-        } catch (_: Exception) { }
+        } catch (e: Exception) { Log.e("MainViewModel", "获取标签封面路径(TagFile)失败", e) }
         // 4. 回退：查后代标签（子标签有图片则用子标签的图片做封面）
         try {
             val descendantIds = tagRepo.getDescendantTagIds(tagId).filter { it != tagId }
@@ -1074,7 +1074,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 val descendantPaths = tagRepo.getMediaPathsByAnyTag(descendantIds)
                 if (descendantPaths.isNotEmpty()) return descendantPaths.first()
             }
-        } catch (_: Exception) { }
+        } catch (e: Exception) { Log.e("MainViewModel", "获取标签封面路径(后代标签)失败", e) }
         return null
     }
 
