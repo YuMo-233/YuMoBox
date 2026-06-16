@@ -42,7 +42,9 @@ fun TagDrawerHost(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        content()
+        Box(modifier = Modifier.navigationBarsPadding()) {
+            content()
+        }
 
         if (showFab) {
             FloatingActionButton(
