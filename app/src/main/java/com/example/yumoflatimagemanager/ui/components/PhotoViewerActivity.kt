@@ -1862,30 +1862,34 @@ class PhotoViewerActivity : AppCompatActivity() {
                 val window = activity.window
 
                 if (_isFullscreen) {
-                    // 进入全屏
                     currentFullscreenVideoHolder = this
-                    window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                        @Suppress("DEPRECATION")
+                        window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                    }
                     hideSystemUI()
                     fullscreenButton.setImageResource(R.drawable.ic_fullscreen_exit)
                     activity.onFullscreenChanged(true)
                 } else {
-                    // 退出全屏
                     currentFullscreenVideoHolder = null
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                        @Suppress("DEPRECATION")
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                    }
                     showSystemUI()
                     fullscreenButton.setImageResource(R.drawable.ic_fullscreen_enter)
                     activity.onFullscreenChanged(false)
                 }
             }
 
-            /**
-             * 外部调用：强制退出全屏（页面切换时）
-             */
             fun exitFullscreenSilent() {
                 if (_isFullscreen) {
                     _isFullscreen = false
                     currentFullscreenVideoHolder = null
-                    this@PhotoViewerActivity.window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                        @Suppress("DEPRECATION")
+                        this@PhotoViewerActivity.window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                    }
                     fullscreenButton.setImageResource(R.drawable.ic_fullscreen_enter)
                 }
             }
@@ -1894,7 +1898,10 @@ class PhotoViewerActivity : AppCompatActivity() {
                 if (_isFullscreen) {
                     _isFullscreen = false
                     currentFullscreenVideoHolder = null
-                    this@PhotoViewerActivity.window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                        @Suppress("DEPRECATION")
+                        this@PhotoViewerActivity.window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                    }
                 }
                 playerView.player = null
                 player?.release()
