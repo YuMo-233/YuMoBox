@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.yumoflatimagemanager.MainViewModel
@@ -108,7 +109,8 @@ fun TagManagerDrawer(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     showSubTagAlbumButton: Boolean = true,
-    showScrim: Boolean = true
+    showScrim: Boolean = true,
+    imeBottomDp: Dp = 0.dp
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     
@@ -157,8 +159,7 @@ fun TagManagerDrawer(
             .fillMaxHeight()
             .width(320.dp)
             .offset(x = offsetX.dp)
-            .zIndex(10f)
-            .imePadding(),
+            .zIndex(10f),
         shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp), // 改为右边圆角
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 8.dp
@@ -168,7 +169,8 @@ fun TagManagerDrawer(
             drawerController = drawerController,
             onClose = onClose,
             dragChannel = dragChannel,
-            showSubTagAlbumButton = showSubTagAlbumButton
+            showSubTagAlbumButton = showSubTagAlbumButton,
+            imeBottomDp = imeBottomDp
         )
     }
 }
@@ -182,7 +184,8 @@ private fun TagManagerContent(
     drawerController: DrawerController,
     onClose: () -> Unit,
     dragChannel: Channel<Float>,
-    showSubTagAlbumButton: Boolean = true
+    showSubTagAlbumButton: Boolean = true,
+    imeBottomDp: Dp = 0.dp
 ) {
     val coroutineScope = rememberCoroutineScope()
     val tags by viewModel.tagsFlow.collectAsState(initial = emptyList())
@@ -350,7 +353,9 @@ private fun TagManagerContent(
             
             // 搜索栏和创建标签按钮
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = imeBottomDp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
