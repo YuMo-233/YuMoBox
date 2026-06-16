@@ -569,10 +569,12 @@ class WatermarkOverlayView @JvmOverloads constructor(
         canvas.scale(totalScale, totalScale)
         
         // 根据水印类型绘制
-        if (watermarkPreset != null && watermarkPreset!!.type == com.example.yumoflatimagemanager.data.WatermarkType.IMAGE && watermarkBitmap != null) {
+        val currentPreset = watermarkPreset
+        val currentBitmap = watermarkBitmap
+        if (currentPreset != null && currentPreset.type == com.example.yumoflatimagemanager.data.WatermarkType.IMAGE && currentBitmap != null) {
             // 绘制图片水印
-            val bitmap = watermarkBitmap!!
-            val preset = watermarkPreset!!
+            val bitmap = currentBitmap
+            val preset = currentPreset
             
             // 使用图片原始宽度作为基准（不包含PhotoView缩放）
             val drawable = photoView?.drawable
@@ -626,10 +628,10 @@ class WatermarkOverlayView @JvmOverloads constructor(
         val scaledHeight: Float
         val totalScale = watermarkScale * photoViewScale
         
-        if (watermarkPreset != null && watermarkPreset!!.type == com.example.yumoflatimagemanager.data.WatermarkType.IMAGE && watermarkBitmap != null) {
+        val preset = watermarkPreset ?: return
+        val bitmap = watermarkBitmap ?: return
+        if (preset.type == com.example.yumoflatimagemanager.data.WatermarkType.IMAGE) {
             // 图片水印边界
-            val bitmap = watermarkBitmap!!
-            val preset = watermarkPreset!!
             
             // 使用图片原始宽度作为基准（不包含PhotoView缩放）
             val drawable = photoView?.drawable

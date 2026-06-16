@@ -50,6 +50,7 @@ import kotlin.math.sqrt
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
 import com.example.yumoflatimagemanager.utils.VibrationHelper
 
 /**
@@ -169,7 +170,7 @@ fun SimplifiedImageCard(
         label = "selScale"
     )
 
-    Box(modifier = pointerModifier.scale(animatedScale)) {
+    Box(modifier = pointerModifier.scale(animatedScale).clipToBounds()) {
         // 简化的图片加载逻辑
         if (image.isVideo) {
             // 视频处理 - 保持原有功能

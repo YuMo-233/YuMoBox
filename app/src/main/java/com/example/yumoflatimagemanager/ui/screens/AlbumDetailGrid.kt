@@ -639,19 +639,19 @@ private fun estimateItemIndex(
     val rows = rowToItems.keys.sorted()
     
     val targetRow = when {
-        adjustedY < rowToItems[rows.first()]!!.first().offset.y -> rows.first()
-        adjustedY > rowToItems[rows.last()]!!.last().let { it.offset.y + it.size.height } -> rows.last()
+        adjustedY < (rowToItems[rows.first()]?.first()?.offset?.y ?: return null) -> rows.first()
+        adjustedY > (rowToItems[rows.last()]?.last()?.let { it.offset.y + it.size.height } ?: return null) -> rows.last()
         else -> rows.minByOrNull { row ->
-            val rowItems = rowToItems[row]!!
+            val rowItems = rowToItems[row] ?: return@minByOrNull Float.MAX_VALUE
             val rowTop = rowItems.minOf { it.offset.y }
             val rowBottom = rowItems.maxOf { it.offset.y + it.size.height }
             val rowCenter = (rowTop + rowBottom) / 2f
             kotlin.math.abs(adjustedY - rowCenter)
-        } ?: rows.first()
+        } ?: return null
     }
     
     // 在该行中找到最靠近的列
-    val rowItems = rowToItems[targetRow]!!.sortedBy { it.offset.x }
+    val rowItems = rowToItems[targetRow]?.sortedBy { it.offset.x } ?: return null
     val targetItem = when {
         position.x < rowItems.first().offset.x -> rowItems.first()
         position.x > rowItems.last().let { it.offset.x + it.size.width } -> rowItems.last()
@@ -686,10 +686,7 @@ private fun findItemAtPositionOptimized(
     val spatialIndex = mutableMapOf<Int, MutableList<LazyGridItemInfo>>()
     visibleItems.forEach { itemInfo ->
         val row = itemInfo.index / spanCount
-        if (!spatialIndex.containsKey(row)) {
-            spatialIndex[row] = mutableListOf()
-        }
-        spatialIndex[row]!!.add(itemInfo)
+        spatialIndex.getOrPut(row) { mutableListOf() }.add(itemInfo)
     }
     
     // 快速查找：先按行过滤，再按列过滤
@@ -714,8 +711,8 @@ private fun findTargetRow(
     val lastRow = rows.last()
     
     // 获取边界信息
-    val firstRowTop = spatialIndex[firstRow]!!.minOf { it.offset.y }
-    val lastRowBottom = spatialIndex[lastRow]!!.maxOf { it.offset.y + it.size.height }
+    val firstRowTop = spatialIndex[firstRow]?.minOf { it.offset.y } ?: return 0
+    val lastRowBottom = spatialIndex[lastRow]?.maxOf { it.offset.y + it.size.height } ?: return 0
     
     return when {
         adjustedY < firstRowTop -> firstRow
@@ -723,7 +720,7 @@ private fun findTargetRow(
         else -> {
             // 二分查找最近的行
             rows.minByOrNull { row ->
-                val rowItems = spatialIndex[row]!!
+                val rowItems = spatialIndex[row] ?: return@minByOrNull Float.MAX_VALUE
                 val top = rowItems.minOf { it.offset.y }
                 val bottom = rowItems.maxOf { it.offset.y + it.size.height }
                 val center = (top + bottom) / 2f
