@@ -181,13 +181,8 @@ fun AlbumCard(
                         )
                     }
                 } else {
-                    val coverPainter = rememberSmartCoverPainter(
-                        uri = album.coverUri,
-                        onSuccess = {},
-                        onError = { imageLoadError = true }
-                    )
-                    Image(
-                        painter = coverPainter,
+                    PixelArtAsyncImage(
+                        model = album.coverUri,
                         contentDescription = album.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
