@@ -67,8 +67,8 @@ fun SelectionBottomBar(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp),
-            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+                .padding(start = 12.dp, bottom = 12.dp, end = 12.dp),
+            shape = RoundedCornerShape(16.dp),
             shadowElevation = 8.dp,
             color = MaterialTheme.colorScheme.surface
         ) {
