@@ -55,8 +55,7 @@ object SecureModeManager {
      * @return 是否正在处理（暂时返回 false）
      */
     fun isProcessing(): Boolean {
-        // TODO: 实现真正的处理状态检查
-        return false
+        return processing.get()
     }
     
     /**
