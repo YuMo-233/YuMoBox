@@ -164,35 +164,38 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     
     val availableThemePresets = com.example.yumoflatimagemanager.data.ThemePresets.allPresets
     
-    // 文件操作相关状态
-    var showAlbumSelectionScreen by mutableStateOf(false)
-        private set
-    
-    // 相册选择屏幕的退出动画类型
+    // 媒体操作状态管理器（管理删除/移动/复制/水印的 UI 状态）
+    val mediaOpState = com.example.yumoflatimagemanager.ui.MediaOperationStateManager()
+    // 以下为兼容委托属性（保持对外接口不变，新代码请直接使用 mediaOpState）
+    var showAlbumSelectionScreen
+        get() = mediaOpState.showAlbumSelectionScreen
+        set(v) { mediaOpState.showAlbumSelectionScreen = v }
+    // 相册选择屏幕的退出动画类型（使用 MainViewModel 原有枚举）
     var albumSelectionExitAnimation by mutableStateOf(AlbumSelectionExitAnimation.SLIDE_OUT)
         private set
-    
-    var showMoveCopyDialog by mutableStateOf(false)
-        private set
-    
-    var selectedTargetAlbum by mutableStateOf<Album?>(null)
-        private set
-    
-    var showOperationProgressDialog by mutableStateOf(false)
-        private set
-    
-    var operationProgress by mutableStateOf(0)
-        private set
-    
-    var operationTotal by mutableStateOf(0)
-        private set
-    
-    var currentOperationFileName by mutableStateOf("")
-        private set
-    
+    var showMoveCopyDialog
+        get() = mediaOpState.showMoveCopyDialog
+        set(v) { mediaOpState.showMoveCopyDialog = v }
+    var selectedTargetAlbum
+        get() = mediaOpState.selectedTargetAlbum
+        set(v) { mediaOpState.selectedTargetAlbum = v }
+    var showOperationProgressDialog
+        get() = mediaOpState.showProgressDialog
+        set(v) { mediaOpState.showProgressDialog = v }
+    var operationProgress
+        get() = mediaOpState.operationProgress
+        set(v) { mediaOpState.operationProgress = v }
+    var operationTotal
+        get() = mediaOpState.operationTotal
+        set(v) { mediaOpState.operationTotal = v }
+    var currentOperationFileName
+        get() = mediaOpState.currentOperationFileName
+        set(v) { mediaOpState.currentOperationFileName = v }
+
     // 删除确认对话框
-    var showDeleteConfirmDialog by mutableStateOf(false)
-        private set
+    var showDeleteConfirmDialog
+        get() = mediaOpState.showDeleteConfirmDialog
+        set(v) { mediaOpState.showDeleteConfirmDialog = v }
 
     // 私有相册确认对话框
     var showPrivateAlbumConfirmDialog by mutableStateOf(false)
@@ -218,8 +221,10 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     var selectedWatermarkSaveOption by mutableStateOf<com.example.yumoflatimagemanager.data.WatermarkSaveOption?>(null)
         private set
     
-    var deleteConfirmMessage by mutableStateOf("")
-        private set
+    var deleteConfirmMessage
+        get() = mediaOpState.deleteConfirmMessage
+        set(v) { mediaOpState.deleteConfirmMessage = v }
+
     
     
     private var currentOperationJob: kotlinx.coroutines.Job? = null
