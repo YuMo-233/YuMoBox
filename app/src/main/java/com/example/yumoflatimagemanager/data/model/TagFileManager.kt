@@ -48,7 +48,9 @@ object TagFileManager {
      * @return 标签存储根目录
      */
     fun getTagsRootDirectory(): File {
-        return File(Environment.getExternalStorageDirectory(), "$YUMOBOX_DIR_NAME/$TAGS_DIR_NAME")
+        return File(com.example.yumoflatimagemanager.utils.StoragePathCompat.getYuMoBoxDirectory(
+            com.example.yumoflatimagemanager.AppApplication.appContext
+        ), TAGS_DIR_NAME)
     }
     
     /**

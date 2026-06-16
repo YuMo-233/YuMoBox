@@ -100,7 +100,7 @@ object AlbumPathManager {
                     val relativePath = cursor.getString(relativePathIndex)
                     
                     // 构建完整路径
-                    val externalStorageDir = Environment.getExternalStorageDirectory().absolutePath
+                    val externalStorageDir = com.example.yumoflatimagemanager.utils.StoragePathCompat.getExternalStorageDirectory(context).absolutePath
                     val fullPath = "$externalStorageDir/$relativePath"
                     val file = File(fullPath)
                     if (file.exists() && file.isDirectory) {
@@ -113,7 +113,7 @@ object AlbumPathManager {
         }
 
         // 如果通过bucket_display_name没有找到，尝试直接使用albumId作为路径
-        val directPath = if (albumId.startsWith(File.separator)) albumId else "${Environment.getExternalStorageDirectory().absolutePath}/$albumId"
+        val directPath = if (albumId.startsWith(File.separator)) albumId else "${com.example.yumoflatimagemanager.utils.StoragePathCompat.getExternalStorageDirectory(context).absolutePath}/$albumId"
         val directFile = File(directPath)
         if (directFile.exists() && directFile.isDirectory) {
             paths.add(directFile.absolutePath)
@@ -144,7 +144,7 @@ object AlbumPathManager {
             potentialPaths.add(if (albumId.startsWith(File.separator)) {
                 albumId
             } else {
-                "${Environment.getExternalStorageDirectory().absolutePath}/$albumId"
+                "${com.example.yumoflatimagemanager.utils.StoragePathCompat.getExternalStorageDirectory(context).absolutePath}/$albumId"
             })
             
             // 检查是否可能是私密相册（带有点号前缀）
@@ -152,7 +152,7 @@ object AlbumPathManager {
             potentialPaths.add(if (privateAlbumId.startsWith(File.separator)) {
                 privateAlbumId
             } else {
-                "${Environment.getExternalStorageDirectory().absolutePath}/${privateAlbumId}"
+                "${com.example.yumoflatimagemanager.utils.StoragePathCompat.getExternalStorageDirectory(context).absolutePath}/${privateAlbumId}"
             })
             
             // 检查所有直接路径
@@ -222,13 +222,13 @@ object AlbumPathManager {
                 cursor?.close()
             }
 
-            // 尝试常见的相册路径模式
+            val externalStorage = com.example.yumoflatimagemanager.utils.StoragePathCompat.getExternalStorageDirectory(context).absolutePath
             val commonPaths = arrayOf(
-                "${Environment.getExternalStorageDirectory().absolutePath}/DCIM/$albumId",
-                "${Environment.getExternalStorageDirectory().absolutePath}/Pictures/$albumId",
-                "${Environment.getExternalStorageDirectory().absolutePath}/Download/$albumId",
-                "${Environment.getExternalStorageDirectory().absolutePath}/DCIM/.thumbnails/$albumId",
-                "${Environment.getExternalStorageDirectory().absolutePath}/Android/data/${context.packageName}/files/$albumId"
+                "$externalStorage/DCIM/$albumId",
+                "$externalStorage/Pictures/$albumId",
+                "$externalStorage/Download/$albumId",
+                "$externalStorage/DCIM/.thumbnails/$albumId",
+                "${context.getExternalFilesDir(null)?.absolutePath}/$albumId"
             )
             
             for (path in commonPaths) {
@@ -250,7 +250,7 @@ object AlbumPathManager {
             )
             
             for (dir in publicDirs) {
-                val publicPath = "${Environment.getExternalStorageDirectory().absolutePath}/$dir/$albumId"
+                val publicPath = "$externalStorage/$dir/$albumId"
                 val publicFile = File(publicPath)
                 if (publicFile.exists() && publicFile.isDirectory) {
                     if (!paths.contains(publicPath)) {

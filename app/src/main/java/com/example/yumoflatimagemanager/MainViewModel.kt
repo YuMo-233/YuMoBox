@@ -2467,24 +2467,21 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 val targetPath = when (targetAlbum.type) {
                     com.example.yumoflatimagemanager.data.AlbumType.MAIN -> {
                         when (targetAlbum.id) {
-                            "all" -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).absolutePath
-                            "video" -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES).absolutePath
-                            "camera" -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM).absolutePath + "/Camera"
-                            "screenshot" -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).absolutePath + "/Screenshots"
-                            else -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).absolutePath
+                            "all" -> com.example.yumoflatimagemanager.utils.StoragePathCompat.getPublicDirectory(context, android.os.Environment.DIRECTORY_PICTURES).absolutePath
+                            "video" -> com.example.yumoflatimagemanager.utils.StoragePathCompat.getPublicDirectory(context, android.os.Environment.DIRECTORY_MOVIES).absolutePath
+                            "camera" -> com.example.yumoflatimagemanager.utils.StoragePathCompat.getPublicDirectory(context, android.os.Environment.DIRECTORY_DCIM).absolutePath + "/Camera"
+                            "screenshot" -> com.example.yumoflatimagemanager.utils.StoragePathCompat.getPublicDirectory(context, android.os.Environment.DIRECTORY_PICTURES).absolutePath + "/Screenshots"
+                            else -> com.example.yumoflatimagemanager.utils.StoragePathCompat.getPublicDirectory(context, android.os.Environment.DIRECTORY_PICTURES).absolutePath
                         }
                     }
                     com.example.yumoflatimagemanager.data.AlbumType.CUSTOM -> {
-                        // 自定义相册路径
-                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).absolutePath + "/" + targetAlbum.name
+                        com.example.yumoflatimagemanager.utils.StoragePathCompat.getPublicDirectory(context, android.os.Environment.DIRECTORY_PICTURES).absolutePath + "/" + targetAlbum.name
                     }
                     com.example.yumoflatimagemanager.data.AlbumType.SYSTEM -> {
-                        // 系统相册路径
-                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).absolutePath
+                        com.example.yumoflatimagemanager.utils.StoragePathCompat.getPublicDirectory(context, android.os.Environment.DIRECTORY_PICTURES).absolutePath
                     }
                     com.example.yumoflatimagemanager.data.AlbumType.GROUPED -> {
-                        // 分类相册是虚拟相册，使用默认图片路径
-                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).absolutePath
+                        com.example.yumoflatimagemanager.utils.StoragePathCompat.getPublicDirectory(context, android.os.Environment.DIRECTORY_PICTURES).absolutePath
                     }
                 }
                 

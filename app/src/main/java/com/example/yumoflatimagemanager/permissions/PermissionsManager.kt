@@ -149,7 +149,7 @@ object PermissionsManager {
     private fun canAccessPublicStorage(context: Context): Boolean {
         return try {
             // 尝试访问DCIM目录
-            val dcimDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM)
+            val dcimDir = com.example.yumoflatimagemanager.utils.StoragePathCompat.getPublicDirectory(context, android.os.Environment.DIRECTORY_DCIM)
             // 检查目录是否存在且可读写
             dcimDir.exists() || dcimDir.mkdirs()
         } catch (e: Exception) {

@@ -1,12 +1,18 @@
 package com.example.yumoflatimagemanager
 
 import android.app.Application
+import android.content.Context
 import com.example.yumoflatimagemanager.startup.BackgroundInitService
 
 class AppApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        // 非关键初始化移到后台Service，不阻塞启动
+        appContext = this
         BackgroundInitService.start(this)
+    }
+
+    companion object {
+        lateinit var appContext: Context
+            private set
     }
 }

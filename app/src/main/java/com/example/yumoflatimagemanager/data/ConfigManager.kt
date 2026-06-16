@@ -64,7 +64,9 @@ object ConfigManager {
      * @return 配置存储根目录
      */
     fun getConfigRootDirectory(): File {
-        return File(Environment.getExternalStorageDirectory(), "$YUMOBOX_DIR_NAME/$CONFIG_DIR_NAME")
+        return File(com.example.yumoflatimagemanager.utils.StoragePathCompat.getYuMoBoxDirectory(
+            com.example.yumoflatimagemanager.AppApplication.appContext
+        ), CONFIG_DIR_NAME)
     }
     
     /**

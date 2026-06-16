@@ -410,10 +410,12 @@ object FileOperationManager {
             intent.data = uri
             context.sendBroadcast(intent)
             
-            // 发送媒体变更广播
-            val mediaIntent = Intent(Intent.ACTION_MEDIA_MOUNTED)
-            mediaIntent.data = Uri.parse("file://${Environment.getExternalStorageDirectory()}")
-            context.sendBroadcast(mediaIntent)
+            // 发送媒体变更广播（旧系统兼容，新系统用MediaScanner）
+            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) {
+                val mediaIntent = Intent(Intent.ACTION_MEDIA_MOUNTED)
+                mediaIntent.data = Uri.parse("file://${com.example.yumoflatimagemanager.utils.StoragePathCompat.getExternalStorageDirectory(context)}")
+                context.sendBroadcast(mediaIntent)
+            }
             
             Log.d(TAG, "已发送MediaStore刷新广播")
         } catch (e: Exception) {

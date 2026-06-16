@@ -83,7 +83,9 @@ object TagGroupFileManager {
      * @return 标签组存储根目录
      */
     fun getTagGroupsRootDirectory(): File {
-        return File(Environment.getExternalStorageDirectory(), "$YUMOBOX_DIR_NAME/$TAG_GROUPS_DIR_NAME")
+        return File(com.example.yumoflatimagemanager.utils.StoragePathCompat.getYuMoBoxDirectory(
+            com.example.yumoflatimagemanager.AppApplication.appContext
+        ), TAG_GROUPS_DIR_NAME)
     }
     
     /**
