@@ -209,6 +209,7 @@ fun SelectionBottomBar(
         }
     }
 }
+}
 
 /**
  * 私密按钮状态枚举
