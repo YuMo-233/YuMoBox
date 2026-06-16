@@ -1,6 +1,7 @@
 package com.example.yumoflatimagemanager.feature.tag.manager
 
 import com.example.yumoflatimagemanager.data.ConfigManager
+import com.example.yumoflatimagemanager.data.PrefKeys
 import com.example.yumoflatimagemanager.feature.tag.state.TagState
 
 /**
@@ -12,11 +13,11 @@ class TagPersistenceManager(
 ) {
     
     // 持久化键名
-    private val PREF_ACTIVE_TAGS = "active_tags"
-    private val PREF_EXCLUDED_TAGS = "excluded_tags"
-    private val PREF_EXPANDED_TAGS = "expanded_tags"
-    private val PREF_EXPANDED_REFERENCED_TAGS = "expanded_referenced_tags"
-    private val PREF_TAG_DRAWER_SCROLL_INDEX = "tag_drawer_scroll_index"
+    private val PREF_ACTIVE_TAGS = PrefKeys.ACTIVE_TAGS
+    private val PREF_EXCLUDED_TAGS = PrefKeys.EXCLUDED_TAGS
+    private val PREF_EXPANDED_TAGS = PrefKeys.EXPANDED_TAGS
+    private val PREF_EXPANDED_REFERENCED_TAGS = PrefKeys.EXPANDED_REFERENCED_TAGS
+    private val PREF_TAG_DRAWER_SCROLL_INDEX = PrefKeys.TAG_DRAWER_SCROLL_INDEX
     
     // ==================== 保存状态 ====================
     

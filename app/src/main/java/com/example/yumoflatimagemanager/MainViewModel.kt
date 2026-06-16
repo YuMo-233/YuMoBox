@@ -19,6 +19,7 @@ import com.example.yumoflatimagemanager.data.AlbumType
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.ConfigMigration
+import com.example.yumoflatimagemanager.data.PrefKeys
 import com.example.yumoflatimagemanager.data.TagConfig
 import com.example.yumoflatimagemanager.data.AlbumConfig
 import com.example.yumoflatimagemanager.data.ScrollPosition
@@ -233,13 +234,13 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     private var currentOperationJob: kotlinx.coroutines.Job? = null
 
     // 标签展开状态与滚动位置持久化key
-    private val PREF_ACTIVE_TAGS = "active_tags"
-    private val PREF_EXCLUDED_TAGS = "excluded_tags"
-    private val PREF_EXPANDED_TAGS = "expanded_tags"
-    private val PREF_EXPANDED_REFERENCED_TAGS = "expanded_referenced_tags"
-    private val PREF_TAG_DRAWER_SCROLL_INDEX = "tag_drawer_scroll_index"
-    private val PREF_GRID_SCROLL_INDEX = "grid_scroll_index"
-    private val PREF_GRID_SCROLL_OFFSET = "grid_scroll_offset"
+    private val PREF_ACTIVE_TAGS = PrefKeys.ACTIVE_TAGS
+    private val PREF_EXCLUDED_TAGS = PrefKeys.EXCLUDED_TAGS
+    private val PREF_EXPANDED_TAGS = PrefKeys.EXPANDED_TAGS
+    private val PREF_EXPANDED_REFERENCED_TAGS = PrefKeys.EXPANDED_REFERENCED_TAGS
+    private val PREF_TAG_DRAWER_SCROLL_INDEX = PrefKeys.TAG_DRAWER_SCROLL_INDEX
+    private val PREF_GRID_SCROLL_INDEX = PrefKeys.GRID_SCROLL_INDEX
+    private val PREF_GRID_SCROLL_OFFSET = PrefKeys.GRID_SCROLL_OFFSET
 
     // 过滤结果 StateFlow - 非阻塞式响应式数据流
     private val _filteredImagesFlow = MutableStateFlow<List<ImageItem>>(emptyList())

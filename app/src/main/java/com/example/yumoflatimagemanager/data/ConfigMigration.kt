@@ -35,13 +35,13 @@ object ConfigMigration {
     private const val PREF_ALBUMS_SORT_DIRECTION = "albums_sort_direction"
     
     // 标签配置相关键
-    private const val PREF_ACTIVE_TAGS = "active_tags"
-    private const val PREF_EXCLUDED_TAGS = "excluded_tags"
-    private const val PREF_EXPANDED_TAGS = "expanded_tags"
-    private const val PREF_EXPANDED_REFERENCED_TAGS = "expanded_referenced_tags"
-    private const val PREF_TAG_DRAWER_SCROLL_INDEX = "tag_drawer_scroll_index"
-    private const val PREF_GRID_SCROLL_INDEX = "grid_scroll_index"
-    private const val PREF_GRID_SCROLL_OFFSET = "grid_scroll_offset"
+    private const val PREF_ACTIVE_TAGS = PrefKeys.ACTIVE_TAGS
+    private const val PREF_EXCLUDED_TAGS = PrefKeys.EXCLUDED_TAGS
+    private const val PREF_EXPANDED_TAGS = PrefKeys.EXPANDED_TAGS
+    private const val PREF_EXPANDED_REFERENCED_TAGS = PrefKeys.EXPANDED_REFERENCED_TAGS
+    private const val PREF_TAG_DRAWER_SCROLL_INDEX = PrefKeys.TAG_DRAWER_SCROLL_INDEX
+    private const val PREF_GRID_SCROLL_INDEX = PrefKeys.GRID_SCROLL_INDEX
+    private const val PREF_GRID_SCROLL_OFFSET = PrefKeys.GRID_SCROLL_OFFSET
     
     // 水印配置相关键
     private const val PREF_WATERMARK_VISIBLE = "watermark_visible"

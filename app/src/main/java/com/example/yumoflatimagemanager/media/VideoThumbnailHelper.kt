@@ -16,6 +16,7 @@ import coil.request.ImageRequest
 object VideoThumbnailHelper {
     private const val TAG = "VideoThumbnailHelper"
     private const val THUMBNAIL_SIZE = 256
+    private val RETRY_DELAY_FALLBACK_MS = listOf(0L, 1000L, 3000L) // 无时长信息时尝试的时间点
     
     /**
      * 格式化视频时长
@@ -174,7 +175,7 @@ object VideoThumbnailHelper {
                         duration / 2       // 中间
                     )
                 } else {
-                    listOf(0L, 1000L, 3000L) // 0毫秒、1秒、3秒
+                    RETRY_DELAY_FALLBACK_MS
                 }
                 
                 // 尝试不同的时间点提取缩略图

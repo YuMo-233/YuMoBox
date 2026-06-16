@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.yumoflatimagemanager.data.ImageItem
+import com.example.yumoflatimagemanager.data.PrefKeys
 import com.example.yumoflatimagemanager.data.PreferencesManager
 import com.example.yumoflatimagemanager.data.local.AppDatabase
 import com.example.yumoflatimagemanager.data.local.TagEntity
@@ -55,11 +56,11 @@ class TagViewModel(
     private val preferencesManager = PreferencesManager.getInstance(context)
     
     // 标签展开状态与滚动位置持久化key
-    private val PREF_ACTIVE_TAGS = "active_tags"
-    private val PREF_EXCLUDED_TAGS = "excluded_tags"
-    private val PREF_EXPANDED_TAGS = "expanded_tags"
-    private val PREF_EXPANDED_REFERENCED_TAGS = "expanded_referenced_tags"
-    private val PREF_TAG_DRAWER_SCROLL_INDEX = "tag_drawer_scroll_index"
+    private val PREF_ACTIVE_TAGS = PrefKeys.ACTIVE_TAGS
+    private val PREF_EXCLUDED_TAGS = PrefKeys.EXCLUDED_TAGS
+    private val PREF_EXPANDED_TAGS = PrefKeys.EXPANDED_TAGS
+    private val PREF_EXPANDED_REFERENCED_TAGS = PrefKeys.EXPANDED_REFERENCED_TAGS
+    private val PREF_TAG_DRAWER_SCROLL_INDEX = PrefKeys.TAG_DRAWER_SCROLL_INDEX
     
     // ==================== 状态变量 ====================
     

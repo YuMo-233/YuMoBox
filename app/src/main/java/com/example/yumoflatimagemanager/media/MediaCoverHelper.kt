@@ -19,6 +19,7 @@ object MediaCoverHelper {
     private const val THUMBNAIL_SIZE = 256
     private const val MAX_RETRY_COUNT = 3 // 最大重试次数
     private const val COVER_CACHE_DIR = "cover_cache" // 视频封面缓存目录
+    private val RETRY_DELAY_FALLBACK_MS = listOf(0L, 1000L, 3000L) // 无时长信息时尝试的时间点
     
     /**
      * 从媒体列表中获取最佳封面
@@ -165,7 +166,7 @@ object MediaCoverHelper {
                         duration / 2  // 中间
                     )
                 } else {
-                    listOf(0L, 1000L, 3000L) // 0 毫秒、1 秒、3 秒
+                    RETRY_DELAY_FALLBACK_MS
                 }
                 
                 // 尝试不同时间点
