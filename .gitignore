@@ -13,6 +13,7 @@
 /captures
 /.trae
 /.reasonix
+/.codegraph
 /platform-tools
 .externalNativeBuild
 .cxx
