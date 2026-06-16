@@ -1488,9 +1488,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         val customAlbumsList = cachedAlbums.filter { it.type == com.example.yumoflatimagemanager.data.AlbumType.CUSTOM }
 
         // 更新相册管理器中的数据
-        albumManager.mainAlbums = mainAlbumsList
-        albumManager.customAlbums = customAlbumsList
-        albumManager.mergedAlbums = cachedAlbums
+        albumManager.setAlbumsData(mainAlbumsList, customAlbumsList, cachedAlbums)
         
         // 更新可观察的状态变量，触发UI重新渲染
         mainAlbums = mainAlbumsList
@@ -1526,9 +1524,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             val sortedAlbums = sortedMainAlbums + sortedCustomAlbums
             
             // 只更新内部数据，不更新UI状态
-            albumManager.mainAlbums = sortedMainAlbums
-            albumManager.customAlbums = sortedCustomAlbums
-            albumManager.mergedAlbums = sortedAlbums
+            albumManager.setAlbumsData(sortedMainAlbums, sortedCustomAlbums, sortedAlbums)
             
             // 保存到缓存
             com.example.yumoflatimagemanager.startup.StartupCacheManager.saveAlbumsCache(sortedAlbums)
@@ -1694,9 +1690,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         val sortedAlbums = reSortedMainAlbums + sortedCustomAlbums
 
         // 更新相册管理器中的数据
-        albumManager.mainAlbums = reSortedMainAlbums
-        albumManager.customAlbums = sortedCustomAlbums
-        albumManager.mergedAlbums = sortedAlbums
+        albumManager.setAlbumsData(reSortedMainAlbums, sortedCustomAlbums, sortedAlbums)
 
         // 更新UI状态变量，触发UI重新渲染
         mainAlbums = reSortedMainAlbums

@@ -38,6 +38,12 @@ interface AlbumManager {
     
     // 重命名相册
     fun renameAlbum(album: Album, newName: String): Boolean
+
+    // 批量设置相册数据（替代直接赋值状态变量）
+    fun setAlbumsData(main: List<Album>, custom: List<Album>, merged: List<Album>)
+
+    // 排序相册列表
+    fun sortAlbums(albums: List<Album>, sortConfig: SortConfig): List<Album>
 }
 
 /**
@@ -132,6 +138,20 @@ class AlbumManagerImpl : AlbumManager {
         }
         
         return true
+    }
+
+    override fun setAlbumsData(main: List<Album>, custom: List<Album>, merged: List<Album>) {
+        mainAlbums = main
+        customAlbums = custom
+        mergedAlbums = merged
+    }
+
+    override fun sortAlbums(albums: List<Album>, sortConfig: SortConfig): List<Album> {
+        return when (sortConfig.type) {
+            com.example.yumoflatimagemanager.data.SortType.NAME -> albums.sortedBy { it.name }
+            com.example.yumoflatimagemanager.data.SortType.IMAGE_COUNT -> albums.sortedBy { it.count }
+            else -> albums
+        }
     }
 }
 
