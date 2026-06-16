@@ -242,8 +242,7 @@ fun TagItem(
                 }
                 
                 // 添加引用按钮（+号）
-                if (viewModel.selectedImages.isEmpty()) {
-                    IconButton(
+                IconButton(
                         onClick = { viewModel.showAddTagReferenceDialog(tag.id) },
                         modifier = Modifier.size(20.dp)
                     ) {
@@ -254,7 +253,6 @@ fun TagItem(
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
-                }
                 
                 // 激活状态图标
                 val isActive = viewModel.activeTagFilterIds.contains(tag.id)
