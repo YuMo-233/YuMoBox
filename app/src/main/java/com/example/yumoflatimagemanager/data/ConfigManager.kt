@@ -170,8 +170,13 @@ object ConfigManager {
                     return false // 磁盘数据可读，优先让调用方重新加载
                 }
                 getConfigFile(FILE_NAME_SECURITY).exists() -> {
-                    Log.w(TAG, "Skip writing $FILE_NAME_SECURITY to avoid overwriting unreadable existing data")
-                    return false
+                    Log.w(TAG, "尝试覆盖写入 $FILE_NAME_SECURITY（之前读取失败）")
+                    val result = writeConfig(FILE_NAME_SECURITY, config)
+                    if (result) {
+                        securityConfigCache = config
+                        securityLoadState = LoadState.LOADED_FROM_DISK
+                    }
+                    return result
                 }
                 else -> securityLoadState = LoadState.DEFAULT_CREATED
             }
@@ -269,8 +274,14 @@ object ConfigManager {
                     return false // 先让调用方重新获取最新配置，避免覆盖
                 }
                 getConfigFile(FILE_NAME_ALBUM).exists() -> {
-                    Log.w(TAG, "Skip writing $FILE_NAME_ALBUM to avoid overwriting unreadable existing data")
-                    return false
+                    // 文件存在但无法读取，尝试直接覆盖写入
+                    Log.w(TAG, "尝试覆盖写入 $FILE_NAME_ALBUM（之前读取失败）")
+                    val result = writeConfig(FILE_NAME_ALBUM, config)
+                    if (result) {
+                        albumConfigCache = config
+                        albumLoadState = LoadState.LOADED_FROM_DISK
+                    }
+                    return result
                 }
                 else -> albumLoadState = LoadState.DEFAULT_CREATED
             }
@@ -323,8 +334,13 @@ object ConfigManager {
                     return false
                 }
                 getConfigFile(FILE_NAME_TAG).exists() -> {
-                    Log.w(TAG, "Skip writing $FILE_NAME_TAG to avoid overwriting unreadable existing data")
-                    return false
+                    Log.w(TAG, "尝试覆盖写入 $FILE_NAME_TAG（之前读取失败）")
+                    val result = writeConfig(FILE_NAME_TAG, config)
+                    if (result) {
+                        tagConfigCache = config
+                        tagLoadState = LoadState.LOADED_FROM_DISK
+                    }
+                    return result
                 }
                 else -> tagLoadState = LoadState.DEFAULT_CREATED
             }
@@ -377,8 +393,13 @@ object ConfigManager {
                     return false
                 }
                 getConfigFile(FILE_NAME_WATERMARK).exists() -> {
-                    Log.w(TAG, "Skip writing $FILE_NAME_WATERMARK to avoid overwriting unreadable existing data")
-                    return false
+                    Log.w(TAG, "尝试覆盖写入 $FILE_NAME_WATERMARK（之前读取失败）")
+                    val result = writeConfig(FILE_NAME_WATERMARK, config)
+                    if (result) {
+                        watermarkConfigCache = config
+                        watermarkLoadState = LoadState.LOADED_FROM_DISK
+                    }
+                    return result
                 }
                 else -> watermarkLoadState = LoadState.DEFAULT_CREATED
             }
@@ -501,8 +522,13 @@ object ConfigManager {
                     return false
                 }
                 getConfigFile(FILE_NAME_THEME).exists() -> {
-                    Log.w(TAG, "Skip writing $FILE_NAME_THEME to avoid overwriting unreadable existing data")
-                    return false
+                    Log.w(TAG, "尝试覆盖写入 $FILE_NAME_THEME（之前读取失败）")
+                    val result = writeConfig(FILE_NAME_THEME, config)
+                    if (result) {
+                        themeConfigCache = config
+                        themeLoadState = LoadState.LOADED_FROM_DISK
+                    }
+                    return result
                 }
                 else -> themeLoadState = LoadState.DEFAULT_CREATED
             }

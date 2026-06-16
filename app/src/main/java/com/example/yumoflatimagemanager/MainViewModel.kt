@@ -1374,6 +1374,9 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     // 主页面相册列表的网格列数
     var albumsGridColumnCount by mutableStateOf(4)
 
+    private fun hasStoragePermission(): Boolean {
+        return PermissionsManager.hasRequiredPermissions(context)
+    }
     
     /**
      * 获取当前屏幕方向
@@ -1387,6 +1390,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
      * 根据屏幕方向更新主页面网格列数
      */
     fun updateAlbumsGridColumnCountForOrientation() {
+        if (!hasStoragePermission()) return
         val orientation = getCurrentOrientation()
         val albumConfig = ConfigManager.readAlbumConfig()
         albumsGridColumnCount = when (orientation) {
@@ -1403,6 +1407,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
      * 根据屏幕方向更新当前相册网格列数
      */
     private fun updateGridColumnCountForOrientation(album: Album) {
+        if (!hasStoragePermission()) return
         val orientation = getCurrentOrientation()
         val albumConfig = ConfigManager.readAlbumConfig()
         val gridColumns = albumConfig.gridColumns[album.id]
