@@ -20,4 +20,5 @@
 *.log
 *.salive
 local.properties
+screenshot*
 
