@@ -62,14 +62,6 @@ import androidx.core.content.FileProvider
 import android.widget.Toast
 import java.io.File
 
-// 缓存被删除标签的数据类
-data class DeletedTagCache(
-	val tag: TagEntity,
-	val associatedMediaPaths: List<String>,
-	val childReferences: List<TagReferenceEntity>,
-	val parentReferences: List<TagReferenceEntity>,
-	val childTags: List<TagEntity>
-)
 
 /**
  * MainViewModel 用于管理应用的主要状态和逻辑
@@ -274,58 +266,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     }
     
     // 批量添加标签到媒体（分批处理）
-    private suspend fun batchAddTagToMedia(images: List<ImageItem>, tagId: Long): BatchResult {
-        var successCount = 0
-        var failureCount = 0
-        
-        // 分批处理，避免一次性处理太多数据
-        val batchSize = 20 // 每批处理20张图片
-        val batches = images.chunked(batchSize)
-        
-        for (batch in batches) {
-            // 顺序处理每个批次，避免并发问题
-            for (image in batch) {
-                try {
-                    tagRepo.addTagToMedia(image.uri.toString(), tagId)
-                    successCount++
-                } catch (e: Exception) {
-                    failureCount++
-                    println("ERROR: 添加标签失败 - 图片: ${image.uri}, 标签ID: $tagId, 错误: ${e.message}")
-                }
-            }
-        }
-        
-        return BatchResult(successCount, failureCount)
-    }
-    
     // 批量移除标签（分批处理）
-    private suspend fun batchRemoveTagFromMedia(images: List<ImageItem>, tagId: Long): BatchResult {
-        var successCount = 0
-        var failureCount = 0
-        val batchSize = 20 // 每批处理20张图片
-        val batches = images.chunked(batchSize)
-        
-        for (batch in batches) {
-            // 顺序处理每个批次
-            for (image in batch) {
-                try {
-                    tagRepo.removeTagFromMedia(image.uri.toString(), tagId)
-                    successCount++
-                } catch (e: Exception) {
-                    failureCount++
-                    println("ERROR: 移除标签失败 - 图片: ${image.uri}, 标签ID: $tagId, 错误: ${e.message}")
-                }
-            }
-        }
-        
-        return BatchResult(successCount, failureCount)
-    }
-    
-    // 批量操作结果
-    data class BatchResult(
-        val successCount: Int,
-        val failureCount: Int
-    )
     
     /**
      * 根据标签组ID获取标签列表
@@ -1190,10 +1131,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     fun restoreTagDrawerScrollPosition(): Int = _tagViewModel.restoreTagDrawerScrollPosition()
     
     // 保存当前标签状态到配置文件（委托）
-    private fun saveCurrentTagState() {
-        _tagViewModel.saveCurrentTagState()
-    }
-
     // 恢复标签过滤（委托）
     fun restoreTagFilters() {
         _tagViewModel.restoreTagFilters()
