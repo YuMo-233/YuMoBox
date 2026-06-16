@@ -12,7 +12,6 @@ import androidx.lifecycle.viewModelScope
 import androidx.activity.result.ActivityResultLauncher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.async
 import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.R
 import com.example.yumoflatimagemanager.data.AlbumType
