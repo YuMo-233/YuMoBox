@@ -4199,19 +4199,10 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     private fun scanNewFiles(fileUris: List<String>) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                // 将URI转换为文件路径
                 val filePaths = fileUris.mapNotNull { uriString ->
                     try {
                         val uri = android.net.Uri.parse(uriString)
-                        val cursor = context.contentResolver.query(uri, arrayOf(android.provider.MediaStore.Images.Media.DATA), null, null, null)
-                        cursor?.use {
-                            if (it.moveToFirst()) {
-                                val pathIndex = it.getColumnIndex(android.provider.MediaStore.Images.Media.DATA)
-                                if (pathIndex >= 0) {
-                                    it.getString(pathIndex)
-                                } else null
-                            } else null
-                        }
+                        com.example.yumoflatimagemanager.utils.MediaStoreCompat.getFilePath(context, uri)
                     } catch (e: Exception) {
                         android.util.Log.e("WatermarkUtils", "Failed to get file path for URI: $uriString", e)
                         null

@@ -264,6 +264,7 @@ class PhotoViewerActivity : AppCompatActivity() {
             val projection = arrayOf(
                 android.provider.MediaStore.Images.Media.DISPLAY_NAME,
                 android.provider.MediaStore.Images.Media.SIZE,
+                android.provider.MediaStore.Images.Media.RELATIVE_PATH,
                 android.provider.MediaStore.Images.Media.DATA,
                 android.provider.MediaStore.Images.Media.DATE_TAKEN,
                 android.provider.MediaStore.Images.Media.DATE_ADDED,
@@ -278,6 +279,8 @@ class PhotoViewerActivity : AppCompatActivity() {
                     val nameIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DISPLAY_NAME)
                     val sizeIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.SIZE)
                     val dataIdx = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.DATA)
+                    val relativePathIdx = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q)
+                        cursor.getColumnIndex(android.provider.MediaStore.Images.Media.RELATIVE_PATH) else -1
                     val dateTakenIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DATE_TAKEN)
                     val dateAddedIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DATE_ADDED)
                     val dateModifiedIdx = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.DATE_MODIFIED)
@@ -288,7 +291,16 @@ class PhotoViewerActivity : AppCompatActivity() {
 
                     fileName = cursor.getString(nameIdx) ?: ""
                     fileSize = cursor.getLong(sizeIdx)
-                    filePath = cursor.getString(dataIdx) ?: ""
+                    val dataPath = if (dataIdx >= 0) cursor.getString(dataIdx) else null
+                    if (dataPath != null) {
+                        filePath = dataPath
+                    } else if (relativePathIdx >= 0) {
+                        val relPath = cursor.getString(relativePathIdx)
+                        val displayName = cursor.getString(nameIdx)
+                        if (relPath != null && displayName != null) {
+                            filePath = "${android.os.Environment.getExternalStorageDirectory().absolutePath}/$relPath/$displayName"
+                        }
+                    }
                     val dateTakenMs = cursor.getLong(dateTakenIdx)
                     val dateAddedMs = cursor.getLong(dateAddedIdx) * 1000L
                     val dateModifiedMs = if (dateModifiedIdx >= 0) cursor.getLong(dateModifiedIdx) * 1000L else 0L

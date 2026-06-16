@@ -28,14 +28,16 @@ object FileOperationManager {
     private fun updateMediaStore(context: Context, file: File, mimeType: String = "image/jpeg", originalDateAdded: Long? = null, originalDateModified: Long? = null) {
         try {
             val contentValues = ContentValues().apply {
-                put(MediaStore.Images.Media.DATA, file.absolutePath)
                 put(MediaStore.Images.Media.DISPLAY_NAME, file.name)
                 put(MediaStore.Images.Media.MIME_TYPE, mimeType)
                 put(MediaStore.Images.Media.SIZE, file.length())
-                
-                // 使用原始时间，如果没有则使用文件时间
                 put(MediaStore.Images.Media.DATE_ADDED, originalDateAdded ?: (file.lastModified() / 1000))
                 put(MediaStore.Images.Media.DATE_MODIFIED, originalDateModified ?: (file.lastModified() / 1000))
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    put(MediaStore.Images.Media.RELATIVE_PATH, file.parentFile?.name ?: "Pictures")
+                } else {
+                    put(MediaStore.Images.Media.DATA, file.absolutePath)
+                }
             }
             
             context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
@@ -45,14 +47,17 @@ object FileOperationManager {
         }
     }
     
-    /**
-     * 从MediaStore删除文件记录
-     */
     private fun removeFromMediaStore(context: Context, file: File) {
         try {
-            val selection = "${MediaStore.Images.Media.DATA} = ?"
-            val selectionArgs = arrayOf(file.absolutePath)
-            context.contentResolver.delete(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, selection, selectionArgs)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                val selection = "${MediaStore.Images.Media.DISPLAY_NAME} = ? AND ${MediaStore.Images.Media.SIZE} = ?"
+                val selectionArgs = arrayOf(file.name, file.length().toString())
+                context.contentResolver.delete(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, selection, selectionArgs)
+            } else {
+                val selection = "${MediaStore.Images.Media.DATA} = ?"
+                val selectionArgs = arrayOf(file.absolutePath)
+                context.contentResolver.delete(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, selection, selectionArgs)
+            }
             Log.d(TAG, "已从MediaStore删除: ${file.name}")
         } catch (e: Exception) {
             Log.e(TAG, "从MediaStore删除失败: ${e.message}")

@@ -166,6 +166,8 @@ object AlbumPathManager {
 
             // 如果不是完整路径，尝试通过MediaStore查询所有匹配的路径
             val projection = arrayOf(
+                MediaStore.Images.Media.RELATIVE_PATH,
+                MediaStore.Images.Media.DISPLAY_NAME,
                 MediaStore.Images.Media.DATA
             )
             
@@ -184,17 +186,32 @@ object AlbumPathManager {
 
                 if (cursor != null) {
                     while (cursor.moveToNext()) {
-                        val dataColumnIndex = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATA)
-                        val filePath = cursor.getString(dataColumnIndex)
+                        val dataColumnIndex = cursor.getColumnIndex(MediaStore.Images.Media.DATA)
+                        var filePath: String? = null
+                        if (dataColumnIndex >= 0) {
+                            filePath = cursor.getString(dataColumnIndex)
+                        }
+                        if (filePath == null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                            val relativePathIdx = cursor.getColumnIndex(MediaStore.Images.Media.RELATIVE_PATH)
+                            val displayNameIdx = cursor.getColumnIndex(MediaStore.Images.Media.DISPLAY_NAME)
+                            if (relativePathIdx >= 0 && displayNameIdx >= 0) {
+                                val relPath = cursor.getString(relativePathIdx)
+                                val dispName = cursor.getString(displayNameIdx)
+                                if (relPath != null && dispName != null) {
+                                    filePath = "${Environment.getExternalStorageDirectory().absolutePath}/$relPath/$dispName"
+                                }
+                            }
+                        }
                         
-                        // 获取文件所在的目录
-                        val file = File(filePath)
-                        val directory = file.parentFile
-                        if (directory != null && directory.exists() && directory.isDirectory) {
-                            val dirPath = directory.absolutePath
-                            if (!paths.contains(dirPath)) {
-                                Log.d(TAG, "Found album path via MediaStore: $dirPath")
-                                paths.add(dirPath)
+                        if (filePath != null) {
+                            val file = File(filePath)
+                            val directory = file.parentFile
+                            if (directory != null && directory.exists() && directory.isDirectory) {
+                                val dirPath = directory.absolutePath
+                                if (!paths.contains(dirPath)) {
+                                    Log.d(TAG, "Found album path via MediaStore: $dirPath")
+                                    paths.add(dirPath)
+                                }
                             }
                         }
                     }
