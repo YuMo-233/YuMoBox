@@ -544,12 +544,16 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 // 更新过滤结果
                 withContext(Dispatchers.Main) {
                     _filteredImagesFlow.value = result
-                    // 过滤结果更新后：保留当前可见项选择，清除不可见项选择
+                    // 过滤后确保选中项始终可见，除非手动取消
                     if (selectionManager.isSelectionMode) {
-                        val visibleIds = result.map { it.id }.toHashSet()
-                        val pruned = selectionManager.selectedImages.filter { visibleIds.contains(it.id) }
-                        if (pruned.size != selectionManager.selectedImages.size) {
-                            selectionManager.selectedImages = pruned
+                        val selectedIds = selectionManager.selectedImages.map { it.id }.toHashSet()
+                        if (selectedIds.isNotEmpty()) {
+                            val missingSelected = selectionManager.selectedImages.filter { sel ->
+                                result.none { r -> r.id == sel.id }
+                            }
+                            if (missingSelected.isNotEmpty()) {
+                                _filteredImagesFlow.value = result + missingSelected
+                            }
                         }
                     }
                     lastFilterState = currentFilterState
