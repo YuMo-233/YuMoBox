@@ -9,6 +9,7 @@ import com.example.yumoflatimagemanager.utils.ImageHashCalculator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 图片哈希缓存管理器
@@ -31,6 +32,10 @@ object ImageHashCache {
     // 内存缓存配置
     private const val MAX_MEMORY_CACHE_SIZE = 1000 // 最多缓存 1000 个哈希值
     private const val CACHE_EXPIRY_TIME_MS = 7 * 24 * 60 * 60 * 1000L // 缓存有效期 7 天
+    
+    // 命中/未命中计数器
+    private var hitCount = AtomicLong(0)
+    private var missCount = AtomicLong(0)
     
     // LRU 内存缓存
     private lateinit var memoryCache: LruCache<String, String>
@@ -76,6 +81,7 @@ object ImageHashCache {
         // 1. 尝试从内存缓存获取
         memoryCache[path]?.let { hash ->
             Log.d(TAG, "内存缓存命中：$path")
+            hitCount.incrementAndGet()
             return@withContext hash
         }
         
@@ -88,6 +94,7 @@ object ImageHashCache {
             val currentFileSize = getFileSize(uri, context)
             if (currentFileSize == fileSize && isCacheValid(timestamp)) {
                 Log.d(TAG, "持久化缓存命中：$path")
+                hitCount.incrementAndGet()
                 // 添加到内存缓存
                 memoryCache.put(path, hash)
                 return@withContext hash
@@ -97,6 +104,8 @@ object ImageHashCache {
                 removeCache(path)
             }
         }
+        
+        missCount.incrementAndGet()
         
         // 3. 计算新哈希
         Log.d(TAG, "计算新哈希：$path")
@@ -237,8 +246,17 @@ object ImageHashCache {
         return CacheStats(
             memoryCacheSize = memoryCache.size(),
             memoryCacheMaxSize = memoryCache.maxSize(),
-            hitRate = 0.0 // TODO: 实现命中率统计
+            hitRate = calculateHitRate()
         )
+    }
+    
+    /**
+     * 计算命中率
+     */
+    private fun calculateHitRate(): Double {
+        val total = hitCount.get() + missCount.get()
+        if (total == 0L) return 0.0
+        return hitCount.get().toDouble() / total
     }
     
     /**
