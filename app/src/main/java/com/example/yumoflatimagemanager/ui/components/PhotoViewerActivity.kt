@@ -1506,8 +1506,6 @@ class PhotoViewerActivity : AppCompatActivity() {
                     
                     inDither = true
                     inScaled = !isPixelArt(minOf(imageInfo.width, imageInfo.height))
-                    inPurgeable = false // 禁用可回收，保证质量
-                    inInputShareable = false // 禁用共享，保证质量
                 }
                 
                 val bitmap = BitmapFactory.decodeStream(inputStream, null, options)
@@ -1700,8 +1698,6 @@ class PhotoViewerActivity : AppCompatActivity() {
                             inPreferredConfig = Bitmap.Config.ARGB_8888 // 使用最高质量
                             inDither = true
                             inScaled = !isPixelArt(minOf(options.outWidth, options.outHeight))
-                            inPurgeable = false
-                            inInputShareable = false
                         }
                         
                         val highResBitmap = BitmapFactory.decodeStream(highResInputStream, null, highResOptions)
