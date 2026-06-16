@@ -86,6 +86,10 @@ fun SettingsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
                 ThemeSection(viewModel)
 
                 RandomSortConfigSection(viewModel)
+
+                PixelArtConfigSection()
+
+                Spacer(modifier = Modifier.height(32.dp))
             }
         }
     }
@@ -204,6 +208,51 @@ private fun saveConfig(config: RandomConfig) {
     val albumConfig = ConfigManager.readAlbumConfig()
     albumConfig.randomConfig = config
     ConfigManager.writeAlbumConfig(albumConfig)
+}
+
+@Composable
+private fun PixelArtConfigSection() {
+    var threshold by remember { mutableStateOf(ConfigManager.readAlbumConfig().pixelArtThreshold) }
+
+    Column(modifier = Modifier.padding(16.dp)) {
+        Text(
+            text = "像素画兼容",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "打开图像时，如果最短边小于此值则禁用抗锯齿，保持像素画清晰",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "像素画判断阈值",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedTextField(
+                value = threshold.toString(),
+                onValueChange = { value ->
+                    val v = value.toIntOrNull()
+                    if (v != null && v > 0) {
+                        threshold = v
+                        val config = ConfigManager.readAlbumConfig()
+                        config.pixelArtThreshold = v
+                        ConfigManager.writeAlbumConfig(config)
+                    }
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.width(100.dp),
+                suffix = { Text("px") }
+            )
+        }
+    }
 }
 
 @Composable

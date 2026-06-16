@@ -45,7 +45,9 @@ data class AlbumConfig(
     // 分类相册包含的子相册ID列表
     val groupedAlbumChildIds: MutableList<String> = mutableListOf(),
     // 随机排序全局默认配置
-    var randomConfig: RandomConfig = RandomConfig()
+    var randomConfig: RandomConfig = RandomConfig(),
+    // 像素画判断阈值，打开图像时最短边小于此值则禁用抗锯齿
+    var pixelArtThreshold: Int = 256
 )
 
 /**

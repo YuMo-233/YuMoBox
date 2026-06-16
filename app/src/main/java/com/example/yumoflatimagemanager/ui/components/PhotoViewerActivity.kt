@@ -30,7 +30,9 @@ import com.google.android.exoplayer2.MediaItem
 import com.google.android.exoplayer2.ui.PlayerView
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.Color
+import com.example.yumoflatimagemanager.data.ConfigManager
 import android.widget.ImageView
 import android.widget.LinearLayout
 import androidx.core.view.isVisible
@@ -1435,7 +1437,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                             val currentDisplayRect = photoView.displayRect
                             
                             // 平滑替换为高分辨率图片
-                            photoView.setImageBitmap(highResBitmap)
+                            setPhotoViewBitmap(photoView, highResBitmap)
                             
                             // 立即恢复缩放和平移状态，避免回弹
                             // 无论用户是否手动缩放，都恢复状态
@@ -1493,7 +1495,9 @@ class PhotoViewerActivity : AppCompatActivity() {
                     }
                     
                     inDither = true
-                    inScaled = true
+                    val pixelArtThreshold = ConfigManager.readAlbumConfig().pixelArtThreshold
+                    val isPixelArt = minOf(imageInfo.width, imageInfo.height) < pixelArtThreshold
+                    inScaled = !isPixelArt
                     inPurgeable = false // 禁用可回收，保证质量
                     inInputShareable = false // 禁用共享，保证质量
                 }
@@ -1688,7 +1692,8 @@ class PhotoViewerActivity : AppCompatActivity() {
                             inJustDecodeBounds = false
                             inPreferredConfig = Bitmap.Config.ARGB_8888 // 使用最高质量
                             inDither = true
-                            inScaled = true
+                            val pixelArtThreshold = ConfigManager.readAlbumConfig().pixelArtThreshold
+                            inScaled = minOf(options.outWidth, options.outHeight) >= pixelArtThreshold
                             inPurgeable = false
                             inInputShareable = false
                         }
@@ -1703,7 +1708,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                                 val currentDisplayRect = photoView.displayRect
                                 
                                 // 替换为高分辨率图片
-                                photoView.setImageBitmap(highResBitmap)
+                                setPhotoViewBitmap(photoView, highResBitmap)
                                 
                                 // 立即恢复缩放状态，使用 PhotoView 的原生方法
                                 if (currentScale > 1.0f && currentDisplayRect != null) {
@@ -1751,7 +1756,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                                     val currentTranslationX = photoView.translationX
                                     val currentTranslationY = photoView.translationY
                                     
-                                    photoView.setImageBitmap(bitmap)
+                                    setPhotoViewBitmap(photoView, bitmap)
                                     
                                     // 恢复缩放和平移状态
                                     photoView.scaleX = currentScaleX
@@ -1779,7 +1784,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                     photoView.scale,
                     onSuccess = { bitmap ->
                         // 在主线程更新图片
-                        photoView.setImageBitmap(bitmap)
+                        setPhotoViewBitmap(photoView, bitmap)
                     },
                     onError = { error ->
                         // 如果加载失败，保持当前图片不变
@@ -1905,6 +1910,19 @@ class PhotoViewerActivity : AppCompatActivity() {
         } else {
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+        }
+    }
+
+    private fun setPhotoViewBitmap(photoView: PhotoView, bitmap: Bitmap?) {
+        if (bitmap == null) return
+        val threshold = ConfigManager.readAlbumConfig().pixelArtThreshold
+        val shortestSide = minOf(bitmap.width, bitmap.height)
+        if (shortestSide < threshold) {
+            val drawable = BitmapDrawable(resources, bitmap)
+            drawable.paint.isFilterBitmap = false
+            photoView.setImageDrawable(drawable)
+        } else {
+            setPhotoViewBitmap(photoView, bitmap)
         }
     }
 
