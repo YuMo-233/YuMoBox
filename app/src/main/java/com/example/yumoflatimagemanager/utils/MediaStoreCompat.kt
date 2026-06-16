@@ -24,7 +24,7 @@ object MediaStoreCompat {
                             val relativePath = cursor.getString(relativePathIndex)
                             val displayName = cursor.getString(displayNameIndex)
                             if (relativePath != null && displayName != null) {
-                                return "${android.os.Environment.getExternalStorageDirectory().absolutePath}/$relativePath/$displayName"
+                                return "${StoragePathCompat.getExternalStorageDirectory(context).absolutePath}/$relativePath/$displayName"
                             }
                         }
                     }
@@ -44,9 +44,13 @@ object MediaStoreCompat {
             context.contentResolver.query(uri, arrayOf(MediaStore.Images.Media.DATA), null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) {
                     val index = cursor.getColumnIndex(MediaStore.Images.Media.DATA)
-                    if (index >= 0) cursor.getString(index) else null
-                } else null
-            }
+                    if (index >= 0) {
+                        val data = cursor.getString(index)
+                        if (data != null) return data
+                    }
+                }
+                null
+            } ?: getFilePath(context, uri)
         } catch (e: Exception) {
             null
         }

@@ -198,7 +198,7 @@ object AlbumPathManager {
                                 val relPath = cursor.getString(relativePathIdx)
                                 val dispName = cursor.getString(displayNameIdx)
                                 if (relPath != null && dispName != null) {
-                                    filePath = "${Environment.getExternalStorageDirectory().absolutePath}/$relPath/$dispName"
+                                    filePath = "${com.example.yumoflatimagemanager.utils.StoragePathCompat.getExternalStorageDirectory(context).absolutePath}/$relPath/$dispName"
                                 }
                             }
                         }

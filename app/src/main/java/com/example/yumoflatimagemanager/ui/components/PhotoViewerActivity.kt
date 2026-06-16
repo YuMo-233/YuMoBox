@@ -298,7 +298,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                         val relPath = cursor.getString(relativePathIdx)
                         val displayName = cursor.getString(nameIdx)
                         if (relPath != null && displayName != null) {
-                            filePath = "${android.os.Environment.getExternalStorageDirectory().absolutePath}/$relPath/$displayName"
+                            filePath = "${com.example.yumoflatimagemanager.utils.StoragePathCompat.getExternalStorageDirectory(this@PhotoViewerActivity).absolutePath}/$relPath/$displayName"
                         }
                     }
                     val dateTakenMs = cursor.getLong(dateTakenIdx)
