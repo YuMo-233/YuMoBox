@@ -19,7 +19,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.example.yumoflatimagemanager.MainViewModel
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.ui.platform.LocalDensity
 
 @Composable
@@ -34,10 +33,9 @@ fun TagDrawerHost(
     showFab: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    // 在宿主层读取 IME 高度（覆盖层读不到，这里能读到）
-    val density = LocalDensity.current
-    val imeBottomPx = WindowInsets.ime.getBottom(density)
-    val imeBottomDp = with(density) { imeBottomPx.toDp() }
+    // 用 ViewTreeObserver 监听键盘高度（覆盖层也能感知）
+    val keyboardHeightState = rememberKeyboardHeight()
+    val imeBottomDp = with(LocalDensity.current) { keyboardHeightState.value.toDp() }
 
     BackHandler(enabled = isOpen) {
         onClose()
