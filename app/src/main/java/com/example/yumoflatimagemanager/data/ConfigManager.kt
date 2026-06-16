@@ -4,12 +4,14 @@ import android.os.Environment
 import android.util.Log
 import ando.file.core.FileUtils
 import com.squareup.moshi.JsonAdapter
+import com.squareup.moshi.JsonDataException
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 
 /**
  * 配置管理类，负责统一管理所有配置文件
@@ -106,8 +108,14 @@ object ConfigManager {
             val jsonString = FileInputStream(configFile).bufferedReader().use { it.readText() }
             val adapter: JsonAdapter<T> = moshi.adapter(clazz)
             adapter.fromJson(jsonString)
+        } catch (e: IOException) {
+            Log.e(TAG, "IO error reading config file $fileName: ${e.message}")
+            null
+        } catch (e: JsonDataException) {
+            Log.e(TAG, "Malformed JSON in config file $fileName: ${e.message}")
+            null
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to read config file $fileName: ${e.message}")
+            Log.e(TAG, "Unexpected error reading config file $fileName: ${e.message}")
             null
         }
     }
@@ -125,8 +133,14 @@ object ConfigManager {
             val jsonString = adapter.toJson(config)
             FileOutputStream(configFile).bufferedWriter().use { it.write(jsonString) }
             true
+        } catch (e: IOException) {
+            Log.e(TAG, "IO error writing config file $fileName: ${e.message}")
+            false
+        } catch (e: JsonDataException) {
+            Log.e(TAG, "JSON serialization error writing config file $fileName: ${e.message}")
+            false
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to write config file $fileName: ${e.message}")
+            Log.e(TAG, "Unexpected error writing config file $fileName: ${e.message}")
             false
         }
     }

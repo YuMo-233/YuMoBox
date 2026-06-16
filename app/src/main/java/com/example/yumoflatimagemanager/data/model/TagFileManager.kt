@@ -3,6 +3,7 @@ package com.example.yumoflatimagemanager.data.model
 import android.os.Environment
 import android.util.Log
 import com.squareup.moshi.JsonAdapter
+import com.squareup.moshi.JsonDataException
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -10,6 +11,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -108,8 +110,14 @@ object TagFileManager {
                 cacheUpdateTimes[tagId] = currentTime
             }
             tagData
+        } catch (e: IOException) {
+            Log.e(TAG, "IO error reading tag file for id $tagId: ${e.message}")
+            null
+        } catch (e: JsonDataException) {
+            Log.e(TAG, "Malformed JSON in tag file for id $tagId: ${e.message}")
+            null
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to read tag file for id $tagId: ${e.message}")
+            Log.e(TAG, "Unexpected error reading tag file for id $tagId: ${e.message}")
             null
         }
     }
@@ -142,8 +150,14 @@ object TagFileManager {
             
             Log.d(TAG, "写入标签文件成功：${tagFile.absolutePath}, 文件大小=${tagFile.length()}")
             true
+        } catch (e: IOException) {
+            Log.e(TAG, "IO error writing tag file for id ${tagData.id}: ${e.message}", e)
+            false
+        } catch (e: JsonDataException) {
+            Log.e(TAG, "JSON serialization error writing tag file for id ${tagData.id}: ${e.message}", e)
+            false
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to write tag file for id ${tagData.id}: ${e.message}", e)
+            Log.e(TAG, "Unexpected error writing tag file for id ${tagData.id}: ${e.message}", e)
             false
         }
     }

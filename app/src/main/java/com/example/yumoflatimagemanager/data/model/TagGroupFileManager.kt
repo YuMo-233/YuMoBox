@@ -3,6 +3,7 @@ package com.example.yumoflatimagemanager.data.model
 import android.os.Environment
 import android.util.Log
 import com.squareup.moshi.JsonAdapter
+import com.squareup.moshi.JsonDataException
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -10,6 +11,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -143,12 +145,18 @@ object TagGroupFileManager {
                 cacheUpdateTimes[groupId] = currentTime
             }
             tagGroupData
+        } catch (e: IOException) {
+            Log.e(TAG, "IO error reading tag group file for id $groupId: ${e.message}")
+            null
+        } catch (e: JsonDataException) {
+            Log.e(TAG, "Malformed JSON in tag group file for id $groupId: ${e.message}")
+            null
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to read tag group file for id $groupId: ${e.message}")
+            Log.e(TAG, "Unexpected error reading tag group file for id $groupId: ${e.message}")
             null
         }
     }
-    
+
     /**
      * 写入标签组数据
      * @param tagGroupData 标签组数据
@@ -169,8 +177,14 @@ object TagGroupFileManager {
             // 发送标签组变化通知
             _tagGroupChanges.tryEmit(Unit)
             true
+        } catch (e: IOException) {
+            Log.e(TAG, "IO error writing tag group file for id ${tagGroupData.id}: ${e.message}")
+            false
+        } catch (e: JsonDataException) {
+            Log.e(TAG, "JSON serialization error writing tag group file for id ${tagGroupData.id}: ${e.message}")
+            false
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to write tag group file for id ${tagGroupData.id}: ${e.message}")
+            Log.e(TAG, "Unexpected error writing tag group file for id ${tagGroupData.id}: ${e.message}")
             false
         }
     }
@@ -192,8 +206,14 @@ object TagGroupFileManager {
                 _tagGroupChanges.tryEmit(Unit)
             }
             deleted
+        } catch (e: IOException) {
+            Log.e(TAG, "IO error deleting tag group file for id $groupId: ${e.message}")
+            false
+        } catch (e: SecurityException) {
+            Log.e(TAG, "Permission denied deleting tag group file for id $groupId: ${e.message}")
+            false
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to delete tag group file for id $groupId: ${e.message}")
+            Log.e(TAG, "Unexpected error deleting tag group file for id $groupId: ${e.message}")
             false
         }
     }
@@ -294,8 +314,14 @@ object TagGroupFileManager {
                     tagGroupCache[tagGroupData.id] = tagGroupData
                     return tagGroupData
                 }
+            } catch (e: IOException) {
+                Log.e(TAG, "IO error reading tag group file ${tagGroupFile.name}: ${e.message}")
+                continue
+            } catch (e: JsonDataException) {
+                Log.e(TAG, "Malformed JSON in tag group file ${tagGroupFile.name}: ${e.message}")
+                continue
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to read tag group file ${tagGroupFile.name}: ${e.message}")
+                Log.e(TAG, "Unexpected error reading tag group file ${tagGroupFile.name}: ${e.message}")
                 continue
             }
         }
