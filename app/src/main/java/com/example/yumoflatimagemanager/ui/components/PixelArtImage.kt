@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import coil.compose.SubcomposeAsyncImage
 import coil.compose.SubcomposeAsyncImageContent
@@ -51,30 +52,18 @@ fun PixelArtAsyncImage(
             if (d is BitmapDrawable && isPixelArt(min(d.bitmap.width, d.bitmap.height))) {
                 val bmp = d.bitmap.asImageBitmap()
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val s = minOf(size.width / bmp.width, size.height / bmp.height)
-                    val sw = (bmp.width * s).toInt()
-                    val sh = (bmp.height * s).toInt()
-                    when (contentScale) {
-                        ContentScale.Fit -> {
-                            val dx = ((size.width - sw) / 2f).roundToInt()
-                            val dy = ((size.height - sh) / 2f).roundToInt()
-                            drawImage(bmp, dstSize = IntSize(sw, sh), dstOffset = androidx.compose.ui.unit.IntOffset(dx, dy), filterQuality = FilterQuality.None)
-                        }
-                        else -> {
-                            val scale = maxOf(size.width / bmp.width, size.height / bmp.height)
-                            val sw2 = (bmp.width * scale).toInt()
-                            val sh2 = (bmp.height * scale).toInt()
-                            val sx = ((bmp.width - size.width / scale) / 2f).toInt().coerceAtLeast(0)
-                            val sy = ((bmp.height - size.height / scale) / 2f).toInt().coerceAtLeast(0)
-                            val srcW = minOf(bmp.width - sx, (size.width / scale).toInt())
-                            val srcH = minOf(bmp.height - sy, (size.height / scale).toInt())
-                            drawImage(bmp,
-                                srcOffset = androidx.compose.ui.unit.IntOffset(sx, sy),
-                                srcSize = IntSize(srcW, srcH),
-                                dstSize = IntSize(sw2, sh2),
-                                filterQuality = FilterQuality.None)
-                        }
+                    val scale = when (contentScale) {
+                        ContentScale.Fit -> minOf(size.width / bmp.width, size.height / bmp.height)
+                        else -> maxOf(size.width / bmp.width, size.height / bmp.height)
                     }
+                    val dstW = (bmp.width * scale).roundToInt()
+                    val dstH = (bmp.height * scale).roundToInt()
+                    val ox = ((size.width - dstW) / 2f).roundToInt()
+                    val oy = ((size.height - dstH) / 2f).roundToInt()
+                    drawImage(bmp,
+                        dstOffset = IntOffset(ox, oy),
+                        dstSize = IntSize(dstW, dstH),
+                        filterQuality = FilterQuality.None)
                 }
             } else {
                 SubcomposeAsyncImageContent()

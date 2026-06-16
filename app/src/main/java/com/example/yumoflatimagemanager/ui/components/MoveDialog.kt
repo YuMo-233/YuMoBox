@@ -11,13 +11,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImagePainter
-import coil.compose.rememberAsyncImagePainter
-import coil.request.ImageRequest
 import com.example.yumoflatimagemanager.R
 import com.example.yumoflatimagemanager.data.Album
 import androidx.compose.material.icons.Icons
@@ -32,7 +28,6 @@ fun MoveDialog(
     onMove: (String) -> Unit,
     onCancel: () -> Unit
 ) {
-    val context = LocalContext.current
     var selectedAlbum by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
@@ -53,16 +48,13 @@ fun MoveDialog(
                     ) {
                         // 相册封面图片
                         if (album.coverUri != null) {
-                            Image(
-                                painter = rememberAsyncImagePainter(
-                                    ImageRequest.Builder(context)
-                                        .data(album.coverUri)
-                                        .build()
-                                ),
+                            PixelArtAsyncImage(
+                                model = album.coverUri,
                                 contentDescription = album.name,
                                 modifier = Modifier
                                     .size(40.dp)
-                                    .clip(RoundedCornerShape(4.dp))
+                                    .clip(RoundedCornerShape(4.dp)),
+                                contentScale = ContentScale.Crop
                             )
                         } else {
                             // 使用占位符图片
