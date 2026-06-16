@@ -261,6 +261,7 @@ class MediaContentManager(private val context: Context) {
     private fun isScreenRecordingFolder(folderPath: String): Boolean {
         val lowercasePath = folderPath.lowercase()
         return lowercasePath.contains("录屏") ||
+               lowercasePath.contains("屏幕录制") ||
                lowercasePath.contains("screenrecording") ||
                lowercasePath.contains("screenrecord") ||
                lowercasePath.contains("screen recording") ||
@@ -292,6 +293,7 @@ class MediaContentManager(private val context: Context) {
     private fun isScreenRecordingFile(fileName: String): Boolean {
         val lowercaseName = fileName.lowercase()
         return lowercaseName.contains("录屏") ||
+               lowercaseName.contains("屏幕录制") ||
                lowercaseName.contains("screenrecording") ||
                lowercaseName.contains("screenrecord") ||
                lowercaseName.contains("screen recording") ||

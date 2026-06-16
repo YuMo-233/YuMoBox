@@ -484,6 +484,7 @@ object MediaManager {
         
         // 常见录屏文件夹模式
         return lowercaseName.contains("录屏") ||
+               lowercaseName.contains("屏幕录制") ||
                lowercaseName.contains("screenrecording") ||
                lowercaseName.contains("screenrecord") ||
                lowercaseName.contains("screen recording") ||
