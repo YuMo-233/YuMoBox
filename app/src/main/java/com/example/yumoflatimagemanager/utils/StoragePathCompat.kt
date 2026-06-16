@@ -22,7 +22,7 @@ object StoragePathCompat {
         if (fallback != null && fallback.exists()) {
             return fallback
         }
-        return primary ?: File("/storage/emulated/0")
+        return primary ?: context.getExternalFilesDir(null)?.parentFile ?: File("")
     }
 
     fun getYuMoBoxDirectory(context: Context): File {
