@@ -58,13 +58,8 @@ object VibrationHelper {
         
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                // API 26+: 使用 VibrationEffect
                 val effect = VibrationEffect.createOneShot(durationMs, amplitude)
                 vibrator.vibrate(effect)
-            } else {
-                // 旧版本: 使用已弃用的方法
-                @Suppress("DEPRECATION")
-                vibrator.vibrate(durationMs)
             }
         } catch (e: Exception) {
             e.printStackTrace()
