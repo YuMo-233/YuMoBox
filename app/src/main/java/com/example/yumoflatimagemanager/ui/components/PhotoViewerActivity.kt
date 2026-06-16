@@ -1076,7 +1076,7 @@ class PhotoViewerActivity : AppCompatActivity() {
             // 设置默认缩放倍率，避免用户缩放时回弹 - 参考PictureSelector
             photoView.minimumScale = 1.0f
             photoView.mediumScale = 1.75f // 参考PictureSelector的DEFAULT_MID_SCALE
-            photoView.maximumScale = 20.0f
+            photoView.maximumScale = 10.0f
             
             // 延迟设置精确的缩放参数，避免与用户操作冲突
             photoView.post {
@@ -1085,12 +1085,19 @@ class PhotoViewerActivity : AppCompatActivity() {
         }
         
         private fun setupPhotoViewScaling(photoView: PhotoView) {
-            // 获取图片信息，动态设置缩放倍率
             val drawable = photoView.drawable
             if (drawable != null) {
                 val imageWidth = drawable.intrinsicWidth
                 val imageHeight = drawable.intrinsicHeight
-                
+
+                val threshold = ConfigManager.readAlbumConfig().pixelArtThreshold
+                if (minOf(imageWidth, imageHeight) < threshold) {
+                    val bd = drawable as? android.graphics.drawable.BitmapDrawable
+                    if (bd != null) {
+                        bd.paint.isFilterBitmap = false
+                    }
+                }
+
                 if (imageWidth > 0 && imageHeight > 0) {
                     // 计算图片的宽高比
                     val aspectRatio = maxOf(imageWidth, imageHeight).toFloat() / minOf(imageWidth, imageHeight).toFloat()
@@ -1112,11 +1119,11 @@ class PhotoViewerActivity : AppCompatActivity() {
                     android.util.Log.d("PhotoViewer", "Image: ${imageWidth}x${imageHeight}, AspectRatio: $aspectRatio, MaxScale: $maxScale")
                 } else {
                     // 如果无法获取图片尺寸，使用更大的默认缩放倍率
-                    photoView.maximumScale = 20.0f
+                    photoView.maximumScale = 10.0f
                 }
             } else {
                 // 默认缩放倍率 - 大幅提升
-                photoView.maximumScale = 20.0f
+                photoView.maximumScale = 10.0f
             }
             
             // 设置双击缩放行为 - 使用简化的逻辑
@@ -1547,29 +1554,23 @@ class PhotoViewerActivity : AppCompatActivity() {
             val maxImageDimension = maxOf(imageWidth, imageHeight)
             
             return when {
-                // 超高分辨率图片（8K及以上）
                 maxImageDimension >= 7680 -> {
-                    if (isLongImage) 50.0f else 40.0f
+                    if (isLongImage) 20.0f else 16.0f
                 }
-                // 高分辨率图片（4K）
                 maxImageDimension >= 3840 -> {
-                    if (isLongImage) 40.0f else 30.0f
+                    if (isLongImage) 15.0f else 12.0f
                 }
-                // 中等高分辨率图片（2K）
                 maxImageDimension >= 2048 -> {
-                    if (isLongImage) 30.0f else 25.0f
+                    if (isLongImage) 12.0f else 10.0f
                 }
-                // 标准分辨率图片（1080p）
                 maxImageDimension >= 1920 -> {
-                    if (isLongImage) 100.0f else 80.0f
+                    if (isLongImage) 10.0f else 8.0f
                 }
-                // 中等分辨率图片（720p）
                 maxImageDimension >= 1280 -> {
-                    if (isLongImage) 80.0f else 60.0f
+                    if (isLongImage) 8.0f else 6.0f
                 }
-                // 低分辨率图片
                 else -> {
-                    if (isLongImage) 30.0f else 24.0f
+                    if (isLongImage) 6.0f else 5.0f
                 }
             }
         }
