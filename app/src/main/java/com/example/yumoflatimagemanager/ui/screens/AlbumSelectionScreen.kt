@@ -28,14 +28,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Image
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
-import coil.compose.rememberAsyncImagePainter
-import coil.request.ImageRequest
 import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.data.AlbumType
+import com.example.yumoflatimagemanager.ui.components.PixelArtAsyncImage
 import com.example.yumoflatimagemanager.media.SimplifiedImageLoaderHelper
 import kotlinx.coroutines.delay
 
@@ -50,7 +46,6 @@ fun AlbumSelectionScreen(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     
     // 过滤掉"全部"相册，只显示可选择的相册
     val selectableAlbums = remember(albums) {
@@ -162,7 +157,6 @@ private fun AlbumSelectionItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     var isPressed by remember { mutableStateOf(false) }
     
     // 点击动画状态
@@ -219,23 +213,8 @@ private fun AlbumSelectionItem(
                 contentAlignment = Alignment.Center
             ) {
                 if (album.coverUri != null) {
-                    // 显示相册封面
-                    val imageRequest = remember(album.coverUri) {
-                        ImageRequest.Builder(context)
-                            .data(album.coverUri)
-                            .crossfade(true)
-                            .build()
-                    }
-                    
-                    val painter = rememberAsyncImagePainter(
-                        imageRequest,
-                        onError = {
-                            // 加载失败时显示默认图标
-                        }
-                    )
-                    
-                    Image(
-                        painter = painter,
+                    PixelArtAsyncImage(
+                        model = album.coverUri,
                         contentDescription = album.name,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop

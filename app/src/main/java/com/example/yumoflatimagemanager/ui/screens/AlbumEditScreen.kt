@@ -20,13 +20,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.rememberAsyncImagePainter
-import coil.request.ImageRequest
 import com.example.yumoflatimagemanager.MainViewModel
+import com.example.yumoflatimagemanager.ui.components.PixelArtAsyncImage
 import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.data.AlbumType
 
@@ -176,7 +174,6 @@ private fun AlbumEditCard(
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
-    val context = LocalContext.current
     var imageLoadError by remember { mutableStateOf(false) }
 
     val baseStrokeColor = if (album.type == AlbumType.MAIN) {
@@ -216,13 +213,8 @@ private fun AlbumEditCard(
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {
-                        Image(
-                            painter = rememberAsyncImagePainter(
-                                ImageRequest.Builder(context)
-                                    .data(album.coverUri)
-                                    .crossfade(true)
-                                    .build()
-                            ),
+                        PixelArtAsyncImage(
+                            model = album.coverUri,
                             contentDescription = album.name,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()

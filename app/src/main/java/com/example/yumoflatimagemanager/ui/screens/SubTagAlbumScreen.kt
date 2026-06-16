@@ -11,7 +11,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -42,9 +41,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.rememberAsyncImagePainter
-import coil.request.ImageRequest
 import com.example.yumoflatimagemanager.MainViewModel
+import com.example.yumoflatimagemanager.ui.components.PixelArtAsyncImage
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.SortConfig
 import com.example.yumoflatimagemanager.data.SortDirection
@@ -443,13 +441,8 @@ private fun SubTagAlbumCard(
                     .weight(0.65f)
             ) {
                 if (coverUri != null) {
-                    Image(
-                        painter = rememberAsyncImagePainter(
-                            ImageRequest.Builder(context)
-                                .data(coverUri)
-                                .crossfade(true)
-                                .build()
-                        ),
+                    PixelArtAsyncImage(
+                        model = coverUri,
                         contentDescription = tagWithChildren.tag.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

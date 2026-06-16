@@ -37,11 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.yumoflatimagemanager.data.ImageItem
-import com.example.yumoflatimagemanager.R
 import android.net.Uri
-import coil.compose.rememberAsyncImagePainter
-import coil.request.ImageRequest
-import coil.request.CachePolicy
 import com.example.yumoflatimagemanager.media.SimpleImageEngine
 import com.example.yumoflatimagemanager.media.VideoThumbnailHelper
 import kotlinx.coroutines.Dispatchers
@@ -55,8 +51,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.alpha
 import com.example.yumoflatimagemanager.utils.VibrationHelper
-import coil.size.Precision
-import coil.size.Scale
 
 /**
  * 计算两点之间的距离
@@ -345,28 +339,12 @@ private fun ImageContent(
             SimpleImageEngine.getGridImageSize(columnCount)
         }
         
-        val painter = rememberAsyncImagePainter(
-            model = ImageRequest.Builder(LocalContext.current)
-                .data(image.uri)
-                .size(imageSize, imageSize)
-                .precision(Precision.EXACT) // 确保精确尺寸，避免模糊
-                .scale(Scale.FILL) // 填充模式
-                // 移除 allowHardware(false)，使用硬件加速提升性能
-                .memoryCacheKey("${image.uri}_${imageSize}") // 明确缓存键，避免错误缓存
-                .diskCacheKey("${image.uri}_${imageSize}") // 明确磁盘缓存键
-                .placeholder(R.drawable.ic_launcher_foreground)
-                .error(R.drawable.ic_launcher_foreground)
-                .crossfade(false) // 移除淡入动画，减少重组
-                .memoryCachePolicy(CachePolicy.ENABLED) // 启用内存缓存
-                .diskCachePolicy(CachePolicy.ENABLED) // 启用磁盘缓存
-                .build()
-        )
-        
-        Image(
-            painter = painter,
+        PixelArtAsyncImage(
+            model = image.uri,
             contentDescription = image.name ?: "图片",
             modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop
+            contentScale = ContentScale.Crop,
+            targetSize = imageSize
         )
     }
 }

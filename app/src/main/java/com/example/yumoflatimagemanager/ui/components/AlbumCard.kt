@@ -16,8 +16,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.rememberAsyncImagePainter
-import coil.request.ImageRequest
+
 import com.example.yumoflatimagemanager.R
 import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.data.AlbumType
@@ -123,10 +122,8 @@ fun AlbumCard(
                             Row(modifier = Modifier.weight(1f)) {
                                 if (images.isNotEmpty()) {
                                     Box(modifier = Modifier.weight(1f)) {
-                                        Image(
-                                            painter = rememberAsyncImagePainter(
-                                                ImageRequest.Builder(context).data(images[0].uri).build()
-                                            ),
+                                        PixelArtAsyncImage(
+                                            model = images[0].uri,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
@@ -137,10 +134,8 @@ fun AlbumCard(
                                 }
                                 if (images.size > 1) {
                                     Box(modifier = Modifier.weight(1f)) {
-                                        Image(
-                                            painter = rememberAsyncImagePainter(
-                                                ImageRequest.Builder(context).data(images[1].uri).build()
-                                            ),
+                                        PixelArtAsyncImage(
+                                            model = images[1].uri,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
@@ -153,10 +148,8 @@ fun AlbumCard(
                             Row(modifier = Modifier.weight(1f)) {
                                 if (images.size > 2) {
                                     Box(modifier = Modifier.weight(1f)) {
-                                        Image(
-                                            painter = rememberAsyncImagePainter(
-                                                ImageRequest.Builder(context).data(images[2].uri).build()
-                                            ),
+                                        PixelArtAsyncImage(
+                                            model = images[2].uri,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
@@ -167,10 +160,8 @@ fun AlbumCard(
                                 }
                                 if (images.size > 3) {
                                     Box(modifier = Modifier.weight(1f)) {
-                                        Image(
-                                            painter = rememberAsyncImagePainter(
-                                                ImageRequest.Builder(context).data(images[3].uri).build()
-                                            ),
+                                        PixelArtAsyncImage(
+                                            model = images[3].uri,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()

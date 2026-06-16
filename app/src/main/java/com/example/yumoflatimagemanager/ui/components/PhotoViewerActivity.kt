@@ -1919,13 +1919,6 @@ class PhotoViewerActivity : AppCompatActivity() {
         }
     }
 
-    private fun isPixelArt(shortestSide: Int): Boolean {
-        val threshold = ConfigManager.readAlbumConfig().pixelArtThreshold
-        if (threshold < 0) return false
-        if (threshold == 0) return true
-        return shortestSide <= threshold
-    }
-
     private fun setPhotoViewBitmap(photoView: PhotoView, bitmap: Bitmap?) {
         if (bitmap == null) return
         val shortestSide = minOf(bitmap.width, bitmap.height)

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.*
+import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.view.MotionEvent
@@ -158,8 +159,20 @@ class WatermarkPreviewActivity : AppCompatActivity() {
         if (imageUris.isNotEmpty() && currentIndex in imageUris.indices) {
             val currentUri = imageUris[currentIndex]
             Glide.with(this)
+                .asBitmap()
                 .load(currentUri)
-                .into(photoView)
+                .into(object : com.bumptech.glide.request.target.CustomTarget<Bitmap>() {
+                    override fun onResourceReady(resource: Bitmap, transition: com.bumptech.glide.request.transition.Transition<in Bitmap>?) {
+                        if (isPixelArt(minOf(resource.width, resource.height))) {
+                            val bd = BitmapDrawable(resources, resource)
+                            bd.paint.isFilterBitmap = false
+                            photoView.setImageDrawable(bd)
+                        } else {
+                            photoView.setImageBitmap(resource)
+                        }
+                    }
+                    override fun onLoadCleared(placeholder: android.graphics.drawable.Drawable?) {}
+                })
         }
     }
     

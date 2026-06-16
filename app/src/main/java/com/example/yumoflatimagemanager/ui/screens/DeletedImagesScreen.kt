@@ -1,6 +1,7 @@
 package com.example.yumoflatimagemanager.ui.screens
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -51,11 +52,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
@@ -382,15 +386,33 @@ private fun DeletedImageCard(
                     }
                 }
                 if (bitmap != null) {
-                    Image(
-                        bitmap = bitmap.asImageBitmap(),
-                        contentDescription = null,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(100.dp)
-                            .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)),
-                        alignment = Alignment.Center
-                    )
+                    val isPixel = com.example.yumoflatimagemanager.ui.components.isPixelArt(minOf(bitmap.width, bitmap.height))
+                    if (isPixel) {
+                        val bmp = bitmap.asImageBitmap()
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(100.dp)
+                                .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
+                        ) {
+                            val s = minOf(size.width / bmp.width, size.height / bmp.height)
+                            val sw = (bmp.width * s).toInt()
+                            val sh = (bmp.height * s).toInt()
+                            val dx = ((size.width - sw) / 2f).toInt()
+                            val dy = ((size.height - sh) / 2f).toInt()
+                            drawImage(bmp, dstOffset = IntOffset(dx, dy), dstSize = IntSize(sw, sh), filterQuality = FilterQuality.None)
+                        }
+                    } else {
+                        Image(
+                            bitmap = bitmap.asImageBitmap(),
+                            contentDescription = null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(100.dp)
+                                .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)),
+                            alignment = Alignment.Center
+                        )
+                    }
                 }
             } else {
                 Box(
