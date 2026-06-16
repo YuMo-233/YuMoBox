@@ -222,7 +222,7 @@ private fun PixelArtConfigSection() {
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "打开图像时，如果最短边小于此值则禁用抗锯齿，保持像素画清晰",
+            text = "设置负数则全部保留抗锯齿，设为0则全部取消抗锯齿，设为正数则最短边小于等于该值的图片禁用抗锯齿",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -239,7 +239,7 @@ private fun PixelArtConfigSection() {
                 value = threshold.toString(),
                 onValueChange = { value ->
                     val v = value.toIntOrNull()
-                    if (v != null && v > 0) {
+                    if (v != null) {
                         threshold = v
                         val config = ConfigManager.readAlbumConfig()
                         config.pixelArtThreshold = v

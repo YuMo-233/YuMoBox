@@ -1090,8 +1090,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                 val imageWidth = drawable.intrinsicWidth
                 val imageHeight = drawable.intrinsicHeight
 
-                val threshold = ConfigManager.readAlbumConfig().pixelArtThreshold
-                if (minOf(imageWidth, imageHeight) <= threshold) {
+                if (isPixelArt(minOf(imageWidth, imageHeight))) {
                     val bd = drawable as? android.graphics.drawable.BitmapDrawable
                     if (bd != null) {
                         bd.paint.isFilterBitmap = false
@@ -1396,8 +1395,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                     onSuccess = { _, _ ->
                         val d = photoView.drawable
                         if (d is android.graphics.drawable.BitmapDrawable) {
-                            val t = ConfigManager.readAlbumConfig().pixelArtThreshold
-                            if (minOf(d.intrinsicWidth, d.intrinsicHeight) <= t) {
+                            if (isPixelArt(minOf(d.intrinsicWidth, d.intrinsicHeight))) {
                                 d.paint.isFilterBitmap = false
                             }
                         }
@@ -1507,9 +1505,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                     }
                     
                     inDither = true
-                    val pixelArtThreshold = ConfigManager.readAlbumConfig().pixelArtThreshold
-                    val isPixelArt = minOf(imageInfo.width, imageInfo.height) <= pixelArtThreshold
-                    inScaled = !isPixelArt
+                    inScaled = !isPixelArt(minOf(imageInfo.width, imageInfo.height))
                     inPurgeable = false // 禁用可回收，保证质量
                     inInputShareable = false // 禁用共享，保证质量
                 }
@@ -1592,8 +1588,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                     onSuccess = { _, _ ->
                         val d = photoView.drawable
                         if (d is android.graphics.drawable.BitmapDrawable) {
-                            val t = ConfigManager.readAlbumConfig().pixelArtThreshold
-                            if (minOf(d.intrinsicWidth, d.intrinsicHeight) <= t) {
+                            if (isPixelArt(minOf(d.intrinsicWidth, d.intrinsicHeight))) {
                                 d.paint.isFilterBitmap = false
                             }
                         }
@@ -1704,8 +1699,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                             inJustDecodeBounds = false
                             inPreferredConfig = Bitmap.Config.ARGB_8888 // 使用最高质量
                             inDither = true
-                            val pixelArtThreshold = ConfigManager.readAlbumConfig().pixelArtThreshold
-                            inScaled = !(minOf(options.outWidth, options.outHeight) <= pixelArtThreshold)
+                            inScaled = !isPixelArt(minOf(options.outWidth, options.outHeight))
                             inPurgeable = false
                             inInputShareable = false
                         }
@@ -1925,11 +1919,17 @@ class PhotoViewerActivity : AppCompatActivity() {
         }
     }
 
+    private fun isPixelArt(shortestSide: Int): Boolean {
+        val threshold = ConfigManager.readAlbumConfig().pixelArtThreshold
+        if (threshold < 0) return false
+        if (threshold == 0) return true
+        return shortestSide <= threshold
+    }
+
     private fun setPhotoViewBitmap(photoView: PhotoView, bitmap: Bitmap?) {
         if (bitmap == null) return
-        val threshold = ConfigManager.readAlbumConfig().pixelArtThreshold
         val shortestSide = minOf(bitmap.width, bitmap.height)
-        if (shortestSide <= threshold) {
+        if (isPixelArt(shortestSide)) {
             val drawable = BitmapDrawable(resources, bitmap)
             drawable.paint.isFilterBitmap = false
             photoView.setImageDrawable(drawable)
