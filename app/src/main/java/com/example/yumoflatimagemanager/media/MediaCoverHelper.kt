@@ -2,9 +2,13 @@ package com.example.yumoflatimagemanager.media
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Log
 import com.example.yumoflatimagemanager.data.ImageItem
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
 
 /**
  * 媒体封面获取工具类
@@ -14,6 +18,7 @@ object MediaCoverHelper {
     private const val TAG = "MediaCoverHelper"
     private const val THUMBNAIL_SIZE = 256
     private const val MAX_RETRY_COUNT = 3 // 最大重试次数
+    private const val COVER_CACHE_DIR = "cover_cache" // 视频封面缓存目录
     
     /**
      * 从媒体列表中获取最佳封面
@@ -55,6 +60,10 @@ object MediaCoverHelper {
                 try {
                     val thumbnail = getVideoCover(context, videoItem.uri)
                     if (thumbnail != null && !thumbnail.isRecycled) {
+                        val cacheUri = saveBitmapToCache(context, thumbnail)
+                        if (cacheUri != null) {
+                            return Pair(cacheUri, null)
+                        }
                         return Pair(videoItem.uri, thumbnail)
                     }
                 } catch (e: Exception) {
@@ -257,5 +266,27 @@ object MediaCoverHelper {
         }
         
         return scaledBitmap
+    }
+    
+    /**
+     * 将 Bitmap 保存到缓存文件并返回 file:// URI
+     * 用于视频封面，使 Coil 可以直接加载缓存文件
+     */
+    private fun saveBitmapToCache(context: Context, bitmap: Bitmap): Uri? {
+        return try {
+            val cacheDir = File(context.cacheDir, COVER_CACHE_DIR)
+            if (!cacheDir.exists()) {
+                cacheDir.mkdirs()
+            }
+            val cacheFile = File(cacheDir, "cover_${UUID.randomUUID()}.jpg")
+            FileOutputStream(cacheFile).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                out.flush()
+            }
+            Uri.fromFile(cacheFile)
+        } catch (e: Exception) {
+            Log.e(TAG, "保存视频封面缓存失败：${e.message}", e)
+            null
+        }
     }
 }
