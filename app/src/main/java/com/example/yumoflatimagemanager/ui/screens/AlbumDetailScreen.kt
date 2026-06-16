@@ -23,6 +23,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -203,23 +206,25 @@ fun AlbumDetailScreen(
                 }
             }
             
-            // 左下角的标签抽屉按钮 - 在非选择模式下显示
-            if (!selectionManager.isSelectionMode) {
-                FloatingActionButton(
-                    onClick = { drawerController.openTagManager() },
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(16.dp),
-                    shape = RoundedCornerShape(12.dp), // 方形圆角背景
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f), // 透明背景
-                    contentColor = MaterialTheme.colorScheme.onSurface
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Menu,
-                        contentDescription = "标签管理",
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
+            // 左下角的标签抽屉按钮 - 多选模式动画避让底部栏
+            val fabBottomOffset by animateDpAsState(
+                targetValue = if (selectionManager.isSelectionMode) 88.dp else 0.dp,
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+            )
+            FloatingActionButton(
+                onClick = { drawerController.openTagManager() },
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 16.dp, bottom = 16.dp + fabBottomOffset),
+                shape = RoundedCornerShape(12.dp), // 方形圆角背景
+                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f), // 透明背景
+                contentColor = MaterialTheme.colorScheme.onSurface
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Menu,
+                    contentDescription = "标签管理",
+                    modifier = Modifier.size(24.dp)
+                )
             }
         }
     }
