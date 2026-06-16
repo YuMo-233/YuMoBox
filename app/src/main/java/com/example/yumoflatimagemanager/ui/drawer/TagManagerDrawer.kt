@@ -281,7 +281,6 @@ private fun TagManagerContent(
         Column(
             modifier = Modifier
             .fillMaxSize()
-            .imePadding()
             .padding(16.dp)
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
@@ -349,9 +348,11 @@ private fun TagManagerContent(
             
             Spacer(modifier = Modifier.height(16.dp))
             
-            // 搜索栏和创建标签按钮
+            // 搜索栏和创建标签按钮（imePadding 只影响这一行，键盘弹出时上移）
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .imePadding(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
