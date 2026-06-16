@@ -1,7 +1,6 @@
 package com.example.yumoflatimagemanager.ui.drawer
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -17,9 +16,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.windowInsetsBottomHeight
-import androidx.compose.ui.platform.LocalDensity
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
 import androidx.compose.animation.*
@@ -351,12 +347,9 @@ private fun TagManagerContent(
             
             Spacer(modifier = Modifier.height(16.dp))
             
-            // 搜索栏和创建标签按钮（手动读取键盘高度，避开覆盖层的 imePadding 问题）
-            val imeBottom = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
+            // 搜索栏和创建标签按钮
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = imeBottom),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {

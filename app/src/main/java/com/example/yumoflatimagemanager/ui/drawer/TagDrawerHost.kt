@@ -36,7 +36,7 @@ fun TagDrawerHost(
         onClose()
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(modifier = modifier.fillMaxSize().imePadding()) {
         content()
 
         if (showFab) {
