@@ -66,13 +66,6 @@ fun TagItem(
     var lastClickTime by remember { mutableStateOf(0L) }
     val coroutineScope = rememberCoroutineScope()
     
-    // 检查当前标签是否已应用到选中的图片上
-    val isTagApplied = remember {
-        derivedStateOf {
-            viewModel.selectedImages.isNotEmpty() && viewModel.isTagAppliedToSelected(tag.id)
-        }
-    }
-    
     // 获取标签统计信息
     val tagStats = remember(tag.id) {
         derivedStateOf {
@@ -283,14 +276,8 @@ fun TagItem(
                     )
                 }
                 
-                // 选中状态复选框
-                if (viewModel.selectedImages.isNotEmpty()) {
-                    Checkbox(
-                        checked = isTagApplied.value,
-                        onCheckedChange = null,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                // 引用标签展开/收起指示器
+
             }
         }
         
