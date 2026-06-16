@@ -9,6 +9,7 @@ import android.content.ContentValues
 import android.os.Environment
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.Album
+import com.example.yumoflatimagemanager.utils.StoragePathCompat
 import ando.file.core.FileUtils
 import java.io.File
 import java.io.InputStream
@@ -477,12 +478,13 @@ object FileOperationManager {
     /**
      * 获取相册的物理路径
      */
-    fun getAlbumPhysicalPath(albumName: String): String {
+    fun getAlbumPhysicalPath(context: Context, albumName: String): String {
+        val baseDir = StoragePathCompat.getExternalStorageDirectory(context).absolutePath
         return when (albumName) {
-            "相机" -> "/storage/emulated/0/DCIM/Camera"
-            "截图" -> "/storage/emulated/0/Pictures/Screenshots"
-            "视频" -> "/storage/emulated/0/DCIM/Camera"
-            else -> "/storage/emulated/0/Pictures/$albumName"
+            "相机" -> "${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM).absolutePath}/Camera"
+            "截图" -> "${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).absolutePath}/Screenshots"
+            "视频" -> "${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM).absolutePath}/Camera"
+            else -> "$baseDir/Pictures/$albumName"
         }
     }
     

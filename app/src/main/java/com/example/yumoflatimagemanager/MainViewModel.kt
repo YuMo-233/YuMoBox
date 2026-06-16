@@ -3870,7 +3870,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         
         currentOperationJob = viewModelScope.launch {
             try {
-                val targetPath = com.example.yumoflatimagemanager.media.FileOperationManager.getAlbumPhysicalPath(targetAlbum.name)
+                val targetPath = com.example.yumoflatimagemanager.media.FileOperationManager.getAlbumPhysicalPath(context, targetAlbum.name)
                 
                 val result = com.example.yumoflatimagemanager.media.FileOperationManager.moveFilesToAlbum(
                     context = context,
@@ -3959,7 +3959,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         
         currentOperationJob = viewModelScope.launch {
             try {
-                val targetPath = com.example.yumoflatimagemanager.media.FileOperationManager.getAlbumPhysicalPath(targetAlbum.name)
+                val targetPath = com.example.yumoflatimagemanager.media.FileOperationManager.getAlbumPhysicalPath(context, targetAlbum.name)
                 
                 val result = com.example.yumoflatimagemanager.media.FileOperationManager.copyFilesToAlbum(
                     context = context,
