@@ -17,6 +17,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.ui.platform.LocalDensity
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
 import androidx.compose.animation.*
@@ -281,7 +284,6 @@ private fun TagManagerContent(
         Column(
             modifier = Modifier
             .fillMaxSize()
-            .imePadding()
             .padding(16.dp)
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
@@ -349,9 +351,12 @@ private fun TagManagerContent(
             
             Spacer(modifier = Modifier.height(16.dp))
             
-            // 搜索栏和创建标签按钮
+            // 搜索栏和创建标签按钮（手动读取键盘高度，避开覆盖层的 imePadding 问题）
+            val imeBottom = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = imeBottom),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
