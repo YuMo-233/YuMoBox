@@ -93,8 +93,6 @@ import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.activity.compose.BackHandler
 import android.app.Activity
-import androidx.core.app.ShareCompat
-import java.util.Date
 import com.example.yumoflatimagemanager.ui.components.AlbumDetailTopAppBar
 import com.example.yumoflatimagemanager.ui.components.SelectionBottomBar
 import com.example.yumoflatimagemanager.ui.components.CreateAlbumDialog
