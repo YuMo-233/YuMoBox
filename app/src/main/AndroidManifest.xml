@@ -17,6 +17,7 @@
     
     <!-- 震动权限 - 用于触觉反馈 -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-feature android:name="android.hardware.vibrator" android:required="false" />
     
     <!-- 
         管理所有文件权限（Android 11+，可选）
