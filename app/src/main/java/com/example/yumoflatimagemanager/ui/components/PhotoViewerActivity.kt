@@ -1922,7 +1922,7 @@ class PhotoViewerActivity : AppCompatActivity() {
             drawable.paint.isFilterBitmap = false
             photoView.setImageDrawable(drawable)
         } else {
-            setPhotoViewBitmap(photoView, bitmap)
+            photoView.setImageBitmap(bitmap)
         }
     }
 
