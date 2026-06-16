@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.yumoflatimagemanager.MainViewModel
@@ -29,12 +30,14 @@ fun AboutScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
         viewModel.navigateToAlbums()
     }
 
+    val uriHandler = LocalUriHandler.current
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp)
     ) {
+        // 顶部栏
         TopAppBar(
             title = { Text(text = "关于") },
             navigationIcon = {
@@ -48,92 +51,189 @@ fun AboutScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
             )
         )
 
-        Spacer(modifier = Modifier.height(16.dp))
+        // 应用名称和图标区域
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 24.dp, bottom = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "YuMoBox",
+                fontSize = 28.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "轻量本地图片管理",
+                fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "最后更新：${BuildConfig.BUILD_TIME}",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+            )
+        }
 
-        Text(text = "YuMoBox", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        Spacer(modifier = Modifier.height(8.dp))
+        // 作者与链接
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "作者与项目",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(8.dp))
 
-        Text(
-            text = "作者与项目",
-            style = MaterialTheme.typography.titleMedium
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        val uriHandler = LocalUriHandler.current
-        Text(
-            text = "个人主页： https://space.bilibili.com/330802155",
-            modifier = Modifier.clickable { uriHandler.openUri("https://space.bilibili.com/330802155") },
-            style = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline)
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = "源码仓库： https://github.com/YuMo-233/YuMoBox",
-            modifier = Modifier.clickable { uriHandler.openUri("https://github.com/YuMo-233/YuMoBox") },
-            style = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline)
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Text(
-            text = "简介",
-            style = MaterialTheme.typography.titleMedium
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(text = "YuMoBox 是一款轻量的本地图片管理应用，专注于隐私相册管理和本地相册浏览体验。")
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Text(
-            text = "正式声明",
-            style = MaterialTheme.typography.titleMedium
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(text = "• 本软件由作者个人开发和维护，所有权利归作者所有，详细许可信息请参见仓库中的 LICENSE 文件。")
-        Spacer(modifier = Modifier.height(6.dp))
-        val uriHandler2 = LocalUriHandler.current
-        Text(
-            text = "Bilibili： https://space.bilibili.com/330802155",
-            modifier = Modifier.clickable { uriHandler2.openUri("https://space.bilibili.com/330802155") },
-            style = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline)
-        )
-        Text(
-            text = "代码托管： https://github.com/YuMo-233/YuMoBox",
-            modifier = Modifier.clickable { uriHandler2.openUri("https://github.com/YuMo-233/YuMoBox") },
-            style = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline)
-        )
-        Text(text = "• 免责声明：本软件按“现状（AS IS）”提供，作者不对因使用本软件而产生的任何直接或间接损失承担责任。")
+                LinkItem("Bilibili", "https://space.bilibili.com/330802155", uriHandler)
+                Spacer(modifier = Modifier.height(4.dp))
+                LinkItem("Gitee 仓库", "https://github.com/YuMo-233/YuMoBox", uriHandler)
+                Spacer(modifier = Modifier.height(4.dp))
+                LinkItem("LICENSE", "https://github.com/YuMo-233/YuMoBox/blob/main/LICENSE", uriHandler)
+            }
+        }
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        Text(
-            text = "隐私与数据",
-            style = MaterialTheme.typography.titleMedium
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(text = "• 本应用不上传您的媒体文件到任何服务器，所有媒体数据仅保存在本地设备（除非您手动导出或同步至第三方服务）。")
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(text = "• 为提供部分功能，应用可能会请求本地存储权限；所请求权限仅用于访问与管理本地媒体文件。")
+        // 简介
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "简介",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "YuMoBox 是一款轻量的本地图片管理应用，专注于隐私相册管理和本地相册浏览体验。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
 
         Spacer(modifier = Modifier.height(12.dp))
 
+        // 隐私与数据
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "隐私与数据",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "• 本应用不上传您的媒体文件到任何服务器，所有媒体数据仅保存在本地设备（除非您手动导出或同步至第三方服务）。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "• 为提供部分功能，应用可能会请求本地存储权限；所请求权限仅用于访问与管理本地媒体文件。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // 声明
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "声明",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "• 本软件按\"现状（AS IS）\"提供，作者不对因使用本软件而产生的任何直接或间接损失承担责任。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "• 若本软件的任何部分与当地法律冲突，以当地法律为准。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // 鸣谢
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "鸣谢",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "感谢开源社区中提供的库与灵感，以及所有使用并反馈的用户。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(32.dp))
+    }
+}
+
+@Composable
+private fun LinkItem(label: String, url: String, uriHandler: androidx.compose.ui.platform.UriHandler) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { uriHandler.openUri(url) },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Text(
-            text = "法律与合规",
-            style = MaterialTheme.typography.titleMedium
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.primary
         )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(text = "• 本软件不提供任何法律或专业咨询。若您在使用中涉及法律问题，请咨询合格的法律专业人士。")
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(text = "• 若本软件的任何部分与当地法律冲突，以当地法律为准。")
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Text(text = "鸣谢", style = MaterialTheme.typography.titleMedium)
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(text = "感谢开源社区中提供的库与灵感，以及所有使用并反馈的用户。")
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        Text(text = "最后更新：${BuildConfig.BUILD_TIME}", style = MaterialTheme.typography.bodySmall)
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = url,
+            style = MaterialTheme.typography.bodySmall.copy(
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                textDecoration = TextDecoration.Underline
+            ),
+            maxLines = 1
+        )
     }
 }

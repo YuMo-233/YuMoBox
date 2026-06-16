@@ -37,8 +37,8 @@ android {
                 argument("room.schemaLocation", "$projectDir/schemas")
             }
         }
-        // 在构建时注入构建日期，格式为 YYYY-MM-DD
-        val buildTime = SimpleDateFormat("yyyy-MM-dd").format(Date())
+        // 在构建时注入构建日期，格式为 YYYY-MM-DD HH:mm
+        val buildTime = SimpleDateFormat("yyyy-MM-dd HH:mm").format(Date())
         buildConfigField("String", "BUILD_TIME", "\"$buildTime\"")
     }
 
