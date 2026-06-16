@@ -4,7 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -101,7 +101,7 @@ private fun RandomSortConfigSection(viewModel: MainViewModel) {
     var config by remember { mutableStateOf(ConfigManager.readAlbumConfig().randomConfig) }
     var expanded by remember { mutableStateOf(false) }
 
-    Column(modifier = Modifier.padding(16.dp)) {
+    Column(modifier = Modifier.padding(16.dp).animateContentSize()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -120,7 +120,7 @@ private fun RandomSortConfigSection(viewModel: MainViewModel) {
             )
         }
 
-        AnimatedVisibility(visible = expanded) {
+        if (expanded) {
             Spacer(modifier = Modifier.height(12.dp))
 
             Text(
