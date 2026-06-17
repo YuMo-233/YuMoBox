@@ -227,8 +227,7 @@ fun TagItem(
             
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // 重命名按钮
-                if (viewModel.selectedImages.isEmpty()) {
-                    IconButton(
+                IconButton(
                         onClick = { viewModel.showRenameTagDialog(tag.id) },
                         modifier = Modifier.size(20.dp)
                     ) {
@@ -239,7 +238,6 @@ fun TagItem(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                }
                 
                 // 添加引用按钮（+号）
                 IconButton(
