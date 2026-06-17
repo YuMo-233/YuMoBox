@@ -28,29 +28,16 @@ object FileOperationManager {
      */
     private fun updateMediaStore(context: Context, file: File, mimeType: String = "image/jpeg", originalDateAdded: Long? = null, originalDateModified: Long? = null) {
         try {
-            val contentValues = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, file.name)
-                put(MediaStore.Images.Media.MIME_TYPE, mimeType)
-                put(MediaStore.Images.Media.SIZE, file.length())
-                put(MediaStore.Images.Media.DATE_ADDED, originalDateAdded ?: (file.lastModified() / 1000))
-                put(MediaStore.Images.Media.DATE_MODIFIED, originalDateModified ?: (file.lastModified() / 1000))
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                    // 从文件绝对路径中提取相对路径（去掉 /storage/emulated/0/ 前缀）
-                    val absPath = file.absolutePath
-                    val relativePath = absPath.removePrefix("/storage/emulated/0/")
-                        .removePrefix("/sdcard/")
-                        .removePrefix("/data/media/0/")
-                        .substringBeforeLast("/")
-                    put(MediaStore.Images.Media.RELATIVE_PATH, relativePath)
-                } else {
-                    put(MediaStore.Images.Media.DATA, file.absolutePath)
-                }
-            }
-            
-            context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
-            Log.d(TAG, "已更新MediaStore: ${file.name}, DATE_ADDED: ${originalDateAdded}, DATE_MODIFIED: ${originalDateModified}")
+            // 使用 MediaScanner 通知系统扫描新文件，避免手动 insert 产生幻影条目
+            android.media.MediaScannerConnection.scanFile(
+                context,
+                arrayOf(file.absolutePath),
+                arrayOf(mimeType),
+                null
+            )
+            Log.d(TAG, "已扫描文件到MediaStore: ${file.name}")
         } catch (e: Exception) {
-            Log.e(TAG, "更新MediaStore失败: ${e.message}")
+            Log.e(TAG, "扫描MediaStore失败: ${e.message}")
         }
     }
     
