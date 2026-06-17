@@ -35,7 +35,13 @@ object FileOperationManager {
                 put(MediaStore.Images.Media.DATE_ADDED, originalDateAdded ?: (file.lastModified() / 1000))
                 put(MediaStore.Images.Media.DATE_MODIFIED, originalDateModified ?: (file.lastModified() / 1000))
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                    put(MediaStore.Images.Media.RELATIVE_PATH, file.parentFile?.name ?: "Pictures")
+                    // 从文件绝对路径中提取相对路径（去掉 /storage/emulated/0/ 前缀）
+                    val absPath = file.absolutePath
+                    val relativePath = absPath.removePrefix("/storage/emulated/0/")
+                        .removePrefix("/sdcard/")
+                        .removePrefix("/data/media/0/")
+                        .substringBeforeLast("/")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, relativePath)
                 } else {
                     put(MediaStore.Images.Media.DATA, file.absolutePath)
                 }
