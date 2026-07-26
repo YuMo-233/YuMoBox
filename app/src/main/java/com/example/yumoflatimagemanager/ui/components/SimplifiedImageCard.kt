@@ -89,8 +89,29 @@ fun SimplifiedImageCard(
 ) {
     val context = LocalContext.current
 
-    // 检测是否为临时展示图片（路径包含 YuMoBox/temporary）
-    val isTemporary = image.uri.path?.contains("/YuMoBox/temporary/") == true
+    // 检测是否为临时展示图片（content:// URI 需查询 _DATA 列解析真实路径）
+    val isTemporary = remember(image.uri) {
+        val uri = image.uri
+        when (uri.scheme) {
+            "file" -> uri.path?.contains("/YuMoBox/temporary/") == true
+            "content" -> {
+                try {
+                    val projection = arrayOf(android.provider.MediaStore.Images.Media.DATA)
+                    context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val idx = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.DATA)
+                            if (idx >= 0) {
+                                cursor.getString(idx)?.contains("/YuMoBox/temporary/") == true
+                            } else false
+                        } else false
+                    } ?: false
+                } catch (e: Exception) {
+                    false
+                }
+            }
+            else -> false
+        }
+    }
     
     // 性能优化：缓存计算结果，减少重组
     val imageSize = remember(columnCount) {
