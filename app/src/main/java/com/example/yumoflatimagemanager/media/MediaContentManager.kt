@@ -394,9 +394,13 @@ class MediaContentManager(private val context: Context) {
             val images = MediaManager.loadImagesFromPrivateFolder(context, folderPath, albumId)
             privateImages.addAll(images)
 
-            // 使用 MediaCoverHelper 按排序获取封面，而非简单的 firstOrNull
+            // 读取该相册自己的排序配置
+            val albumSortConfig = com.example.yumoflatimagemanager.data.ConfigManager.readAlbumConfig()
+                .sortConfigs[albumId] ?: com.example.yumoflatimagemanager.data.SortConfig()
+
+            // 使用 MediaCoverHelper 按排序获取封面
             val (coverUri, _) = com.example.yumoflatimagemanager.media.MediaCoverHelper.getBestCoverFromMediaList(
-                context, images, com.example.yumoflatimagemanager.data.SortConfig()
+                context, images, albumSortConfig
             )
 
             albumList.add(
@@ -407,7 +411,7 @@ class MediaContentManager(private val context: Context) {
                     coverUri = coverUri,
                     count = images.size,
                     type = com.example.yumoflatimagemanager.data.AlbumType.CUSTOM,
-                    sortConfig = com.example.yumoflatimagemanager.data.SortConfig(),
+                    sortConfig = albumSortConfig,
                     isPrivate = true
                 )
             )
