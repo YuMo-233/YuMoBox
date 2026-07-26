@@ -364,12 +364,24 @@ class MediaContentManager(private val context: Context) {
         
         val filteredImages = when (albumId) {
             "all" -> allMediaItems + allPrivateImages
-            "video" -> allVideos
-            "screenshots" -> allMediaItems.filter { item ->
-                !item.isVideo && isScreenshotFolder(item.albumId ?: "")
+            "video" -> allVideos + allPrivateImages.filter { it.isVideo }
+            "screenshots" -> {
+                val normal = allMediaItems.filter { item ->
+                    !item.isVideo && isScreenshotFolder(item.albumId ?: "")
+                }
+                val private = allPrivateImages.filter { item ->
+                    !item.isVideo && isScreenshotFolder(item.albumId ?: "")
+                }
+                normal + private
             }
-            "screen_recordings" -> allMediaItems.filter { item ->
-                item.isVideo && (isScreenRecordingFolder(item.albumId ?: "") || isScreenRecordingFile(item.name ?: ""))
+            "screen_recordings" -> {
+                val normal = allMediaItems.filter { item ->
+                    item.isVideo && (isScreenRecordingFolder(item.albumId ?: "") || isScreenRecordingFile(item.name ?: ""))
+                }
+                val private = allPrivateImages.filter { item ->
+                    item.isVideo && (isScreenRecordingFolder(item.albumId ?: "") || isScreenRecordingFile(item.name ?: ""))
+                }
+                normal + private
             }
             else -> {
                 // 先查常规相册，再查私密相册

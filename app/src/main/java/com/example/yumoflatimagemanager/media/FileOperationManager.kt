@@ -471,13 +471,16 @@ object FileOperationManager {
     /**
      * 获取相册的物理路径
      */
-    fun getAlbumPhysicalPath(context: Context, albumName: String): String {
+    fun getAlbumPhysicalPath(context: Context, albumName: String, isPrivate: Boolean = false): String {
         val baseDir = StoragePathCompat.getExternalStorageDirectory(context).absolutePath
         return when (albumName) {
             "相机" -> "${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM).absolutePath}/Camera"
             "截图" -> "${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).absolutePath}/Screenshots"
             "视频" -> "${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM).absolutePath}/Camera"
-            else -> "$baseDir/Pictures/$albumName"
+            else -> {
+                val folderName = if (isPrivate) ".$albumName" else albumName
+                "$baseDir/Pictures/$folderName"
+            }
         }
     }
     
