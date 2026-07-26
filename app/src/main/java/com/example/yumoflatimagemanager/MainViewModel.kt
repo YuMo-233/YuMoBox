@@ -2324,6 +2324,9 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                                             }
                                             
                                             // 所有操作完成后，刷新相册数据并显示结果
+                                            withContext(Dispatchers.IO) {
+                                                mediaContentManager.loadAllMedia()
+                                            }
                                             withContext(Dispatchers.Main) {
                                                 // ── 恢复 Observer + 手动刷新 ──
                                                 mediaContentManager.suspendReload = false
@@ -2367,6 +2370,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                             }
                         } else {
                             // 没有包含子文件夹的相册，直接完成操作
+                            mediaContentManager.loadAllMedia()
                             withContext(Dispatchers.Main) {
                                 // ── 恢复 Observer + 手动刷新 ──
                                 mediaContentManager.suspendReload = false
@@ -2398,6 +2402,10 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 // 只有在没有包含子文件夹的相册时才执行这里的UI更新
                 // 否则，UI更新和结果显示会在对话框回调中处理
                 if (allPrivate || albumsWithSubfolders.isEmpty()) {
+                    // 先刷新 MediaStore
+                    withContext(Dispatchers.IO) {
+                        mediaContentManager.loadAllMedia()
+                    }
                     // 在主线程更新UI和显示结果
                     withContext(Dispatchers.Main) {
                         // ── 恢复 Observer + 手动刷新 ──
