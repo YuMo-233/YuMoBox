@@ -84,8 +84,8 @@ class TagStatisticsManager(
      */
     private suspend fun calculateUntaggedStatistics(): TagStatistics {
         val taggedPaths = tagRepo.getAllTaggedMediaPaths()
-        // 获取所有媒体内容，而不仅仅是当前相册的图片
-        val allMediaImages = mediaContentManager.allImages + mediaContentManager.allVideos
+        // 获取所有媒体内容（含私密），而不仅仅是当前相册的图片
+        val allMediaImages = mediaContentManager.allImages + mediaContentManager.allVideos + mediaContentManager.allPrivateImages
         val allImagePaths = allMediaImages.map { it.uri.toString() }
         val untaggedPaths = allImagePaths.filter { !taggedPaths.contains(it) }
         return TagStatistics(

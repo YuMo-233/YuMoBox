@@ -1712,6 +1712,8 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         } else if (mediaContentManager.privateAlbums.isNotEmpty()) {
             mediaContentManager.loadPrivateContent(context, emptyList())
         }
+        // 刷新系统相册计数，包含私密相册项目
+        mediaContentManager.refreshSystemAlbumCounts()
 
         // 获取所有相册（包含刚加载的私密相册）
         val allAlbums = mediaContentManager.albums + mediaContentManager.privateAlbums
@@ -4014,6 +4016,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         currentOperationJob = viewModelScope.launch {
             try {
                 val targetPath = com.example.yumoflatimagemanager.media.FileOperationManager.getAlbumPhysicalPath(context, targetAlbum.name, targetAlbum.isPrivate)
+                android.util.Log.d("MainViewModel", "复制操作目标路径: $targetPath, 相册: ${targetAlbum.name}, isPrivate: ${targetAlbum.isPrivate}")
                 
                 val result = com.example.yumoflatimagemanager.media.FileOperationManager.moveFilesToAlbum(
                     context = context,
@@ -4103,7 +4106,8 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         currentOperationJob = viewModelScope.launch {
             try {
                 val targetPath = com.example.yumoflatimagemanager.media.FileOperationManager.getAlbumPhysicalPath(context, targetAlbum.name, targetAlbum.isPrivate)
-                
+                android.util.Log.d("MainViewModel", "复制操作目标路径: $targetPath, 相册: ${targetAlbum.name}, isPrivate: ${targetAlbum.isPrivate}")
+
                 val result = com.example.yumoflatimagemanager.media.FileOperationManager.copyFilesToAlbum(
                     context = context,
                     images = selectedImages,

@@ -458,6 +458,36 @@ class MediaContentManager(private val context: Context) {
     }
 
     /**
+     * 刷新系统相册计数，包含私密相册中的项目
+     * 在 loadPrivateContent 之后调用，确保计数准确
+     */
+    fun refreshSystemAlbumCounts() {
+        if (allPrivateImages.isEmpty()) return
+        val privateVideos = allPrivateImages.filter { it.isVideo }
+        val privateScreenshots = allPrivateImages.filter {
+            !it.isVideo && isScreenshotFolder(it.albumId ?: "")
+        }
+        val privateRecordings = allPrivateImages.filter {
+            it.isVideo && (isScreenRecordingFolder(it.albumId ?: "") || isScreenRecordingFile(it.name ?: ""))
+        }
+        albums = albums.map { album ->
+            when (album.id) {
+                "all" -> album.copy(count = allImages.size + allVideos.size + allPrivateImages.size)
+                "video" -> album.copy(count = allVideos.size + privateVideos.size)
+                "screenshots" -> {
+                    val normalCount = album.count
+                    album.copy(count = normalCount + privateScreenshots.size)
+                }
+                "screen_recordings" -> {
+                    val normalCount = album.count
+                    album.copy(count = normalCount + privateRecordings.size)
+                }
+                else -> album
+            }
+        }
+    }
+
+    /**
      * 媒体内容变化回调
      */
     private fun onMediaContentChanged() {
