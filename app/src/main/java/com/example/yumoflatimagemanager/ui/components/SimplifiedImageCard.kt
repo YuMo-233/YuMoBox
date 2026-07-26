@@ -28,7 +28,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -46,6 +48,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import android.graphics.Bitmap
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
 import kotlin.math.sqrt
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.draw.scale
@@ -79,6 +82,9 @@ fun SimplifiedImageCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+
+    // 检测是否为临时展示图片（路径包含 YuMoBox/temporary）
+    val isTemporary = image.uri.path?.contains("/YuMoBox/temporary/") == true
     
     // 性能优化：缓存计算结果，减少重组
     val imageSize = remember(columnCount) {
@@ -170,7 +176,26 @@ fun SimplifiedImageCard(
         label = "selScale"
     )
 
-    Box(modifier = pointerModifier.scale(animatedScale).clipToBounds()) {
+    val temporaryBorderModifier = if (isTemporary) {
+        Modifier.drawBehind {
+            val stroke = Stroke(
+                width = 3.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(
+                    floatArrayOf(8.dp.toPx(), 4.dp.toPx()),
+                    0f
+                )
+            )
+            drawRoundRect(
+                color = Color(0xFFFF9800),
+                style = stroke,
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(4.dp.toPx())
+            )
+        }
+    } else {
+        Modifier
+    }
+
+    Box(modifier = pointerModifier.scale(animatedScale).clipToBounds().then(temporaryBorderModifier)) {
         // 简化的图片加载逻辑
         if (image.isVideo) {
             // 视频处理 - 保持原有功能
