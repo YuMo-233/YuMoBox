@@ -522,22 +522,7 @@ object MediaManager {
 
                 val isVideo = ext in setOf("mp4", "3gp", "webm", "mkv")
                 val uri = Uri.fromFile(file)
-
-                val modifyTime = file.lastModified()
-
-                val captureTime = if (!isVideo) {
-                    readExifCaptureTime(file) ?: modifyTime
-                } else {
-                    modifyTime
-                }
-
-                val createTime = try {
-                    val rawAttr = java.nio.file.Files.getAttribute(file.toPath(), "creationTime")
-                    val ft = rawAttr as? java.nio.file.attribute.FileTime
-                    if (ft != null) ft.toMillis() else modifyTime
-                } catch (_: Exception) {
-                    modifyTime
-                }
+                val lastMod = file.lastModified()
 
                 images.add(
                     ImageItem(
@@ -546,9 +531,9 @@ object MediaManager {
                         isVideo = isVideo,
                         albumId = albumId,
                         name = file.name,
-                        captureTime = captureTime,
-                        modifyTime = modifyTime,
-                        createTime = createTime,
+                        captureTime = lastMod,
+                        modifyTime = lastMod,
+                        createTime = lastMod,
                         size = file.length()
                     )
                 )
@@ -559,19 +544,4 @@ object MediaManager {
         return images
     }
 
-    /** 从图片 EXIF 中读取 DateTimeOriginal（格式 yyyy:MM:dd HH:mm:ss），转毫秒 */
-    private fun readExifCaptureTime(file: java.io.File): Long? {
-        val ext = file.extension.lowercase()
-        if (ext !in setOf("jpg", "jpeg", "png", "webp")) return null
-        return try {
-            val exif = androidx.exifinterface.media.ExifInterface(file.absolutePath)
-            val dateStr = exif.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME_ORIGINAL)
-                ?: exif.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME)
-            if (dateStr.isNullOrBlank()) return null
-            val sdf = java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", java.util.Locale.US)
-            sdf.parse(dateStr)?.time
-        } catch (_: Exception) {
-            null
-        }
-    }
 }

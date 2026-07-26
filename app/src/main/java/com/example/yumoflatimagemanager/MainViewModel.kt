@@ -1685,15 +1685,14 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     }
     
     /**
-     * 加载相册数据 - 同步版本
+     * 加载相册数据
      */
     private fun loadAlbumData() {
-        // 先加载私密相册内容（绕过 MediaStore，直接 File API 扫描 .xxx 目录）
+        // 先加载私密相册内容
         val privateIds = com.example.yumoflatimagemanager.secure.SecureModeManager.getPrivateAlbumIds(context)
         if (privateIds.isNotEmpty()) {
             mediaContentManager.loadPrivateContent(context, privateIds)
         } else if (mediaContentManager.privateAlbums.isNotEmpty()) {
-            // 没有私密相册时清空旧的私密数据
             mediaContentManager.loadPrivateContent(context, emptyList())
         }
 
