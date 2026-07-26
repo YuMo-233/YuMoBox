@@ -1422,33 +1422,40 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             }
         })
         
-        // 先尝试快速加载缓存
-        loadCacheDataSync()
-        
-        // 然后异步初始化媒体管理器
+        // 异步初始化：串行执行 加载缓存 → 初始化媒体 → 更新UI
+        // 消除原来 loadCacheDataSync 和 initialize 并行导致的竞态条件
         viewModelScope.launch(Dispatchers.IO) {
+            // 第一步：加载缓存（快速显示）
             try {
-                // 确保媒体管理器完全初始化
-                mediaContentManager.initialize()
-                
-                // 初始化完成后，检查是否需要更新数据
-                withContext(Dispatchers.Main) {
-                    val hasValidCache = mainAlbums.isNotEmpty() || customAlbums.isNotEmpty()
-                    if (!hasValidCache) {
-                        // 没有有效缓存，立即加载数据
-                        android.util.Log.d("MainViewModel", "没有有效缓存，立即加载数据")
-                        loadAlbumData()
-                    } else {
-                        // 有缓存，异步更新最新数据
-                        android.util.Log.d("MainViewModel", "有有效缓存，异步更新最新数据")
-                        loadLatestDataAsyncWithoutUIUpdate()
+                val cachedAlbums = com.example.yumoflatimagemanager.startup.StartupCacheManager.loadAlbumsCache()
+                if (cachedAlbums != null && cachedAlbums.isNotEmpty()) {
+                    withContext(Dispatchers.Main) {
+                        updateAlbumsFromCache(cachedAlbums)
                     }
+                    android.util.Log.d("MainViewModel", "缓存加载并显示成功，共${cachedAlbums.size}个相册")
+                } else {
+                    android.util.Log.d("MainViewModel", "没有可用的缓存数据")
                 }
             } catch (e: Exception) {
+                android.util.Log.e("MainViewModel", "加载缓存失败: ${e.message}")
+            }
+
+            // 第二步：保证初始化媒体管理器
+            try {
+                mediaContentManager.initialize()
+                android.util.Log.d("MainViewModel", "媒体管理器初始化完成")
+            } catch (e: Exception) {
                 android.util.Log.e("MainViewModel", "媒体管理器初始化失败: ${e.message}")
-                // 初始化失败，回退到正常加载
-                withContext(Dispatchers.Main) {
-                    loadAlbumData()
+            }
+
+            // 第三步：始终用最新数据更新UI（覆盖缓存，消除竞态）
+            withContext(Dispatchers.Main) {
+                android.util.Log.d("MainViewModel", "加载最新相册数据到UI")
+                loadAlbumData()
+
+                // 后台保存缓存 + 预热
+                viewModelScope.launch(Dispatchers.IO) {
+                    saveCacheAndWarmup()
                 }
             }
         }
@@ -1457,29 +1464,19 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     }
 
     /**
-     * 快速加载缓存数据，立即更新UI
+     * 后台保存缓存 + 预热渲染
      */
-    private fun loadCacheDataSync() {
+    private suspend fun saveCacheAndWarmup() {
         try {
-            // 初始化缓存管理器
-            com.example.yumoflatimagemanager.startup.StartupCacheManager.initialize(context)
-            
-            // 使用协程快速加载缓存数据，但立即返回
-            viewModelScope.launch(Dispatchers.IO) {
-                val cachedAlbums = com.example.yumoflatimagemanager.startup.StartupCacheManager.loadAlbumsCache()
-                
-                if (cachedAlbums != null && cachedAlbums.isNotEmpty()) {
-                    // 立即更新UI显示缓存数据
-                    withContext(Dispatchers.Main) {
-                        updateAlbumsFromCache(cachedAlbums)
-                    }
-                    android.util.Log.d("MainViewModel", "快速加载缓存数据成功，共${cachedAlbums.size}个相册")
-                } else {
-                    android.util.Log.d("MainViewModel", "没有可用的缓存数据")
-                }
-            }
+            val allAlbums = mediaContentManager.albums
+            val allImages = mediaContentManager.allImages
+            val allVideos = mediaContentManager.allVideos
+            com.example.yumoflatimagemanager.startup.StartupCacheManager.saveAlbumsCache(allAlbums)
+            com.example.yumoflatimagemanager.startup.StartupCacheManager.saveImagesCache(allImages + allVideos)
+            startWarmupRendering()
+            updateAllTagStatistics()
         } catch (e: Exception) {
-            android.util.Log.e("MainViewModel", "快速加载缓存数据失败: ${e.message}")
+            android.util.Log.e("MainViewModel", "保存缓存失败: ${e.message}")
         }
     }
     
@@ -1488,8 +1485,11 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
      * 从缓存更新相册数据到UI
      */
     private fun updateAlbumsFromCache(cachedAlbums: List<Album>) {
-        // 分离主要相册和自定义相册
-        val mainAlbumsList = cachedAlbums.filter { it.type == com.example.yumoflatimagemanager.data.AlbumType.MAIN }
+        // 主要相册包含 MAIN 和 GROUPED 类型（分类相册不应被过滤掉）
+        val mainAlbumsList = cachedAlbums.filter {
+            it.type == com.example.yumoflatimagemanager.data.AlbumType.MAIN ||
+            it.type == com.example.yumoflatimagemanager.data.AlbumType.GROUPED
+        }
         val customAlbumsList = cachedAlbums.filter { it.type == com.example.yumoflatimagemanager.data.AlbumType.CUSTOM }
 
         // 更新相册管理器中的数据
@@ -1654,6 +1654,12 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     private fun loadAlbumData() {
         // 获取所有相册
         val allAlbums = mediaContentManager.albums
+
+        // 防御：媒体数据尚未加载完成时不创建错误状态
+        if (allAlbums.isEmpty()) {
+            android.util.Log.w("MainViewModel", "loadAlbumData: 相册列表为空，跳过本次更新")
+            return
+        }
 
         // 分离主要相册和自定义相册
         val mainAlbumsList = allAlbums.filter { it.type == com.example.yumoflatimagemanager.data.AlbumType.MAIN }
