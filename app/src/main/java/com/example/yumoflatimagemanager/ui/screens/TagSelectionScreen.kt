@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
@@ -62,10 +63,17 @@ fun TagSelectionScreen(
     val tagViewModel = viewModel?.tagViewModel
     val selectedTagGroupId by remember { derivedStateOf { tagViewModel?.selectedTagGroupId } }
     var currentGroupTagIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    
+    // 关闭页面时同时关闭输入法
+    val dismissWithKeyboard: () -> Unit = {
+        keyboardController?.hide()
+        onCancel()
+    }
     
     // 处理系统返回键
     BackHandler {
-        onCancel()
+        dismissWithKeyboard()
     }
     
     // 收集标签数据
@@ -137,7 +145,7 @@ fun TagSelectionScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onCancel) {
+                    IconButton(onClick = dismissWithKeyboard) {
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "关闭"
@@ -382,7 +390,7 @@ fun TagSelectionScreen(
                     Spacer(modifier = Modifier.weight(1f))
                     
                     // 取消按钮
-                    TextButton(onClick = onCancel) {
+                    TextButton(onClick = dismissWithKeyboard) {
                         Text("取消")
                     }
                     
