@@ -3232,18 +3232,27 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             }
 
             if (uris.isNotEmpty()) {
+                val hasImage = selectedImages.any { !it.isVideo }
+                val hasVideo = selectedImages.any { it.isVideo }
+                val mimeType = when {
+                    hasImage && hasVideo -> "*/*"
+                    hasVideo -> "video/*"
+                    else -> "image/*"
+                }
+                val title = if (hasVideo && !hasImage) "分享视频" else "分享图片"
+
                 val shareIntent = Intent().apply {
                     action = Intent.ACTION_SEND_MULTIPLE
-                    type = "image/*"
+                    type = mimeType
                     putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
 
-                val chooserIntent = Intent.createChooser(shareIntent, "分享图片")
+                val chooserIntent = Intent.createChooser(shareIntent, title)
                 chooserIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(chooserIntent)
 
-                android.util.Log.d("MainViewModel", "分享 ${uris.size} 张图片")
+                android.util.Log.d("MainViewModel", "分享 ${uris.size} 个文件")
             } else {
                 android.widget.Toast.makeText(
                     context,
