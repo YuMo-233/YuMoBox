@@ -226,6 +226,13 @@ object SecureModeManager {
         if (allPaths.isNotEmpty()) {
             // 对每个找到的路径执行安全模式切换操作
             for (albumPath in allPaths) {
+                val folderFile = java.io.File(albumPath)
+                if (!folderFile.exists()) {
+                    // 文件夹已被删除 → 跳过
+                    FileLogger.w("Album folder no longer exists, skipping: $albumPath")
+                    continue
+                }
+
                 val result = if (isEnabled) {
                     // 启用安全模式：将文件夹名前添加点号并创建.nomedia文件
                     makeAlbumPrivate(context, albumPath)
@@ -240,8 +247,8 @@ object SecureModeManager {
                 }
             }
         } else {
-            FileLogger.e("Cannot find album path for $albumId")
-            return false
+            // 路径完全找不到 → 跳过（可能是已删除的失效配置）
+            FileLogger.w("Cannot find album path for $albumId, skipping")
         }
 
         return true
