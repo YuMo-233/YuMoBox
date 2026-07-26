@@ -63,7 +63,8 @@ fun AlbumDetailScreen(
     val selectionManager = remember { createSelectionManagerFacade(viewModel.selectionManager) }
     
     // 处理系统返回键
-    BackHandler(enabled = selectionManager.isSelectionMode) {
+    // 优先关标签抽屉（Activity级OnBackPressedCallback处理），再退多选
+    BackHandler(enabled = selectionManager.isSelectionMode && !drawerController.isTagManagerOpen) {
         selectionManager.clearSelection()
         selectionManager.toggleSelectionMode()
     }

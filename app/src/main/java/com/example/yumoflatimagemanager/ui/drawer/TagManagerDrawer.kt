@@ -29,7 +29,6 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.activity.compose.BackHandler
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.Icons
@@ -115,11 +114,6 @@ fun TagManagerDrawer(
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    // 系统返回键关闭抽屉
-    BackHandler(enabled = isOpen) {
-        onClose()
-        keyboardController?.hide()
-    }
 
     // 创建一个拖动手势处理的channel
     val dragChannel = remember { Channel<Float>() }
