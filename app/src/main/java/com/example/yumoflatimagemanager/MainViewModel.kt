@@ -1325,12 +1325,19 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     fun refreshMedia() {
         // 先异步加载所有媒体内容，然后再加载相册数据
         viewModelScope.launch {
-            // 在IO线程中异步加载媒体内容
+            // 在IO线程中异步加载媒体内容和私密相册内容
             withContext(Dispatchers.IO) {
                 mediaContentManager.loadAllMedia()
+                // 在IO线程预加载私密相册内容，避免loadAlbumData在主线程执行文件I/O
+                val privateIds = com.example.yumoflatimagemanager.secure.SecureModeManager.getPrivateAlbumIds(context)
+                if (privateIds.isNotEmpty()) {
+                    mediaContentManager.loadPrivateContent(context, privateIds)
+                } else if (mediaContentManager.privateAlbums.isNotEmpty()) {
+                    mediaContentManager.loadPrivateContent(context, emptyList())
+                }
             }
 
-            // 在主线程中更新UI数据
+            // 在主线程中更新UI数据（loadPrivateContent缓存已命中，不阻塞）
             withContext(Dispatchers.Main) {
                 loadAlbumData()
                 // 刷新标签统计信息
@@ -1451,9 +1458,19 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         // 设置媒体变化监听器
         mediaContentManager.setMediaChangeListener(object : MediaContentManager.MediaChangeListener {
             override fun onMediaChanged() {
-                // 媒体内容变化时，重新加载相册数据
-                viewModelScope.launch(Dispatchers.Main) {
-                    loadAlbumData()
+                // 媒体内容变化时，在IO线程预加载私密内容再在主线程刷新相册数据
+                viewModelScope.launch {
+                    withContext(Dispatchers.IO) {
+                        val privateIds = com.example.yumoflatimagemanager.secure.SecureModeManager.getPrivateAlbumIds(context)
+                        if (privateIds.isNotEmpty()) {
+                            mediaContentManager.loadPrivateContent(context, privateIds)
+                        } else if (mediaContentManager.privateAlbums.isNotEmpty()) {
+                            mediaContentManager.loadPrivateContent(context, emptyList())
+                        }
+                    }
+                    withContext(Dispatchers.Main) {
+                        loadAlbumData()
+                    }
                 }
             }
         })
@@ -1771,12 +1788,19 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
      */
     fun loadAllDataAsync() {
         viewModelScope.launch {
-            // 在IO线程中异步加载媒体内容
+            // 在IO线程中异步加载媒体内容和私密相册内容
             withContext(Dispatchers.IO) {
                 mediaContentManager.loadAllMedia()
+                // 在IO线程预加载私密相册内容，避免loadAlbumData在主线程执行文件I/O
+                val privateIds = com.example.yumoflatimagemanager.secure.SecureModeManager.getPrivateAlbumIds(context)
+                if (privateIds.isNotEmpty()) {
+                    mediaContentManager.loadPrivateContent(context, privateIds)
+                } else if (mediaContentManager.privateAlbums.isNotEmpty()) {
+                    mediaContentManager.loadPrivateContent(context, emptyList())
+                }
             }
 
-            // 在主线程中更新UI数据
+            // 在主线程中更新UI数据（loadPrivateContent缓存已命中，不阻塞）
             withContext(Dispatchers.Main) {
                 loadAlbumData()
             }
