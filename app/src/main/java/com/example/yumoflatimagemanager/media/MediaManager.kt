@@ -515,9 +515,6 @@ object MediaManager {
             val files = folder.listFiles() ?: return images
             val mediaExtensions = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "mp4", "3gp", "webm", "mkv")
 
-            // 用非点号路径批量查 MediaStore，拿原始时间戳
-            val mediaStoreTimestamps = queryMediaStoreViaNonDotPaths(context, files)
-
             files.forEach { file ->
                 if (file.isDirectory) return@forEach
                 val ext = file.extension.lowercase()
@@ -525,28 +522,21 @@ object MediaManager {
 
                 val isVideo = ext in setOf("mp4", "3gp", "webm", "mkv")
                 val uri = Uri.fromFile(file)
-                val msTs = mediaStoreTimestamps[file.absolutePath]
 
-                val modifyTime = msTs?.modifyTime ?: file.lastModified()
+                val modifyTime = file.lastModified()
 
-                val captureTime = if (msTs?.captureTime != null && msTs.captureTime > 0) {
-                    msTs.captureTime
-                } else if (!isVideo) {
+                val captureTime = if (!isVideo) {
                     readExifCaptureTime(file) ?: modifyTime
                 } else {
                     modifyTime
                 }
 
-                val createTime = if (msTs?.createTime != null && msTs.createTime > 0) {
-                    msTs.createTime
-                } else {
-                    try {
-                        val rawAttr = java.nio.file.Files.getAttribute(file.toPath(), "creationTime")
-                        val ft = rawAttr as? java.nio.file.attribute.FileTime
-                        if (ft != null) ft.toMillis() else modifyTime
-                    } catch (_: Exception) {
-                        modifyTime
-                    }
+                val createTime = try {
+                    val rawAttr = java.nio.file.Files.getAttribute(file.toPath(), "creationTime")
+                    val ft = rawAttr as? java.nio.file.attribute.FileTime
+                    if (ft != null) ft.toMillis() else modifyTime
+                } catch (_: Exception) {
+                    modifyTime
                 }
 
                 images.add(
@@ -568,106 +558,6 @@ object MediaManager {
         }
         return images
     }
-
-    /**
-     * 用非点号路径批量查 MediaStore（文件夹重命名后 MediaStore 存的是旧路径）
-     * 返回 map: 当前文件绝对路径 -> MediaStoreTimestamps
-     */
-    private fun queryMediaStoreViaNonDotPaths(
-        context: Context, files: Array<File>
-    ): Map<String, MediaStoreTimestamps> {
-        val result = mutableMapOf<String, MediaStoreTimestamps>()
-        // 对每个文件构建「非点号路径」
-        val nonDotToActual = mutableMapOf<String, String>() // 非点号路径 -> 实际路径
-        files.forEach { file ->
-            val parent = file.parentFile ?: return@forEach
-            val nonDotPath = if (parent.name.startsWith(".")) {
-                java.io.File(java.io.File(parent.parentFile, parent.name.substring(1)), file.name).absolutePath
-            } else {
-                file.absolutePath
-            }
-            nonDotToActual[nonDotPath] = file.absolutePath
-        }
-        if (nonDotToActual.isEmpty()) return result
-
-        val paths = nonDotToActual.keys.toList()
-        val chunkSize = 200 // SQLite 参数上限约 999，分批查询
-        try {
-            paths.chunked(chunkSize).forEach { chunk ->
-                val placeholders = chunk.joinToString(",") { "?" }
-                // 查图片表
-                val imgProjection = arrayOf(
-                    MediaStore.Images.Media.DATA,
-                    MediaStore.Images.Media.DATE_TAKEN,
-                    MediaStore.Images.Media.DATE_MODIFIED,
-                    MediaStore.Images.Media.DATE_ADDED
-                )
-                context.contentResolver.query(
-                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                    imgProjection,
-                    "${MediaStore.Images.Media.DATA} IN ($placeholders)",
-                    chunk.toTypedArray(),
-                    null
-                )?.use { cursor ->
-                    val dataIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATA)
-                    val takenIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN)
-                    val modIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
-                    val addIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
-                    while (cursor.moveToNext()) {
-                        val nonDotPath = cursor.getString(dataIdx) ?: continue
-                        val actualPath = nonDotToActual[nonDotPath] ?: continue
-                        if (!result.containsKey(actualPath)) {
-                            result[actualPath] = MediaStoreTimestamps(
-                                captureTime = cursor.getLong(takenIdx),
-                                modifyTime = cursor.getLong(modIdx) * 1000L,
-                                createTime = cursor.getLong(addIdx) * 1000L
-                            )
-                        }
-                    }
-                }
-
-                // 查视频表
-                val vidProjection = arrayOf(
-                    MediaStore.Video.Media.DATA,
-                    MediaStore.Video.Media.DATE_TAKEN,
-                    MediaStore.Video.Media.DATE_MODIFIED,
-                    MediaStore.Video.Media.DATE_ADDED
-                )
-                context.contentResolver.query(
-                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                    vidProjection,
-                    "${MediaStore.Video.Media.DATA} IN ($placeholders)",
-                    chunk.toTypedArray(),
-                    null
-                )?.use { cursor ->
-                    val dataIdx = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATA)
-                    val takenIdx = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_TAKEN)
-                    val modIdx = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_MODIFIED)
-                    val addIdx = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED)
-                    while (cursor.moveToNext()) {
-                        val nonDotPath = cursor.getString(dataIdx) ?: continue
-                        val actualPath = nonDotToActual[nonDotPath] ?: continue
-                        if (!result.containsKey(actualPath)) {
-                            result[actualPath] = MediaStoreTimestamps(
-                                captureTime = cursor.getLong(takenIdx),
-                                modifyTime = cursor.getLong(modIdx) * 1000L,
-                                createTime = cursor.getLong(addIdx) * 1000L
-                            )
-                        }
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            android.util.Log.w("MediaManager", "查询 MediaStore 时间戳失败", e)
-        }
-        return result
-    }
-
-    private data class MediaStoreTimestamps(
-        val captureTime: Long,
-        val modifyTime: Long,
-        val createTime: Long
-    )
 
     /** 从图片 EXIF 中读取 DateTimeOriginal（格式 yyyy:MM:dd HH:mm:ss），转毫秒 */
     private fun readExifCaptureTime(file: java.io.File): Long? {
