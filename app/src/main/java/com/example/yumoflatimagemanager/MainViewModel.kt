@@ -2480,7 +2480,8 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                         }
                     }
                     com.example.yumoflatimagemanager.data.AlbumType.CUSTOM -> {
-                        com.example.yumoflatimagemanager.utils.StoragePathCompat.getPublicDirectory(context, android.os.Environment.DIRECTORY_PICTURES).absolutePath + "/" + targetAlbum.name
+                        val folderName = if (targetAlbum.isPrivate) ".${targetAlbum.name}" else targetAlbum.name
+                        com.example.yumoflatimagemanager.utils.StoragePathCompat.getPublicDirectory(context, android.os.Environment.DIRECTORY_PICTURES).absolutePath + "/" + folderName
                     }
                     com.example.yumoflatimagemanager.data.AlbumType.SYSTEM -> {
                         com.example.yumoflatimagemanager.utils.StoragePathCompat.getPublicDirectory(context, android.os.Environment.DIRECTORY_PICTURES).absolutePath
