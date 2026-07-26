@@ -26,23 +26,8 @@ object StoragePathCompat {
     }
 
     fun getYuMoBoxDirectory(context: Context): File {
-        return try {
-            val primary = File(Environment.getExternalStorageDirectory(), YUMOBOX_DIR_NAME)
-            if (isDirectoryAccessible(primary) || primary.mkdirs()) {
-                return primary
-            }
-            // 外部路径创建失败时才退到内部
-            val fallback = File(context.getExternalFilesDir(null)?.parentFile, YUMOBOX_DIR_NAME)
-            if (!fallback.exists()) {
-                fallback.mkdirs()
-            }
-            fallback
-        } catch (e: Exception) {
-            val fallback = File(context.getExternalFilesDir(null)?.parentFile, YUMOBOX_DIR_NAME)
-            if (!fallback.exists()) {
-                fallback.mkdirs()
-            }
-            fallback
+        return File(Environment.getExternalStorageDirectory(), YUMOBOX_DIR_NAME).also { dir ->
+            if (!dir.exists()) dir.mkdirs()
         }
     }
 
