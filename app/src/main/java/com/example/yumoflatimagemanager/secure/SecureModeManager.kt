@@ -215,12 +215,20 @@ object SecureModeManager {
         // 获取所有匹配的相册路径
         val allPaths = mutableListOf<String>()
         
-        // 首先尝试使用原始ID查找所有路径
-        allPaths.addAll(AlbumPathManager.getAllAlbumRealPaths(context, albumId))
-        
-        // 如果没有找到，尝试在ID前添加点号查找（可能是私密模式下的文件夹名）
-        if (allPaths.isEmpty() && !albumId.startsWith(".")) {
-            allPaths.addAll(AlbumPathManager.getAllAlbumRealPaths(context, ".$albumId"))
+        if (isEnabled) {
+            // 启用安全模式：优先找非点号原始路径
+            allPaths.addAll(AlbumPathManager.getAllAlbumRealPaths(context, albumId))
+            if (allPaths.isEmpty() && !albumId.startsWith(".")) {
+                allPaths.addAll(AlbumPathManager.getAllAlbumRealPaths(context, ".$albumId"))
+            }
+        } else {
+            // 禁用安全模式：优先找点号路径（私密文件夹）
+            if (!albumId.startsWith(".")) {
+                allPaths.addAll(AlbumPathManager.getAllAlbumRealPaths(context, ".$albumId"))
+            }
+            if (allPaths.isEmpty()) {
+                allPaths.addAll(AlbumPathManager.getAllAlbumRealPaths(context, albumId))
+            }
         }
         
         if (allPaths.isNotEmpty()) {
