@@ -40,6 +40,7 @@ import com.example.yumoflatimagemanager.ui.RefreshManagerImpl
 import com.example.yumoflatimagemanager.ui.createRefreshManager
 import com.example.yumoflatimagemanager.secure.SecureModeManager
 import com.example.yumoflatimagemanager.utils.naturalCompare
+import com.example.yumoflatimagemanager.data.cache.ImageHashCache
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
@@ -527,7 +528,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         excludes: Set<Long>
     ): List<ImageItem> {
         var result = current
-        
+
         // 处理标签过滤逻辑
         if (filters.isNotEmpty() || excludes.isNotEmpty()) {
             // 情况1：只有激活过滤（正常交集过滤）
@@ -536,7 +537,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 if (filters.contains(-1L) && filters.size == 1) {
                     val taggedPaths = tagRepo.getAllTaggedMediaPaths()
                     val taggedPathSet = taggedPaths.toHashSet()
-                    result = result.filter { !taggedPathSet.contains(it.uri.toString()) }
+                    result = result.filter { !isUriInTagSet(it, taggedPathSet) }
                 } else {
                     // 对每个选中标签，取 该标签 ∪ 所有子孙（含引用） 的媒体路径集合
                     val effectiveTagIdsPerFilter: List<Set<Long>> = filters
@@ -556,28 +557,28 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                         }
 
                         val finalSet = intersection ?: emptySet()
-                        result = result.filter { finalSet.contains(it.uri.toString()) }
+                        result = result.filter { matchesTagPath(it, finalSet, effectiveTagIdsPerFilter) }
                     }
                 }
             }
             // 情况2：只有排除过滤（所有选中标签都是排除模式）
             else if (filters.isEmpty() && excludes.isNotEmpty()) {
                 val excludedPaths = mutableSetOf<String>()
-                
+
                 for (excludeTagId in excludes) {
                     if (excludeTagId == -1L) {
                         // 排除未分类 = 只保留有标签的图片
                         val taggedPaths = tagRepo.getAllTaggedMediaPaths()
                         val taggedPathSet = taggedPaths.toHashSet()
-                        return result.filter { taggedPathSet.contains(it.uri.toString()) }
+                        return result.filter { isUriInTagSet(it, taggedPathSet) }
                     }
                     val descendants = tagRepo.getDescendantTagIds(excludeTagId)
                     val allExcludeTagIds = (descendants + excludeTagId).toSet()
                     val paths = tagRepo.getMediaPathsByAnyTag(allExcludeTagIds.toList())
                     excludedPaths.addAll(paths)
                 }
-                
-                result = result.filter { !excludedPaths.contains(it.uri.toString()) }
+
+                result = result.filter { !isUriInTagSet(it, excludedPaths) }
             }
             // 情况3：同时有激活过滤和排除过滤
             else if (filters.isNotEmpty() && excludes.isNotEmpty()) {
@@ -585,7 +586,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 if (filters.contains(-1L) && filters.size == 1) {
                     val taggedPaths = tagRepo.getAllTaggedMediaPaths()
                     val taggedPathSet = taggedPaths.toHashSet()
-                    result = result.filter { !taggedPathSet.contains(it.uri.toString()) }
+                    result = result.filter { !isUriInTagSet(it, taggedPathSet) }
                 } else {
                     val effectiveTagIdsPerFilter: List<Set<Long>> = filters
                         .filter { it != -1L }
@@ -604,10 +605,10 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                         }
 
                         val finalSet = intersection ?: emptySet()
-                        result = result.filter { finalSet.contains(it.uri.toString()) }
+                        result = result.filter { matchesTagPath(it, finalSet, effectiveTagIdsPerFilter) }
                     }
                 }
-                
+
                 // 再处理排除模式
                 val excludedPaths = mutableSetOf<String>()
                 for (excludeTagId in excludes) {
@@ -615,7 +616,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                         // 排除未分类 = 只保留有标签的图片（在已过滤结果上再过滤）
                         val taggedPaths = tagRepo.getAllTaggedMediaPaths()
                         val taggedPathSet = taggedPaths.toHashSet()
-                        result = result.filter { taggedPathSet.contains(it.uri.toString()) }
+                        result = result.filter { isUriInTagSet(it, taggedPathSet) }
                         continue
                     }
                     val descendants = tagRepo.getDescendantTagIds(excludeTagId)
@@ -623,12 +624,47 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                     val paths = tagRepo.getMediaPathsByAnyTag(allExcludeTagIds.toList())
                     excludedPaths.addAll(paths)
                 }
-                
-                result = result.filter { !excludedPaths.contains(it.uri.toString()) }
+
+                result = result.filter { !isUriInTagSet(it, excludedPaths) }
             }
         }
-        
+
         return result
+    }
+
+    /**
+     * 检查图片 URI 是否在标签路径集合中
+     * 对 file:// URI 的私密图片，回退到哈希匹配（因为安全模式切换导致 URI 变化）
+     */
+    private suspend fun isUriInTagSet(image: ImageItem, uriSet: Set<String>): Boolean {
+        if (uriSet.contains(image.uri.toString())) return true
+        if (image.uri.scheme != "file") return false
+
+        val hash = ImageHashCache.getOrComputeHash(context, image.uri) ?: return false
+        val allTags = com.example.yumoflatimagemanager.data.model.TagFileManager.getAllTags()
+        return allTags.any { tagData -> tagData.imageHashes.contains(hash) }
+    }
+
+    /**
+     * 用 URI + 哈希匹配标签路径，主要处理私密图片因 file:// 与 content:// 不一致的问题
+     */
+    private suspend fun matchesTagPath(
+        image: ImageItem,
+        uriSet: Set<String>,
+        effectiveTagIdsPerFilter: List<Set<Long>>
+    ): Boolean {
+        // Fast path: URI matches directly
+        if (uriSet.contains(image.uri.toString())) return true
+        // Only hash-fallback for private images (file:// URI)
+        if (image.uri.scheme != "file") return false
+
+        val hash = ImageHashCache.getOrComputeHash(context, image.uri) ?: return false
+        val allTags = com.example.yumoflatimagemanager.data.model.TagFileManager.getAllTags()
+        return effectiveTagIdsPerFilter.all { tagIdSet ->
+            tagIdSet.any { tagId ->
+                allTags.any { it.id == tagId && it.imageHashes.contains(hash) }
+            }
+        }
     }
     
     // 清除所有排除模式（委托）
@@ -3181,15 +3217,20 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             ).show()
             return
         }
-        
+
         try {
             val uris = mutableListOf<Uri>()
-            
+            val fileProviderAuthority = "${context.packageName}.fileprovider"
+
             selectedImages.forEach { imageItem ->
-                // 直接使用ImageItem的uri属性
-                uris.add(imageItem.uri)
+                val uri = if (imageItem.uri.scheme == "file") {
+                    FileProvider.getUriForFile(context, fileProviderAuthority, File(imageItem.uri.path!!))
+                } else {
+                    imageItem.uri
+                }
+                uris.add(uri)
             }
-            
+
             if (uris.isNotEmpty()) {
                 val shareIntent = Intent().apply {
                     action = Intent.ACTION_SEND_MULTIPLE
@@ -3197,11 +3238,11 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                     putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                
+
                 val chooserIntent = Intent.createChooser(shareIntent, "分享图片")
                 chooserIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(chooserIntent)
-                
+
                 android.util.Log.d("MainViewModel", "分享 ${uris.size} 张图片")
             } else {
                 android.widget.Toast.makeText(
