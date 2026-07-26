@@ -3371,6 +3371,18 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                     }
                 }
 
+                // 通知系统扫描新文件，使其他应用也能看到
+                val scannedFiles = tempDir.listFiles()?.filter { it.exists() && it.isFile } ?: emptyList()
+                if (scannedFiles.isNotEmpty()) {
+                    val uris = scannedFiles.map { android.net.Uri.fromFile(it) }.toTypedArray()
+                    android.media.MediaScannerConnection.scanFile(
+                        context,
+                        scannedFiles.map { it.absolutePath }.toTypedArray(),
+                        null,
+                        null
+                    )
+                }
+
                 com.example.yumoflatimagemanager.temp.TemporaryFileCleanupWorker.schedule(context)
 
                 withContext(Dispatchers.Main) {
