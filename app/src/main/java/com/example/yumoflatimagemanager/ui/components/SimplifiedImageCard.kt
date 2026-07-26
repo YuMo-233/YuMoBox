@@ -51,6 +51,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.drawBehind
 import kotlin.math.sqrt
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
@@ -176,26 +182,7 @@ fun SimplifiedImageCard(
         label = "selScale"
     )
 
-    val temporaryBorderModifier = if (isTemporary) {
-        Modifier.drawBehind {
-            val stroke = Stroke(
-                width = 3.dp.toPx(),
-                pathEffect = PathEffect.dashPathEffect(
-                    floatArrayOf(8.dp.toPx(), 4.dp.toPx()),
-                    0f
-                )
-            )
-            drawRoundRect(
-                color = Color(0xFFFF9800),
-                style = stroke,
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(4.dp.toPx())
-            )
-        }
-    } else {
-        Modifier
-    }
-
-    Box(modifier = pointerModifier.scale(animatedScale).clipToBounds().then(temporaryBorderModifier)) {
+    Box(modifier = pointerModifier.scale(animatedScale).clipToBounds()) {
         // 简化的图片加载逻辑
         if (image.isVideo) {
             // 视频处理 - 保持原有功能
@@ -341,6 +328,37 @@ fun SimplifiedImageCard(
                     modifier = Modifier.size(16.dp)
                 )
             }
+        }
+
+        // 临时展示图片：灰色流动虚线边框
+        if (isTemporary) {
+            val infiniteTransition = rememberInfiniteTransition(label = "tempBorder")
+            val dashPhase by infiniteTransition.animateFloat(
+                initialValue = 0f,
+                targetValue = 24f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 800, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart
+                ),
+                label = "dashPhase"
+            )
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .drawBehind {
+                        drawRoundRect(
+                            color = Color(0xFF9E9E9E),
+                            style = Stroke(
+                                width = 3.dp.toPx(),
+                                pathEffect = PathEffect.dashPathEffect(
+                                    floatArrayOf(8.dp.toPx(), 4.dp.toPx()),
+                                    dashPhase
+                                )
+                            ),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(4.dp.toPx())
+                        )
+                    }
+            )
         }
     }
 }
