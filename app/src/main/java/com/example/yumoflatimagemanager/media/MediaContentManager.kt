@@ -67,10 +67,18 @@ class MediaContentManager(private val context: Context) {
     @Volatile
     var suspendReload: Boolean = false
     
+    /** 私密相册内容是否需重新扫描（避免每次 loadAlbumData 都扫盘） */
+    @Volatile
+    var privateContentDirty: Boolean = true
+    
+    /** 上次加载的私密相册 ID 集合，用于对比是否变化 */
+    private var lastLoadedPrivateIds: Set<String> = emptySet()
+    
     /**
      * 强制刷新一次（忽略 suspendReload 标志），用于安全模式切换完成后
      */
     fun forceRefresh() {
+        privateContentDirty = true
         loadAllMediaAsync()
     }
     
@@ -113,6 +121,7 @@ class MediaContentManager(private val context: Context) {
         if (isLoadingMedia) return
         
         isLoadingMedia = true
+        privateContentDirty = true  // 私密数据需重新扫描
         
         // 加载所有图片
         allImages = MediaManager.loadImagesFromDevice(context)
@@ -136,6 +145,7 @@ class MediaContentManager(private val context: Context) {
             
             // 在主线程更新UI状态
             withContext(Dispatchers.Main) {
+                privateContentDirty = true
                 allImages = images
                 allVideos = videos
                 scanAlbums()
@@ -378,6 +388,20 @@ class MediaContentManager(private val context: Context) {
      * 私密文件夹被重命名为 .xxx，MediaStore 不索引，需要直接扫目录
      */
     fun loadPrivateContent(context: Context, privateAlbumIds: List<String>) {
+        // ── 缓存命中：ID 相同且未被标记脏 → 跳过扫描 ──
+        val idsSet = privateAlbumIds.toSet()
+        if (!privateContentDirty && idsSet == lastLoadedPrivateIds) return
+        if (privateAlbumIds.isEmpty()) {
+            lastLoadedPrivateIds = emptySet()
+            allPrivateImages = emptyList()
+            privateAlbums = emptyList()
+            privateContentDirty = false
+            return
+        }
+
+        lastLoadedPrivateIds = idsSet
+        privateContentDirty = false
+
         val privateImages = mutableListOf<ImageItem>()
         val albumList = mutableListOf<Album>()
 
