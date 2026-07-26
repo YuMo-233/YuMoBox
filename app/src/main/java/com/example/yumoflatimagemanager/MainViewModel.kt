@@ -3229,9 +3229,26 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             val uris = mutableListOf<Uri>()
             val fileProviderAuthority = "${context.packageName}.fileprovider"
 
+            // 处理所有文件：私密文件（file://）复制到缓存再通过 FileProvider 暴露
             selectedImages.forEach { imageItem ->
                 val uri = if (imageItem.uri.scheme == "file") {
-                    FileProvider.getUriForFile(context, fileProviderAuthority, File(imageItem.uri.path!!))
+                    val sourceFile = File(imageItem.uri.path!!)
+                    // 复制到 cache/share/ 下，防止 . 前缀文件夹导致目标应用无法读取
+                    val shareDir = java.io.File(context.cacheDir, "share")
+                    if (!shareDir.exists()) shareDir.mkdirs()
+                    val cacheFile = java.io.File(shareDir, sourceFile.name)
+                    try {
+                        if (!cacheFile.exists()) {
+                            sourceFile.inputStream().use { input ->
+                                cacheFile.outputStream().use { output ->
+                                    input.copyTo(output)
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        android.util.Log.w("MainViewModel", "复制到缓存失败: ${imageItem.uri}", e)
+                    }
+                    FileProvider.getUriForFile(context, fileProviderAuthority, cacheFile)
                 } else {
                     imageItem.uri
                 }
@@ -3254,7 +3271,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                     putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 
-                    // 通过 clipData 为所有 content URI 授予读权限（QQ 等应用依赖此机制）
+                    // 通过 clipData 为所有 content URI 授予读权限
                     if (uris.isNotEmpty()) {
                         clipData = android.content.ClipData.newRawUri("", uris[0]).also { clip ->
                             for (i in 1 until uris.size) {
@@ -3268,6 +3285,16 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 chooserIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 chooserIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(chooserIntent)
+
+                // 分享完成后异步清理缓存文件（延迟 30 秒以确保目标应用已读取）
+                kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO) {
+                    kotlinx.coroutines.delay(30_000L)
+                    val shareDir = java.io.File(context.cacheDir, "share")
+                    if (shareDir.exists()) {
+                        shareDir.listFiles()?.forEach { it.delete() }
+                        shareDir.delete()
+                    }
+                }
 
                 android.util.Log.d("MainViewModel", "分享 ${uris.size} 个文件")
             } else {
