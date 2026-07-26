@@ -522,6 +522,26 @@ object MediaManager {
 
                 val isVideo = ext in setOf("mp4", "3gp", "webm", "mkv")
                 val uri = Uri.fromFile(file)
+
+                // 获取精确的时间戳，模仿 MediaStore 行为
+                val modifyTime = file.lastModified()
+
+                // captureTime: 图片读 EXIF DateTimeOriginal，视频用 lastModified
+                val captureTime = if (!isVideo) {
+                    readExifCaptureTime(file) ?: modifyTime
+                } else {
+                    modifyTime
+                }
+
+                // createTime: 尝试读文件系统创建时间，回退 lastModified
+                val createTime = try {
+                    val rawAttr = java.nio.file.Files.getAttribute(file.toPath(), "creationTime")
+                    val ft = rawAttr as? java.nio.file.attribute.FileTime
+                    if (ft != null) ft.toMillis() else modifyTime
+                } catch (_: Exception) {
+                    modifyTime
+                }
+
                 images.add(
                     ImageItem(
                         id = "private_${file.absoluteFile.hashCode()}",
@@ -529,9 +549,9 @@ object MediaManager {
                         isVideo = isVideo,
                         albumId = albumId,
                         name = file.name,
-                        captureTime = file.lastModified(),
-                        modifyTime = file.lastModified(),
-                        createTime = file.lastModified(),
+                        captureTime = captureTime,
+                        modifyTime = modifyTime,
+                        createTime = createTime,
                         size = file.length()
                     )
                 )
@@ -540,5 +560,23 @@ object MediaManager {
             android.util.Log.e("MediaManager", "扫描私密文件夹失败: ${e.message}")
         }
         return images
+    }
+
+    /** 从图片 EXIF 中读取 DateTimeOriginal（格式 yyyy:MM:dd HH:mm:ss），转毫秒 */
+    private fun readExifCaptureTime(file: java.io.File): Long? {
+        // 非图片或不支持 EXIF 的格式直接跳过
+        val ext = file.extension.lowercase()
+        if (ext !in setOf("jpg", "jpeg", "png", "webp")) return null
+        return try {
+            val exif = androidx.exifinterface.media.ExifInterface(file.absolutePath)
+            val dateStr = exif.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME_ORIGINAL)
+                ?: exif.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME)
+            if (dateStr.isNullOrBlank()) return null
+            // EXIF 日期格式: "2024:01:15 14:30:00"
+            val sdf = java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", java.util.Locale.US)
+            sdf.parse(dateStr)?.time
+        } catch (_: Exception) {
+            null
+        }
     }
 }
