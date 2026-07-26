@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -55,6 +56,15 @@ fun SelectionSecondaryBottomBar(
                     onClick = {
                         onDismiss()
                         viewModel.showWatermarkDialog()
+                    }
+                )
+                // 临时展示按钮
+                SelectionActionButton(
+                    icon = Icons.Default.Visibility,
+                    label = "临时展示",
+                    onClick = {
+                        onDismiss()
+                        viewModel.temporaryExposeSelectedImages()
                     }
                 )
             }

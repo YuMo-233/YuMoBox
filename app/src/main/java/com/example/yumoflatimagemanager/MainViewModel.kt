@@ -3271,6 +3271,57 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     }
     
     /**
+     * 临时展示：将选中图片复制到 YuMoBox/temporary/，1 分钟后自动清理
+     */
+    fun temporaryExposeSelectedImages() {
+        val selected = selectionManager.selectedImages
+        if (selected.isEmpty()) {
+            android.widget.Toast.makeText(context, "请先选择图片", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val tempDir = java.io.File(
+                    com.example.yumoflatimagemanager.utils.StoragePathCompat.getYuMoBoxDirectory(context),
+                    "temporary"
+                )
+                if (!tempDir.exists()) tempDir.mkdirs()
+
+                selected.forEach { imageItem ->
+                    val name = imageItem.name ?: "temp_${System.currentTimeMillis()}_${imageItem.hashCode()}"
+                    val target = java.io.File(tempDir, name)
+                    try {
+                        val inputStream = context.contentResolver.openInputStream(imageItem.uri)
+                        inputStream?.use { input ->
+                            target.outputStream().use { output ->
+                                input.copyTo(output)
+                            }
+                        }
+                    } catch (e: Exception) {
+                        android.util.Log.w("MainViewModel", "复制临时文件失败: ${imageItem.uri}", e)
+                    }
+                }
+
+                com.example.yumoflatimagemanager.temp.TemporaryFileCleanupWorker.schedule(context)
+
+                withContext(Dispatchers.Main) {
+                    android.widget.Toast.makeText(
+                        context,
+                        "已复制到 YuMoBox/temporary，1 分钟后自动清理",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("MainViewModel", "临时展示失败", e)
+                withContext(Dispatchers.Main) {
+                    android.widget.Toast.makeText(context, "临时展示失败: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    /**
      * 移动标签到新位置（拖拽排序）
      * @param fromIndex 源位置索引
      * @param toIndex 目标位置索引
