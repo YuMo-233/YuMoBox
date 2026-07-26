@@ -15,6 +15,7 @@ import com.example.yumoflatimagemanager.data.SortType
 import com.example.yumoflatimagemanager.R
 import com.example.yumoflatimagemanager.secure.SecureModeManager
 import com.example.yumoflatimagemanager.utils.naturalCompare
+import java.io.File
 
 /**
  * 媒体管理器，负责加载和管理设备上的媒体文件
@@ -499,5 +500,45 @@ object MediaManager {
                lowercasePath.contains("record") && lowercasePath.contains("screen") ||
                lowercasePath.contains("screen_video") ||
                lowercasePath.contains("screen video")
+    }
+
+    /**
+     * 从私密文件夹加载图片（绕过 MediaStore，直接使用 File API）
+     * 私密文件夹已被重命名为 .xxx，MediaStore 不会索引，需要手动扫描
+     */
+    fun loadImagesFromPrivateFolder(context: Context, folderPath: String, albumId: String): List<ImageItem> {
+        val images = mutableListOf<ImageItem>()
+        try {
+            val folder = File(folderPath)
+            if (!folder.exists() || !folder.isDirectory) return images
+
+            val files = folder.listFiles() ?: return images
+            val mediaExtensions = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "mp4", "3gp", "webm", "mkv")
+
+            files.forEach { file ->
+                if (file.isDirectory) return@forEach
+                val ext = file.extension.lowercase()
+                if (ext !in mediaExtensions) return@forEach
+
+                val isVideo = ext in setOf("mp4", "3gp", "webm", "mkv")
+                val uri = Uri.fromFile(file)
+                images.add(
+                    ImageItem(
+                        id = "private_${file.absoluteFile.hashCode()}",
+                        uri = uri,
+                        isVideo = isVideo,
+                        albumId = albumId,
+                        name = file.name,
+                        captureTime = file.lastModified(),
+                        modifyTime = file.lastModified(),
+                        createTime = file.lastModified(),
+                        size = file.length()
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("MediaManager", "扫描私密文件夹失败: ${e.message}")
+        }
+        return images
     }
 }

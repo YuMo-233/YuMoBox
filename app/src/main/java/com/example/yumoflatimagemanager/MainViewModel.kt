@@ -1652,8 +1652,17 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
      * 加载相册数据 - 同步版本
      */
     private fun loadAlbumData() {
-        // 获取所有相册
-        val allAlbums = mediaContentManager.albums
+        // 先加载私密相册内容（绕过 MediaStore，直接 File API 扫描 .xxx 目录）
+        val privateIds = com.example.yumoflatimagemanager.secure.SecureModeManager.getPrivateAlbumIds(context)
+        if (privateIds.isNotEmpty()) {
+            mediaContentManager.loadPrivateContent(context, privateIds)
+        } else if (mediaContentManager.privateAlbums.isNotEmpty()) {
+            // 没有私密相册时清空旧的私密数据
+            mediaContentManager.loadPrivateContent(context, emptyList())
+        }
+
+        // 获取所有相册（包含刚加载的私密相册）
+        val allAlbums = mediaContentManager.albums + mediaContentManager.privateAlbums
 
         // 防御：媒体数据尚未加载完成时不创建错误状态
         if (allAlbums.isEmpty()) {
@@ -2162,6 +2171,9 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             
             // 检查安全模式是否启用
             val isSecureModeEnabled = secureModeManager.isSecureModeEnabled(context)
+
+            // ── 挂起 Observer，避免批量改名触发大量重载 ──
+            mediaContentManager.suspendReload = true
             
             try {
                 var successCount = 0
@@ -2277,8 +2289,9 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                                             
                                             // 所有操作完成后，刷新相册数据并显示结果
                                             withContext(Dispatchers.Main) {
-                                                // 刷新相册数据
-                                                refreshMedia()
+                                                // ── 恢复 Observer + 手动刷新 ──
+                                                mediaContentManager.suspendReload = false
+                                                loadAlbumData()
                                                 
                                                 // 清除选择并退出选择模式
                                                 selectionManager.clearSelection()
@@ -2319,8 +2332,9 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                         } else {
                             // 没有包含子文件夹的相册，直接完成操作
                             withContext(Dispatchers.Main) {
-                                // 刷新相册数据
-                                refreshMedia()
+                                // ── 恢复 Observer + 手动刷新 ──
+                                mediaContentManager.suspendReload = false
+                                loadAlbumData()
                                 
                                 // 清除选择并退出选择模式
                                 selectionManager.clearSelection()
@@ -2350,8 +2364,9 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 if (allPrivate || albumsWithSubfolders.isEmpty()) {
                     // 在主线程更新UI和显示结果
                     withContext(Dispatchers.Main) {
-                        // 刷新相册数据，更新UI显示
-                        refreshMedia()
+                        // ── 恢复 Observer + 手动刷新 ──
+                        mediaContentManager.suspendReload = false
+                        loadAlbumData()
                         
                         // 清除选择并退出选择模式
                         selectionManager.clearSelection()
@@ -2380,7 +2395,8 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                     }
                 }
             } catch (e: Exception) {
-                // 处理异常情况
+                // 处理异常情况，确保 suspendReload 被复位
+                mediaContentManager.suspendReload = false
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
                     android.widget.Toast.makeText(

@@ -34,6 +34,14 @@ class MediaContentManager(private val context: Context) {
     var albums: List<Album> by mutableStateOf(emptyList())
         private set
     
+    // 私密相册图片列表（通过 File API 加载，绕过 MediaStore）
+    var allPrivateImages: List<ImageItem> by mutableStateOf(emptyList())
+        private set
+    
+    // 私密相册列表
+    var privateAlbums: List<Album> by mutableStateOf(emptyList())
+        private set
+    
     // 媒体变化监听器
     private var mediaChangeListener: MediaChangeListener? = null
     
@@ -54,6 +62,17 @@ class MediaContentManager(private val context: Context) {
     
     // 是否已初始化
     private var isInitialized = false
+    
+    // 挂起媒体重载：开关安全模式期间阻止 Observer 触发刷新
+    @Volatile
+    var suspendReload: Boolean = false
+    
+    /**
+     * 强制刷新一次（忽略 suspendReload 标志），用于安全模式切换完成后
+     */
+    fun forceRefresh() {
+        loadAllMediaAsync()
+    }
     
     /**
      * 初始化媒体内容管理器
@@ -310,7 +329,7 @@ class MediaContentManager(private val context: Context) {
      * 根据多个相册ID获取合并后的图片（去重）
      */
     fun getImagesByAlbumIds(albumIds: List<String>, sortConfig: SortConfig): List<ImageItem> {
-        val allMediaItems = allImages + allVideos
+        val allMediaItems = allImages + allVideos + allPrivateImages
 
         val result = mutableListOf<ImageItem>()
         val seenUris = mutableSetOf<String>()
@@ -334,7 +353,7 @@ class MediaContentManager(private val context: Context) {
         val allMediaItems = allImages + allVideos
         
         val filteredImages = when (albumId) {
-            "all" -> allMediaItems
+            "all" -> allMediaItems + allPrivateImages
             "video" -> allVideos
             "screenshots" -> allMediaItems.filter { item ->
                 !item.isVideo && isScreenshotFolder(item.albumId ?: "")
@@ -342,17 +361,66 @@ class MediaContentManager(private val context: Context) {
             "screen_recordings" -> allMediaItems.filter { item ->
                 item.isVideo && (isScreenRecordingFolder(item.albumId ?: "") || isScreenRecordingFile(item.name ?: ""))
             }
-            else -> allMediaItems.filter { it.albumId == albumId }
+            else -> {
+                // 先查常规相册，再查私密相册
+                val normalImages = allMediaItems.filter { it.albumId == albumId }
+                val privateImages = allPrivateImages.filter { it.albumId == albumId }
+                normalImages + privateImages
+            }
         }
         
         // 应用排序
         return MediaManager.sortImages(filteredImages, sortConfig)
     }
-    
+
+    /**
+     * 加载私密相册内容（File API 绕过 MediaStore）
+     * 私密文件夹被重命名为 .xxx，MediaStore 不索引，需要直接扫目录
+     */
+    fun loadPrivateContent(context: Context, privateAlbumIds: List<String>) {
+        val privateImages = mutableListOf<ImageItem>()
+        val albumList = mutableListOf<Album>()
+
+        for (albumId in privateAlbumIds) {
+            // 获取带 . 前缀的私密文件夹路径
+            val paths = com.example.yumoflatimagemanager.media.AlbumPathManager.getAllAlbumRealPaths(context, ".$albumId")
+            if (paths.isEmpty()) continue
+
+            val folderPath = paths.first()
+            val folderFile = java.io.File(folderPath)
+            if (!folderFile.exists() || !folderFile.isDirectory) continue
+
+            // 扫描该目录下的所有媒体文件
+            val images = MediaManager.loadImagesFromPrivateFolder(context, folderPath, albumId)
+            privateImages.addAll(images)
+
+            // 取第一张图为封面
+            val coverUri = images.firstOrNull()?.uri
+
+            albumList.add(
+                com.example.yumoflatimagemanager.data.Album(
+                    id = albumId,
+                    name = albumId,  // 显示时由 UI 去除 . 前缀
+                    coverImage = com.example.yumoflatimagemanager.R.drawable.ic_launcher_foreground,
+                    coverUri = coverUri,
+                    count = images.size,
+                    type = com.example.yumoflatimagemanager.data.AlbumType.CUSTOM,
+                    sortConfig = com.example.yumoflatimagemanager.data.SortConfig(),
+                    isPrivate = true
+                )
+            )
+        }
+
+        allPrivateImages = privateImages
+        privateAlbums = albumList
+    }
+
     /**
      * 媒体内容变化回调
      */
     private fun onMediaContentChanged() {
+        // 开关安全模式期间挂起重载，避免大量改名操作触发反复刷新
+        if (suspendReload) return
         // 清空"全部"相册封面缓存，确保下次显示时刷新
         SimplifiedImageLoaderHelper.invalidateAllAlbumCoverCache()
         // 使用防抖机制避免频繁刷新
