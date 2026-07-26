@@ -91,7 +91,7 @@ class DrawerController {
         if (savedSoftInputMode == null) {
             savedSoftInputMode = act.window?.attributes?.softInputMode
         }
-        act.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        act.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     }
 
     private fun restoreSoftInputMode() {
