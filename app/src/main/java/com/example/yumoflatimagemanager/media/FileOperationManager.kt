@@ -473,15 +473,27 @@ object FileOperationManager {
      */
     fun getAlbumPhysicalPath(context: Context, albumName: String, isPrivate: Boolean = false): String {
         val baseDir = StoragePathCompat.getExternalStorageDirectory(context).absolutePath
-        return when (albumName) {
+        // 系统相册走固定路径
+        val systemPath = when (albumName) {
             "相机" -> "${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM).absolutePath}/Camera"
             "截图" -> "${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).absolutePath}/Screenshots"
             "视频" -> "${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM).absolutePath}/Camera"
-            else -> {
-                val folderName = if (isPrivate) ".$albumName" else albumName
-                "$baseDir/Pictures/$folderName"
-            }
+            else -> null
         }
+        if (systemPath != null) return systemPath
+
+        // 优先通过 AlbumPathManager 查找已有路径（支持多目录，含 . 前缀的私密文件夹）
+        val existing = com.example.yumoflatimagemanager.media.AlbumPathManager.getAlbumRealPath(context, albumName)
+        if (existing != null) return existing
+
+        val existingPrivate = if (isPrivate) {
+            com.example.yumoflatimagemanager.media.AlbumPathManager.getAlbumRealPath(context, ".$albumName")
+        } else null
+        if (existingPrivate != null) return existingPrivate
+
+        // 找不到已有路径时，在 Pictures 下构造新路径
+        val folderName = if (isPrivate) ".$albumName" else albumName
+        return "$baseDir/Pictures/$folderName"
     }
     
     /**
