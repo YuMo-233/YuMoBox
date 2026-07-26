@@ -263,54 +263,73 @@ class PhotoViewerActivity : AppCompatActivity() {
         var tags: List<String> = emptyList()
 
         try {
-            val projection = arrayOf(
-                android.provider.MediaStore.Images.Media.DISPLAY_NAME,
-                android.provider.MediaStore.Images.Media.SIZE,
-                android.provider.MediaStore.Images.Media.RELATIVE_PATH,
-                android.provider.MediaStore.Images.Media.DATA,
-                android.provider.MediaStore.Images.Media.DATE_TAKEN,
-                android.provider.MediaStore.Images.Media.DATE_ADDED,
-                android.provider.MediaStore.Images.Media.DATE_MODIFIED,
-                android.provider.MediaStore.Images.Media.WIDTH,
-                android.provider.MediaStore.Images.Media.HEIGHT,
-                android.provider.MediaStore.Images.Media.LATITUDE,
-                android.provider.MediaStore.Images.Media.LONGITUDE
-            )
-            contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val nameIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DISPLAY_NAME)
-                    val sizeIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.SIZE)
-                    val dataIdx = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.DATA)
-                    val relativePathIdx = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q)
-                        cursor.getColumnIndex(android.provider.MediaStore.Images.Media.RELATIVE_PATH) else -1
-                    val dateTakenIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DATE_TAKEN)
-                    val dateAddedIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DATE_ADDED)
-                    val dateModifiedIdx = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.DATE_MODIFIED)
-                    val wIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.WIDTH)
-                    val hIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.HEIGHT)
-                    val latIdx = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.LATITUDE)
-                    val lonIdx = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.LONGITUDE)
-
-                    fileName = cursor.getString(nameIdx) ?: ""
-                    fileSize = cursor.getLong(sizeIdx)
-                    val dataPath = if (dataIdx >= 0) cursor.getString(dataIdx) else null
-                    if (dataPath != null) {
-                        filePath = dataPath
-                    } else if (relativePathIdx >= 0) {
-                        val relPath = cursor.getString(relativePathIdx)
-                        val displayName = cursor.getString(nameIdx)
-                        if (relPath != null && displayName != null) {
-                            filePath = "${com.example.yumoflatimagemanager.utils.StoragePathCompat.getExternalStorageDirectory(this@PhotoViewerActivity).absolutePath}/$relPath/$displayName"
-                        }
+            if (uri.scheme == "file") {
+                // file:// URI（私密相册）→ 直接读文件系统
+                val file = java.io.File(uri.path!!)
+                fileName = file.name
+                fileSize = file.length()
+                filePath = file.absolutePath
+                captureTime = file.lastModified()
+                // 图片尺寸通过 BitmapFactory 读取
+                try {
+                    val opts = android.graphics.BitmapFactory.Options()
+                    opts.inJustDecodeBounds = true
+                    contentResolver.openInputStream(uri)?.use { stream ->
+                        android.graphics.BitmapFactory.decodeStream(stream, null, opts)
+                        width = opts.outWidth
+                        height = opts.outHeight
                     }
-                    val dateTakenMs = cursor.getLong(dateTakenIdx)
-                    val dateAddedMs = cursor.getLong(dateAddedIdx) * 1000L
-                    val dateModifiedMs = if (dateModifiedIdx >= 0) cursor.getLong(dateModifiedIdx) * 1000L else 0L
-                    captureTime = if (dateTakenMs > 0) dateTakenMs else if (dateAddedMs > 0) dateAddedMs else dateModifiedMs
-                    width = cursor.getInt(wIdx)
-                    height = cursor.getInt(hIdx)
-                    if (latIdx >= 0) latitude = cursor.getDouble(latIdx).takeIf { it != 0.0 }
-                    if (lonIdx >= 0) longitude = cursor.getDouble(lonIdx).takeIf { it != 0.0 }
+                } catch (_: Exception) {}
+            } else {
+                val projection = arrayOf(
+                    android.provider.MediaStore.Images.Media.DISPLAY_NAME,
+                    android.provider.MediaStore.Images.Media.SIZE,
+                    android.provider.MediaStore.Images.Media.RELATIVE_PATH,
+                    android.provider.MediaStore.Images.Media.DATA,
+                    android.provider.MediaStore.Images.Media.DATE_TAKEN,
+                    android.provider.MediaStore.Images.Media.DATE_ADDED,
+                    android.provider.MediaStore.Images.Media.DATE_MODIFIED,
+                    android.provider.MediaStore.Images.Media.WIDTH,
+                    android.provider.MediaStore.Images.Media.HEIGHT,
+                    android.provider.MediaStore.Images.Media.LATITUDE,
+                    android.provider.MediaStore.Images.Media.LONGITUDE
+                )
+                contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val nameIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DISPLAY_NAME)
+                        val sizeIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.SIZE)
+                        val dataIdx = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.DATA)
+                        val relativePathIdx = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q)
+                            cursor.getColumnIndex(android.provider.MediaStore.Images.Media.RELATIVE_PATH) else -1
+                        val dateTakenIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DATE_TAKEN)
+                        val dateAddedIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DATE_ADDED)
+                        val dateModifiedIdx = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.DATE_MODIFIED)
+                        val wIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.WIDTH)
+                        val hIdx = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.HEIGHT)
+                        val latIdx = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.LATITUDE)
+                        val lonIdx = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.LONGITUDE)
+
+                        fileName = cursor.getString(nameIdx) ?: ""
+                        fileSize = cursor.getLong(sizeIdx)
+                        val dataPath = if (dataIdx >= 0) cursor.getString(dataIdx) else null
+                        if (dataPath != null) {
+                            filePath = dataPath
+                        } else if (relativePathIdx >= 0) {
+                            val relPath = cursor.getString(relativePathIdx)
+                            val displayName = cursor.getString(nameIdx)
+                            if (relPath != null && displayName != null) {
+                                filePath = "${com.example.yumoflatimagemanager.utils.StoragePathCompat.getExternalStorageDirectory(this@PhotoViewerActivity).absolutePath}/$relPath/$displayName"
+                            }
+                        }
+                        val dateTakenMs = cursor.getLong(dateTakenIdx)
+                        val dateAddedMs = cursor.getLong(dateAddedIdx) * 1000L
+                        val dateModifiedMs = if (dateModifiedIdx >= 0) cursor.getLong(dateModifiedIdx) * 1000L else 0L
+                        captureTime = if (dateTakenMs > 0) dateTakenMs else if (dateAddedMs > 0) dateAddedMs else dateModifiedMs
+                        width = cursor.getInt(wIdx)
+                        height = cursor.getInt(hIdx)
+                        if (latIdx >= 0) latitude = cursor.getDouble(latIdx).takeIf { it != 0.0 }
+                        if (lonIdx >= 0) longitude = cursor.getDouble(lonIdx).takeIf { it != 0.0 }
+                    }
                 }
             }
         } catch (e: Exception) {
