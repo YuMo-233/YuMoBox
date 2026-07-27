@@ -9,6 +9,7 @@ import android.view.GestureDetector
 import android.view.GestureDetector.SimpleOnGestureListener
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -47,6 +48,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -1847,6 +1849,20 @@ class PhotoViewerActivity : AppCompatActivity() {
             var player: SimpleExoPlayer? = null
             private var _isFullscreen = false
 
+            // === Seek 浮层控件 ===
+            private val seekOverlay: View = itemView.findViewById(R.id.seek_overlay)
+            private val seekTimeText: TextView = itemView.findViewById(R.id.seek_time_text)
+            private val seekDirectionText: TextView = itemView.findViewById(R.id.seek_direction_text)
+            private val seekProgressFill: View = itemView.findViewById(R.id.seek_progress_fill)
+            private val seekTrack: View = itemView.findViewById(R.id.seek_track)
+
+            // === 滑动 seek 状态 ===
+            private var seekStartX = 0f
+            private var seekStartY = 0f
+            private var seekStartPositionMs = 0L
+            private var isSeeking = false
+            private val touchSlop = ViewConfiguration.get(this@PhotoViewerActivity).scaledTouchSlop
+
             // 双击手势检测器
             private val gestureDetector: GestureDetector by lazy {
                 GestureDetector(this@PhotoViewerActivity, object : SimpleOnGestureListener() {
@@ -1863,11 +1879,137 @@ class PhotoViewerActivity : AppCompatActivity() {
                     toggleFullscreen()
                 }
 
-                // 播放器区域双击事件
+                // 触摸处理：双击 + 全屏滑动 seek
                 playerView.setOnTouchListener { _, event ->
                     gestureDetector.onTouchEvent(event)
-                    false // 不拦截事件，让 ExoPlayer 继续处理
+
+                    if (!_isFullscreen) return@setOnTouchListener false
+
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            seekStartX = event.x
+                            seekStartY = event.y
+                            seekStartPositionMs = player?.currentPosition ?: 0L
+                            isSeeking = false
+                            return@setOnTouchListener false
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            if (!isSeeking) {
+                                val dx = abs(event.x - seekStartX)
+                                val dy = abs(event.y - seekStartY)
+                                // 水平移动 > 触摸阈值 且 水平远大于垂直 → 判定为 seek 手势
+                                if (dx > touchSlop && dx > dy * 1.5f) {
+                                    isSeeking = true
+                                    showSeekOverlay()
+                                    return@setOnTouchListener true
+                                }
+                            }
+                            if (isSeeking) {
+                                updateSeekOverlay(event.x)
+                                return@setOnTouchListener true
+                            }
+                            return@setOnTouchListener false
+                        }
+                        MotionEvent.ACTION_UP -> {
+                            if (isSeeking) {
+                                performSeek(event.x)
+                                hideSeekOverlay()
+                                isSeeking = false
+                                return@setOnTouchListener true
+                            }
+                            return@setOnTouchListener false
+                        }
+                        MotionEvent.ACTION_CANCEL -> {
+                            if (isSeeking) {
+                                hideSeekOverlay()
+                                isSeeking = false
+                                return@setOnTouchListener true
+                            }
+                            return@setOnTouchListener false
+                        }
+                    }
+                    false
                 }
+            }
+
+            // ==================== Seek 浮层控制 ====================
+
+            /**
+             * 显示 seek 浮层
+             */
+            private fun showSeekOverlay() {
+                seekOverlay.visibility = View.VISIBLE
+            }
+
+            /**
+             * 隐藏 seek 浮层
+             */
+            private fun hideSeekOverlay() {
+                seekOverlay.visibility = View.GONE
+            }
+
+            /**
+             * 更新 seek 浮层内容
+             * @param currentX 当前手指的 X 坐标
+             */
+            private fun updateSeekOverlay(currentX: Float) {
+                val p = player ?: return
+                val duration = p.duration
+                if (duration <= 0L) return
+
+                val screenWidth = itemView.width.toFloat().coerceAtLeast(1f)
+                val deltaX = currentX - seekStartX
+                // 偏移量 ÷ 屏幕宽 × 总时长 = 跳转偏移（线性映射）
+                val seekDelta = ((deltaX / screenWidth) * duration).toLong()
+                val targetPos = (seekStartPositionMs + seekDelta).coerceIn(0L, duration)
+                val progress = targetPos.toFloat() / duration.toFloat()
+
+                // 更新时间文本
+                seekTimeText.text = "${formatTime(targetPos)} / ${formatTime(duration)}"
+
+                // 更新方向指示
+                seekDirectionText.text = when {
+                    deltaX > 20f -> ">> ${
+                        formatTime(abs(seekDelta))
+                    }"
+                    deltaX < -20f -> "<< ${
+                        formatTime(abs(seekDelta))
+                    }"
+                    else -> ""
+                }
+
+                // 更新进度条
+                val trackWidth = seekTrack.width.coerceAtLeast(1)
+                seekProgressFill.layoutParams = seekProgressFill.layoutParams.apply {
+                    width = (trackWidth * progress).toInt()
+                }
+                seekProgressFill.requestLayout()
+            }
+
+            /**
+             * 执行进度跳转
+             */
+            private fun performSeek(endX: Float) {
+                val p = player ?: return
+                val duration = p.duration
+                if (duration <= 0L) return
+
+                val screenWidth = itemView.width.toFloat().coerceAtLeast(1f)
+                val deltaX = endX - seekStartX
+                val seekDelta = ((deltaX / screenWidth) * duration).toLong()
+                val targetPos = (seekStartPositionMs + seekDelta).coerceIn(0L, duration)
+
+                p.seekTo(targetPos)
+            }
+
+            /**
+             * 格式化时间为 mm:ss
+             */
+            private fun formatTime(ms: Long): String {
+                val totalSec = ms / 1000
+                val min = totalSec / 60
+                val sec = totalSec % 60
+                return "%02d:%02d".format(min, sec)
             }
 
             /**
