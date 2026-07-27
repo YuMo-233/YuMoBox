@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import com.example.yumoflatimagemanager.data.ImageItem
+import com.example.yumoflatimagemanager.ui.SelectionManager
 import com.example.yumoflatimagemanager.ui.components.SimplifiedImageCard
 import com.example.yumoflatimagemanager.ui.selection.*
 import com.example.yumoflatimagemanager.ui.selection.detectSlideSelection
@@ -52,7 +53,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun AlbumDetailGrid(
     images: List<ImageItem>,
-    selectionManager: SelectionManagerFacade,
+    selectionManager: SelectionManager,
     lazyGridState: LazyGridState,
     gridColumnCount: Int,
     spacingPx: Float,

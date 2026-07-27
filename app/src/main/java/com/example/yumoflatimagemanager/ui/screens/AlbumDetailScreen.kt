@@ -36,8 +36,7 @@ import com.example.yumoflatimagemanager.ui.components.ScrollProgressBar
 import com.example.yumoflatimagemanager.ui.components.SelectionBottomBar
 import com.example.yumoflatimagemanager.ui.components.PrivacyButtonState
 import com.example.yumoflatimagemanager.ui.components.SelectionPageType
-import com.example.yumoflatimagemanager.ui.selection.SelectionManagerFacade
-import com.example.yumoflatimagemanager.ui.selection.createSelectionManagerFacade
+import com.example.yumoflatimagemanager.ui.SelectionManager
 import com.example.yumoflatimagemanager.ui.drawer.DrawerController
 import kotlinx.coroutines.launch
 
@@ -60,7 +59,7 @@ fun AlbumDetailScreen(
     modifier: Modifier = Modifier,
     onScrollPositionChange: (Boolean) -> Unit = {}
 ) {
-    val selectionManager = remember { createSelectionManagerFacade(viewModel.selectionManager) }
+    val selectionManager: SelectionManager = viewModel.selectionManager
     
     // 处理系统返回键
     // 优先关标签抽屉（Activity级OnBackPressedCallback处理），再退多选

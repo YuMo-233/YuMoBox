@@ -27,7 +27,7 @@ import com.example.yumoflatimagemanager.ui.components.PrivacyButtonState
 import com.example.yumoflatimagemanager.ui.components.SelectionPageType
 import com.example.yumoflatimagemanager.ui.components.SimplifiedImageCard
 import com.example.yumoflatimagemanager.ui.components.PhotoViewerActivity
-import com.example.yumoflatimagemanager.ui.selection.SelectionManagerFacade
+import com.example.yumoflatimagemanager.ui.SelectionManager
 import com.example.yumoflatimagemanager.ui.selection.SlideSelectionHandler
 import com.example.yumoflatimagemanager.ui.selection.detectSlideSelection
 import kotlinx.coroutines.launch
@@ -38,7 +38,7 @@ fun AlbumGridScreen(
     images: List<ImageItem>,
     isLoading: Boolean = false,
     gridColumnCount: Int = 3,
-    selectionManager: SelectionManagerFacade,
+    selectionManager: SelectionManager,
     onSelectionModeChange: (Boolean) -> Unit,
     onImageClick: (ImageItem) -> Unit,
     onImageLongClick: (ImageItem) -> Unit,

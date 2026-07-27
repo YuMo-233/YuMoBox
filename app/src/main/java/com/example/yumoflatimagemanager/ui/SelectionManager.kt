@@ -3,6 +3,7 @@ package com.example.yumoflatimagemanager.ui
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.data.ImageItem
 
@@ -51,6 +52,19 @@ interface SelectionManager {
     
     // 模拟删除选中的图片
     fun deleteSelectedImages()
+    
+    // ========== 以下方法从 SelectionManagerFacade 合并 ==========
+    
+    fun getSelectedIndices(): Set<Int>
+    fun addToSelection(images: List<ImageItem>)
+    fun removeFromSelection(images: List<ImageItem>)
+    fun startDrag(position: Offset, images: List<ImageItem>, findItemAtPosition: (Offset) -> Int?)
+    fun updateDrag(position: Offset, images: List<ImageItem>, findItemAtPosition: (Offset) -> Int?)
+    fun endDrag()
+    fun setupImageClickHandler(onImageView: (ImageItem) -> Unit, onSelectionChange: (List<ImageItem>) -> Unit)
+    fun syncExternalState(isSelectionMode: Boolean, selectedImages: List<ImageItem>)
+    fun setupDragSelectionHandler(gridColumnCount: Int, onSelectionChange: (List<ImageItem>) -> Unit)
+    val isDragging: Boolean
 }
 
 /**
@@ -60,6 +74,18 @@ class SelectionManagerImpl : SelectionManager {
     override var isSelectionMode: Boolean by mutableStateOf(false)
     override var selectedImages: List<ImageItem> by mutableStateOf(emptyList())
     override var selectedAlbums: List<Album> by mutableStateOf(emptyList())
+    
+    // 拖拽选择状态（从 SelectionManagerFacade 合并）
+    override var isDragging by mutableStateOf(false)
+    private var dragStartIndex by mutableStateOf(-1)
+    private var dragEndIndex by mutableStateOf(-1)
+    private var dragMode: DragMode = DragMode.SELECT
+    private var gridColumnCount = 4
+    
+    private var onImageView: ((ImageItem) -> Unit)? = null
+    private var onSelectionChange: ((List<ImageItem>) -> Unit)? = null
+    
+    private enum class DragMode { SELECT, DESELECT }
     
     override fun toggleSelectionMode() {
         isSelectionMode = !isSelectionMode
@@ -154,6 +180,142 @@ class SelectionManagerImpl : SelectionManager {
     override fun deleteSelectedImages() {
         // 实际应用中这里会处理图片删除逻辑
         // 但具体的删除操作应该由MediaContentManager处理
+    }
+    
+    // ========== 以下方法从 SelectionManagerFacade 合并 ==========
+    
+    override fun getSelectedIndices(): Set<Int> {
+        return emptySet()
+    }
+    
+    /**
+     * 根据图片列表获取选中图片的索引
+     */
+    fun getSelectedIndices(images: List<ImageItem>): Set<Int> {
+        val indices = mutableSetOf<Int>()
+        selectedImages.forEach { selectedImage ->
+            val index = images.indexOf(selectedImage)
+            if (index >= 0) {
+                indices.add(index)
+            }
+        }
+        return indices
+    }
+    
+    override fun addToSelection(images: List<ImageItem>) {
+        if (!isSelectionMode) return
+        
+        val currentSelected = selectedImages.toMutableList()
+        images.forEach { image ->
+            if (!currentSelected.contains(image)) {
+                currentSelected.add(image)
+            }
+        }
+        selectImages(currentSelected)
+        onSelectionChange?.invoke(currentSelected)
+    }
+    
+    override fun removeFromSelection(images: List<ImageItem>) {
+        if (!isSelectionMode) return
+        
+        val currentSelected = selectedImages.toMutableList()
+        currentSelected.removeAll(images.toSet())
+        selectImages(currentSelected)
+        onSelectionChange?.invoke(currentSelected)
+    }
+    
+    override fun startDrag(position: Offset, images: List<ImageItem>, findItemAtPosition: (Offset) -> Int?) {
+        if (!isSelectionMode) return
+        
+        val startIndex = findItemAtPosition(position)
+        if (startIndex != null && startIndex >= 0 && startIndex < images.size) {
+            isDragging = true
+            dragStartIndex = startIndex
+            dragEndIndex = startIndex
+            
+            val currentImage = images[startIndex]
+            // 依据起点是否已选中决定拖拽模式（选择/取消选择）
+            dragMode = if (isImageSelected(currentImage)) DragMode.DESELECT else DragMode.SELECT
+        }
+    }
+    
+    override fun updateDrag(position: Offset, images: List<ImageItem>, findItemAtPosition: (Offset) -> Int?) {
+        if (!isSelectionMode || !isDragging) return
+        
+        val endIndex = findItemAtPosition(position)
+        if (endIndex != null && endIndex >= 0 && endIndex < images.size) {
+            if (endIndex != dragEndIndex) {
+                dragEndIndex = endIndex
+                applyRectSelection(images)
+            }
+        }
+    }
+    
+    override fun endDrag() {
+        isDragging = false
+        dragStartIndex = -1
+        dragEndIndex = -1
+    }
+    
+    override fun setupImageClickHandler(
+        onImageView: (ImageItem) -> Unit,
+        onSelectionChange: (List<ImageItem>) -> Unit
+    ) {
+        this.onImageView = onImageView
+        this.onSelectionChange = onSelectionChange
+    }
+    
+    override fun syncExternalState(isSelectionMode: Boolean, selectedImages: List<ImageItem>) {
+        // 同步选择模式状态
+        if (isSelectionMode != this.isSelectionMode) {
+            toggleSelectionMode()
+        }
+        
+        // 如果退出选择模式，清空选择
+        if (!isSelectionMode && this.selectedImages.isNotEmpty()) {
+            clearSelection()
+        }
+    }
+    
+    override fun setupDragSelectionHandler(
+        gridColumnCount: Int,
+        onSelectionChange: (List<ImageItem>) -> Unit
+    ) {
+        this.gridColumnCount = gridColumnCount
+        this.onSelectionChange = onSelectionChange
+    }
+    
+    /**
+     * 应用矩形选择
+     */
+    private fun applyRectSelection(images: List<ImageItem>) {
+        if (dragStartIndex == -1 || dragEndIndex == -1) return
+        
+        val cols = gridColumnCount
+        val startRow = dragStartIndex / cols
+        val startCol = dragStartIndex % cols
+        val endRow = dragEndIndex / cols
+        val endCol = dragEndIndex % cols
+        
+        val minRow = minOf(startRow, endRow)
+        val maxRow = maxOf(startRow, endRow)
+        val minCol = minOf(startCol, endCol)
+        val maxCol = maxOf(startCol, endCol)
+        
+        val selectedImages = mutableListOf<ImageItem>()
+        for (row in minRow..maxRow) {
+            for (col in minCol..maxCol) {
+                val index = row * cols + col
+                if (index >= 0 && index < images.size) {
+                    selectedImages.add(images[index])
+                }
+            }
+        }
+        
+        when (dragMode) {
+            DragMode.SELECT -> addToSelection(selectedImages)
+            DragMode.DESELECT -> removeFromSelection(selectedImages)
+        }
     }
 }
 

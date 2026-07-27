@@ -37,7 +37,7 @@ import com.example.yumoflatimagemanager.ui.components.AppBarMenuHelper
 import com.example.yumoflatimagemanager.ui.components.PhotoViewerActivity
 import com.example.yumoflatimagemanager.ui.drawer.DrawerController
 import com.example.yumoflatimagemanager.ui.drawer.TagDrawerHost
-import com.example.yumoflatimagemanager.ui.selection.createSelectionManagerFacade
+import com.example.yumoflatimagemanager.ui.SelectionManager
 import com.example.yumoflatimagemanager.ui.selection.SlideSelectionHandler
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -63,7 +63,7 @@ fun TagVirtualAlbumScreen(
     var gridColumns by remember { mutableIntStateOf(if (orientation == Configuration.ORIENTATION_LANDSCAPE) 5 else 4) }
     var isSecureMode by remember { mutableStateOf(SecureModeManager.isSecureModeEnabled(context)) }
 
-    val selectionManager = remember { createSelectionManagerFacade(viewModel.selectionManager) }
+    val selectionManager: SelectionManager = viewModel.selectionManager
     val lazyGridState = rememberLazyGridState()
     val slideSelectionHandler = remember(selectionManager, lazyGridState, context) {
         SlideSelectionHandler(

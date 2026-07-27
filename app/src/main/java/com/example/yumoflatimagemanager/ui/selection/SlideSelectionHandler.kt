@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.*
 import com.example.yumoflatimagemanager.data.ImageItem
+import com.example.yumoflatimagemanager.ui.SelectionManager
 import com.example.yumoflatimagemanager.utils.VibrationHelper
 import kotlinx.coroutines.*
 
@@ -29,7 +30,7 @@ import kotlinx.coroutines.*
  * 3. 未启动时完全不拦截，不干扰滚动和点击
  */
 class SlideSelectionHandler(
-    private val selectionManager: SelectionManagerFacade,
+    private val selectionManager: SelectionManager,
     private val gridState: LazyGridState,
     private val context: Context,
     private val onSelectionChange: () -> Unit

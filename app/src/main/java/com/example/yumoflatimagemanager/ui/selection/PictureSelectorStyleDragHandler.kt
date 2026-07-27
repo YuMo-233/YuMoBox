@@ -16,6 +16,7 @@ import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.example.yumoflatimagemanager.data.ImageItem
+import com.example.yumoflatimagemanager.ui.SelectionManager
 import kotlinx.coroutines.*
 import kotlin.math.abs
 import kotlin.math.max
@@ -26,7 +27,7 @@ import kotlin.math.min
  * 参考PictureSelector-3.11.2的SlideSelectTouchListener和SlideSelectionHandler
  */
 class PictureSelectorStyleDragHandler(
-    private val selectionManager: SelectionManagerFacade,
+    private val selectionManager: SelectionManager,
     private val gridState: LazyGridState,
     private val onSelectionChange: (List<ImageItem>) -> Unit
 ) {
@@ -328,7 +329,7 @@ class PictureSelectorStyleDragHandler(
  * 扩展函数：检测滑动选择手势
  */
 suspend fun PointerInputScope.detectPictureSelectorStyleDragSelection(
-    selectionManager: SelectionManagerFacade,
+    selectionManager: SelectionManager,
     gridState: LazyGridState,
     images: List<ImageItem>,
     findItemAtPosition: (Offset) -> Int?,

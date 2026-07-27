@@ -38,7 +38,6 @@ fun SlideSelectionDemo(
     modifier: Modifier = Modifier
 ) {
     val selectionManager = remember { createSelectionManager() }
-    val selectionManagerFacade = remember { createSelectionManagerFacade(selectionManager) }
     val gridState = rememberLazyGridState()
     val density = LocalDensity.current.density
     
@@ -55,15 +54,15 @@ fun SlideSelectionDemo(
             title = { Text("滑动选择演示") },
             actions = {
                 Button(
-                    onClick = { selectionManagerFacade.toggleSelectionMode() }
+                    onClick = { selectionManager.toggleSelectionMode() }
                 ) {
-                    Text(if (selectionManagerFacade.isSelectionMode) "退出选择" else "进入选择")
+                    Text(if (selectionManager.isSelectionMode) "退出选择" else "进入选择")
                 }
             }
         )
         
         // 选择信息栏
-        if (selectionManagerFacade.isSelectionMode) {
+        if (selectionManager.isSelectionMode) {
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -78,20 +77,20 @@ fun SlideSelectionDemo(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "已选择 ${selectionManagerFacade.selectedImages.size} 张图片",
+                        text = "已选择 ${selectionManager.selectedImages.size} 张图片",
                         style = MaterialTheme.typography.bodyLarge
                     )
                     
                     Row {
                         Button(
-                            onClick = { selectionManagerFacade.selectAllImages(images) },
+                            onClick = { selectionManager.selectAllImages(images) },
                             modifier = Modifier.padding(end = 8.dp)
                         ) {
                             Text("全选")
                         }
                         
                         Button(
-                            onClick = { selectionManagerFacade.clearSelection() }
+                            onClick = { selectionManager.clearSelection() }
                         ) {
                             Text("清空")
                         }
@@ -117,22 +116,22 @@ fun SlideSelectionDemo(
             ) {
                 items(images.size) { index ->
                     val image = images[index]
-                    val isSelected = selectionManagerFacade.isImageSelected(image)
+                    val isSelected = selectionManager.isImageSelected(image)
                     
                     ImageItemCard(
                         image = image,
                         isSelected = isSelected,
                         onClick = {
-                            if (selectionManagerFacade.isSelectionMode) {
-                                selectionManagerFacade.selectImage(image)
+                            if (selectionManager.isSelectionMode) {
+                                selectionManager.selectImage(image)
                             } else {
                                 // 处理图片点击
                             }
                         },
                         onLongClick = {
-                            if (!selectionManagerFacade.isSelectionMode) {
-                                selectionManagerFacade.toggleSelectionMode()
-                                selectionManagerFacade.selectImage(image)
+                            if (!selectionManager.isSelectionMode) {
+                                selectionManager.toggleSelectionMode()
+                                selectionManager.selectImage(image)
                             }
                         }
                     )
