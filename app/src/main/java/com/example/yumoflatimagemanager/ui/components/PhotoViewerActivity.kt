@@ -987,12 +987,24 @@ class PhotoViewerActivity : AppCompatActivity() {
 
         private fun isVideo(uri: Uri): Boolean {
             val type = contentResolver.getType(uri)
-            return type?.startsWith("video") == true
+            if (type?.startsWith("video") == true) return true
+            // file:// URI → 走扩展名检测
+            if (uri.scheme == "file") {
+                val ext = uri.lastPathSegment?.substringAfterLast('.', "")?.lowercase()
+                return ext in setOf("mp4", "3gp", "webm", "mkv")
+            }
+            return false
         }
 
         private fun isGif(uri: Uri): Boolean {
             val type = contentResolver.getType(uri)
-            return type == "image/gif"
+            if (type == "image/gif") return true
+            // file:// URI → 走扩展名检测
+            if (uri.scheme == "file") {
+                val ext = uri.lastPathSegment?.substringAfterLast('.', "")?.lowercase()
+                return ext == "gif"
+            }
+            return false
         }
 
         override fun getItemViewType(position: Int): Int {

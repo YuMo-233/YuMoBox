@@ -26,6 +26,13 @@ object ImageHashCalculator {
      */
     suspend fun calculateImageHash(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
         try {
+            // file:// URI → 直接走文件路径方式，避免 contentResolver.openInputStream 在隐藏目录不可靠
+            if (uri.scheme == "file") {
+                val filePath = uri.path
+                if (filePath != null) {
+                    return@withContext calculateImageHash(filePath)
+                }
+            }
             val inputStream: InputStream? = context.contentResolver.openInputStream(uri)
             inputStream?.use { stream ->
                 calculateHashFromStream(stream)
