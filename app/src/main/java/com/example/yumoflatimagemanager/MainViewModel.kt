@@ -55,6 +55,7 @@ import com.example.yumoflatimagemanager.media.TimeMetadataUpdater
 import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.data.local.TagReferenceEntity
 import com.example.yumoflatimagemanager.data.local.MediaTagCrossRef
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import android.util.Log
 import android.net.Uri
@@ -206,21 +207,46 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     private var _privateAlbumConfirmAction by mutableStateOf<(() -> Unit)?>(null)
     val privateAlbumConfirmAction: (() -> Unit)? get() = _privateAlbumConfirmAction
 
-    // 水印相关状态
-    var showWatermarkPresetDialog by mutableStateOf(false)
-    var showWatermarkEditor by mutableStateOf(false)
-    var showWatermarkPreview by mutableStateOf(false)
-    var showWatermarkSaveOption by mutableStateOf(false)
-    var watermarkPreviewTrigger by mutableStateOf(0) // 用于触发LaunchedEffect
-    var watermarkPresets by mutableStateOf<List<com.example.yumoflatimagemanager.data.WatermarkPreset>>(emptyList())
-        private set
-    var editingPreset by mutableStateOf<com.example.yumoflatimagemanager.data.WatermarkPreset?>(null)
-        private set
-    var currentWatermarkState by mutableStateOf<com.example.yumoflatimagemanager.data.WatermarkState?>(null)
-    var imageWatermarkParamsList by mutableStateOf<List<com.example.yumoflatimagemanager.data.ImageWatermarkParams>?>(null)
-        private set
-    var selectedWatermarkSaveOption by mutableStateOf<com.example.yumoflatimagemanager.data.WatermarkSaveOption?>(null)
-        private set
+    // ==================== 水印功能（委托到 watermarkOps） ====================
+    private val watermarkOps = com.example.yumoflatimagemanager.WatermarkOperations(
+        context = context,
+        db = db,
+        scope = viewModelScope,
+        selectionManager = selectionManager,
+        images = { images },
+        onRefreshMedia = { refreshMedia() },
+        showProgressDialog = { showOperationProgressDialog = it },
+        setOperationProgress = { operationProgress = it },
+        setOperationTotal = { operationTotal = it },
+        setOperationFileName = { currentOperationFileName = it }
+    )
+    
+    var showWatermarkPresetDialog: Boolean
+        get() = watermarkOps.showWatermarkPresetDialog
+        set(v) { watermarkOps.showWatermarkPresetDialog = v }
+    var showWatermarkEditor: Boolean
+        get() = watermarkOps.showWatermarkEditor
+        set(v) { watermarkOps.showWatermarkEditor = v }
+    var showWatermarkPreview: Boolean
+        get() = watermarkOps.showWatermarkPreview
+        set(v) { watermarkOps.showWatermarkPreview = v }
+    var showWatermarkSaveOption: Boolean
+        get() = watermarkOps.showWatermarkSaveOption
+        set(v) { watermarkOps.showWatermarkSaveOption = v }
+    var watermarkPreviewTrigger: Int
+        get() = watermarkOps.watermarkPreviewTrigger
+        set(v) { watermarkOps.watermarkPreviewTrigger = v }
+    val watermarkPresets: List<com.example.yumoflatimagemanager.data.WatermarkPreset>
+        get() = watermarkOps.watermarkPresets
+    val editingPreset: com.example.yumoflatimagemanager.data.WatermarkPreset?
+        get() = watermarkOps.editingPreset
+    var currentWatermarkState: com.example.yumoflatimagemanager.data.WatermarkState?
+        get() = watermarkOps.currentWatermarkState
+        set(v) { watermarkOps.currentWatermarkState = v }
+    val imageWatermarkParamsList: List<com.example.yumoflatimagemanager.data.ImageWatermarkParams>?
+        get() = watermarkOps.imageWatermarkParamsList
+    val selectedWatermarkSaveOption: com.example.yumoflatimagemanager.data.WatermarkSaveOption?
+        get() = watermarkOps.selectedWatermarkSaveOption
     
     var deleteConfirmMessage
         get() = mediaOpState.deleteConfirmMessage
@@ -1353,6 +1379,17 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         refreshManager.refreshAll()
     }
     
+    /**
+     * 从当前视图立即移除指定 ID 的图片，不等 refreshMedia。
+     * 适用于删除、移动等操作后，用户即时看到变化。
+     */
+    private fun removeImagesFromView(imageIds: Set<String>) {
+        viewModelScope.launch(Dispatchers.Main) {
+            images = images.filter { it.id !in imageIds }
+            _filteredImagesFlow.value = _filteredImagesFlow.value.filter { it.id !in imageIds }
+        }
+    }
+    
     // 当前相册的网格列数
     var gridColumnCount by mutableStateOf(4)
     
@@ -1453,7 +1490,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         updateAlbumsGridColumnCountForOrientation()
         
         // 初始化水印功能
-        loadWatermarkPresets()
+        watermarkOps.loadWatermarkPresets()
         
         // 设置媒体变化监听器
         mediaContentManager.setMediaChangeListener(object : MediaContentManager.MediaChangeListener {
@@ -2547,7 +2584,10 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                                     }
                                 }
                                 
-                                // 刷新媒体内容
+                                // 立即从当前视图移除，用户马上看到图片消失，不等 refreshMedia
+                                removeImagesFromView(selectedImages.map { it.id }.toSet())
+                                
+                                // 后台刷新以保证数据最终一致
                                 refreshMedia()
                                 
                                 // 刷新标签统计信息
@@ -4030,12 +4070,8 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                                     addMovedImageName(image.name ?: "")
                                 }
 
-                                // ★ 立即从当前视图移除，用户马上看到图片消失，不等 refreshMedia
-                                val movedIds = selectedImages.map { it.id }.toSet()
-                                viewModelScope.launch(Dispatchers.Main) {
-                                    images = images.filter { it.id !in movedIds }
-                                    _filteredImagesFlow.value = _filteredImagesFlow.value.filter { it.id !in movedIds }
-                                }
+                                // 立即从当前视图移除，用户马上看到图片消失，不等 refreshMedia
+                                removeImagesFromView(selectedImages.map { it.id }.toSet())
 
                                 refreshMedia()
                                 selectionManager.toggleSelectionMode()
@@ -4111,7 +4147,8 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                         
                         override fun onCompleted(result: com.example.yumoflatimagemanager.media.FileOperationManager.OperationResult) {
                             
-                            // 如果操作成功，刷新媒体内容并退出选择模式
+                            // 复制不改变当前视图，无需 removeImagesFromView
+                            // 后台 refreshMedia 保证目标相册能显示新文件
                             if (result.success) {
                                 refreshMedia()
                                 selectionManager.toggleSelectionMode()
@@ -4163,79 +4200,123 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         currentOperationFileName = ""
     }
     
-    // ==================== 水印功能 ====================
+    // ==================== 水印功能（委托到 watermarkOps） ====================
     
+    fun showWatermarkDialog() = watermarkOps.showWatermarkDialog()
+    fun selectWatermarkPreset(preset: com.example.yumoflatimagemanager.data.WatermarkPreset) = watermarkOps.selectWatermarkPreset(preset)
+    fun confirmWatermarkPosition(state: com.example.yumoflatimagemanager.data.WatermarkState) = watermarkOps.confirmWatermarkPosition(state)
+    fun confirmWatermarkPositionWithParams(
+        paramsList: List<com.example.yumoflatimagemanager.data.ImageWatermarkParams>,
+        preset: com.example.yumoflatimagemanager.data.WatermarkPreset
+    ) = watermarkOps.confirmWatermarkPositionWithParams(paramsList, preset)
+    fun confirmWatermarkSaveOption(option: com.example.yumoflatimagemanager.data.WatermarkSaveOption) = watermarkOps.confirmWatermarkSaveOption(option)
+    fun createWatermarkPreset() = watermarkOps.createWatermarkPreset()
+    fun editWatermarkPreset(preset: com.example.yumoflatimagemanager.data.WatermarkPreset) = watermarkOps.editWatermarkPreset(preset)
+    fun saveWatermarkPreset(preset: com.example.yumoflatimagemanager.data.WatermarkPreset) = watermarkOps.saveWatermarkPreset(preset)
+    fun deleteWatermarkPreset(preset: com.example.yumoflatimagemanager.data.WatermarkPreset) = watermarkOps.deleteWatermarkPreset(preset)
+    fun dismissWatermarkDialogs() = watermarkOps.dismissWatermarkDialogs()
+    
+}
+
+/**
+ * 水印操作辅助类，封装所有水印相关的状态和逻辑。
+ * 由 MainViewModel 创建并通过委托方式暴露状态和方法。
+ */
+class WatermarkOperations(
+    private val context: Context,
+    private val db: AppDatabase,
+    private val scope: CoroutineScope,
+    private val selectionManager: com.example.yumoflatimagemanager.ui.SelectionManager,
+    private val images: () -> List<com.example.yumoflatimagemanager.data.ImageItem>,
+    private val onRefreshMedia: () -> Unit,
+    private val showProgressDialog: (Boolean) -> Unit,
+    private val setOperationProgress: (Int) -> Unit,
+    private val setOperationTotal: (Int) -> Unit,
+    private val setOperationFileName: (String) -> Unit
+) {
+    // 水印相关状态
+    var showWatermarkPresetDialog by mutableStateOf(false)
+    var showWatermarkEditor by mutableStateOf(false)
+    var showWatermarkPreview by mutableStateOf(false)
+    var showWatermarkSaveOption by mutableStateOf(false)
+    var watermarkPreviewTrigger by mutableStateOf(0)
+    var watermarkPresets by mutableStateOf<List<com.example.yumoflatimagemanager.data.WatermarkPreset>>(emptyList())
+        private set
+    var editingPreset by mutableStateOf<com.example.yumoflatimagemanager.data.WatermarkPreset?>(null)
+        private set
+    var currentWatermarkState by mutableStateOf<com.example.yumoflatimagemanager.data.WatermarkState?>(null)
+    var imageWatermarkParamsList by mutableStateOf<List<com.example.yumoflatimagemanager.data.ImageWatermarkParams>?>(null)
+        private set
+    var selectedWatermarkSaveOption by mutableStateOf<com.example.yumoflatimagemanager.data.WatermarkSaveOption?>(null)
+        private set
+
     // 加载水印预设
-    private fun loadWatermarkPresets() {
-        viewModelScope.launch {
+    fun loadWatermarkPresets() {
+        scope.launch {
             db.watermarkDao().getAllPresets().collect { presets ->
                 watermarkPresets = presets
             }
         }
     }
-    
-    
+
     // 显示水印预设对话框（从"更多"菜单调用）
     fun showWatermarkDialog() {
-        if (selectedImages.isEmpty()) {
+        if (selectionManager.selectedImages.isEmpty()) {
             android.widget.Toast.makeText(context, "请先选择图片", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
         showWatermarkPresetDialog = true
     }
-    
+
     // 选择预设后显示预览
     fun selectWatermarkPreset(preset: com.example.yumoflatimagemanager.data.WatermarkPreset) {
         showWatermarkPresetDialog = false
-        
+
         val density = context.resources.displayMetrics.density
-        val firstImage = selectedImages.firstOrNull() ?: return
-        
+
         // 计算初始位置
         val (x, y) = com.example.yumoflatimagemanager.media.WatermarkUtils.calculateAnchorPosition(
-            imageWidth = 1000, // 临时值，实际会在预览时根据图片调整
+            imageWidth = 1000,
             imageHeight = 1000,
             anchor = preset.anchor,
             offsetXDp = preset.offsetX,
             offsetYDp = preset.offsetY,
             density = density
         )
-        
+
         currentWatermarkState = com.example.yumoflatimagemanager.data.WatermarkState(
             preset = preset,
             currentX = x / 1000f,
             currentY = y / 1000f
         )
-        
+
         showWatermarkPreview = true
-        watermarkPreviewTrigger++ // 增加计数器以触发LaunchedEffect
+        watermarkPreviewTrigger++
     }
-    
+
     // 确认水印位置后选择保存方式
     fun confirmWatermarkPosition(state: com.example.yumoflatimagemanager.data.WatermarkState) {
         currentWatermarkState = state
         showWatermarkPreview = false
         showWatermarkSaveOption = true
     }
-    
+
     // 确认水印位置后选择保存方式（带参数列表）
     fun confirmWatermarkPositionWithParams(
         paramsList: List<com.example.yumoflatimagemanager.data.ImageWatermarkParams>,
         preset: com.example.yumoflatimagemanager.data.WatermarkPreset
     ) {
         imageWatermarkParamsList = paramsList
-        
-        // 添加调试日志
-        android.util.Log.d("MainViewModel", "收到 ${paramsList.size} 个参数")
+
+        android.util.Log.d("WatermarkOperations", "收到 ${paramsList.size} 个参数")
         paramsList.forEachIndexed { index, params ->
-            android.util.Log.d("MainViewModel",
+            android.util.Log.d("WatermarkOperations",
                 "参数$index: uri=${params.imageUri}, " +
                 "x=${params.watermarkX}, y=${params.watermarkY}, " +
                 "rotation=${params.watermarkRotation}, scale=${params.watermarkScale}"
             )
         }
-        
-        // 使用第一张图片的参数更新 currentWatermarkState（用于UI显示）
+
         val firstParam = paramsList.firstOrNull()
         if (firstParam != null) {
             currentWatermarkState = com.example.yumoflatimagemanager.data.WatermarkState(
@@ -4250,148 +4331,145 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         showWatermarkPreview = false
         showWatermarkSaveOption = true
     }
-    
+
     // 选择保存方式后开始应用
     fun confirmWatermarkSaveOption(option: com.example.yumoflatimagemanager.data.WatermarkSaveOption) {
         selectedWatermarkSaveOption = option
         showWatermarkSaveOption = false
         applyWatermarkToSelected()
     }
-    
+
     // 应用水印到选中图片
     private fun applyWatermarkToSelected() {
         val paramsList = imageWatermarkParamsList
         val state = currentWatermarkState ?: return
         val option = selectedWatermarkSaveOption ?: return
-        val images = selectedImages.toList()
-        
+        val images = selectionManager.selectedImages.toList()
+
         if (images.isEmpty()) return
-        
-        showOperationProgressDialog = true
-        operationProgress = 0
-        operationTotal = images.size
-        
-        viewModelScope.launch(Dispatchers.IO) {
+
+        showProgressDialog(true)
+        setOperationProgress(0)
+        setOperationTotal(images.size)
+        setOperationFileName("")
+
+        scope.launch(Dispatchers.IO) {
             val result = if (paramsList != null && paramsList.isNotEmpty()) {
-                // 使用每张图片的独立参数
                 com.example.yumoflatimagemanager.media.WatermarkUtils.applyWatermarkBatchWithParams(
                     imageParams = paramsList,
                     preset = state.preset,
                     saveOption = option,
                     context = context,
                     onProgress = { current, total, fileName ->
-                        operationProgress = current
-                        currentOperationFileName = fileName
+                        setOperationProgress(current)
+                        setOperationFileName(fileName)
                     }
                 )
             } else {
-                // 使用统一的 state（兼容旧逻辑）
                 com.example.yumoflatimagemanager.media.WatermarkUtils.applyWatermarkBatch(
                     images = images,
                     state = state,
                     saveOption = option,
                     context = context,
                     onProgress = { current, total, fileName ->
-                        operationProgress = current
-                        currentOperationFileName = fileName
+                        setOperationProgress(current)
+                        setOperationFileName(fileName)
                     }
                 )
             }
-            
+
             withContext(Dispatchers.Main) {
-                showOperationProgressDialog = false
+                showProgressDialog(false)
                 selectionManager.clearSelection()
                 selectionManager.toggleSelectionMode()
-                
+
                 result.onSuccess { (successCount, newFiles) ->
                     val message = when (option) {
-                        com.example.yumoflatimagemanager.data.WatermarkSaveOption.OVERWRITE -> 
+                        com.example.yumoflatimagemanager.data.WatermarkSaveOption.OVERWRITE ->
                             "成功为 $successCount 张图片添加水印"
-                        com.example.yumoflatimagemanager.data.WatermarkSaveOption.CREATE_NEW -> 
+                        com.example.yumoflatimagemanager.data.WatermarkSaveOption.CREATE_NEW ->
                             "成功创建 $successCount 张带水印的新图片"
                     }
                     android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
-                    
+
                     // 刷新媒体库，让新图片能够显示
-                    refreshMedia()
-                    
+                    onRefreshMedia()
+
                     // 如果创建了新文件，需要扫描媒体库
                     if (option == com.example.yumoflatimagemanager.data.WatermarkSaveOption.CREATE_NEW && newFiles.isNotEmpty()) {
                         scanNewFiles(newFiles)
                     }
                 }
-                
+
                 currentWatermarkState = null
                 selectedWatermarkSaveOption = null
             }
         }
     }
-    
+
     // 扫描新文件到媒体库
     private fun scanNewFiles(fileUris: List<String>) {
-        viewModelScope.launch(Dispatchers.IO) {
+        scope.launch(Dispatchers.IO) {
             try {
                 val filePaths = fileUris.mapNotNull { uriString ->
                     try {
                         val uri = android.net.Uri.parse(uriString)
                         com.example.yumoflatimagemanager.utils.MediaStoreCompat.getFilePath(context, uri)
                     } catch (e: Exception) {
-                        android.util.Log.e("WatermarkUtils", "Failed to get file path for URI: $uriString", e)
+                        android.util.Log.e("WatermarkOperations", "Failed to get file path for URI: $uriString", e)
                         null
                     }
                 }
-                
+
                 if (filePaths.isNotEmpty()) {
                     android.media.MediaScannerConnection.scanFile(
                         context,
                         filePaths.toTypedArray(),
                         null
                     ) { path, uri ->
-                        android.util.Log.d("WatermarkUtils", "Media scan completed for: $path")
+                        android.util.Log.d("WatermarkOperations", "Media scan completed for: $path")
                     }
                 }
             } catch (e: Exception) {
-                android.util.Log.e("WatermarkUtils", "Failed to scan new files", e)
+                android.util.Log.e("WatermarkOperations", "Failed to scan new files", e)
             }
         }
     }
-    
+
     // 创建新预设
     fun createWatermarkPreset() {
         editingPreset = null
         showWatermarkEditor = true
     }
-    
+
     // 编辑预设
     fun editWatermarkPreset(preset: com.example.yumoflatimagemanager.data.WatermarkPreset) {
         editingPreset = preset
         showWatermarkPresetDialog = false
         showWatermarkEditor = true
     }
-    
+
     // 保存预设
     fun saveWatermarkPreset(preset: com.example.yumoflatimagemanager.data.WatermarkPreset) {
-        viewModelScope.launch(Dispatchers.IO) {
+        scope.launch(Dispatchers.IO) {
             if (preset.id == 0L) {
                 db.watermarkDao().insertPreset(preset)
             } else {
                 db.watermarkDao().updatePreset(preset)
             }
-            // 重新加载预设列表
             loadWatermarkPresets()
         }
-        // 保存后返回预设选择界面，而不是完全退出
         showWatermarkEditor = false
         showWatermarkPresetDialog = true
     }
-    
+
     // 删除预设
     fun deleteWatermarkPreset(preset: com.example.yumoflatimagemanager.data.WatermarkPreset) {
-        viewModelScope.launch(Dispatchers.IO) {
+        scope.launch(Dispatchers.IO) {
             db.watermarkDao().deletePreset(preset)
         }
     }
-    
+
     // 关闭对话框
     fun dismissWatermarkDialogs() {
         showWatermarkPresetDialog = false
@@ -4399,7 +4477,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         showWatermarkPreview = false
         showWatermarkSaveOption = false
     }
-    
 }
 
 /**
