@@ -1314,6 +1314,8 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         // 只刷新选择模式状态，不刷新所有UI状态
         refreshManager.refreshSelectionMode()
         screenManager.navigateToAlbums()
+        // 同化检查（返回主页面时触发）
+        com.example.yumoflatimagemanager.secure.SecureModeManager.requestAssimilation(context)
     }
 
     // 导航到设置页面
@@ -1858,6 +1860,8 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             loadGroupedAlbumImages(album)
             return
         }
+        // 同化检查（切换相册时触发，防抖内部处理）
+        com.example.yumoflatimagemanager.secure.SecureModeManager.requestAssimilation(context)
         val savedSortConfig = ConfigManager.readAlbumConfig().sortConfigs[album.id] ?: SortConfig()
         val sortConfig = if (savedSortConfig.type == SortType.RANDOM) {
             val globalRandomConfig = ConfigManager.readAlbumConfig().randomConfig ?: com.example.yumoflatimagemanager.data.RandomConfig()

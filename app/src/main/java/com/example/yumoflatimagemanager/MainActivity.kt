@@ -1175,6 +1175,9 @@ private fun CheckAndRequestPermissions(
     // 当组件生命周期进入ON_RESUME状态时检查权限
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            // 安全模式同化检查（应用切回前台时触发，防抖内部处理）
+            com.example.yumoflatimagemanager.secure.SecureModeManager.requestAssimilation(context)
+            
             // 检查是否需要管理所有文件权限
             val needsManageAllFilesPermission = PermissionsManager.needsManageAllFilesPermission(context)
             

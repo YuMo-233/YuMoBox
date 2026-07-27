@@ -34,10 +34,12 @@ object SecureModeManager {
     private const val PREF_SECURE_MODE_ENABLED = "secure_mode_enabled"
     private const val PREF_PRIVATE_ALBUMS = "private_albums"
     private const val ASSIMILATION_INTERVAL_MS = 10 * 60 * 1000L // 10分钟
+    private const val ASSIMILATION_DEBOUNCE_MS = 30_000L // 防抖30秒
 
     // 同化监控
     private val assimilationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var assimilationJob: Job? = null
+    private var assimilationLastRunMs = 0L
 
     // 媒体变更时触发同化
     private val assimilationMediaListener = object : MediaReceiver.Companion.MediaChangeListener {
@@ -331,17 +333,29 @@ object SecureModeManager {
     }
 
     /**
-     * 单次触发同化扫描（由媒体变更监听器调用）。
+     * 公开方法：请求一次同化扫描（带防抖）。
+     * 可由 Activity 生命周期、页面切换等外部事件触发。
+     * 安全模式未开启或未到防抖间隔时自动跳过。
+     */
+    fun requestAssimilation(context: Context) {
+        val now = System.currentTimeMillis()
+        if (now - assimilationLastRunMs < ASSIMILATION_DEBOUNCE_MS) return
+        if (!isSecureModeEnabled(context)) return
+        val ids = getPrivateAlbumIds(context)
+        if (ids.isEmpty()) return
+        assimilationLastRunMs = now
+        assimilationScope.launch {
+            assimilatePublicAlbums(context, ids)
+        }
+    }
+
+    /**
+     * 内部单次触发（由媒体变更监听器调用）。
      * Context 使用缓存的引用，安全模式下有效。
      */
     private fun triggerAssimilation() {
         val ctx = cachedContext ?: return
-        if (!isSecureModeEnabled(ctx)) return
-        val ids = getPrivateAlbumIds(ctx)
-        if (ids.isEmpty()) return
-        assimilationScope.launch {
-            assimilatePublicAlbums(ctx, ids)
-        }
+        requestAssimilation(ctx)
     }
 
     
