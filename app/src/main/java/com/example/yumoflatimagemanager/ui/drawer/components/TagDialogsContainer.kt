@@ -23,21 +23,21 @@ fun TagDialogsContainer(
     onAlbumResetDismiss: () -> Unit = {} // 新增：相册详情页重置对话框的关闭回调
 ) {
     // 重命名标签对话框
-    if (viewModel.showRenameTagDialog && viewModel.tagToRename != null) {
+    if (viewModel.tagViewModel.showRenameTagDialog && viewModel.tagViewModel.tagToRename != null) {
         RenameTagDialog(
-            tag = viewModel.tagToRename!!,
-            onDismiss = { viewModel.hideRenameTagDialog() },
+            tag = viewModel.tagViewModel.tagToRename!!,
+            onDismiss = { viewModel.tagViewModel.hideRenameTagDialog() },
             onConfirm = { newName ->
-                viewModel.renameTag(newName)
+                viewModel.tagViewModel.renameTag(newName)
             }
         )
     }
     
     // 删除标签确认对话框
-    if (viewModel.showDeleteTagDialog && viewModel.tagToDelete != null) {
+    if (viewModel.tagViewModel.showDeleteTagDialog && viewModel.tagViewModel.tagToDelete != null) {
         DeleteTagDialog(
-            tag = viewModel.tagToDelete!!,
-            onDismiss = { viewModel.hideDeleteTagDialog() },
+            tag = viewModel.tagViewModel.tagToDelete!!,
+            onDismiss = { viewModel.tagViewModel.hideDeleteTagDialog() },
             onConfirm = {
                 viewModel.deleteTag()
             },
@@ -46,21 +46,21 @@ fun TagDialogsContainer(
     }
 
     // 添加引用对话框
-    if (viewModel.showAddTagReferenceDialog) {
+    if (viewModel.tagViewModel.showAddTagReferenceDialog) {
         AddTagReferenceDialog(
-            available = viewModel.availableTagsForReference,
-            onDismiss = { viewModel.hideAddTagReferenceDialog() },
-            onSelect = { tag -> viewModel.addTagReferenceFromDialog(tag.id) },
+            available = viewModel.tagViewModel.availableTagsForReference,
+            onDismiss = { viewModel.tagViewModel.hideAddTagReferenceDialog() },
+            onSelect = { tag -> viewModel.tagViewModel.addTagReferenceFromDialog(tag.id) },
             viewModel = viewModel
         )
     }
 
     // 引用标签排序对话框
-    if (viewModel.showReferenceTagSortDialog && viewModel.parentTagForReferenceSort != null) {
+    if (viewModel.tagViewModel.showReferenceTagSortDialog && viewModel.tagViewModel.parentTagForReferenceSort != null) {
         ReferenceTagSortDialog(
-            parentTag = viewModel.parentTagForReferenceSort!!,
+            parentTag = viewModel.tagViewModel.parentTagForReferenceSort!!,
             viewModel = viewModel,
-            onDismiss = { viewModel.hideReferenceTagSortDialog() }
+            onDismiss = { viewModel.tagViewModel.hideReferenceTagSortDialog() }
         )
     }
     
@@ -73,7 +73,7 @@ fun TagDialogsContainer(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        viewModel.clearAllTagFilters()
+                        viewModel.tagViewModel.clearAllTagFilters()
                         onResetDismiss()
                         onClose()
                     }
@@ -98,7 +98,7 @@ fun TagDialogsContainer(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        viewModel.clearAllTagFilters()
+                        viewModel.tagViewModel.clearAllTagFilters()
                         onAlbumResetDismiss()
                     }
                 ) {
@@ -114,16 +114,16 @@ fun TagDialogsContainer(
     }
     
     // 来自相册详情页的重置确认对话框
-    if (viewModel.showResetConfirmationDialog) {
+    if (viewModel.tagViewModel.showResetConfirmationDialog) {
         AlertDialog(
-            onDismissRequest = { viewModel.hideResetConfirmationDialog() },
+            onDismissRequest = { viewModel.tagViewModel.hideResetConfirmationDialog() },
             title = { Text("重置标签状态") },
             text = { Text("要重置你的标签树展开和选择吗？") },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        viewModel.clearAllTagFilters()
-                        viewModel.hideResetConfirmationDialog()
+                        viewModel.tagViewModel.clearAllTagFilters()
+                        viewModel.tagViewModel.hideResetConfirmationDialog()
                         onClose()
                     }
                 ) {
@@ -131,7 +131,7 @@ fun TagDialogsContainer(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { viewModel.hideResetConfirmationDialog() }) {
+                TextButton(onClick = { viewModel.tagViewModel.hideResetConfirmationDialog() }) {
                     Text("取消")
                 }
             }

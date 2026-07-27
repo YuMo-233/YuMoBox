@@ -100,7 +100,7 @@ fun AlbumGridScreen(
                     onShare = { viewModel.shareSelectedImages() },
                     onAddTo = { viewModel.showAlbumSelection() },
                     onDelete = { viewModel.deleteSelectedImages() },
-                    onTag = { viewModel.showTagSelectionDialog() },
+                    onTag = { viewModel.tagViewModel.showTagSelectionDialog() },
                     onMore = { },
                     privacyButtonState = privacyButtonState,
                     pageType = SelectionPageType.ALBUM_DETAIL,

@@ -192,7 +192,7 @@ private fun TagManagerContent(
     imeBottomDp: Dp = 0.dp
 ) {
     val coroutineScope = rememberCoroutineScope()
-    val tags by viewModel.tagsFlow.collectAsState(initial = emptyList())
+    val tags by viewModel.tagViewModel.tagsFlow.collectAsState(initial = emptyList())
     var searchQuery by remember { mutableStateOf("") }
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -220,7 +220,7 @@ private fun TagManagerContent(
     // 处理创建标签按钮点击
     fun handleCreateTag() {
         if (searchQuery.isNotBlank()) {
-            viewModel.addTag(searchQuery.trim())
+            viewModel.tagViewModel.addTag(searchQuery.trim())
             // 保留搜索框内容，不清除
         } else {
             if (showTutorialAgain) {
@@ -317,13 +317,13 @@ private fun TagManagerContent(
             TagManagerHeader(
                 onResetClick = {
                     // 检查当前是否有标签被选择（激活或排除的标签）
-                    val hasSelectedTags = viewModel.currentActiveTagFilters.isNotEmpty() || viewModel.currentExcludedTags.isNotEmpty()
+                    val hasSelectedTags = viewModel.tagViewModel.activeTagFilterIds.isNotEmpty() || viewModel.tagViewModel.excludedTagIds.isNotEmpty()
                     if (hasSelectedTags) {
                         // 清除所有标签选择
-                        viewModel.clearTagFilters()
+                        viewModel.tagViewModel.clearAllTagFilters()
                     } else {
                         // 折叠所有标签树
-                        viewModel.clearAllTagFilters()
+                        viewModel.tagViewModel.clearAllTagFilters()
                     }
                 }
             )

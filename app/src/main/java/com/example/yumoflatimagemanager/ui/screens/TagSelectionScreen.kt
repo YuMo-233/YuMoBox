@@ -116,7 +116,7 @@ fun TagSelectionScreen(
     // 处理创建标签按钮点击
     fun handleCreateTag() {
         if (searchQuery.isNotBlank()) {
-            viewModel?.addTag(searchQuery)
+            viewModel?.tagViewModel?.addTag(searchQuery)
         } else {
             if (showTutorialAgain) {
                 showTutorialDialog = true
@@ -282,8 +282,8 @@ fun TagSelectionScreen(
                 }
 
                 // 绑定到全局 ViewModel 的展开集合，确保与标签抽屉保持一致且可持久化
-                val baseExpandedTagIds = viewModel?.expandedTagIds ?: emptySet()
-                val refExpandedTagIds = viewModel?.expandedReferencedTagIds ?: emptySet()
+                val baseExpandedTagIds = viewModel?.tagViewModel?.expandedTagIds ?: emptySet()
+                val refExpandedTagIds = viewModel?.tagViewModel?.expandedReferencedTagIds ?: emptySet()
                 val listState = rememberLazyListState()
                 
                 LazyColumn(
@@ -315,7 +315,7 @@ fun TagSelectionScreen(
                                 // 本体标签使用本体展开状态，与标签抽屉保持一致
                                 expandedTagIds = baseExpandedTagIds,
                                 onToggleExpand = { tagId ->
-                                    viewModel?.toggleTagExpanded(tagId)
+                                    tagViewModel?.toggleTagExpanded(tagId)
                                 },
                                 level = 0,
                                 viewModel = viewModel,
@@ -356,7 +356,7 @@ fun TagSelectionScreen(
                                 // 本体标签使用本体展开状态，与标签抽屉保持一致
                                 expandedTagIds = baseExpandedTagIds,
                                 onToggleExpand = { tagId ->
-                                    viewModel?.toggleTagExpanded(tagId)
+                                    tagViewModel?.toggleTagExpanded(tagId)
                                 },
                                 level = 0,
                                 viewModel = viewModel,
@@ -541,13 +541,13 @@ private fun TagSelectionTreeItem(
                     // 图片数量统计（双括号显示）
                     val directImageCount = if (viewModel != null) {
                         val tagStats = remember(tag.id) {
-                            derivedStateOf { viewModel.tagStatistics[tag.id] }
+                            derivedStateOf { viewModel.tagViewModel.tagStatistics[tag.id] }
                         }
                         tagStats.value?.directImageCount ?: 0
                     } else 0
                     val totalImageCount = if (viewModel != null) {
                         val tagStats = remember(tag.id) {
-                            derivedStateOf { viewModel.tagStatistics[tag.id] }
+                            derivedStateOf { viewModel.tagViewModel.tagStatistics[tag.id] }
                         }
                         tagStats.value?.totalImageCount ?: 0
                     } else tag.imageCount
@@ -635,8 +635,8 @@ private fun TagSelectionTreeItem(
                             isSelected = referencedTagWithChildren!!.tag.id in selectedTagIds,
                             onSelect = onSelect,
                             // 引用标签使用引用展开状态，与本体标签独立
-                            expandedTagIds = viewModel?.expandedReferencedTagIds ?: emptySet(),
-                            onToggleExpand = { tagId -> viewModel?.toggleReferencedTagExpanded(tagId) ?: Unit },
+                            expandedTagIds = viewModel?.tagViewModel?.expandedReferencedTagIds ?: emptySet(),
+                            onToggleExpand = { tagId -> viewModel?.tagViewModel?.toggleReferencedTagExpanded(tagId) ?: Unit },
                             level = 0, // 在白色背景内，不需要额外缩进
                             viewModel = viewModel,
                             selectedTagIds = selectedTagIds
@@ -712,11 +712,11 @@ private fun TagSelectionLeafItem(
         )
         // 图片数量统计（双括号显示）
         val directImageCount = if (viewModel != null) {
-            val tagStats = remember(tag.id) { derivedStateOf { viewModel.tagStatistics[tag.id] } }
+            val tagStats = remember(tag.id) { derivedStateOf { viewModel.tagViewModel.tagStatistics[tag.id] } }
             tagStats.value?.directImageCount ?: 0
         } else 0
         val totalImageCount = if (viewModel != null) {
-            val tagStats = remember(tag.id) { derivedStateOf { viewModel.tagStatistics[tag.id] } }
+            val tagStats = remember(tag.id) { derivedStateOf { viewModel.tagViewModel.tagStatistics[tag.id] } }
             tagStats.value?.totalImageCount ?: 0
         } else tag.imageCount
         
@@ -837,13 +837,13 @@ private fun TagSelectionTreeItemWithGrayText(
                 // 图片数量统计（双括号显示）
                 val directImageCount = if (viewModel != null) {
                     val tagStats = remember(tag.id) {
-                        derivedStateOf { viewModel.tagStatistics[tag.id] }
+                        derivedStateOf { viewModel.tagViewModel.tagStatistics[tag.id] }
                     }
                     tagStats.value?.directImageCount ?: 0
                 } else 0
                 val totalImageCount = if (viewModel != null) {
                     val tagStats = remember(tag.id) {
-                        derivedStateOf { viewModel.tagStatistics[tag.id] }
+                        derivedStateOf { viewModel.tagViewModel.tagStatistics[tag.id] }
                     }
                     tagStats.value?.totalImageCount ?: 0
                 } else tag.imageCount
@@ -926,8 +926,8 @@ private fun TagSelectionTreeItemWithGrayText(
                     tagWithChildren = referencedTagWithChildren!!,
                     isSelected = referencedTagWithChildren!!.tag.id in selectedTagIds,
                     onSelect = onSelect,
-                    expandedTagIds = viewModel?.expandedReferencedTagIds ?: emptySet(),
-                    onToggleExpand = { tagId -> viewModel?.toggleReferencedTagExpanded(tagId) ?: Unit },
+                    expandedTagIds = viewModel?.tagViewModel?.expandedReferencedTagIds ?: emptySet(),
+                    onToggleExpand = { tagId -> viewModel?.tagViewModel?.toggleReferencedTagExpanded(tagId) ?: Unit },
                     level = level + 1,
                     viewModel = viewModel,
                     selectedTagIds = selectedTagIds
@@ -1013,11 +1013,11 @@ private fun TagSelectionLeafItemWithGrayText(
             )
             // 图片数量统计（双括号显示）
             val directImageCount = if (viewModel != null) {
-                val tagStats = remember(tag.id) { derivedStateOf { viewModel.tagStatistics[tag.id] } }
+                val tagStats = remember(tag.id) { derivedStateOf { viewModel.tagViewModel.tagStatistics[tag.id] } }
                 tagStats.value?.directImageCount ?: 0
             } else 0
             val totalImageCount = if (viewModel != null) {
-                val tagStats = remember(tag.id) { derivedStateOf { viewModel.tagStatistics[tag.id] } }
+                val tagStats = remember(tag.id) { derivedStateOf { viewModel.tagViewModel.tagStatistics[tag.id] } }
                 tagStats.value?.totalImageCount ?: 0
             } else tag.imageCount
             

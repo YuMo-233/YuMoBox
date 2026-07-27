@@ -44,9 +44,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.launch
 import com.example.yumoflatimagemanager.data.local.AppDatabase
 import com.example.yumoflatimagemanager.data.repo.FileTagRepositoryImpl
-import com.example.yumoflatimagemanager.domain.usecase.ObserveTagsUseCase
 import com.example.yumoflatimagemanager.sync.OneDriveSyncWorker
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import com.example.yumoflatimagemanager.media.TimeMetadataUpdater
 import com.example.yumoflatimagemanager.data.local.TagEntity
@@ -101,51 +99,10 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         com.example.yumoflatimagemanager.data.cache.DeletedImageCacheManager(context)
     }
     
-    // 标签组数据流
-    val tagGroupsFlow get() = _tagViewModel.tagGroupsFlow
-    // ==============================================
-    
-    // 安全模式管理器
-    private val secureModeManager = SecureModeManager
-
-    // ============ 标签代理（委托给 TagViewModelNew） ============
     private val db by lazy { AppDatabase.get(context) }
-    private val tagRepo by lazy { FileTagRepositoryImpl(db.tagDao(), context) }
-    val tagsFlow: Flow<List<com.example.yumoflatimagemanager.data.local.TagWithChildren>> =
-        ObserveTagsUseCase(tagRepo).invoke()
-
-    // 代理到 TagViewModelNew 的状态属性（保持向后兼容）
-    val activeTagFilterIds: Set<Long> get() = _tagViewModel.activeTagFilterIds
-    val excludedTagIds: Set<Long> get() = _tagViewModel.excludedTagIds
-    val currentActiveTagFilters: Set<Long> get() = activeTagFilterIds
-    val currentExcludedTags: Set<Long> get() = excludedTagIds
-    val expandedTagIds: Set<Long> get() = _tagViewModel.expandedTagIds
-    val expandedReferencedTagIds: Set<Long> get() = _tagViewModel.expandedReferencedTagIds
-    val tagDrawerScrollIndex: Int get() = _tagViewModel.tagDrawerScrollIndex
-    val tagStatistics: Map<Long, com.example.yumoflatimagemanager.data.local.TagStatistics> get() = _tagViewModel.tagStatistics
-    val showAddTagReferenceDialog: Boolean get() = _tagViewModel.showAddTagReferenceDialog
-    val selectedTagForReference: Long? get() = _tagViewModel.selectedTagForReference
-    val availableTagsForReference: List<com.example.yumoflatimagemanager.data.local.TagEntity> get() = _tagViewModel.availableTagsForReference
-    val showReferenceTagSortDialog: Boolean get() = _tagViewModel.showReferenceTagSortDialog
-    val parentTagForReferenceSort: com.example.yumoflatimagemanager.data.local.TagWithChildren? get() = _tagViewModel.parentTagForReferenceSort
-    val showRenameTagDialog: Boolean get() = _tagViewModel.showRenameTagDialog
-    val showDeleteTagDialog: Boolean get() = _tagViewModel.showDeleteTagDialog
-    val showTagSelectionDialog: Boolean get() = _tagViewModel.showTagSelectionDialog
-    val selectedTagIdsForOperation: Set<Long> get() = _tagViewModel.selectedTagIdsForOperation
-    val tagToRename: com.example.yumoflatimagemanager.data.local.TagEntity? get() = _tagViewModel.tagToRename
-    val tagToDelete: com.example.yumoflatimagemanager.data.local.TagEntity? get() = _tagViewModel.tagToDelete
-    val recentlyDeletedTag: com.example.yumoflatimagemanager.feature.tag.model.DeletedTagCache? get() = _tagViewModel.recentlyDeletedTag
-    val showUndoDeleteMessage: Boolean get() = _tagViewModel.showUndoDeleteMessage
-    val deletedTagName: String get() = _tagViewModel.deletedTagName
-    val tagReferenceRefreshTrigger: Long get() = _tagViewModel.tagReferenceRefreshTrigger
-    val pendingTagReferences: Map<Long, List<com.example.yumoflatimagemanager.data.local.TagEntity>> get() = _tagViewModel.tagState.pendingTagReferences
-    val showResetConfirmationDialog: Boolean get() = _tagViewModel.showResetConfirmationDialog
-    val recentlyDeletedTagGroup: com.example.yumoflatimagemanager.feature.tag.model.DeletedTagGroupCache? get() = _tagViewModel.recentlyDeletedTagGroup
-    val showUndoDeleteTagGroupMessage: Boolean get() = _tagViewModel.showUndoDeleteTagGroupMessage
-    val deletedTagGroupName: String get() = _tagViewModel.deletedTagGroupName
-    val showTagReferenceMessage: Boolean get() = _tagViewModel.showTagReferenceMessage
-    val tagReferenceMessage: String get() = _tagViewModel.tagReferenceMessage
-    // =======================================================
+    val tagRepo by lazy { FileTagRepositoryImpl(db.tagDao(), context) }
+    
+    private val secureModeManager = SecureModeManager
     
     // 主题配置
     var selectedThemePresetId by mutableStateOf(ConfigManager.readThemeConfig().selectedPresetId)
@@ -273,21 +230,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     val filteredImages: List<ImageItem>
         get() = _filteredImagesFlow.value
 
-    fun addTag(name: String, onSuccess: ((Long) -> Unit)? = null) {
-        _tagViewModel.addTag(name, onSuccess)
-    }
-
-    // 添加标签到选中图片（委托）
-    fun addTagToSelected(tagId: Long) {
-        if (selectedImages.isEmpty()) return
-        _tagViewModel.addTagToSelectedImages(selectedImages, tagId)
-    }
-
-    fun removeTagFromSelected(tagId: Long) {
-        if (selectedImages.isEmpty()) return
-        _tagViewModel.removeTagFromSelectedImages(selectedImages, tagId)
-    }
-    
     // 批量添加标签到媒体（分批处理）
     // 批量移除标签（分批处理）
     
@@ -327,14 +269,10 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         }
     }
 
-    // 过滤：切换标签（委托给 TagViewModelNew + 保留被动迁移）
+    // 过滤：切换标签
     fun toggleTagFilter(tagId: Long) {
-        // 先委托给 TagViewModelNew 处理状态更新
         _tagViewModel.toggleTagFilter(tagId)
         clearFilterCache()
-
-        // === 被动迁移触发器 ===
-        // 当启用标签过滤时，检查是否需要迁移
         if (_tagViewModel.activeTagFilterIds.contains(tagId)) {
             triggerPassiveMigration(tagId)
         }
@@ -484,8 +422,8 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val current = images
-                val filters = activeTagFilterIds
-                val excludes = excludedTagIds
+                val filters = _tagViewModel.activeTagFilterIds
+                val excludes = _tagViewModel.excludedTagIds
                 
                 // 构建当前过滤状态键
                 val currentFilterState = "${filters.sorted()}_${excludes.sorted()}_${current.size}"
@@ -721,7 +659,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 updateTagStatistics(childTagId)
                 
                 // 检查父标签是否需要切换到有引用组
-                val allTags = tagsFlow.first()
+                val allTags = _tagViewModel.tagsFlow.first()
                 val parentTag = allTags.find { it.tag.id == parentTagId }
                 if (parentTag != null && parentTag.referencedTags.isEmpty()) {
                     // 父标签之前没有引用，现在有了，需要切换到有引用组
@@ -743,7 +681,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             clearTagStatisticsCacheForTag(-1L) // 更新未分类标签统计
             
             // 检查父标签是否需要切换到普通组
-            val allTags = tagsFlow.first()
+            val allTags = _tagViewModel.tagsFlow.first()
             val parentTag = allTags.find { it.tag.id == parentTagId }
             if (parentTag != null && parentTag.referencedTags.isEmpty()) {
                 // 父标签现在没有引用了，需要切换到普通组
@@ -776,8 +714,9 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     
     // 删除标签（同步 filter 状态 + 委托）
     fun deleteTag() {
-        _tagViewModel.tagToDelete?.let { tag ->
-            if (activeTagFilterIds.contains(tag.id)) {
+        val tagToDelete = _tagViewModel.tagToDelete
+        tagToDelete?.let { tag ->
+            if (_tagViewModel.activeTagFilterIds.contains(tag.id)) {
                 _tagViewModel.toggleTagFilter(tag.id)
                 clearFilterCache()
             }
@@ -787,12 +726,12 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 if (tag.parentId != null) updateTagStatistics(tag.parentId)
             }
         }
-        hideDeleteTagDialog()
+        _tagViewModel.hideDeleteTagDialog()
     }
     
     // 左滑删除标签（带撤回功能 - 委托）
     fun deleteTagWithUndo(tag: com.example.yumoflatimagemanager.data.local.TagEntity) {
-        if (activeTagFilterIds.contains(tag.id)) {
+        if (_tagViewModel.activeTagFilterIds.contains(tag.id)) {
             _tagViewModel.toggleTagFilter(tag.id)
             clearFilterCache()
         }
@@ -1117,45 +1056,45 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     
     // 批量添加/移除标签（委托给 TagViewModelNew）
     fun addSelectedTagsToImages() {
-        if (selectedTagIdsForOperation.isEmpty() || selectedImages.isEmpty()) return
+        if (_tagViewModel.selectedTagIdsForOperation.isEmpty() || selectedImages.isEmpty()) return
         // 使用 TagViewModelNew 的 addTagToSelectedImages
         viewModelScope.launch {
-            selectedTagIdsForOperation.forEach { tagId ->
+            _tagViewModel.selectedTagIdsForOperation.forEach { tagId ->
                 if (tagId != -1L) {
                     _tagViewModel.addTagToSelectedImages(selectedImages, tagId)
                 }
             }
-            clearTagSelection()
-            hideTagSelectionDialog()
+            _tagViewModel.clearTagSelection()
+            _tagViewModel.hideTagSelectionDialog()
         }
     }
     
     fun removeSelectedTagsFromImages() {
-        if (selectedTagIdsForOperation.isEmpty() || selectedImages.isEmpty()) return
+        if (_tagViewModel.selectedTagIdsForOperation.isEmpty() || selectedImages.isEmpty()) return
         // 使用 TagViewModelNew 的 removeTagFromSelectedImages
         viewModelScope.launch {
-            selectedTagIdsForOperation.forEach { tagId ->
+            _tagViewModel.selectedTagIdsForOperation.forEach { tagId ->
                 if (tagId != -1L) {
                     _tagViewModel.removeTagFromSelectedImages(selectedImages, tagId)
                 }
             }
-            clearTagSelection()
-            hideTagSelectionDialog()
+            _tagViewModel.clearTagSelection()
+            _tagViewModel.hideTagSelectionDialog()
         }
     }
     
-    // 为选中的图片添加标签（委托）
+    // 为选中的图片添加标签
     fun addTagToSelectedImages(tagId: Long) {
         if (tagId == -1L || selectedImages.isEmpty()) return
         _tagViewModel.addTagToSelectedImages(selectedImages, tagId)
-        hideTagSelectionDialog()
+        _tagViewModel.hideTagSelectionDialog()
     }
     
-    // 从选中的图片中移除标签（委托）
+    // 从选中的图片中移除标签
     fun removeTagFromSelectedImages(tagId: Long) {
         if (tagId == -1L || selectedImages.isEmpty()) return
         _tagViewModel.removeTagFromSelectedImages(selectedImages, tagId)
-        hideTagSelectionDialog()
+        _tagViewModel.hideTagSelectionDialog()
     }
     
     // 获取标签的完整图片路径（包含所有引用标签和引用标签）
@@ -1485,7 +1424,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         }
         
         // 恢复所有标签状态
-        restoreAllTagStates()
+        _tagViewModel.restoreAllTagStates()
         
         // 初始化主页面网格列数
         updateAlbumsGridColumnCountForOrientation()
@@ -2020,7 +1959,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     fun onStoragePermissionGranted() {
         ConfigManager.clearCache()
         // 重新加载标签与网格配置到内存
-        restoreAllTagStates()
+        _tagViewModel.restoreAllTagStates()
         updateAlbumsGridColumnCountForOrientation()
         selectedAlbum?.let { updateGridColumnCountForOrientation(it) }
     }
@@ -2072,7 +2011,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     fun openTagAsAlbum(tagId: Long) = openTagAsAlbum(tagId, "")
     
     fun openTagAsAlbum(tagId: Long, tagName: String) {
-        clearAllTagFilters()
+        _tagViewModel.clearAllTagFilters()
         
         val savedSortConfig = ConfigManager.readAlbumConfig().sortConfigs["tag_$tagId"] ?: SortConfig()
         
@@ -3453,7 +3392,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 // 获取当前标签列表
-                val currentTags = tagsFlow.first()
+                val currentTags = _tagViewModel.tagsFlow.first()
                 if (fromIndex < 0 || fromIndex >= currentTags.size || 
                     toIndex < 0 || toIndex >= currentTags.size || 
                     fromIndex == toIndex) {
@@ -3804,7 +3743,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     fun resetTagSort() {
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val currentTags = tagsFlow.first()
+                val currentTags = _tagViewModel.tagsFlow.first()
                 currentTags.sortedBy { it.tag.name }.forEachIndexed { index, tagWithChildren ->
                     val newSortOrder = (index + 1) * 1000  // 使用1000的间隔确保唯一性
                     tagRepo.updateTagSort(tagWithChildren.tag.id, newSortOrder)
@@ -3839,7 +3778,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     fun checkAndFixAllSortOrders() {
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val currentTags = tagsFlow.first()
+                val currentTags = _tagViewModel.tagsFlow.first()
                 
                 // 重新分配主标签的排序值
                 currentTags.forEachIndexed { index, tagWithChildren ->
@@ -3865,7 +3804,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
      */
     private suspend fun redistributeAllTagSortOrders() {
         try {
-            val currentTags = tagsFlow.first()
+            val currentTags = _tagViewModel.tagsFlow.first()
             
             // 分别处理两个组的排序值重新分配
             val tagsWithReferences = currentTags.filter { it.referencedTags.isNotEmpty() }
@@ -3899,7 +3838,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     fun moveTagToCorrectGroup(tagId: Long, hasReferences: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val currentTags = tagsFlow.first()
+                val currentTags = _tagViewModel.tagsFlow.first()
                 val tag = currentTags.find { it.tag.id == tagId }
                 if (tag == null) return@launch
                 
@@ -3926,7 +3865,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     fun handleTagGroupSwitch(tagId: Long, hasReferences: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val allTags = tagsFlow.first()
+                val allTags = _tagViewModel.tagsFlow.first()
                 val tag = allTags.find { it.tag.id == tagId }
                 if (tag == null) return@launch
                 

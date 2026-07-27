@@ -116,7 +116,7 @@ fun AddTagReferenceDialog(
                             if (searchQuery.isNotBlank()) {
                                 val name = searchQuery.trim()
                                 viewModel?.let { vm ->
-                                    val parentTagId = vm.selectedTagForReference ?: return@Button
+                                    val parentTagId = vm.tagViewModel.selectedTagForReference ?: return@Button
                                     vm.createTagAndReferenceImmediate(
                                         parentTagId = parentTagId,
                                         tagName = name,

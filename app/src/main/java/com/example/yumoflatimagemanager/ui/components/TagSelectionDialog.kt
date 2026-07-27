@@ -81,7 +81,7 @@ fun TagSelectionDialog(
     // 处理创建标签按钮点击
     fun handleCreateTag() {
         if (searchQuery.isNotBlank()) {
-            viewModel?.addTag(
+            viewModel?.tagViewModel?.addTag(
                 searchQuery.trim(),
                 onSuccess = { newTagId ->
                     // 创建成功后自动引用新标签
@@ -231,8 +231,8 @@ fun TagSelectionDialog(
                     }
 
                     // 绑定到全局 ViewModel 的展开集合，确保与标签抽屉保持一致且可持久化
-                    val baseExpandedTagIds = viewModel?.expandedTagIds ?: emptySet()
-                    val refExpandedTagIds = viewModel?.expandedReferencedTagIds ?: emptySet()
+                    val baseExpandedTagIds = viewModel?.tagViewModel?.expandedTagIds ?: emptySet()
+                    val refExpandedTagIds = viewModel?.tagViewModel?.expandedReferencedTagIds ?: emptySet()
                     val listState = rememberLazyListState()
                     LazyColumn(
                         modifier = Modifier.fillMaxWidth(),
@@ -259,7 +259,7 @@ fun TagSelectionDialog(
                                 onSelect = { selectedTagId = it },
                                 expandedTagIds = refExpandedTagIds,
                                 onToggleExpand = { tagId ->
-                                    viewModel?.toggleReferencedTagExpanded(tagId)
+                                    viewModel?.tagViewModel?.toggleReferencedTagExpanded(tagId)
                                 },
                                 level = 0,
                                 viewModel = viewModel,
@@ -294,7 +294,7 @@ fun TagSelectionDialog(
                                 onSelect = { selectedTagId = it },
                                 expandedTagIds = baseExpandedTagIds,
                                 onToggleExpand = { tagId ->
-                                    viewModel?.toggleTagExpanded(tagId)
+                                    viewModel?.tagViewModel?.toggleTagExpanded(tagId)
                                 },
                                 level = 0,
                                 viewModel = viewModel,
@@ -446,7 +446,7 @@ private fun TagSelectionItem(
             val imageCount = if (viewModel != null) {
                 val tagStats = remember(tag.id) {
                     derivedStateOf {
-                        viewModel.tagStatistics[tag.id]
+                        viewModel.tagViewModel.tagStatistics[tag.id]
                     }
                 }
                 tagStats.value?.totalImageCount ?: 0
@@ -548,7 +548,7 @@ private fun TagSelectionTreeItem(
             // 数量
             val imageCount = if (viewModel != null) {
                 val tagStats = remember(tag.id) {
-                    derivedStateOf { viewModel.tagStatistics[tag.id] }
+                    derivedStateOf { viewModel.tagViewModel.tagStatistics[tag.id] }
                 }
                 tagStats.value?.totalImageCount ?: 0
             } else tag.imageCount
@@ -613,8 +613,8 @@ private fun TagSelectionTreeItem(
                     tagWithChildren = referencedTagWithChildren!!,
                     isSelected = selectedTagId == referencedTagWithChildren!!.tag.id,  // 正确传递选中状态
                     onSelect = onSelect,
-                    expandedTagIds = if (level == 0) (viewModel?.expandedReferencedTagIds ?: emptySet()) else expandedTagIds,  // 顶层引用标签使用引用展开状态
-                    onToggleExpand = if (level == 0) { tagId -> viewModel?.toggleReferencedTagExpanded(tagId) ?: Unit } else onToggleExpand,  // 顶层引用标签使用引用切换
+                    expandedTagIds = if (level == 0) (viewModel?.tagViewModel?.expandedReferencedTagIds ?: emptySet()) else expandedTagIds,  // 顶层引用标签使用引用展开状态
+                    onToggleExpand = if (level == 0) { tagId -> viewModel?.tagViewModel?.toggleReferencedTagExpanded(tagId) ?: Unit } else onToggleExpand,  // 顶层引用标签使用引用切换
                     level = level + 1,
                     viewModel = viewModel,
                     selectedTagId = selectedTagId
@@ -688,7 +688,7 @@ private fun TagSelectionLeafItem(
                 modifier = Modifier.weight(1f)
             )
             val imageCount = if (viewModel != null) {
-                val tagStats = remember(tag.id) { derivedStateOf { viewModel.tagStatistics[tag.id] } }
+                val tagStats = remember(tag.id) { derivedStateOf { viewModel.tagViewModel.tagStatistics[tag.id] } }
                 tagStats.value?.totalImageCount ?: 0
             } else tag.imageCount
             if (imageCount > 0) {

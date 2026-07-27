@@ -978,7 +978,7 @@ private fun ReferenceSnackbar(
 
         // 标签选择全屏页面 - 放在外层 Box 确保覆盖虚拟相册
         AnimatedVisibility(
-            visible = viewModel.showTagSelectionDialog,
+            visible = viewModel.tagViewModel.showTagSelectionDialog,
             enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
             exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
             modifier = Modifier
@@ -986,12 +986,12 @@ private fun ReferenceSnackbar(
                 .zIndex(300f)
         ) {
             TagSelectionScreen(
-                tagsFlow = viewModel.tagsFlow,
-                selectedTagIds = viewModel.selectedTagIdsForOperation,
-                onToggleTag = { viewModel.toggleTagSelection(it) },
+                tagsFlow = viewModel.tagViewModel.tagsFlow,
+                selectedTagIds = viewModel.tagViewModel.selectedTagIdsForOperation,
+                onToggleTag = { viewModel.tagViewModel.toggleTagSelection(it) },
                 onConfirm = { viewModel.addSelectedTagsToImages() },
                 onRemove = { viewModel.removeSelectedTagsFromImages() },
-                onCancel = { viewModel.hideTagSelectionDialog() },
+                onCancel = { viewModel.tagViewModel.hideTagSelectionDialog() },
                 onCreateTag = {}, // 不再使用，直接在组件内处理
                 viewModel = viewModel
             )
@@ -1001,8 +1001,8 @@ private fun ReferenceSnackbar(
     var undoMessageId by remember { mutableLongStateOf(0L) }
     var snackbarTrigger by remember { mutableStateOf(false) }
 
-    LaunchedEffect(viewModel.showUndoDeleteMessage, viewModel.deletedTagName) {
-        if (viewModel.showUndoDeleteMessage && viewModel.deletedTagName.isNotEmpty()) {
+    LaunchedEffect(viewModel.tagViewModel.showUndoDeleteMessage, viewModel.tagViewModel.deletedTagName) {
+        if (viewModel.tagViewModel.showUndoDeleteMessage && viewModel.tagViewModel.deletedTagName.isNotEmpty()) {
             undoMessageId++
             snackbarTrigger = true
         }
@@ -1019,26 +1019,26 @@ private fun ReferenceSnackbar(
         messageId = undoMessageId,
         visible = snackbarTrigger,
         message = when {
-            viewModel.showUndoDeleteMessage && viewModel.deletedTagName.isNotEmpty() -> "已删除 ${viewModel.deletedTagName}"
+            viewModel.tagViewModel.showUndoDeleteMessage && viewModel.tagViewModel.deletedTagName.isNotEmpty() -> "已删除 ${viewModel.tagViewModel.deletedTagName}"
             tagViewModel.showUndoDeleteTagGroupMessage && tagViewModel.deletedTagGroupName.isNotEmpty() -> "已删除标签组 ${tagViewModel.deletedTagGroupName}"
             else -> ""
         },
         onUndo = {
             when {
-                viewModel.showUndoDeleteMessage -> viewModel.undoDeleteTag()
+                viewModel.tagViewModel.showUndoDeleteMessage -> viewModel.tagViewModel.undoDeleteTag()
                 tagViewModel.showUndoDeleteTagGroupMessage -> tagViewModel.undoDeleteTagGroup()
             }
         },
         onDismiss = {
             snackbarTrigger = false
-            viewModel.hideUndoDeleteMessage()
+            viewModel.tagViewModel.hideUndoDeleteMessage()
             tagViewModel.hideUndoDeleteTagGroupMessage()
         }
     )
 
     ReferenceSnackbar(
-        visible = viewModel.showTagReferenceMessage,
-        message = viewModel.tagReferenceMessage,
+        visible = viewModel.tagViewModel.showTagReferenceMessage,
+        message = viewModel.tagViewModel.tagReferenceMessage,
         onDismiss = { tagViewModel.hideTagReferenceMessage() }
     )
     }

@@ -71,7 +71,7 @@ fun TagGroupNavigationBar(
     viewModel: MainViewModel,
     modifier: Modifier = Modifier
 ) {
-    val tagGroups by viewModel.tagGroupsFlow.collectAsState(initial = emptyList())
+    val tagGroups by viewModel.tagViewModel.tagGroupsFlow.collectAsState(initial = emptyList())
     val tagViewModel = viewModel.tagViewModel
 
     val selectedTagGroupId by remember {
@@ -134,7 +134,7 @@ fun TagGroupNavigationBar(
                             renameGroupName = it.name
                             coroutineScope.launch {
                                 try {
-                                    val tagsWithChildren = viewModel.tagsFlow.first()
+                                    val tagsWithChildren = viewModel.tagViewModel.tagsFlow.first()
                                     val tagEntities = mutableListOf<TagEntity>()
                                     tagsWithChildren.forEach { tagWithChild ->
                                         tagEntities.add(tagWithChild.tag)
@@ -244,7 +244,7 @@ fun TagGroupNavigationBar(
                             renameGroupName = tagGroup.name
                             coroutineScope.launch {
                                 try {
-                                    val tagsWithChildren = viewModel.tagsFlow.first()
+                                    val tagsWithChildren = viewModel.tagViewModel.tagsFlow.first()
                                     val tagEntities = mutableListOf<TagEntity>()
                                     tagsWithChildren.forEach { tagWithChild ->
                                         tagEntities.add(tagWithChild.tag)

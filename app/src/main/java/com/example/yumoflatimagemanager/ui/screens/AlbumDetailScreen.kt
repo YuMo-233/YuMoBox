@@ -157,7 +157,7 @@ fun AlbumDetailScreen(
                     onShare = { viewModel.shareSelectedImages() },
                     onAddTo = { viewModel.showAlbumSelection() },
                     onDelete = { viewModel.deleteSelectedImages() },
-                    onTag = { viewModel.showTagSelectionDialog() },
+                    onTag = { viewModel.tagViewModel.showTagSelectionDialog() },
                     onMore = { /* 更多功能 */ },
                     privacyButtonState = privacyButtonState.value,
                     pageType = SelectionPageType.ALBUM_DETAIL,
@@ -199,7 +199,7 @@ fun AlbumDetailScreen(
                         onClearTagFilters = onClearTagFilters,
                         onShowResetConfirmation = { 
                             drawerController.openTagManager()
-                            viewModel.showResetConfirmationDialog()
+                            viewModel.tagViewModel.showResetConfirmationDialog()
                         },
                         movedImageNames = viewModel.movedImageNames
                     )

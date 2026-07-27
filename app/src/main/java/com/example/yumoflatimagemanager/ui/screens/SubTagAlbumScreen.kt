@@ -107,7 +107,7 @@ fun SubTagAlbumScreen(
                 referencedTags = emptyList()
             )
         }
-        val stats = viewModel.tagStatistics[currentTagId]
+        val stats = viewModel.tagViewModel.tagStatistics[currentTagId]
         val directCount = stats?.directImageCount ?: 0
         val totalCount = stats?.totalImageCount ?: 0
         currentTag = parentData.tag
@@ -134,9 +134,9 @@ fun SubTagAlbumScreen(
             }
             SortType.IMAGE_COUNT -> {
                 if (sortConfig.direction == SortDirection.ASCENDING) {
-                    childTags.sortedBy { viewModel.tagStatistics[it.tag.id]?.totalImageCount ?: 0 }
+                    childTags.sortedBy { viewModel.tagViewModel.tagStatistics[it.tag.id]?.totalImageCount ?: 0 }
                 } else {
-                    childTags.sortedByDescending { viewModel.tagStatistics[it.tag.id]?.totalImageCount ?: 0 }
+                    childTags.sortedByDescending { viewModel.tagViewModel.tagStatistics[it.tag.id]?.totalImageCount ?: 0 }
                 }
             }
             else -> childTags
@@ -504,7 +504,7 @@ private fun SubTagAlbumCard(
                     }
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "${viewModel.tagStatistics[tagWithChildren.tag.id]?.totalImageCount ?: 0} 个项目",
+                        text = "${viewModel.tagViewModel.tagStatistics[tagWithChildren.tag.id]?.totalImageCount ?: 0} 个项目",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
