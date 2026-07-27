@@ -73,6 +73,9 @@ class MediaContentManager(private val context: Context) {
     
     /** 上次加载的私密相册 ID 集合，用于对比是否变化 */
     private var lastLoadedPrivateIds: Set<String> = emptySet()
+
+    /** 上次全量加载完成时的时间戳（秒），用于后续增量查询 */
+    private var lastLoadTimestamp = 0L
     
     /**
      * 强制刷新一次（忽略 suspendReload 标志），用于安全模式切换完成后
@@ -81,7 +84,37 @@ class MediaContentManager(private val context: Context) {
         privateContentDirty = true
         loadAllMediaAsync()
     }
-    
+
+    /**
+     * 从当前缓存中移除指定 ID 的图片/视频，不下拉 MediaStore。
+     * 由调用方确保文件已被物理删除或移动。
+     */
+    fun removeImages(imageIds: Set<String>) {
+        allImages = allImages.filter { it.id !in imageIds }
+        allVideos = allVideos.filter { it.id !in imageIds }
+        allPrivateImages = allPrivateImages.filter { it.id !in imageIds }
+        if (imageIds.isNotEmpty()) privateContentDirty = true
+    }
+
+    /**
+     * 向缓存中添加新的图片/视频记录（通常是文件操作后 MediaStore 已更新）。
+     */
+    fun addImages(newImages: List<ImageItem>) {
+        if (newImages.isEmpty()) return
+        val newIds = newImages.map { it.id }.toSet()
+        allImages = allImages.filter { it.id !in newIds } + newImages.filter { !it.isVideo }
+        allVideos = allVideos.filter { it.id !in newIds } + newImages.filter { it.isVideo }
+        privateContentDirty = true
+    }
+
+    /**
+     * 增量扫描相册（基于已修改的 allImages/allVideos/allPrivateImages）。
+     * 不需要重新查询 MediaStore。
+     */
+    fun rescanAlbums() {
+        scanAlbums()
+    }
+
     /**
      * 初始化媒体内容管理器
      */
@@ -132,6 +165,7 @@ class MediaContentManager(private val context: Context) {
         // 扫描相册
         scanAlbums()
         
+        lastLoadTimestamp = System.currentTimeMillis() / 1000
         isLoadingMedia = false
     }
     
@@ -149,6 +183,7 @@ class MediaContentManager(private val context: Context) {
                 allImages = images
                 allVideos = videos
                 scanAlbums()
+                lastLoadTimestamp = System.currentTimeMillis() / 1000
                 
                 // 通知监听器
                 mediaChangeListener?.onMediaChanged()
