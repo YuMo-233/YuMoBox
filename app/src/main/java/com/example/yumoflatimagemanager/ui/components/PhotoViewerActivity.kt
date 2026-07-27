@@ -1891,6 +1891,8 @@ class PhotoViewerActivity : AppCompatActivity() {
                             seekStartY = event.y
                             seekStartPositionMs = player?.currentPosition ?: 0L
                             isSeeking = false
+                            // 全屏时阻止父容器（ViewPager2）拦截触摸，防止滑动切图干扰
+                            playerView.parent?.requestDisallowInterceptTouchEvent(true)
                             return@setOnTouchListener false
                         }
                         MotionEvent.ACTION_MOVE -> {
