@@ -505,12 +505,16 @@ object MediaManager {
     /**
      * 从私密文件夹加载图片（绕过 MediaStore，直接使用 File API）
      * 私密文件夹已被重命名为 .xxx，MediaStore 不会索引，需要手动扫描
+     * 优先使用 .metadata_cache 中的原始 MediaStore 时间戳，fallback 到 file.lastModified()
      */
     fun loadImagesFromPrivateFolder(context: Context, folderPath: String, albumId: String): List<ImageItem> {
         val images = mutableListOf<ImageItem>()
         try {
             val folder = File(folderPath)
             if (!folder.exists() || !folder.isDirectory) return images
+
+            // ★ 加载时间戳缓存
+            val timestampCache = com.example.yumoflatimagemanager.secure.SecureModeManager.loadAlbumTimestampsCache(folderPath)
 
             val files = folder.listFiles() ?: return images
             val mediaExtensions = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "mp4", "3gp", "webm", "mkv")
@@ -524,6 +528,12 @@ object MediaManager {
                 val uri = Uri.fromFile(file)
                 val lastMod = file.lastModified()
 
+                // ★ 从缓存获取原始时间戳，缺失则用 lastModified()
+                val cached = timestampCache[file.name]
+                val captureTime = cached?.first ?: lastMod
+                val modifyTime = cached?.second ?: lastMod
+                val createTime = cached?.third ?: lastMod
+
                 images.add(
                     ImageItem(
                         id = "private_${file.absoluteFile.hashCode()}",
@@ -531,9 +541,9 @@ object MediaManager {
                         isVideo = isVideo,
                         albumId = albumId,
                         name = file.name,
-                        captureTime = lastMod,
-                        modifyTime = lastMod,
-                        createTime = lastMod,
+                        captureTime = captureTime,
+                        modifyTime = modifyTime,
+                        createTime = createTime,
                         size = file.length()
                     )
                 )

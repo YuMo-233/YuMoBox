@@ -1,13 +1,16 @@
 package com.example.yumoflatimagemanager.secure
 
 import android.content.Context
+import android.net.Uri
 import android.os.Environment
+import android.provider.MediaStore
 import android.util.Log
 import ando.file.core.FileLogger
 import ando.file.core.FileUtils
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.media.AlbumPathManager
 import com.example.yumoflatimagemanager.permissions.PermissionsManager
+import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
@@ -73,6 +76,8 @@ object SecureModeManager {
                     if (!plainDir.exists() || !plainDir.isDirectory) continue
 
                     ando.file.core.FileLogger.i("Assimilating: ${plainDir.absolutePath} → ${dotDir.absolutePath}")
+                    // ★ 保存被同化文件的 MediaStore 时间戳
+                    saveAlbumTimestampsCache(context, plainDir.absolutePath)
                     if (!moveFilesToDir(plainDir, dotDir)) {
                         ando.file.core.FileLogger.e("Assimilation failed for: ${plainDir.absolutePath}")
                     }
@@ -112,6 +117,9 @@ object SecureModeManager {
                 }
             }
         }
+
+        // ★ 合并时间戳缓存
+        mergeTimestampsIntoCache(sourceDir, targetDir)
 
         return deleteDirectory(sourceDir)
     }
@@ -441,6 +449,9 @@ object SecureModeManager {
                 val newName = ".${originalName}"
                 val newFile = File(parentDir, newName)
 
+                // ★ 保存当前 MediaStore 中的时间戳元数据
+                saveAlbumTimestampsCache(context, albumPath)
+
                 if (newFile.exists()) {
                     FileLogger.i("Private album with the same name already exists, merging: $newName")
                     val mergeOk = mergeIntoFewerToMore(originalFile, newFile, shouldRenameTo = newFile.name)
@@ -536,6 +547,8 @@ object SecureModeManager {
                         return@withContext false
                     }
                     
+                    // 清理时间戳缓存（公开后 MediaStore 会重新索引）
+                    clearAlbumTimestampsCache(newFile.absolutePath)
                     ando.file.core.FileLogger.i("Album merged and made public: $albumPath -> ${newFile.absolutePath}")
                     return@withContext true
                 } else {
@@ -575,6 +588,8 @@ object SecureModeManager {
                     
                     if (renamed) {
                         ando.file.core.FileLogger.i("Album made public: $albumPath -> ${newFile.absolutePath}")
+                        // 清理时间戳缓存（公开后 MediaStore 会重新索引）
+                        clearAlbumTimestampsCache(newFile.absolutePath)
                     } else {
                         ando.file.core.FileLogger.e("Failed to rename private album directory after $maxRetries attempts: $albumPath")
                     }
@@ -840,6 +855,9 @@ object SecureModeManager {
         val markerFile = File(parent, ".merging")
 
         try {
+            // ★ 合并时间戳缓存（保留移入文件的时间信息）
+            mergeTimestampsIntoCache(fromDir, toDir)
+
             // 写入标记
             try { markerFile.writeText("merging_from=${fromDir.name}\nto=${toDir.name}\n") } catch (_: Exception) {}
 
@@ -983,5 +1001,136 @@ object SecureModeManager {
      */
     fun isAlbumPrivate(context: Context, albumId: String): Boolean {
         return getPrivateAlbumIds(context).contains(albumId)
+    }
+
+    // ==================== 时间戳元数据缓存 ====================
+    private const val TIMESTAMP_CACHE_FILENAME = ".metadata_cache"
+
+    /**
+     * 保存相册内文件的时间戳元数据（在重命名为私密目录前调用）
+     * 查询 MediaStore 中该文件夹的原始拍摄/修改/创建时间并写入 .metadata_cache
+     */
+    fun saveAlbumTimestampsCache(context: Context, folderPath: String) {
+        val folder = File(folderPath)
+        if (!folder.exists() || !folder.isDirectory) return
+        val folderName = folder.name
+        val files = folder.listFiles()?.filter { it.isFile && !it.name.startsWith(".") } ?: return
+        if (files.isEmpty()) return
+
+        val json = JSONObject()
+        // 分别查询图片和视频
+        queryTimestamps(context, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, folderName, json)
+        queryTimestamps(context, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, folderName, json)
+
+        if (json.length() > 0) {
+            try {
+                File(folder, TIMESTAMP_CACHE_FILENAME).writeText(json.toString(2))
+                FileLogger.i("Saved timestamp cache for: $folderName (${json.length()} files)")
+            } catch (e: Exception) {
+                FileLogger.e("Failed to save timestamp cache: ${e.message}")
+            }
+        }
+    }
+
+    private fun queryTimestamps(context: Context, uri: Uri, folderName: String, json: JSONObject) {
+        val projection = arrayOf(
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.DATE_ADDED,
+            MediaStore.MediaColumns.DATE_MODIFIED,
+            MediaStore.MediaColumns.DATE_TAKEN
+        )
+        val selection = "${MediaStore.MediaColumns.BUCKET_DISPLAY_NAME} = ?"
+        val selectionArgs = arrayOf(folderName)
+
+        try {
+            context.contentResolver.query(uri, projection, selection, selectionArgs, null)?.use { cursor ->
+                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                val dateAddedCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED)
+                val dateModifiedCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+                val dateTakenCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_TAKEN)
+
+                while (cursor.moveToNext()) {
+                    val name = cursor.getString(nameCol) ?: continue
+                    val dateAdded = cursor.getLong(dateAddedCol)
+                    val dateModified = cursor.getLong(dateModifiedCol)
+                    val dateTaken = cursor.getLong(dateTakenCol)
+
+                    // 与 MediaManager 一致：captureTime = DATE_TAKEN(>0) ?: DATE_ADDED
+                    val captureTime = if (dateTaken > 0) dateTaken * 1000L else dateAdded * 1000L
+                    val modifyTime = dateModified * 1000L
+                    val createTime = dateAdded * 1000L
+
+                    val entry = JSONObject().apply {
+                        put("ct", captureTime)
+                        put("mt", modifyTime)
+                        put("crt", createTime)
+                    }
+                    json.put(name, entry)
+                }
+            }
+        } catch (e: Exception) {
+            FileLogger.e("queryTimestamps error for $folderName: ${e.message}")
+        }
+    }
+
+    /**
+     * 加载私密文件夹的 .metadata_cache，返回 filename → 时间戳三元组
+     */
+    fun loadAlbumTimestampsCache(folderPath: String): Map<String, Triple<Long, Long, Long>> {
+        val cacheFile = File(folderPath, TIMESTAMP_CACHE_FILENAME)
+        if (!cacheFile.exists()) return emptyMap()
+
+        return try {
+            val json = JSONObject(cacheFile.readText())
+            val result = mutableMapOf<String, Triple<Long, Long, Long>>()
+            for (key in json.keys()) {
+                val entry = json.getJSONObject(key)
+                val ct = entry.optLong("ct", 0L)
+                val mt = entry.optLong("mt", 0L)
+                val crt = entry.optLong("crt", 0L)
+                result[key] = Triple(ct, mt, crt)
+            }
+            result
+        } catch (e: Exception) {
+            FileLogger.e("Failed to load timestamp cache: ${e.message}")
+            emptyMap()
+        }
+    }
+
+    /**
+     * 删除私密文件夹的 .metadata_cache（公开化时清理）
+     */
+    fun clearAlbumTimestampsCache(folderPath: String) {
+        try {
+            File(folderPath, TIMESTAMP_CACHE_FILENAME).delete()
+        } catch (_: Exception) {}
+    }
+
+    /**
+     * 将源目录的时间戳缓存合并到目标目录的缓存中（同化时保留移入文件的时间信息）
+     */
+    fun mergeTimestampsIntoCache(fromDir: java.io.File, toDir: java.io.File) {
+        try {
+            val fromCache = loadAlbumTimestampsCache(fromDir.absolutePath)
+            if (fromCache.isEmpty()) return
+
+            val toFile = java.io.File(toDir, TIMESTAMP_CACHE_FILENAME)
+            val toJson = if (toFile.exists()) JSONObject(toFile.readText()) else JSONObject()
+
+            for ((name, times) in fromCache) {
+                val entry = JSONObject().apply {
+                    put("ct", times.first)
+                    put("mt", times.second)
+                    put("crt", times.third)
+                }
+                toJson.put(name, entry)
+            }
+
+            toFile.writeText(toJson.toString(2))
+            // 清理源缓存
+            java.io.File(fromDir, TIMESTAMP_CACHE_FILENAME).delete()
+        } catch (e: Exception) {
+            FileLogger.e("mergeTimestampsIntoCache error: ${e.message}")
+        }
     }
 }
