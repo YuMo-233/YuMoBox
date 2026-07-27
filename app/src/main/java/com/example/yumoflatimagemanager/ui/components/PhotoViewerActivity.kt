@@ -1855,13 +1855,19 @@ class PhotoViewerActivity : AppCompatActivity() {
             private val seekDirectionText: TextView = itemView.findViewById(R.id.seek_direction_text)
             private val seekProgressFill: View = itemView.findViewById(R.id.seek_progress_fill)
             private val seekTrack: View = itemView.findViewById(R.id.seek_track)
+            private val cancelIndicator: View = itemView.findViewById(R.id.cancel_indicator)
 
             // === 滑动 seek 状态 ===
             private var seekStartX = 0f
             private var seekStartY = 0f
             private var seekStartPositionMs = 0L
             private var isSeeking = false
+            private var isInCancelZone = false
             private val touchSlop = ViewConfiguration.get(this@PhotoViewerActivity).scaledTouchSlop
+            // 左上角取消区域阈值（dp）
+            private val cancelThresholdPx by lazy {
+                (100f * itemView.resources.displayMetrics.density).toInt()
+            }
 
             // 双击手势检测器
             private val gestureDetector: GestureDetector by lazy {
@@ -1907,16 +1913,23 @@ class PhotoViewerActivity : AppCompatActivity() {
                                 }
                             }
                             if (isSeeking) {
-                                updateSeekOverlay(event.x)
+                                updateSeekOverlay(event.x, event.y)
                                 return@setOnTouchListener true
                             }
                             return@setOnTouchListener false
                         }
                         MotionEvent.ACTION_UP -> {
                             if (isSeeking) {
-                                performSeek(event.x)
+                                if (isInCancelZone) {
+                                    // 在取消区域松手 → 回到起始位置
+                                    player?.seekTo(seekStartPositionMs)
+                                } else {
+                                    performSeek(event.x)
+                                }
                                 hideSeekOverlay()
+                                hideCancelIndicator()
                                 isSeeking = false
+                                isInCancelZone = false
                                 return@setOnTouchListener true
                             }
                             return@setOnTouchListener false
@@ -1924,7 +1937,9 @@ class PhotoViewerActivity : AppCompatActivity() {
                         MotionEvent.ACTION_CANCEL -> {
                             if (isSeeking) {
                                 hideSeekOverlay()
+                                hideCancelIndicator()
                                 isSeeking = false
+                                isInCancelZone = false
                                 return@setOnTouchListener true
                             }
                             return@setOnTouchListener false
@@ -1951,10 +1966,25 @@ class PhotoViewerActivity : AppCompatActivity() {
             }
 
             /**
+             * 显示取消指示器
+             */
+            private fun showCancelIndicator() {
+                cancelIndicator.visibility = View.VISIBLE
+            }
+
+            /**
+             * 隐藏取消指示器
+             */
+            private fun hideCancelIndicator() {
+                cancelIndicator.visibility = View.GONE
+            }
+
+            /**
              * 更新 seek 浮层内容
              * @param currentX 当前手指的 X 坐标
+             * @param currentY 当前手指的 Y 坐标
              */
-            private fun updateSeekOverlay(currentX: Float) {
+            private fun updateSeekOverlay(currentX: Float, currentY: Float) {
                 val p = player ?: return
                 val duration = p.duration
                 if (duration <= 0L) return
@@ -1978,6 +2008,16 @@ class PhotoViewerActivity : AppCompatActivity() {
                         formatTime(abs(seekDelta))
                     }"
                     else -> ""
+                }
+
+                // 检测是否进入左上角取消区域
+                val inCancel = currentX < cancelThresholdPx && currentY < cancelThresholdPx
+                if (inCancel && !isInCancelZone) {
+                    isInCancelZone = true
+                    showCancelIndicator()
+                } else if (!inCancel && isInCancelZone) {
+                    isInCancelZone = false
+                    hideCancelIndicator()
                 }
 
                 // 更新进度条
