@@ -217,7 +217,8 @@ private fun AlbumSelectionItem(
                         model = album.coverUri,
                         contentDescription = album.name,
                         modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
+                        contentScale = ContentScale.Crop,
+                        forceSmooth = true
                     )
                 } else {
                     // 没有封面时显示默认图标

@@ -12,7 +12,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -21,15 +20,11 @@ import com.example.yumoflatimagemanager.R
 import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.data.AlbumType
 import com.example.yumoflatimagemanager.data.ImageItem
-import com.example.yumoflatimagemanager.media.SimplifiedImageLoaderHelper
-import com.example.yumoflatimagemanager.media.MediaManager
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -39,9 +34,9 @@ fun AlbumCard(
     onAlbumSelect: (Album) -> Unit,
     onAlbumLongClick: (Album) -> Boolean,
     isSelectionMode: Boolean = false,
-    isSelected: Boolean = false
+    isSelected: Boolean = false,
+    allAlbumCoverImages: List<ImageItem>? = null
 ) {
-    val context = LocalContext.current
     var imageLoadError by remember { mutableStateOf(false) }
     val hapticFeedback = LocalHapticFeedback.current
 
@@ -98,25 +93,7 @@ fun AlbumCard(
                         modifier = Modifier.fillMaxSize()
                     )
                 } else if (album.id == "all") {
-                    val allImagesPreview by produceState<List<ImageItem>?>(
-                        initialValue = null,
-                        key1 = album.count
-                    ) {
-                        val cached = SimplifiedImageLoaderHelper.getAllAlbumCoverCache(context)
-                        if (cached != null) {
-                            value = cached
-                        } else {
-                            // 首次加载：获取并缓存
-                            val images = withContext(Dispatchers.IO) {
-                                MediaManager.loadImagesFromDevice(context)
-                            }
-                            // 只缓存前4张用于封面
-                            SimplifiedImageLoaderHelper.setAllAlbumCoverCache(images)
-                            value = images
-                        }
-                    }
-
-                    val images = allImagesPreview
+                    val images = allAlbumCoverImages
                     if (images != null && images.isNotEmpty()) {
                         Column(modifier = Modifier.fillMaxSize()) {
                             Row(modifier = Modifier.weight(1f)) {
@@ -126,7 +103,8 @@ fun AlbumCard(
                                             model = images[0].uri,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
+                                            modifier = Modifier.fillMaxSize(),
+                                            forceSmooth = true
                                         )
                                     }
                                 } else {
@@ -138,7 +116,8 @@ fun AlbumCard(
                                             model = images[1].uri,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
+                                            modifier = Modifier.fillMaxSize(),
+                                            forceSmooth = true
                                         )
                                     }
                                 } else {
@@ -152,7 +131,8 @@ fun AlbumCard(
                                             model = images[2].uri,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
+                                            modifier = Modifier.fillMaxSize(),
+                                            forceSmooth = true
                                         )
                                     }
                                 } else {
@@ -164,7 +144,8 @@ fun AlbumCard(
                                             model = images[3].uri,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
+                                            modifier = Modifier.fillMaxSize(),
+                                            forceSmooth = true
                                         )
                                     }
                                 } else {
@@ -185,7 +166,8 @@ fun AlbumCard(
                         model = album.coverUri,
                         contentDescription = album.name,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.fillMaxSize(),
+                        forceSmooth = true
                     )
                 }
 

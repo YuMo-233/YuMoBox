@@ -445,7 +445,8 @@ private fun SubTagAlbumCard(
                         model = coverUri,
                         contentDescription = tagWithChildren.tag.name,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.fillMaxSize(),
+                        forceSmooth = true
                     )
                 } else {
                     Box(
