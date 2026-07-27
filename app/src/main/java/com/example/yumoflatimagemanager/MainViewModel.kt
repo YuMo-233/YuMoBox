@@ -34,10 +34,7 @@ import com.example.yumoflatimagemanager.ui.screens.Screen
 import com.example.yumoflatimagemanager.ui.AlbumManagerImpl
 import com.example.yumoflatimagemanager.ui.SelectionManagerImpl
 import com.example.yumoflatimagemanager.ui.ScreenManagerImpl
-import com.example.yumoflatimagemanager.ui.UiStateManagerImpl
-import com.example.yumoflatimagemanager.ui.RefreshManager
-import com.example.yumoflatimagemanager.ui.RefreshManagerImpl
-import com.example.yumoflatimagemanager.ui.createRefreshManager
+import com.example.yumoflatimagemanager.ui.AppUiState
 import com.example.yumoflatimagemanager.secure.SecureModeManager
 import com.example.yumoflatimagemanager.utils.naturalCompare
 import com.example.yumoflatimagemanager.data.cache.ImageHashCache
@@ -83,8 +80,8 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     // 屏幕管理器
     private val screenManager = ScreenManagerImpl()
     
-    // UI状态管理器
-    private val uiStateManager = UiStateManagerImpl()
+    // UI状态
+    var uiState by mutableStateOf(AppUiState())
     
     // 配置管理器 - 替换原有的 preferencesManager
     // ConfigManager 是一个单例对象，直接使用即可
@@ -110,9 +107,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     
     // 安全模式管理器
     private val secureModeManager = SecureModeManager
-    
-    // 刷新管理器
-    private val refreshManager: RefreshManager = createRefreshManager(selectionManager, screenManager)
 
     // ============ 标签代理（委托给 TagViewModelNew） ============
     private val db by lazy { AppDatabase.get(context) }
@@ -166,38 +160,36 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     
     val availableThemePresets = com.example.yumoflatimagemanager.data.ThemePresets.allPresets
     
-    // 媒体操作状态管理器（管理删除/移动/复制/水印的 UI 状态）
-    val mediaOpState = com.example.yumoflatimagemanager.ui.MediaOperationStateManager()
-    // 以下为兼容委托属性（保持对外接口不变，新代码请直接使用 mediaOpState）
+    // 以下为兼容委托属性（映射到 uiState）
     var showAlbumSelectionScreen
-        get() = mediaOpState.showAlbumSelectionScreen
-        set(v) { mediaOpState.showAlbumSelectionScreen = v }
+        get() = uiState.showAlbumSelectionScreen
+        set(v) { uiState = uiState.copy(showAlbumSelectionScreen = v) }
     // 相册选择屏幕的退出动画类型（使用 MainViewModel 原有枚举）
     var albumSelectionExitAnimation by mutableStateOf(AlbumSelectionExitAnimation.SLIDE_OUT)
         private set
     var showMoveCopyDialog
-        get() = mediaOpState.showMoveCopyDialog
-        set(v) { mediaOpState.showMoveCopyDialog = v }
+        get() = uiState.showMoveCopyDialog
+        set(v) { uiState = uiState.copy(showMoveCopyDialog = v) }
     var selectedTargetAlbum
-        get() = mediaOpState.selectedTargetAlbum
-        set(v) { mediaOpState.selectedTargetAlbum = v }
+        get() = uiState.selectedTargetAlbum
+        set(v) { uiState = uiState.copy(selectedTargetAlbum = v) }
     var showOperationProgressDialog
-        get() = mediaOpState.showProgressDialog
-        set(v) { mediaOpState.showProgressDialog = v }
+        get() = uiState.showProgressDialog
+        set(v) { uiState = uiState.copy(showProgressDialog = v) }
     var operationProgress
-        get() = mediaOpState.operationProgress
-        set(v) { mediaOpState.operationProgress = v }
+        get() = uiState.operationProgress
+        set(v) { uiState = uiState.copy(operationProgress = v) }
     var operationTotal
-        get() = mediaOpState.operationTotal
-        set(v) { mediaOpState.operationTotal = v }
+        get() = uiState.operationTotal
+        set(v) { uiState = uiState.copy(operationTotal = v) }
     var currentOperationFileName
-        get() = mediaOpState.currentOperationFileName
-        set(v) { mediaOpState.currentOperationFileName = v }
+        get() = uiState.currentOperationFileName
+        set(v) { uiState = uiState.copy(currentOperationFileName = v) }
 
     // 删除确认对话框
     var showDeleteConfirmDialog
-        get() = mediaOpState.showDeleteConfirmDialog
-        set(v) { mediaOpState.showDeleteConfirmDialog = v }
+        get() = uiState.showDeleteConfirmDialog
+        set(v) { uiState = uiState.copy(showDeleteConfirmDialog = v) }
 
     // 私有相册确认对话框
     var showPrivateAlbumConfirmDialog by mutableStateOf(false)
@@ -249,8 +241,8 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         get() = watermarkOps.selectedWatermarkSaveOption
     
     var deleteConfirmMessage
-        get() = mediaOpState.deleteConfirmMessage
-        set(v) { mediaOpState.deleteConfirmMessage = v }
+        get() = uiState.deleteConfirmMessage
+        set(v) { uiState = uiState.copy(deleteConfirmMessage = v) }
 
     
     
@@ -1287,7 +1279,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     
     // 获取刷新key，用于强制组件重新创建
     val refreshKey: Int
-        get() = refreshManager.refreshKey
+        get() = uiState.refreshKey
     
     // 获取相册列表 - 使用可观察的状态变量
     var mainAlbums: List<Album> by mutableStateOf(emptyList())
@@ -1312,39 +1304,39 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         // 清空移动图片标记
         clearMovedImages()
         // 只刷新选择模式状态，不刷新所有UI状态
-        refreshManager.refreshSelectionMode()
+        refreshSelectionMode()
         screenManager.navigateToAlbums()
     }
 
     // 导航到设置页面
     fun navigateToSettings() {
         // 进入设置时也刷新选择模式状态
-        refreshManager.refreshSelectionMode()
+        refreshSelectionMode()
         screenManager.navigateToSettings()
     }
 
     // 导航到关于页面
     fun navigateToAbout() {
         // 进入关于页时也刷新选择模式状态
-        refreshManager.refreshSelectionMode()
+        refreshSelectionMode()
         screenManager.navigateToAbout()
     }
     
     // 导航到已删除图片管理页面
     fun navigateToDeletedImages() {
-        refreshManager.refreshSelectionMode()
+        refreshSelectionMode()
         screenManager.navigateToDeletedImages()
     }
 
     // 导航到分类相册编辑页面
     fun navigateToAlbumEdit() {
-        refreshManager.refreshSelectionMode()
+        refreshSelectionMode()
         screenManager.navigateToAlbumEdit()
     }
     
     // 更新滚动位置
     fun updateScrollPosition(isNearTop: Boolean) {
-        uiStateManager.updateScrollPosition(isNearTop)
+        uiState = uiState.copy(isNearTop = isNearTop)
     }
     
     // 刷新媒体内容
@@ -1376,7 +1368,16 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
      * 刷新UI状态
      */
     fun refreshUI() {
-        refreshManager.refreshAll()
+        if (selectionManager.isSelectionMode) {
+            selectionManager.toggleSelectionMode()
+        }
+        uiState = uiState.copy(refreshKey = uiState.refreshKey + 1)
+    }
+
+    private fun refreshSelectionMode() {
+        if (selectionManager.isSelectionMode) {
+            selectionManager.toggleSelectionMode()
+        }
     }
     
     /**
@@ -1449,7 +1450,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     
     // 滚动位置状态
     val isAlbumDetailNearTop: Boolean
-        get() = uiStateManager.isNearTop
+        get() = uiState.isNearTop
     
     // 已移动图片的文件名集合（当前视图有效，离开页面清空）
     private var _movedImageNames by mutableStateOf<Set<String>>(emptySet())
@@ -1465,11 +1466,11 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     
     // 移动对话框是否显示
     val showMoveDialog: Boolean
-        get() = uiStateManager.isMoveDialogVisible
+        get() = uiState.isMoveDialogVisible
     
     // 创建相册对话框是否显示
     val showCreateAlbumDialog: Boolean
-        get() = uiStateManager.isCreateAlbumDialogVisible
+        get() = uiState.isCreateAlbumDialogVisible
     
     // 初始化
     init {
@@ -2046,7 +2047,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         }
 
         // 只刷新选择模式状态，不刷新所有UI状态
-        refreshManager.refreshSelectionMode()
+        refreshSelectionMode()
         
         // 清理图片加载缓存，避免相册切换时的加载错误
         SimplifiedImageLoaderHelper.clearAllCacheAndState()
@@ -2520,12 +2521,12 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     fun moveSelectedImages(targetAlbum: Album) {
         val selectedImages = selectionManager.selectedImages
         if (selectedImages.isEmpty()) {
-            uiStateManager.hideMoveDialog()
+            uiState = uiState.copy(isMoveDialogVisible = false)
             return
         }
         
         // 隐藏对话框
-        uiStateManager.hideMoveDialog()
+        uiState = uiState.copy(isMoveDialogVisible = false)
         
         // 在后台执行移动操作
         viewModelScope.launch(Dispatchers.IO) {
@@ -2787,7 +2788,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
 
     // 相册详情：显示移动/复制选择对话框
     fun showMoveDialog() {
-        uiStateManager.showMoveDialog()
+        uiState = uiState.copy(isMoveDialogVisible = true)
     }
     
     /**
@@ -2815,7 +2816,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
      */
     fun createNewAlbum(name: String) {
         albumManager.createAlbum(name)
-        uiStateManager.hideCreateAlbumDialog()
+        uiState = uiState.copy(isCreateAlbumDialogVisible = false)
     }
     
     /**
@@ -3206,17 +3207,17 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             selectionManager.toggleSelectionMode()
         } else if (showMoveDialog) {
             // 如果移动对话框显示，关闭对话框
-            uiStateManager.hideMoveDialog()
+            uiState = uiState.copy(isMoveDialogVisible = false)
         } else if (showCreateAlbumDialog) {
             // 如果创建相册对话框显示，关闭对话框
-            uiStateManager.hideCreateAlbumDialog()
+            uiState = uiState.copy(isCreateAlbumDialogVisible = false)
         } else {
             // 其他情况，执行屏幕返回
             val wasInAlbumDetail = currentScreen is Screen.AlbumDetail
             
             // 在返回操作之前只刷新选择模式状态，避免不必要的UI刷新
             if (wasInAlbumDetail) {
-                refreshManager.refreshSelectionMode()
+                refreshSelectionMode()
             }
             
             screenManager.handleBackPress()
