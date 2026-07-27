@@ -30,6 +30,70 @@ object SecureModeManager {
     private const val PREF_PRIVATE_ALBUMS = "private_albums"
 
     /**
+     * 同化：开启安全模式后，将每个私密文件夹同目录的同名非点号文件夹合并进来。
+     * 非点号文件夹的所有内容移入点号文件夹，然后删除非点号文件夹。
+     */
+    private suspend fun assimilatePublicAlbums(context: Context, privateAlbumIds: List<String>) {
+        for (albumId in privateAlbumIds) {
+            try {
+                val dotName = if (albumId.startsWith(".")) albumId else ".$albumId"
+                val dotPaths = AlbumPathManager.getAllAlbumRealPaths(context, dotName)
+                if (dotPaths.isEmpty()) continue
+
+                for (dotPath in dotPaths) {
+                    val dotDir = java.io.File(dotPath)
+                    if (!dotDir.exists() || !dotDir.isDirectory) continue
+
+                    val parentDir = dotDir.parentFile ?: continue
+                    val plainName = dotName.removePrefix(".")
+                    val plainDir = java.io.File(parentDir, plainName)
+                    if (!plainDir.exists() || !plainDir.isDirectory) continue
+
+                    ando.file.core.FileLogger.i("Assimilating: ${plainDir.absolutePath} → ${dotDir.absolutePath}")
+                    if (!moveFilesToDir(plainDir, dotDir)) {
+                        ando.file.core.FileLogger.e("Assimilation failed for: ${plainDir.absolutePath}")
+                    }
+                }
+            } catch (e: Exception) {
+                ando.file.core.FileLogger.e("Assimilation error for albumId=$albumId: ${e.message}")
+            }
+        }
+    }
+
+    /**
+     * 将源目录的所有媒体文件移动到目标目录（强制方向），然后删除源目录。
+     * 与 mergeIntoFewerToMore 不同，不比较文件数，始终从 source 移到 target。
+     * 同名文件冲突时追加时间戳。
+     */
+    private fun moveFilesToDir(sourceDir: java.io.File, targetDir: java.io.File): Boolean {
+        ando.file.core.FileLogger.i("moveFilesToDir: ${sourceDir.absolutePath} → ${targetDir.absolutePath}")
+
+        if (!targetDir.exists() && !targetDir.mkdirs()) {
+            ando.file.core.FileLogger.e("moveFilesToDir: failed to create target dir")
+            return false
+        }
+
+        val files = sourceDir.listFiles()?.filter { it.isFile && !it.name.startsWith(".") } ?: emptyList()
+        val existingNames = targetDir.listFiles()?.filter { it.isFile }?.map { it.name }?.toSet() ?: emptySet()
+
+        for (file in files) {
+            val targetName = if (file.name in existingNames) {
+                val ts = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.getDefault()).format(java.util.Date())
+                "${file.nameWithoutExtension}_$ts.${file.extension}"
+            } else file.name
+            val target = java.io.File(targetDir, targetName)
+            if (!file.renameTo(target)) {
+                if (!copyFileWithMultipleMethods(file, target) || !file.delete()) {
+                    ando.file.core.FileLogger.e("moveFilesToDir: failed to move ${file.name}")
+                    return false
+                }
+            }
+        }
+
+        return deleteDirectory(sourceDir)
+    }
+
+    /**
      * 检查文件夹是否包含媒体文件
      * @param folderPath 要检查的文件夹路径
      * @return 是否包含媒体文件
@@ -164,6 +228,11 @@ object SecureModeManager {
                 if (results.any { !it }) {
                     overallSuccess = false
                     FileLogger.w("Some album operations failed: ${privateAlbumIds.filterIndexed { idx, _ -> !results[idx] }}")
+                }
+
+                // 同化：开启安全模式后，将私密文件夹同目录的同名非点号文件夹合并进来
+                if (isEnabled) {
+                    assimilatePublicAlbums(context, privateAlbumIds)
                 }
 
                 // 持久化安全模式配置（在所有工作完成后反映真实状态）
