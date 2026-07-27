@@ -1920,12 +1920,9 @@ class PhotoViewerActivity : AppCompatActivity() {
                         }
                         MotionEvent.ACTION_UP -> {
                             if (isSeeking) {
-                                if (isInCancelZone) {
-                                    // 在取消区域松手 → 回到起始位置
-                                    player?.seekTo(seekStartPositionMs)
-                                } else {
+                                if (!isInCancelZone) {
                                     performSeek(event.x)
-                                }
+                                } // 取消区域松手 → 不跳转，保持当前播放
                                 hideSeekOverlay()
                                 hideCancelIndicator()
                                 isSeeking = false
