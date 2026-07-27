@@ -12,7 +12,6 @@ import ando.file.core.FileOperator
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
 import com.example.yumoflatimagemanager.data.ConfigMigration
 import com.example.yumoflatimagemanager.data.cache.ImageHashCache
-import com.example.yumoflatimagemanager.data.model.TagDataMigration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -70,21 +69,13 @@ class BackgroundInitService : Service() {
                 android.util.Log.d("BackgroundInitService", "配置迁移完成")
             }
             
-            // 2. 标签数据迁移
-            runCatching {
-                if (!TagDataMigration.isTagMigrationCompleted()) {
-                    TagDataMigration.migrateFromDatabase(this@BackgroundInitService)
-                    android.util.Log.d("BackgroundInitService", "标签迁移完成")
-                }
-            }
-            
-            // 3. 图片哈希缓存
+            // 2. 图片哈希缓存
             runCatching {
                 ImageHashCache.initialize(this@BackgroundInitService)
                 android.util.Log.d("BackgroundInitService", "图片哈希缓存初始化完成")
             }
             
-            // 4. MSAL认证
+            // 3. MSAL认证
             runCatching {
                 MsalAuthManager.initialize(this@BackgroundInitService)
                 android.util.Log.d("BackgroundInitService", "MSAL初始化完成")

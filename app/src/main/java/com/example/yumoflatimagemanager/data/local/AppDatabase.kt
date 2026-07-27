@@ -1,13 +1,11 @@
 package com.example.yumoflatimagemanager.data.local
 
 import android.content.Context
-import android.os.Environment
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
-import java.io.File
 
 @Database(
     entities = [TagEntity::class, MediaTagCrossRef::class, TagReferenceEntity::class, com.example.yumoflatimagemanager.data.WatermarkPreset::class, DeletedImageEntity::class],
@@ -15,6 +13,7 @@ import java.io.File
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
+	// tagDao() 已弃用，仅保留以兼容旧调用方（实际未使用）
 	abstract fun tagDao(): TagDao
 	abstract fun watermarkDao(): WatermarkDao
 	abstract fun deletedImageDao(): DeletedImageDao
