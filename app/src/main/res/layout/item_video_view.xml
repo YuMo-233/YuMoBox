@@ -76,6 +76,36 @@
         </FrameLayout>
     </LinearLayout>
 
+    <!-- 左上角取消指示器（手指移入取消区域时显示） -->
+    <LinearLayout
+        android:id="@+id/cancel_indicator"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:layout_marginTop="12dp"
+        android:layout_marginStart="12dp"
+        android:orientation="horizontal"
+        android:gravity="center"
+        android:background="#E6000000"
+        android:paddingHorizontal="14dp"
+        android:paddingVertical="10dp"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="✕ "
+            android:textColor="#FF4444"
+            android:textSize="16sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="取消调整"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp" />
+    </LinearLayout>
+
     <!-- 右下角全屏切换按钮 - 沉浸式悬浮设计 -->
     <ImageButton
         android:id="@+id/fullscreen_button"
