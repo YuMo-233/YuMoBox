@@ -4005,10 +4005,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         }
         
         showMoveCopyDialog = false
-        showOperationProgressDialog = true
-        operationProgress = 0
-        operationTotal = selectedImages.size
-        currentOperationFileName = ""
         
         // 取消之前的操作
         currentOperationJob?.cancel()
@@ -4016,21 +4012,16 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         currentOperationJob = viewModelScope.launch {
             try {
                 val targetPath = com.example.yumoflatimagemanager.media.FileOperationManager.getAlbumPhysicalPath(context, targetAlbum.name, targetAlbum.isPrivate)
-                android.util.Log.d("MainViewModel", "复制操作目标路径: $targetPath, 相册: ${targetAlbum.name}, isPrivate: ${targetAlbum.isPrivate}")
+                android.util.Log.d("MainViewModel", "移动操作目标路径: $targetPath, 相册: ${targetAlbum.name}, isPrivate: ${targetAlbum.isPrivate}")
                 
                 val result = com.example.yumoflatimagemanager.media.FileOperationManager.moveFilesToAlbum(
                     context = context,
                     images = selectedImages,
                     targetAlbumPath = targetPath,
                     callback = object : com.example.yumoflatimagemanager.media.FileOperationManager.OperationProgressCallback {
-                        override fun onProgress(current: Int, total: Int, fileName: String) {
-                            operationProgress = current
-                            operationTotal = total
-                            currentOperationFileName = fileName
-                        }
+                        override fun onProgress(current: Int, total: Int, fileName: String) {}
                         
                         override fun onCompleted(result: com.example.yumoflatimagemanager.media.FileOperationManager.OperationResult) {
-                            showOperationProgressDialog = false
 
                             // 如果操作成功，刷新媒体内容并退出选择模式
                             if (result.success) {
@@ -4072,7 +4063,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                     }
                 )
             } catch (e: Exception) {
-                showOperationProgressDialog = false
                 
                 // 显示失败提示
                 viewModelScope.launch(Dispatchers.Main) {
@@ -4103,10 +4093,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         }
         
         showMoveCopyDialog = false
-        showOperationProgressDialog = true
-        operationProgress = 0
-        operationTotal = selectedImages.size
-        currentOperationFileName = ""
         
         // 取消之前的操作
         currentOperationJob?.cancel()
@@ -4121,14 +4107,9 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                     images = selectedImages,
                     targetAlbumPath = targetPath,
                     callback = object : com.example.yumoflatimagemanager.media.FileOperationManager.OperationProgressCallback {
-                        override fun onProgress(current: Int, total: Int, fileName: String) {
-                            operationProgress = current
-                            operationTotal = total
-                            currentOperationFileName = fileName
-                        }
+                        override fun onProgress(current: Int, total: Int, fileName: String) {}
                         
                         override fun onCompleted(result: com.example.yumoflatimagemanager.media.FileOperationManager.OperationResult) {
-                            showOperationProgressDialog = false
                             
                             // 如果操作成功，刷新媒体内容并退出选择模式
                             if (result.success) {
@@ -4158,7 +4139,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                     }
                 )
             } catch (e: Exception) {
-                showOperationProgressDialog = false
                 
                 // 显示失败提示
                 viewModelScope.launch(Dispatchers.Main) {
