@@ -69,13 +69,7 @@ fun AlbumDetailLayout(
                 isAlbumEmpty = isAlbumEmpty,
                 showFilterEmptyHint = showFilterEmptyHint,
                 onClearTagFilters = {
-                    // 触发标签抽屉的清除逻辑
-                    val hasSelectedTags = viewModel.tagViewModel.activeTagFilterIds.isNotEmpty() || viewModel.tagViewModel.excludedTagIds.isNotEmpty()
-                    if (hasSelectedTags) {
-                        viewModel.tagViewModel.clearAllTagFilters()
-                    } else {
-                        viewModel.tagViewModel.clearAllTagFilters()
-                    }
+                    viewModel.clearAllTagFilters()
                 },
                 onImageClick = { image -> 
                     // 在非选择模式下，使用 PhotoViewerActivity 查看图片

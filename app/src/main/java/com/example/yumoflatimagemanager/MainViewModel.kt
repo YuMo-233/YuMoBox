@@ -1117,6 +1117,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     // 清除所有标签过滤（别名，供 UI 调用）
     fun clearAllTagFilters() {
         _tagViewModel.clearAllTagFilters()
+        clearFilterCache()
     }
     
     // 保存标签抽屉滚动位置（委托）

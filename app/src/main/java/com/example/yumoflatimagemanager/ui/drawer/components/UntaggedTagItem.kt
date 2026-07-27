@@ -50,11 +50,11 @@ fun UntaggedTagItem(
                 val isActive = viewModel.tagViewModel.activeTagFilterIds.contains(-1L)
                 
                 if (isDoubleClick) {
-                    viewModel.tagViewModel.toggleTagExclusion(-1L)
+                    viewModel.toggleTagExclusion(-1L)
                 } else if (isExcluded || isActive) {
-                    viewModel.tagViewModel.toggleTagFilter(-1L)
+                    viewModel.toggleTagFilter(-1L)
                 } else {
-                    viewModel.tagViewModel.toggleTagFilter(-1L)
+                    viewModel.toggleTagFilter(-1L)
                 }
             }
             .padding(horizontal = 8.dp, vertical = 6.dp),

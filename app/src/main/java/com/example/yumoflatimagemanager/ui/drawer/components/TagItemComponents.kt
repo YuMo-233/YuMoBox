@@ -91,13 +91,13 @@ fun TagItem(
                     
                     if (isDoubleClick) {
                         // 双击：切换排除模式
-                        viewModel.tagViewModel.toggleTagExclusion(tag.id)
+                        viewModel.toggleTagExclusion(tag.id)
                     } else if (isExcluded || isActive) {
                         // 单击：如果已处于排除或激活状态，取消选择
-                        viewModel.tagViewModel.toggleTagFilter(tag.id)
+                        viewModel.toggleTagFilter(tag.id)
                     } else {
                         // 单击：未选择状态，进入激活模式
-                        viewModel.tagViewModel.toggleTagFilter(tag.id)
+                        viewModel.toggleTagFilter(tag.id)
                     }
                 }
                 .padding(horizontal = 8.dp, vertical = 6.dp),
