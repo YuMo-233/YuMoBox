@@ -217,7 +217,8 @@ private fun AlbumEditCard(
                             model = album.coverUri,
                             contentDescription = album.name,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.fillMaxSize(),
+                            forceSmooth = true
                         )
                     }
                 }

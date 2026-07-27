@@ -31,7 +31,8 @@ fun PixelArtAsyncImage(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
-    targetSize: Int? = null
+    targetSize: Int? = null,
+    forceSmooth: Boolean = false
 ) {
     val context = LocalContext.current
     val request = remember(model, targetSize) {
@@ -49,7 +50,7 @@ fun PixelArtAsyncImage(
         contentScale = contentScale,
         success = { state ->
             val d = state.result.drawable
-            if (d is BitmapDrawable && isPixelArt(min(d.bitmap.width, d.bitmap.height))) {
+            if (!forceSmooth && d is BitmapDrawable && isPixelArt(min(d.bitmap.width, d.bitmap.height))) {
                 val bmp = d.bitmap.asImageBitmap()
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val scale = when (contentScale) {

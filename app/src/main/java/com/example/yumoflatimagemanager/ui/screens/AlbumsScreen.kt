@@ -23,6 +23,7 @@ import android.content.res.Configuration
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.data.AlbumType
+import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.ui.components.AlbumCard
 import com.example.yumoflatimagemanager.ui.components.CreateAlbumCard
 import com.example.yumoflatimagemanager.ui.components.RenameAlbumDialog
@@ -60,6 +61,14 @@ fun AlbumsScreen(
 
     val gridState = rememberLazyGridState()
     val configuration = LocalConfiguration.current
+
+    // "所有"相册封面预览：合并公开+私密图片，响应式更新
+    val allAlbumCoverImages = remember {
+        derivedStateOf {
+            val mc = viewModel.mediaContentManager
+            (mc.allImages + mc.allVideos + mc.allPrivateImages).take(4)
+        }
+    }
 
     LaunchedEffect(Unit) {
         val (firstIndex, firstOffset) = viewModel.loadGridScroll()
@@ -189,7 +198,8 @@ fun AlbumsScreen(
                         onAlbumSelect = onAlbumSelect,
                         onAlbumLongClick = onAlbumLongClick,
                         isSelectionMode = isSelectionMode,
-                        isSelected = isAlbumSelected(it)
+                        isSelected = isAlbumSelected(it),
+                        allAlbumCoverImages = if (it.id == "all") allAlbumCoverImages.value else null
                     )
                 }
 
