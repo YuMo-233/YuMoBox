@@ -4031,16 +4031,24 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                         
                         override fun onCompleted(result: com.example.yumoflatimagemanager.media.FileOperationManager.OperationResult) {
                             showOperationProgressDialog = false
-                            
+
                             // 如果操作成功，刷新媒体内容并退出选择模式
                             if (result.success) {
                                 // 记录已移动的图片文件名（移动后不变）
                                 selectedImages.forEach { image ->
                                     addMovedImageName(image.name ?: "")
                                 }
+
+                                // ★ 立即从当前视图移除，用户马上看到图片消失，不等 refreshMedia
+                                val movedIds = selectedImages.map { it.id }.toSet()
+                                viewModelScope.launch(Dispatchers.Main) {
+                                    images = images.filter { it.id !in movedIds }
+                                    _filteredImagesFlow.value = _filteredImagesFlow.value.filter { it.id !in movedIds }
+                                }
+
                                 refreshMedia()
                                 selectionManager.toggleSelectionMode()
-                                
+
                                 // 显示成功提示
                                 val message = "成功移动${selectedImages.size}张图片到${targetAlbum.name}"
                                 viewModelScope.launch(Dispatchers.Main) {
