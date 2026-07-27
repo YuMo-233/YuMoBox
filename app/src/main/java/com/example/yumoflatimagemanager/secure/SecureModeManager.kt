@@ -12,13 +12,18 @@ import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import com.example.yumoflatimagemanager.media.MediaReceiver
 
 /**
  * 安全模式管理器，处理私密相册的相关操作
@@ -28,6 +33,22 @@ object SecureModeManager {
     private const val NOMEDIA_FILENAME = ".nomedia"
     private const val PREF_SECURE_MODE_ENABLED = "secure_mode_enabled"
     private const val PREF_PRIVATE_ALBUMS = "private_albums"
+    private const val ASSIMILATION_INTERVAL_MS = 10 * 60 * 1000L // 10分钟
+
+    // 同化监控
+    private val assimilationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var assimilationJob: Job? = null
+
+    // 媒体变更时触发同化
+    private val assimilationMediaListener = object : MediaReceiver.Companion.MediaChangeListener {
+        override fun onMediaChanged() {
+            triggerAssimilation()
+        }
+    }
+
+    // 缓存 Context（由 toggleSecureModeAsync 传入，供后台监控使用）
+    @Volatile
+    private var cachedContext: Context? = null
 
     /**
      * 同化：开启安全模式后，将每个私密文件夹同目录的同名非点号文件夹合并进来。
@@ -230,9 +251,13 @@ object SecureModeManager {
                     FileLogger.w("Some album operations failed: ${privateAlbumIds.filterIndexed { idx, _ -> !results[idx] }}")
                 }
 
-                // 同化：开启安全模式后，将私密文件夹同目录的同名非点号文件夹合并进来
-                if (isEnabled) {
-                    assimilatePublicAlbums(context, privateAlbumIds)
+                // 管理同化监控（开启时启动定时检查+媒体变更触发，关闭时停止）
+                if (isEnabled && overallSuccess) {
+                    cachedContext = context
+                    startAssimilationWatcher(context, privateAlbumIds)
+                } else if (!isEnabled) {
+                    stopAssimilationWatcher()
+                    cachedContext = null
                 }
 
                 // 持久化安全模式配置（在所有工作完成后反映真实状态）
@@ -271,7 +296,54 @@ object SecureModeManager {
         return true
     }
 
-    
+    // ==================== 同化监控 ====================
+
+    /**
+     * 启动同化监控：定时扫描 + 注册媒体变更监听。
+     * 安全模式开启时自动调用。
+     */
+    private fun startAssimilationWatcher(context: Context, privateAlbumIds: List<String>) {
+        stopAssimilationWatcher()
+        MediaReceiver.registerListener(assimilationMediaListener)
+
+        assimilationJob = assimilationScope.launch {
+            // 首次立即扫描
+            assimilatePublicAlbums(context, privateAlbumIds)
+
+            // 定时扫描
+            while (isActive) {
+                delay(ASSIMILATION_INTERVAL_MS)
+                val ids = getPrivateAlbumIds(context)
+                if (ids.isNotEmpty()) {
+                    assimilatePublicAlbums(context, ids)
+                }
+            }
+        }
+    }
+
+    /**
+     * 停止同化监控。安全模式关闭时自动调用。
+     */
+    private fun stopAssimilationWatcher() {
+        assimilationJob?.cancel()
+        assimilationJob = null
+        MediaReceiver.unregisterListener(assimilationMediaListener)
+    }
+
+    /**
+     * 单次触发同化扫描（由媒体变更监听器调用）。
+     * Context 使用缓存的引用，安全模式下有效。
+     */
+    private fun triggerAssimilation() {
+        val ctx = cachedContext ?: return
+        if (!isSecureModeEnabled(ctx)) return
+        val ids = getPrivateAlbumIds(ctx)
+        if (ids.isEmpty()) return
+        assimilationScope.launch {
+            assimilatePublicAlbums(ctx, ids)
+        }
+    }
+
     
     /**
      * 处理单个相册的隐私设置
