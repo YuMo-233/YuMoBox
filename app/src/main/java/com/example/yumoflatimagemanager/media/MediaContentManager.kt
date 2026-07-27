@@ -493,7 +493,7 @@ class MediaContentManager(private val context: Context) {
     }
 
     /**
-     * 刷新系统相册计数，包含私密相册中的项目
+     * 刷新系统相册计数和封面，包含私密相册中的项目
      * 在 loadPrivateContent 之后调用，确保计数准确
      */
     fun refreshSystemAlbumCounts() {
@@ -507,8 +507,16 @@ class MediaContentManager(private val context: Context) {
         }
         albums = albums.map { album ->
             when (album.id) {
-                "all" -> album.copy(count = allImages.size + allVideos.size + allPrivateImages.size)
-                "video" -> album.copy(count = allVideos.size + privateVideos.size)
+                "all" -> {
+                    val combined = allImages + allVideos + allPrivateImages
+                    val (coverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, combined, com.example.yumoflatimagemanager.data.SortConfig())
+                    album.copy(count = combined.size, coverUri = coverUri)
+                }
+                "video" -> {
+                    val combined = allVideos + privateVideos
+                    val (coverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, combined, com.example.yumoflatimagemanager.data.SortConfig())
+                    album.copy(count = combined.size, coverUri = coverUri)
+                }
                 "screenshots" -> {
                     val normalCount = album.count
                     album.copy(count = normalCount + privateScreenshots.size)
