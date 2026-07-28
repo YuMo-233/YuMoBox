@@ -255,6 +255,8 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     
     
     private var currentOperationJob: kotlinx.coroutines.Job? = null
+    /** 原子锁，防止移动/复制操作重复点击 */
+    private val operationInProgress = java.util.concurrent.atomic.AtomicBoolean(false)
 
     // 标签展开状态与滚动位置持久化key
     private val PREF_ACTIVE_TAGS = PrefKeys.ACTIVE_TAGS
@@ -4033,65 +4035,57 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     }
     
     /**
-     * 执行移动操作
+     * 执行移动操作（带防重复点击和 IO 调度器）
      */
     fun performMoveOperation() {
         val targetAlbum = selectedTargetAlbum ?: return
-        val selectedImages = selectedImages
-        
-        if (selectedImages.isEmpty()) {
-            return
-        }
-        
+        // ★ 在 Main 上快照选中列表（只需一次）
+        val snapshotImages = selectedImages
+        if (snapshotImages.isEmpty()) return
+
         if (!ensureManageAllFilesPermissionForFileOps()) {
             showMoveCopyDialog = false
             return
         }
-        
         showMoveCopyDialog = false
-        
-        // 取消之前的操作
+
+        // ★ 原子防重入：正在执行时直接忽略后续点击
+        if (!operationInProgress.compareAndSet(false, true)) {
+            android.util.Log.w("MainViewModel", "移动操作正在进行中，忽略重复点击")
+            return
+        }
+
+        // 取消先前的 job（确保安全）
         currentOperationJob?.cancel()
-        
-        currentOperationJob = viewModelScope.launch {
+        currentOperationJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 val targetPath = com.example.yumoflatimagemanager.media.FileOperationManager.getAlbumPhysicalPath(context, targetAlbum.name, targetAlbum.isPrivate)
                 android.util.Log.d("MainViewModel", "移动操作目标路径: $targetPath, 相册: ${targetAlbum.name}, isPrivate: ${targetAlbum.isPrivate}")
-                
+
                 val result = com.example.yumoflatimagemanager.media.FileOperationManager.moveFilesToAlbum(
                     context = context,
-                    images = selectedImages,
+                    images = snapshotImages,
                     targetAlbumPath = targetPath,
                     callback = object : com.example.yumoflatimagemanager.media.FileOperationManager.OperationProgressCallback {
                         override fun onProgress(current: Int, total: Int, fileName: String) {}
-                        
+
                         override fun onCompleted(result: com.example.yumoflatimagemanager.media.FileOperationManager.OperationResult) {
+                            // ★ 通过 Main 协程更新 UI（回调非挂起函数）
+                            viewModelScope.launch(Dispatchers.Main) {
+                                if (result.success) {
+                                    snapshotImages.forEach { image ->
+                                        addMovedImageName(image.name ?: "")
+                                    }
+                                    removeImagesFromView(snapshotImages.map { it.id }.toSet())
+                                    refreshMedia()
+                                    selectionManager.toggleSelectionMode()
 
-                            // 如果操作成功，刷新媒体内容并退出选择模式
-                            if (result.success) {
-                                // 记录已移动的图片文件名（移动后不变）
-                                selectedImages.forEach { image ->
-                                    addMovedImageName(image.name ?: "")
-                                }
-
-                                // 立即从当前视图移除，用户马上看到图片消失，不等 refreshMedia
-                                removeImagesFromView(selectedImages.map { it.id }.toSet())
-
-                                refreshMedia()
-                                selectionManager.toggleSelectionMode()
-
-                                // 显示成功提示
-                                val message = "成功移动${selectedImages.size}张图片到${targetAlbum.name}"
-                                viewModelScope.launch(Dispatchers.Main) {
                                     android.widget.Toast.makeText(
                                         context,
-                                        message,
+                                        "成功移动${snapshotImages.size}张图片到${targetAlbum.name}",
                                         android.widget.Toast.LENGTH_SHORT
                                     ).show()
-                                }
-                            } else {
-                                // 显示失败提示
-                                viewModelScope.launch(Dispatchers.Main) {
+                                } else {
                                     android.widget.Toast.makeText(
                                         context,
                                         "移动操作失败: ${result.message}",
@@ -4103,72 +4097,64 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                     }
                 )
             } catch (e: Exception) {
-                
-                // 显示失败提示
-                viewModelScope.launch(Dispatchers.Main) {
+                withContext(Dispatchers.Main) {
                     android.widget.Toast.makeText(
                         context,
                         "移动操作失败: ${e.message}",
                         android.widget.Toast.LENGTH_LONG
                     ).show()
                 }
+            } finally {
+                // ★ 解锁
+                operationInProgress.set(false)
             }
         }
     }
     
     /**
-     * 执行复制操作
+     * 执行复制操作（带防重复点击和 IO 调度器）
      */
     fun performCopyOperation() {
         val targetAlbum = selectedTargetAlbum ?: return
-        val selectedImages = selectedImages
-        
-        if (selectedImages.isEmpty()) {
-            return
-        }
-        
+        val snapshotImages = selectedImages
+        if (snapshotImages.isEmpty()) return
+
         if (!ensureManageAllFilesPermissionForFileOps()) {
             showMoveCopyDialog = false
             return
         }
-        
         showMoveCopyDialog = false
-        
-        // 取消之前的操作
+
+        if (!operationInProgress.compareAndSet(false, true)) {
+            android.util.Log.w("MainViewModel", "复制操作正在进行中，忽略重复点击")
+            return
+        }
+
         currentOperationJob?.cancel()
-        
-        currentOperationJob = viewModelScope.launch {
+        currentOperationJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 val targetPath = com.example.yumoflatimagemanager.media.FileOperationManager.getAlbumPhysicalPath(context, targetAlbum.name, targetAlbum.isPrivate)
                 android.util.Log.d("MainViewModel", "复制操作目标路径: $targetPath, 相册: ${targetAlbum.name}, isPrivate: ${targetAlbum.isPrivate}")
 
                 val result = com.example.yumoflatimagemanager.media.FileOperationManager.copyFilesToAlbum(
                     context = context,
-                    images = selectedImages,
+                    images = snapshotImages,
                     targetAlbumPath = targetPath,
                     callback = object : com.example.yumoflatimagemanager.media.FileOperationManager.OperationProgressCallback {
                         override fun onProgress(current: Int, total: Int, fileName: String) {}
-                        
+
                         override fun onCompleted(result: com.example.yumoflatimagemanager.media.FileOperationManager.OperationResult) {
-                            
-                            // 复制不改变当前视图，无需 removeImagesFromView
-                            // 后台 refreshMedia 保证目标相册能显示新文件
-                            if (result.success) {
-                                refreshMedia()
-                                selectionManager.toggleSelectionMode()
-                                
-                                // 显示成功提示
-                                val message = "成功复制${selectedImages.size}张图片到${targetAlbum.name}"
-                                viewModelScope.launch(Dispatchers.Main) {
+                            viewModelScope.launch(Dispatchers.Main) {
+                                if (result.success) {
+                                    refreshMedia()
+                                    selectionManager.toggleSelectionMode()
+
                                     android.widget.Toast.makeText(
                                         context,
-                                        message,
+                                        "成功复制${snapshotImages.size}张图片到${targetAlbum.name}",
                                         android.widget.Toast.LENGTH_SHORT
                                     ).show()
-                                }
-                            } else {
-                                // 显示失败提示
-                                viewModelScope.launch(Dispatchers.Main) {
+                                } else {
                                     android.widget.Toast.makeText(
                                         context,
                                         "复制操作失败: ${result.message}",
@@ -4180,15 +4166,15 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                     }
                 )
             } catch (e: Exception) {
-                
-                // 显示失败提示
-                viewModelScope.launch(Dispatchers.Main) {
+                withContext(Dispatchers.Main) {
                     android.widget.Toast.makeText(
                         context,
                         "复制操作失败: ${e.message}",
                         android.widget.Toast.LENGTH_LONG
                     ).show()
                 }
+            } finally {
+                operationInProgress.set(false)
             }
         }
     }
