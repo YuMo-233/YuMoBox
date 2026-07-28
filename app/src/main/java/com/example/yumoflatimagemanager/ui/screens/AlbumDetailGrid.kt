@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.material3.*
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.text.style.TextAlign
@@ -69,7 +70,16 @@ fun AlbumDetailGrid(
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
     val density = LocalDensity.current.density
-    
+
+    // 底部额外滚动空间 ≈ 一行网格高度，使滚动到最下面还能再滚一行
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp.toFloat()
+    val extraBottomScroll = remember(gridColumnCount, screenWidthDp) {
+        val spacingDp = 2f
+        val cellWidthDp = (screenWidthDp - (gridColumnCount - 1) * spacingDp) / gridColumnCount
+        // 一行高度 = 单元格(正方形) + 垂直间距
+        (cellWidthDp + spacingDp).coerceAtLeast(80f).dp
+    }
+
     
     // 滑动选择处理器（参考 PictureSelector 的实现）
     val slideSelectionHandler = remember(selectionManager, lazyGridState, context) {
@@ -196,7 +206,7 @@ fun AlbumDetailGrid(
             LazyVerticalGrid(
                 state = lazyGridState,
                 columns = GridCells.Fixed(gridColumnCount),
-                contentPadding = PaddingValues(top = 120.dp, bottom = 16.dp),
+                contentPadding = PaddingValues(top = 120.dp, bottom = extraBottomScroll),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier
@@ -268,7 +278,7 @@ fun AlbumDetailGrid(
             LazyVerticalGrid(
         state = lazyGridState,
         columns = GridCells.Fixed(gridColumnCount),
-        contentPadding = PaddingValues(top = 120.dp, bottom = 16.dp),
+        contentPadding = PaddingValues(top = 120.dp, bottom = extraBottomScroll),
         verticalArrangement = Arrangement.spacedBy(2.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         // 性能优化配置 - 参考 PictureSelector
