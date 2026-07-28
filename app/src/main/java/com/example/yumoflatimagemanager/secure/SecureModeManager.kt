@@ -387,8 +387,13 @@ object SecureModeManager {
         } else {
             // 禁用安全模式：优先找点号路径（私密文件夹）
             if (!albumId.startsWith(".")) {
-                allPaths.addAll(AlbumPathManager.getAllAlbumRealPaths(context, ".$albumId"))
+                val dotId = ".$albumId"
+                // ① 尝试 MediaStore 查询（可能因 .nomedia 不返回结果）
+                allPaths.addAll(AlbumPathManager.getAllAlbumRealPaths(context, dotId))
+                // ② ★ 文件系统扫描所有存储卷，补全 MediaStore 漏掉的路径
+                allPaths.addAll(scanPrivateFolderPaths(context, dotId))
             }
+            // ③ 仍为空 → 尝试非点号路径
             if (allPaths.isEmpty()) {
                 allPaths.addAll(AlbumPathManager.getAllAlbumRealPaths(context, albumId))
             }
@@ -1001,6 +1006,60 @@ object SecureModeManager {
      */
     fun isAlbumPrivate(context: Context, albumId: String): Boolean {
         return getPrivateAlbumIds(context).contains(albumId)
+    }
+
+    // ==================== 文件系统扫描（绕过 MediaStore） ====================
+
+    /**
+     * 直接扫描文件系统查找私密文件夹路径（绕过 MediaStore）。
+     * 私密文件夹有 .nomedia + 点号前缀，MediaStore 不索引，必须扫文件系统。
+     * @param context 上下文
+     * @param privateAlbumId 带点号的相册 ID，如 ".test"
+     * @return 所有匹配的文件系统目录路径
+     */
+    private fun scanPrivateFolderPaths(context: Context, privateAlbumId: String): List<String> {
+        val results = mutableListOf<String>()
+        if (!privateAlbumId.startsWith(".")) return results
+
+        // 收集所有存储根目录
+        val roots = mutableSetOf<java.io.File>()
+        // 主存储
+        try {
+            val primary = Environment.getExternalStorageDirectory()
+            if (primary.exists()) roots.add(primary)
+        } catch (_: Exception) {}
+
+        // 通过 getExternalFilesDirs 发现所有外部卷（含 SD 卡）
+        try {
+            val filesDirs = context.getExternalFilesDirs(null)
+            filesDirs.forEach { dir ->
+                if (dir != null && dir.exists()) {
+                    // 从 /storage/XXXX/Android/data/... 回溯到 /storage/XXXX
+                    var p = dir.parentFile
+                    while (p != null && p.name != "Android") { p = p.parentFile }
+                    p?.parentFile?.let { if (it.exists()) roots.add(it) }
+                }
+            }
+        } catch (_: Exception) {}
+
+        // 在每个根下搜索私密文件夹
+        for (root in roots) {
+            if (!root.exists() || !root.isDirectory) continue
+            val dirsToCheck = listOf(
+                java.io.File(root, privateAlbumId),
+                java.io.File(root, "DCIM/$privateAlbumId"),
+                java.io.File(root, "Pictures/$privateAlbumId"),
+                java.io.File(root, "Download/$privateAlbumId"),
+                java.io.File(root, "YuMoBox/$privateAlbumId")
+            )
+            for (dir in dirsToCheck) {
+                if (dir.exists() && dir.isDirectory && dir.absolutePath !in results) {
+                    FileLogger.i("scanPrivateFolderPaths found: ${dir.absolutePath}")
+                    results.add(dir.absolutePath)
+                }
+            }
+        }
+        return results
     }
 
     // ==================== 时间戳元数据缓存 ====================
