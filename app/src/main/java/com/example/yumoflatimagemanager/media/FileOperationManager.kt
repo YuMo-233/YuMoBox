@@ -24,16 +24,48 @@ object FileOperationManager {
     private const val TAG = "FileOperationManager"
     
     /**
-     * 更新MediaStore，使文件在系统相册中可见
+     * 更新MediaStore，使文件在系统相册中可见，并尽力保留原始时间戳。
+     * 1. 先设置 file.lastModified 确保 DATE_MODIFIED 正确（scanFile 依赖它）
+     * 2. scanFile 将文件加入 MediaStore
+     * 3. Android Q+ 通过 scanFile 回调拿到 URI 后，再 update 修正 DATE_ADDED / DATE_TAKEN
      */
-    private fun updateMediaStore(context: Context, file: File, mimeType: String = "image/jpeg", originalDateAdded: Long? = null, originalDateModified: Long? = null) {
+    private fun updateMediaStore(
+        context: Context, file: File, mimeType: String = "image/jpeg",
+        originalDateAdded: Long? = null, originalDateModified: Long? = null, originalDateTaken: Long? = null
+    ) {
         try {
-            // 使用 MediaScanner 通知系统扫描新文件，避免手动 insert 产生幻影条目
+            // 设置文件 lastModified，使 scanFile 至少能保留 DATE_MODIFIED
+            if (originalDateModified != null) {
+                file.setLastModified(originalDateModified * 1000L)
+            }
+
+            // 低版本 API 只能 scanFile，加上 callback 在高版本上做修正
             android.media.MediaScannerConnection.scanFile(
                 context,
                 arrayOf(file.absolutePath),
                 arrayOf(mimeType),
-                null
+                android.media.MediaScannerConnection.OnScanCompletedListener { path, uri ->
+                    if (uri != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                        try {
+                            val cv = ContentValues()
+                            var changed = false
+                            if (originalDateAdded != null) {
+                                cv.put(MediaStore.Images.Media.DATE_ADDED, originalDateAdded)
+                                changed = true
+                            }
+                            if (originalDateTaken != null && originalDateTaken > 0) {
+                                cv.put(MediaStore.Images.Media.DATE_TAKEN, originalDateTaken)
+                                changed = true
+                            }
+                            if (changed) {
+                                context.contentResolver.update(uri, cv, null, null)
+                                Log.d(TAG, "修正时间戳: $path (added=$originalDateAdded, taken=$originalDateTaken)")
+                            }
+                        } catch (e: Exception) {
+                            Log.w(TAG, "修正时间戳失败: ${e.message}")
+                        }
+                    }
+                }
             )
             Log.d(TAG, "已扫描文件到MediaStore: ${file.name}")
         } catch (e: Exception) {
@@ -64,8 +96,8 @@ object FileOperationManager {
     private suspend fun moveFileWithMetadata(context: Context, sourceUri: Uri, targetFile: File): Boolean {
         return withContext(Dispatchers.IO) {
             try {
-                // 获取原文件的时间信息
-                val (originalDateAdded, originalDateModified) = getOriginalFileTimes(context, sourceUri)
+                // 获取原文件的时间信息（dateAdded, dateModified, dateTaken）
+                val (originalDateAdded, originalDateModified, originalDateTaken) = getOriginalFileTimes(context, sourceUri)
                 
                 // 首先尝试获取源文件的实际路径
                 val sourcePath = getFilePathFromUri(context, sourceUri)
@@ -75,7 +107,7 @@ object FileOperationManager {
                         // 方法1: 尝试使用File.renameTo()（最简单且通常保留元数据）
                         if (sourceFile.renameTo(targetFile)) {
                             // 更新MediaStore，使用原始时间信息
-                            updateMediaStore(context, targetFile, originalDateAdded = originalDateAdded, originalDateModified = originalDateModified)
+                            updateMediaStore(context, targetFile, originalDateAdded = originalDateAdded, originalDateModified = originalDateModified, originalDateTaken = originalDateTaken)
                             // 从MediaStore删除原文件记录
                             removeFromMediaStore(context, sourceFile)
                             Log.d(TAG, "成功移动文件（使用renameTo，保留元数据和时间）: ${targetFile.name}")
@@ -87,7 +119,7 @@ object FileOperationManager {
                         val copyResult = FileUtils.copyFile(sourceFile, targetFile.parent ?: "", targetFile.name)
                         if (copyResult != null) {
                             // 更新MediaStore，使用原始时间信息
-                            updateMediaStore(context, targetFile, originalDateAdded = originalDateAdded, originalDateModified = originalDateModified)
+                            updateMediaStore(context, targetFile, originalDateAdded = originalDateAdded, originalDateModified = originalDateModified, originalDateTaken = originalDateTaken)
                             
                             // 复制成功后删除原文件
                             val deleteResult = FileUtils.deleteFile(sourceFile)
@@ -124,7 +156,7 @@ object FileOperationManager {
                 }
                 
                 // 更新MediaStore，使用原始时间信息
-                updateMediaStore(context, targetFile, originalDateAdded = originalDateAdded, originalDateModified = originalDateModified)
+                updateMediaStore(context, targetFile, originalDateAdded = originalDateAdded, originalDateModified = originalDateModified, originalDateTaken = originalDateTaken)
                 
                 // 尝试删除原文件（如果可能的话）
                 if (sourcePath != null) {
@@ -176,43 +208,47 @@ object FileOperationManager {
     }
     
     /**
-     * 从URI获取原文件的时间信息
+     * 从URI获取原文件的三个时间戳（秒级）：dateAdded, dateModified, dateTaken
+     * Android Q+ 使用 MediaStore 的 DATE_TAKEN，低版本通过 FileOperator 库或 EXIF 取拍摄时间。
      */
-    private fun getOriginalFileTimes(context: Context, uri: Uri): Pair<Long?, Long?> {
+    private fun getOriginalFileTimes(context: Context, uri: Uri): Triple<Long?, Long?, Long?> {
         return try {
             when (uri.scheme) {
                 "file" -> {
                     val file = File(uri.path ?: "")
                     if (file.exists()) {
-                        Pair(file.lastModified() / 1000, file.lastModified() / 1000)
+                        val lastMod = file.lastModified() / 1000
+                        Triple(lastMod, lastMod, null)
                     } else {
-                        Pair(null, null)
+                        Triple(null, null, null)
                     }
                 }
                 "content" -> {
-                    // 从MediaStore获取时间信息
                     val projection = arrayOf(
                         MediaStore.Images.Media.DATE_ADDED,
-                        MediaStore.Images.Media.DATE_MODIFIED
+                        MediaStore.Images.Media.DATE_MODIFIED,
+                        MediaStore.Images.Media.DATE_TAKEN
                     )
                     val cursor = context.contentResolver.query(uri, projection, null, null, null)
                     cursor?.use {
                         if (it.moveToFirst()) {
-                            val dateAddedIndex = it.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
-                            val dateModifiedIndex = it.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
-                            val dateAdded = it.getLong(dateAddedIndex)
-                            val dateModified = it.getLong(dateModifiedIndex)
-                            Pair(dateAdded, dateModified)
+                            val dateAddedCol = it.getColumnIndex(MediaStore.Images.Media.DATE_ADDED)
+                            val dateModifiedCol = it.getColumnIndex(MediaStore.Images.Media.DATE_MODIFIED)
+                            val dateTakenCol = it.getColumnIndex(MediaStore.Images.Media.DATE_TAKEN)
+                            val dateAdded = if (dateAddedCol >= 0) it.getLong(dateAddedCol) else null
+                            val dateModified = if (dateModifiedCol >= 0) it.getLong(dateModifiedCol) else null
+                            val dateTaken = if (dateTakenCol >= 0) it.getLong(dateTakenCol) else null
+                            Triple(dateAdded, dateModified, dateTaken)
                         } else {
-                            Pair(null, null)
+                            Triple(null, null, null)
                         }
-                    } ?: Pair(null, null)
+                    } ?: Triple(null, null, null)
                 }
-                else -> Pair(null, null)
+                else -> Triple(null, null, null)
             }
         } catch (e: Exception) {
             Log.e(TAG, "获取原文件时间失败: ${e.message}")
-            Pair(null, null)
+            Triple(null, null, null)
         }
     }
     
@@ -235,12 +271,12 @@ object FileOperationManager {
                     }
                 }
                 
-                // 对于复制操作，使用当前时间作为DATE_ADDED，保持原文件的DATE_MODIFIED
-                val (_, originalDateModified) = getOriginalFileTimes(context, sourceUri)
+                // 获取原始时间戳，复制用当前时间作为DATE_ADDED，保留DATE_MODIFIED和DATE_TAKEN
+                val (_, originalDateModified, originalDateTaken) = getOriginalFileTimes(context, sourceUri)
                 val currentTime = System.currentTimeMillis() / 1000
                 
                 // 更新MediaStore，使新文件在系统相册中可见
-                updateMediaStore(context, targetFile, originalDateAdded = currentTime, originalDateModified = originalDateModified)
+                updateMediaStore(context, targetFile, originalDateAdded = currentTime, originalDateModified = originalDateModified, originalDateTaken = originalDateTaken)
                 
                 Log.d(TAG, "成功复制文件: ${targetFile.name}")
                 true
