@@ -425,46 +425,53 @@ class PhotoViewerActivity : AppCompatActivity() {
             }
         }
 
-        // Histogram
+        // Histogram - 使用 inSampleSize 避免大圖 OOM
         try {
-            val bitmap = contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream)?.let { bmp ->
-                    val maxDim = 200
-                    val scale = minOf(maxDim.toFloat() / bmp.width, maxDim.toFloat() / bmp.height, 1f)
-                    Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), false)
-                }
+            // 先讀邊界
+            val boundsOpts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use { stream ->
+                android.graphics.BitmapFactory.decodeStream(stream, null, boundsOpts)
             }
-            if (bitmap != null) {
-                val pixels = IntArray(bitmap.width * bitmap.height)
-                bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-                val r = IntArray(256)
-                val g = IntArray(256)
-                val b = IntArray(256)
-                for (p in pixels) {
-                    r[Color.red(p)]++
-                    g[Color.green(p)]++
-                    b[Color.blue(p)]++
+            val bw = boundsOpts.outWidth
+            val bh = boundsOpts.outHeight
+            if (bw > 0 && bh > 0) {
+                val maxDim = 200
+                val sampleSize = maxOf(1, kotlin.math.ceil(kotlin.math.max(bw.toDouble(), bh.toDouble()) / maxDim).toInt())
+                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                val bitmap = contentResolver.openInputStream(uri)?.use { stream ->
+                    android.graphics.BitmapFactory.decodeStream(stream, null, opts)
                 }
-                // Reduce to 64 bins for performance
-                val bins = 64
-                val rB = IntArray(bins)
-                val gB = IntArray(bins)
-                val bB = IntArray(bins)
-                val binSize = 256 / bins
-                for (i in 0 until bins) {
-                    for (j in 0 until binSize) {
-                        val idx = i * binSize + j
-                        if (idx < 256) {
-                            rB[i] += r[idx]
-                            gB[i] += g[idx]
-                            bB[i] += b[idx]
+                if (bitmap != null) {
+                    val pixels = IntArray(bitmap.width * bitmap.height)
+                    bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                    val r = IntArray(256)
+                    val g = IntArray(256)
+                    val b = IntArray(256)
+                    for (p in pixels) {
+                        r[Color.red(p)]++
+                        g[Color.green(p)]++
+                        b[Color.blue(p)]++
+                    }
+                    val bins = 64
+                    val rB = IntArray(bins)
+                    val gB = IntArray(bins)
+                    val bB = IntArray(bins)
+                    val binSize = 256 / bins
+                    for (i in 0 until bins) {
+                        for (j in 0 until binSize) {
+                            val idx = i * binSize + j
+                            if (idx < 256) {
+                                rB[i] += r[idx]
+                                gB[i] += g[idx]
+                                bB[i] += b[idx]
+                            }
                         }
                     }
+                    histogramR = rB
+                    histogramG = gB
+                    histogramB = bB
+                    bitmap.recycle()
                 }
-                histogramR = rB
-                histogramG = gB
-                histogramB = bB
-                bitmap.recycle()
             }
         } catch (e: Exception) {
             android.util.Log.e("PhotoViewer", "Failed to compute histogram: ${e.message}")
