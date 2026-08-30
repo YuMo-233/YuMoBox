@@ -71,6 +71,16 @@ fun TagSelectionScreen(
         onCancel()
     }
     
+    // 确认/移除时同样先关闭输入法，与取消行为保持一致
+    val confirmWithKeyboard: () -> Unit = {
+        keyboardController?.hide()
+        onConfirm()
+    }
+    val removeWithKeyboard: () -> Unit = {
+        keyboardController?.hide()
+        onRemove()
+    }
+    
     // 处理系统返回键
     BackHandler {
         dismissWithKeyboard()
@@ -381,7 +391,7 @@ fun TagSelectionScreen(
                 ) {
                     // 移除按钮（左下角）
                     TextButton(
-                        onClick = onRemove,
+                        onClick = removeWithKeyboard,
                         enabled = selectedTagIds.isNotEmpty()
                     ) {
                         Text("移除")
@@ -396,7 +406,7 @@ fun TagSelectionScreen(
                     
                     // 确定按钮
                     TextButton(
-                        onClick = onConfirm,
+                        onClick = confirmWithKeyboard,
                         enabled = selectedTagIds.isNotEmpty()
                     ) {
                         Text("确定")

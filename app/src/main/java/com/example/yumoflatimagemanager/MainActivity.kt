@@ -73,6 +73,7 @@ import kotlinx.coroutines.delay
 import android.content.Intent
 import android.net.Uri
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import android.provider.MediaStore
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
@@ -231,6 +232,13 @@ class MainActivity : ComponentActivity() {
         HomeScreenSnapshotManager.captureSnapshot(this)
     }
     
+    override fun onResume() {
+        super.onResume()
+        // 切回前台时主动隐藏输入法，避免残留焦点把键盘带回来
+        WindowCompat.getInsetsController(window, window.decorView)
+            .hide(WindowInsetsCompat.Type.ime())
+    }
+
     override fun onPause() {
         super.onPause()
         captureHomeScreenSnapshotIfOnAlbums()
