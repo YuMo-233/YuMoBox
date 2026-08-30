@@ -73,6 +73,25 @@ object PinyinUtils {
     }
 
     /**
+     * 多关键词匹配（OR 语义）：按空白拆分 query，texts 中任一文本命中任一关键词即匹配。
+     * 返回所有命中里评分最高的结果，用于排序。
+     */
+    fun matchMultiTerm(texts: List<String>, query: String): PinyinMatchResult {
+        val terms = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (terms.isEmpty()) return PinyinMatchResult(true, SCORE_EXACT_PINYIN, 0)
+        var best: PinyinMatchResult? = null
+        for (term in terms) {
+            for (text in texts) {
+                val result = matchWithScore(text, term)
+                if (result.matched && (best == null || result.score > best.score)) {
+                    best = result
+                }
+            }
+        }
+        return best ?: PinyinMatchResult(false, SCORE_NO_MATCH)
+    }
+
+    /**
      * 获取拼音数组
      * "中文" → ["zhong", "wen"]
      * 非汉字保留原字符，emoji 查映射表

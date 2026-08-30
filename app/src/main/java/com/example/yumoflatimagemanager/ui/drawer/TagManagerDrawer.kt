@@ -267,7 +267,7 @@ private fun TagManagerContent(
 
                 // 搜索时基于所有标签，使用拼音匹配 + 相似度排序
                 val scored = tags.mapNotNull { tagWithChildren ->
-                    val result = PinyinUtils.matchWithScore(tagWithChildren.tag.name, searchQuery)
+                    val result = PinyinUtils.matchMultiTerm(listOf(tagWithChildren.tag.name), searchQuery)
                     if (result.matched) tagWithChildren to result.score else null
                 }
 

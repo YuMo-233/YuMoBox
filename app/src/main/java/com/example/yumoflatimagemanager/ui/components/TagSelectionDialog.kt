@@ -704,14 +704,6 @@ private fun TagSelectionLeafItem(
 
 // 工具：树匹配（名称包含任一层），带拼音评分
 private fun matchTreeWithScore(node: TagWithChildren, query: String): PinyinUtils.PinyinMatchResult {
-    var bestResult = PinyinUtils.PinyinMatchResult(false, 0)
-    val mainResult = PinyinUtils.matchWithScore(node.tag.name, query)
-    if (mainResult.matched) bestResult = mainResult
-    for (child in node.children) {
-        val childResult = PinyinUtils.matchWithScore(child.name, query)
-        if (childResult.matched && childResult.score > bestResult.score) {
-            bestResult = childResult
-        }
-    }
-    return bestResult
+    val texts = listOf(node.tag.name) + node.children.map { it.name }
+    return PinyinUtils.matchMultiTerm(texts, query)
 }

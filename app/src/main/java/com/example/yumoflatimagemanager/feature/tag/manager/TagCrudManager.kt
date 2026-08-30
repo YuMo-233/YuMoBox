@@ -43,6 +43,9 @@ class TagCrudManager(
         if (name.isBlank()) {
             return "标签名称不能为空"
         }
+        if (name.any { it.isWhitespace() }) {
+            return "标签名称不能包含空格"
+        }
         
         return null
     }

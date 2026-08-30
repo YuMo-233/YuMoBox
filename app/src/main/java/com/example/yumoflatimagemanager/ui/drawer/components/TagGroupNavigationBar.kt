@@ -345,7 +345,7 @@ fun TagGroupNavigationBar(
                             allTags
                         } else {
                             allTags.mapNotNull { tag ->
-                                val result = com.example.yumoflatimagemanager.utils.PinyinUtils.matchWithScore(tag.name, tagSearchQuery)
+                                val result = com.example.yumoflatimagemanager.utils.PinyinUtils.matchMultiTerm(listOf(tag.name), tagSearchQuery)
                                 if (result.matched) tag to result.score else null
                             }.sortedByDescending { it.second }.map { it.first }
                         }

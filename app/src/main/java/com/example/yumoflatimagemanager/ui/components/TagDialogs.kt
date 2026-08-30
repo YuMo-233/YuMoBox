@@ -69,12 +69,15 @@ fun RenameTagDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    if (newName.isBlank()) {
+                    val trimmed = newName.trim()
+                    if (trimmed.isBlank()) {
                         error = "标签名称不能为空"
-                    } else if (newName == tag.name) {
+                    } else if (trimmed.any { it.isWhitespace() }) {
+                        error = "标签名称不能包含空格"
+                    } else if (trimmed == tag.name) {
                         error = "名称未改变"
                     } else {
-                        onConfirm(newName)
+                        onConfirm(trimmed)
                     }
                 }
             ) {

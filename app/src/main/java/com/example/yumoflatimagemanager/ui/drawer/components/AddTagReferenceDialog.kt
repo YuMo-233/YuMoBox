@@ -44,7 +44,7 @@ fun AddTagReferenceDialog(
             available
         } else {
             available.mapNotNull { tag ->
-                val result = PinyinUtils.matchWithScore(tag.name, searchQuery)
+                val result = PinyinUtils.matchMultiTerm(listOf(tag.name), searchQuery)
                 if (result.matched) tag to result.score else null
             }.sortedByDescending { it.second }.map { it.first }
         }
