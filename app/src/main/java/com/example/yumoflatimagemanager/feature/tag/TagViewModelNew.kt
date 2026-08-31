@@ -19,6 +19,8 @@ import com.example.yumoflatimagemanager.feature.tag.manager.TagSortManager
 import com.example.yumoflatimagemanager.feature.tag.manager.TagStatisticsManager
 import com.example.yumoflatimagemanager.feature.tag.model.BatchResult
 import com.example.yumoflatimagemanager.feature.tag.model.DeletedTagGroupCache
+import com.example.yumoflatimagemanager.feature.tag.model.TagBatchAddResult
+import com.example.yumoflatimagemanager.feature.tag.model.TagFlashResult
 import com.example.yumoflatimagemanager.feature.tag.state.TagDialogState
 import com.example.yumoflatimagemanager.feature.tag.state.TagState
 import com.example.yumoflatimagemanager.media.MediaContentManager
@@ -354,21 +356,21 @@ class TagViewModelNew(
             }
             
             val result = batchAddTagToMedia(targets, tagId)
+            val addedCount = result.addedMediaPaths.size
+            val skippedCount = result.skippedMediaPaths.size
             
-            if (result.successCount > 0) {
+            if (addedCount > 0) {
                 statisticsManager.clearTagStatisticsCacheForTag(tagId)
                 statisticsManager.clearTagStatisticsCacheForTag(-1L)
             }
             
             withContext(Dispatchers.Main) {
-                val message = if (result.failureCount > 0) {
-                    if (result.successCount > 0) {
-                        "已添加${result.successCount}张图片到${tagName}，${result.failureCount}张失败"
-                    } else {
-                        "添加失败：${tagName}标签添加失败"
-                    }
-                } else {
-                    "已添加${result.successCount}张图片到${tagName}"
+                val message = when {
+                    result.failureCount > 0 && addedCount > 0 -> "已添加${addedCount}张图片到${tagName}，${skippedCount}张已存在，${result.failureCount}张失败"
+                    result.failureCount > 0 -> "添加失败：${tagName}标签添加失败"
+                    addedCount > 0 && skippedCount > 0 -> "已添加${addedCount}张图片到${tagName}，${skippedCount}张已存在"
+                    addedCount > 0 -> "已添加${addedCount}张图片到${tagName}"
+                    else -> "选中的图片都已有标签 ${tagName}"
                 }
                 
                 Toast.makeText(
@@ -416,17 +418,19 @@ class TagViewModelNew(
         }
     }
     
-    private suspend fun batchAddTagToMedia(images: List<ImageItem>, tagId: Long): BatchResult {
-        var successCount = 0
+    private suspend fun batchAddTagToMedia(images: List<ImageItem>, tagId: Long): TagBatchAddResult {
+        val addedPaths = mutableListOf<String>()
+        val skippedPaths = mutableListOf<String>()
         var failureCount = 0
         val batchSize = 20
         val batches = images.chunked(batchSize)
         
         for (batch in batches) {
             for (image in batch) {
+                val uri = image.uri.toString()
                 try {
-                    tagRepo.addTagToMedia(image.uri.toString(), tagId)
-                    successCount++
+                    val added = tagRepo.addTagToMedia(uri, tagId)
+                    if (added) addedPaths.add(uri) else skippedPaths.add(uri)
                 } catch (e: Exception) {
                     failureCount++
                     println("ERROR: 添加标签失败 - 图片: ${image.uri}, 标签ID: $tagId, 错误: ${e.message}")
@@ -434,7 +438,37 @@ class TagViewModelNew(
             }
         }
         
-        return BatchResult(successCount, failureCount)
+        return TagBatchAddResult(addedPaths, skippedPaths, failureCount)
+    }
+
+    /**
+     * 批量给选中图片添加多个标签，聚合新增/已存在/失败结果，用于闪烁反馈与文案
+     */
+    suspend fun addTagsToSelectedImagesBatch(tagIds: List<Long>, targets: List<ImageItem>): TagFlashResult = withContext(Dispatchers.IO) {
+        val greenUris = mutableSetOf<String>()
+        val redUris = mutableSetOf<String>()
+        var failureCount = 0
+        val tagNames = mutableListOf<String>()
+        for (tagId in tagIds) {
+            if (tagId == -1L) continue
+            val tagName = try {
+                tagRepo.getTagById(tagId)?.name ?: "未知标签"
+            } catch (e: Exception) {
+                "标签"
+            }
+            val result = batchAddTagToMedia(targets, tagId)
+            greenUris.addAll(result.addedMediaPaths)
+            redUris.addAll(result.skippedMediaPaths)
+            failureCount += result.failureCount
+            if (result.addedMediaPaths.isNotEmpty()) {
+                statisticsManager.clearTagStatisticsCacheForTag(tagId)
+                statisticsManager.clearTagStatisticsCacheForTag(-1L)
+            }
+            tagNames.add(tagName)
+        }
+        val green = greenUris
+        val red = redUris - greenUris
+        TagFlashResult(green, red, failureCount, tagNames)
     }
     
     private suspend fun batchRemoveTagFromMedia(images: List<ImageItem>, tagId: Long): BatchResult {

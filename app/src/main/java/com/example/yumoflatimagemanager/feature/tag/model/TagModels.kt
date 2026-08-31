@@ -35,3 +35,22 @@ data class BatchResult(
     val failureCount: Int
 )
 
+/**
+ * 批量添加标签的明细结果
+ */
+data class TagBatchAddResult(
+    val addedMediaPaths: List<String>,   // 真正新增的图片路径
+    val skippedMediaPaths: List<String>, // 已存在该标签被跳过的图片路径
+    val failureCount: Int
+)
+
+/**
+ * 打标签后的闪烁反馈结果
+ */
+data class TagFlashResult(
+    val greenUris: Set<String>,   // 真正新增（绿闪）
+    val redUris: Set<String>,     // 已存在重复（红闪）
+    val failureCount: Int,
+    val tagNames: List<String>    // 涉及的标签名（用于文案）
+)
+

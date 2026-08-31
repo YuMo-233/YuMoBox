@@ -18,6 +18,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.ui.components.SimplifiedImageCard
@@ -65,7 +66,9 @@ fun AlbumDetailGrid(
     showFilterEmptyHint: Boolean = false,
     onClearTagFilters: () -> Unit = {},
     onShowResetConfirmation: () -> Unit = {}, // 显示重置确认对话框回调
-    movedImageNames: Set<String> = emptySet() // 已移动图片的文件名集合
+    movedImageNames: Set<String> = emptySet(), // 已移动图片的文件名集合
+    tagFlashGreen: Set<String> = emptySet(), // 绿闪（新增）
+    tagFlashRed: Set<String> = emptySet() // 红闪（已存在重复）
 ) {
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -267,6 +270,11 @@ fun AlbumDetailGrid(
                         }
                     },
                     showMovedBadge = movedImageNames.contains(image.name),
+                    flashColor = when {
+                        tagFlashGreen.contains(image.uri.toString()) -> Color(0xFF4CAF50)
+                        tagFlashRed.contains(image.uri.toString()) -> Color(0xFFF44336)
+                        else -> null
+                    },
                     modifier = Modifier
                         .animateItem()
                 )
@@ -338,6 +346,11 @@ fun AlbumDetailGrid(
                     }
                 },
                 showMovedBadge = movedImageNames.contains(image.name),
+                flashColor = when {
+                    tagFlashGreen.contains(image.uri.toString()) -> Color(0xFF4CAF50)
+                    tagFlashRed.contains(image.uri.toString()) -> Color(0xFFF44336)
+                    else -> null
+                },
                 modifier = Modifier
                     .animateItem()
             )

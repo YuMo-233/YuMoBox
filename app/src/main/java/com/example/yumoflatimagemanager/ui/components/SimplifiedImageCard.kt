@@ -11,6 +11,7 @@ package com.example.yumoflatimagemanager.ui.components
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -50,6 +51,7 @@ import android.graphics.Bitmap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.drawBehind
 import kotlin.math.sqrt
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.infiniteRepeatable
@@ -85,6 +87,7 @@ fun SimplifiedImageCard(
     shouldLoadImage: Boolean = true,
     onPreviewClick: ((ImageItem) -> Unit)? = null, // 预览按钮点击回调
     showMovedBadge: Boolean = false, // 显示移动角标
+    flashColor: Color? = null, // 边框闪烁颜色（绿=新增，红=已存在）
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -203,7 +206,24 @@ fun SimplifiedImageCard(
         label = "selScale"
     )
 
-    Box(modifier = pointerModifier.scale(animatedScale).clipToBounds()) {
+    // 边框闪烁动画：亮起后约 2 秒淡出
+    val flashAlpha = remember { Animatable(0f) }
+    LaunchedEffect(flashColor) {
+        if (flashColor != null) {
+            flashAlpha.snapTo(1f)
+            flashAlpha.animateTo(0f, animationSpec = tween(2000))
+        } else {
+            flashAlpha.snapTo(0f)
+        }
+    }
+    val flashBorderColor = flashColor?.copy(alpha = flashAlpha.value)
+
+    Box(
+        modifier = pointerModifier
+            .scale(animatedScale)
+            .clipToBounds()
+            .then(if (flashBorderColor != null) Modifier.border(3.dp, flashBorderColor, RoundedCornerShape(4.dp)) else Modifier)
+    ) {
         // 简化的图片加载逻辑
         if (image.isVideo) {
             // 视频处理 - 保持原有功能

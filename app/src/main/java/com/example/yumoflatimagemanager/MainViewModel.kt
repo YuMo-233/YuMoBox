@@ -1128,15 +1128,31 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     // 批量添加/移除标签（委托给 TagViewModelNew）
     fun addSelectedTagsToImages() {
         if (selectedTagIdsForOperation.isEmpty() || selectedImages.isEmpty()) return
-        // 使用 TagViewModelNew 的 addTagToSelectedImages
+        val targets = selectedImages
+        val tagIds = selectedTagIdsForOperation.filter { it != -1L }
         viewModelScope.launch {
-            selectedTagIdsForOperation.forEach { tagId ->
-                if (tagId != -1L) {
-                    _tagViewModel.addTagToSelectedImages(selectedImages, tagId)
+            val result = _tagViewModel.addTagsToSelectedImagesBatch(tagIds, targets)
+            withContext(Dispatchers.Main) {
+                setTagFlash(result.greenUris, result.redUris)
+                val addedCount = result.greenUris.size
+                val skippedCount = result.redUris.size
+                val names = result.tagNames.joinToString("、")
+                val message = when {
+                    result.failureCount > 0 && addedCount > 0 -> "已添加${addedCount}张图片到${names}，${skippedCount}张已存在，${result.failureCount}张失败"
+                    result.failureCount > 0 -> "添加失败：${names}"
+                    addedCount > 0 && skippedCount > 0 -> "已添加${addedCount}张图片到${names}，${skippedCount}张已存在"
+                    addedCount > 0 -> "已添加${addedCount}张图片到${names}"
+                    else -> "选中的图片都已有标签 ${names}"
                 }
+                Toast.makeText(context, message, if (result.failureCount > 0) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
             }
             clearTagSelection()
             hideTagSelectionDialog()
+            // 2.2 秒后清除边框闪烁
+            launch {
+                kotlinx.coroutines.delay(2200)
+                clearTagFlash()
+            }
         }
     }
     
@@ -1465,6 +1481,22 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     
     fun clearMovedImages() {
         _movedImageNames = emptySet()
+    }
+    
+    // 打标签后的边框闪烁状态（绿=新增，红=已存在重复）
+    private var _tagFlashGreen by mutableStateOf<Set<String>>(emptySet())
+    private var _tagFlashRed by mutableStateOf<Set<String>>(emptySet())
+    val tagFlashGreen: Set<String> get() = _tagFlashGreen
+    val tagFlashRed: Set<String> get() = _tagFlashRed
+    
+    fun setTagFlash(green: Set<String>, red: Set<String>) {
+        _tagFlashGreen = green
+        _tagFlashRed = red
+    }
+    
+    fun clearTagFlash() {
+        _tagFlashGreen = emptySet()
+        _tagFlashRed = emptySet()
     }
     
     // 移动对话框是否显示

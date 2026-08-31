@@ -35,7 +35,7 @@ interface TagRepository {
 	suspend fun createTag(name: String, parentId: Long? = null): Long
 	suspend fun renameTag(id: Long, newName: String, parentId: Long? = null)
 	suspend fun deleteTag(id: Long)
-	suspend fun addTagToMedia(mediaPath: String, tagId: Long)
+	suspend fun addTagToMedia(mediaPath: String, tagId: Long): Boolean
 	suspend fun removeTagFromMedia(mediaPath: String, tagId: Long)
 	suspend fun removeAllTagsFromMedia(mediaPath: String)
 	suspend fun updateMediaPath(oldPath: String, newPath: String)
@@ -138,8 +138,11 @@ class TagRepositoryImpl(private val dao: TagDao) : TagRepository {
 		// 5. 最后删除标签本?
 		dao.deleteTagById(id)
 	}
-	override suspend fun addTagToMedia(mediaPath: String, tagId: Long) =
+	override suspend fun addTagToMedia(mediaPath: String, tagId: Long): Boolean {
+		if (dao.isMediaTagged(mediaPath, tagId)) return false
 		dao.addMediaTagCrossRef(MediaTagCrossRef(mediaPath, tagId))
+		return true
+	}
 	override suspend fun removeTagFromMedia(mediaPath: String, tagId: Long) =
 		dao.removeMediaTag(mediaPath, tagId)
 	override suspend fun removeAllTagsFromMedia(mediaPath: String) =
@@ -572,9 +575,10 @@ class FileTagRepositoryImpl(
         }
     }
     
-    override suspend fun addTagToMedia(mediaPath: String, tagId: Long) = withContext(Dispatchers.IO) {
+    override suspend fun addTagToMedia(mediaPath: String, tagId: Long): Boolean = withContext(Dispatchers.IO) {
         val tagData = TagFileManager.readTag(tagId)
-        if (tagData == null) return@withContext
+        if (tagData == null) return@withContext false
+        var added = false
         
         // 新逻辑：使用哈希匹配而不是路?
         try {
@@ -584,7 +588,7 @@ class FileTagRepositoryImpl(
             android.net.Uri.parse(mediaPath)
         } catch (e: Exception) {
             android.util.Log.e("TagRepository", "解析 URI 失败：$mediaPath", e)
-            return@withContext
+            return@withContext false
         }
         
             val hash = ImageHashCache.getOrComputeHash(context, uri)
@@ -594,6 +598,7 @@ class FileTagRepositoryImpl(
                 if (!tagData.imageHashes.contains(hash)) {
                     tagData.addImageHash(hash, mediaPath)
                     TagFileManager.writeTag(tagData)
+                    added = true
                     android.util.Log.d("TagRepository", "成功添加哈希到标签：tagId=$tagId, hash=${hash.take(16)}...")
                 } else {
                     android.util.Log.d("TagRepository", "哈希已存在于标签：tagId=$tagId")
@@ -606,6 +611,7 @@ class FileTagRepositoryImpl(
                     tagData.mediaPaths.add(mediaPath)
                     tagData.directImageCount = tagData.mediaPaths.size
                     TagFileManager.writeTag(tagData)
+                    added = true
                 }
             }
         } catch (e: Exception) {
@@ -616,8 +622,10 @@ class FileTagRepositoryImpl(
                 tagData.mediaPaths.add(mediaPath)
                 tagData.directImageCount = tagData.mediaPaths.size
                 TagFileManager.writeTag(tagData)
+                added = true
             }
         }
+        return@withContext added
     }
     
     override suspend fun removeTagFromMedia(mediaPath: String, tagId: Long) = withContext(Dispatchers.IO) {

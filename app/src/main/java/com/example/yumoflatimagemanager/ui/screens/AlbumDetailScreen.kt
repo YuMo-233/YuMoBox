@@ -202,7 +202,9 @@ fun AlbumDetailScreen(
                             drawerController.openTagManager()
                             viewModel.showResetConfirmationDialog()
                         },
-                        movedImageNames = viewModel.movedImageNames
+                        movedImageNames = viewModel.movedImageNames,
+                        tagFlashGreen = viewModel.tagFlashGreen,
+                        tagFlashRed = viewModel.tagFlashRed
                     )
                 }
             }
