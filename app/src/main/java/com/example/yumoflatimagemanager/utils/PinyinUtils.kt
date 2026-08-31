@@ -18,6 +18,7 @@ object PinyinUtils {
     private const val SCORE_PARTIAL_PINYIN = 500
     private const val SCORE_FULL_PINYIN_PREFIX = 1000
     private const val SCORE_EXACT_PINYIN = 2000
+    private const val TERM_GROUP_WEIGHT = 10000
 
     data class PinyinMatchResult(
         val matched: Boolean,
@@ -74,21 +75,25 @@ object PinyinUtils {
 
     /**
      * 多关键词匹配（OR 语义）：按空白拆分 query，texts 中任一文本命中任一关键词即匹配。
-     * 返回所有命中里评分最高的结果，用于排序。
+     * 结果按关键词顺序优先：越靠前的关键词命中，得分编码越高，排序时自然排在前面
+     * （例如搜索 "A B" 时，命中 A 的结果一定在命中 B 的结果上方）。
      */
     fun matchMultiTerm(texts: List<String>, query: String): PinyinMatchResult {
         val terms = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
         if (terms.isEmpty()) return PinyinMatchResult(true, SCORE_EXACT_PINYIN, 0)
-        var best: PinyinMatchResult? = null
-        for (term in terms) {
+        for ((index, term) in terms.withIndex()) {
+            var termBest: PinyinMatchResult? = null
             for (text in texts) {
                 val result = matchWithScore(text, term)
-                if (result.matched && (best == null || result.score > best.score)) {
-                    best = result
+                if (result.matched && (termBest == null || result.score > termBest.score)) {
+                    termBest = result
                 }
             }
+            if (termBest != null) {
+                return PinyinMatchResult(true, termBest.score - index * TERM_GROUP_WEIGHT, termBest.matchPosition)
+            }
         }
-        return best ?: PinyinMatchResult(false, SCORE_NO_MATCH)
+        return PinyinMatchResult(false, SCORE_NO_MATCH)
     }
 
     /**
