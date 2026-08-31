@@ -257,6 +257,23 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     private var currentOperationJob: kotlinx.coroutines.Job? = null
     /** 原子锁，防止移动/复制操作重复点击 */
     private val operationInProgress = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** 待执行的移动/复制操作队列（连续操作逐个执行） */
+    private val operationQueue = java.util.ArrayDeque<() -> Unit>()
+
+    private fun enqueueOperation(op: () -> Unit) {
+        operationQueue.addLast(op)
+        processNextOperation()
+    }
+
+    private fun processNextOperation() {
+        if (operationInProgress.get()) return
+        val next = operationQueue.pollFirst() ?: return
+        if (!operationInProgress.compareAndSet(false, true)) {
+            operationQueue.addFirst(next)
+            return
+        }
+        next()
+    }
 
     // 标签展开状态与滚动位置持久化key
     private val PREF_ACTIVE_TAGS = PrefKeys.ACTIVE_TAGS
@@ -1368,7 +1385,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     }
     
     // 刷新媒体内容
-    fun refreshMedia() {
+    fun refreshMedia(onDone: (() -> Unit)? = null) {
         // 先异步加载所有媒体内容，然后再加载相册数据
         viewModelScope.launch {
             // 在IO线程中异步加载媒体内容和私密相册内容
@@ -1388,6 +1405,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 loadAlbumData()
                 // 刷新标签统计信息
                 updateAllTagStatistics()
+                onDone?.invoke()
             }
         }
     }
@@ -1481,6 +1499,18 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     
     fun clearMovedImages() {
         _movedImageNames = emptySet()
+    }
+    
+    // 进行中的移动/复制操作涉及的图片 id（乐观更新期间防止缓存闪回）
+    private var _pendingOperationImageIds by mutableStateOf<Set<String>>(emptySet())
+    val pendingOperationImageIds: Set<String> get() = _pendingOperationImageIds
+    
+    private fun addPendingOperationImageIds(ids: Set<String>) {
+        _pendingOperationImageIds = _pendingOperationImageIds + ids
+    }
+    
+    private fun removePendingOperationImageIds(ids: Set<String>) {
+        _pendingOperationImageIds = _pendingOperationImageIds - ids
     }
     
     // 打标签后的边框闪烁状态（绿=新增，红=已存在重复）
@@ -1914,6 +1944,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         
         // 使用媒体内容管理器获取相册中的图片
         images = mediaContentManager.getImagesByAlbumId(album.id, sortConfig)
+            .filter { it.id !in _pendingOperationImageIds }
         
         // 同步 selectedAlbum.sortConfig，确保 UI 排序菜单显示正确状态
         if (albumManager.selectedAlbum?.id == album.id) {
@@ -1949,6 +1980,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             emptyList()
         } else {
             mediaContentManager.getImagesByAlbumIds(childIds, sortConfig)
+                .filter { it.id !in _pendingOperationImageIds }
         }
 
         if (albumManager.selectedAlbum?.id == album.id) {
@@ -2151,6 +2183,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             val filtered = allMedia.filter { it.uri.toString() in pathSet }
             
             images = com.example.yumoflatimagemanager.media.MediaManager.sortImages(filtered, sortConfig)
+                .filter { it.id !in _pendingOperationImageIds }
             
             // 更新相册计数和排序配置
             if (albumManager.selectedAlbum?.id == album.id) {
@@ -4081,22 +4114,30 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         }
         showMoveCopyDialog = false
 
-        // ★ 原子防重入：正在执行时直接忽略后续点击
-        if (!operationInProgress.compareAndSet(false, true)) {
-            android.util.Log.w("MainViewModel", "移动操作正在进行中，忽略重复点击")
-            return
-        }
+        val imageIds = snapshotImages.map { it.id }.toSet()
 
-        // ★ 乐观更新：立即反馈，不等文件处理完
+        // ★ 乐观更新：立即反馈，不等文件处理完（排队时也立即生效）
         selectionManager.toggleSelectionMode()
-        removeImagesFromView(snapshotImages.map { it.id }.toSet())
+        removeImagesFromView(imageIds)
+        addPendingOperationImageIds(imageIds)
+        val isQueued = operationInProgress.get() && operationQueue.isNotEmpty()
         android.widget.Toast.makeText(
             context,
-            "正在移动${snapshotImages.size}张图片到${targetAlbum.name}…",
+            if (isQueued) "已排队移动${snapshotImages.size}张图片到${targetAlbum.name}…"
+            else "正在移动${snapshotImages.size}张图片到${targetAlbum.name}…",
             android.widget.Toast.LENGTH_SHORT
         ).show()
 
-        // 取消先前的 job（确保安全）
+        enqueueOperation {
+            executeMoveOperation(targetAlbum, snapshotImages, imageIds)
+        }
+    }
+
+    private fun executeMoveOperation(
+        targetAlbum: com.example.yumoflatimagemanager.data.Album,
+        snapshotImages: List<com.example.yumoflatimagemanager.data.ImageItem>,
+        imageIds: Set<String>
+    ) {
         currentOperationJob?.cancel()
         currentOperationJob = viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -4117,7 +4158,8 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                                     snapshotImages.forEach { image ->
                                         addMovedImageName(image.name ?: "")
                                     }
-                                    refreshMedia()
+                                    // 刷新完成后才移除 pending，避免中途缓存闪回
+                                    refreshMedia(onDone = { removePendingOperationImageIds(imageIds) })
                                     android.widget.Toast.makeText(
                                         context,
                                         "已移动${snapshotImages.size}张图片到${targetAlbum.name}",
@@ -4125,7 +4167,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                                     ).show()
                                 } else {
                                     // 失败：重新加载，恢复被乐观移除的图片
-                                    refreshMedia()
+                                    refreshMedia(onDone = { removePendingOperationImageIds(imageIds) })
                                     android.widget.Toast.makeText(
                                         context,
                                         "移动操作失败: ${result.message}",
@@ -4138,7 +4180,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 )
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
-                    refreshMedia()
+                    refreshMedia(onDone = { removePendingOperationImageIds(imageIds) })
                     android.widget.Toast.makeText(
                         context,
                         "移动操作失败: ${e.message}",
@@ -4146,14 +4188,15 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                     ).show()
                 }
             } finally {
-                // ★ 解锁
+                // ★ 解锁并处理下一个排队操作
                 operationInProgress.set(false)
+                processNextOperation()
             }
         }
     }
     
     /**
-     * 执行复制操作（带防重复点击和 IO 调度器）
+     * 执行复制操作（带队列和 IO 调度器）
      */
     fun performCopyOperation() {
         val targetAlbum = selectedTargetAlbum ?: return
@@ -4166,19 +4209,25 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         }
         showMoveCopyDialog = false
 
-        if (!operationInProgress.compareAndSet(false, true)) {
-            android.util.Log.w("MainViewModel", "复制操作正在进行中，忽略重复点击")
-            return
-        }
-
-        // ★ 乐观更新：立即反馈，不等文件处理完
+        // ★ 乐观更新：立即反馈，不等文件处理完（排队时也立即生效）
         selectionManager.toggleSelectionMode()
+        val isQueued = operationInProgress.get() && operationQueue.isNotEmpty()
         android.widget.Toast.makeText(
             context,
-            "正在复制${snapshotImages.size}张图片到${targetAlbum.name}…",
+            if (isQueued) "已排队复制${snapshotImages.size}张图片到${targetAlbum.name}…"
+            else "正在复制${snapshotImages.size}张图片到${targetAlbum.name}…",
             android.widget.Toast.LENGTH_SHORT
         ).show()
 
+        enqueueOperation {
+            executeCopyOperation(targetAlbum, snapshotImages)
+        }
+    }
+
+    private fun executeCopyOperation(
+        targetAlbum: com.example.yumoflatimagemanager.data.Album,
+        snapshotImages: List<com.example.yumoflatimagemanager.data.ImageItem>
+    ) {
         currentOperationJob?.cancel()
         currentOperationJob = viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -4221,7 +4270,9 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                     ).show()
                 }
             } finally {
+                // ★ 解锁并处理下一个排队操作
                 operationInProgress.set(false)
+                processNextOperation()
             }
         }
     }
