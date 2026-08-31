@@ -257,7 +257,7 @@ fun TagSelectionScreen(
                             compareByDescending<Pair<TagWithChildren, Int>> { it.second }
                                 .thenBy { !inGroupIds.contains(it.first.tag.id) }
                         ).map { it.first }
-                        splitByRefs(sorted)
+                        splitByRefs(sorted, keepSearchOrder = true)
                     }
                 }
 
@@ -1059,15 +1059,17 @@ private fun TagSelectionLeafItemWithGrayText(
     }
 }
 
-// 工具：按是否有引用分组并保持原有排序规则
-private fun splitByRefs(list: List<TagWithChildren>): Pair<List<TagWithChildren>, List<TagWithChildren>> {
+// 工具：按是否有引用分组；keepSearchOrder=true 时保持传入顺序（搜索时保留相似度排序）
+private fun splitByRefs(list: List<TagWithChildren>, keepSearchOrder: Boolean = false): Pair<List<TagWithChildren>, List<TagWithChildren>> {
     val withRefs = mutableListOf<TagWithChildren>()
     val withoutRefs = mutableListOf<TagWithChildren>()
     list.forEach { twc ->
         if (twc.referencedTags.isNotEmpty()) withRefs.add(twc) else withoutRefs.add(twc)
     }
-    withRefs.sortWith(compareBy({ it.tag.referencedGroupSortOrder }, { it.tag.name }))
-    withoutRefs.sortWith(compareBy({ it.tag.normalGroupSortOrder }, { it.tag.name }))
+    if (!keepSearchOrder) {
+        withRefs.sortWith(compareBy({ it.tag.referencedGroupSortOrder }, { it.tag.name }))
+        withoutRefs.sortWith(compareBy({ it.tag.normalGroupSortOrder }, { it.tag.name }))
+    }
     return Pair(withRefs, withoutRefs)
 }
 
