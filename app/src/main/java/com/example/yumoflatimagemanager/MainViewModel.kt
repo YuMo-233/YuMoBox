@@ -4087,6 +4087,15 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             return
         }
 
+        // ★ 乐观更新：立即反馈，不等文件处理完
+        selectionManager.toggleSelectionMode()
+        removeImagesFromView(snapshotImages.map { it.id }.toSet())
+        android.widget.Toast.makeText(
+            context,
+            "正在移动${snapshotImages.size}张图片到${targetAlbum.name}…",
+            android.widget.Toast.LENGTH_SHORT
+        ).show()
+
         // 取消先前的 job（确保安全）
         currentOperationJob?.cancel()
         currentOperationJob = viewModelScope.launch(Dispatchers.IO) {
@@ -4108,16 +4117,15 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                                     snapshotImages.forEach { image ->
                                         addMovedImageName(image.name ?: "")
                                     }
-                                    removeImagesFromView(snapshotImages.map { it.id }.toSet())
                                     refreshMedia()
-                                    selectionManager.toggleSelectionMode()
-
                                     android.widget.Toast.makeText(
                                         context,
-                                        "成功移动${snapshotImages.size}张图片到${targetAlbum.name}",
+                                        "已移动${snapshotImages.size}张图片到${targetAlbum.name}",
                                         android.widget.Toast.LENGTH_SHORT
                                     ).show()
                                 } else {
+                                    // 失败：重新加载，恢复被乐观移除的图片
+                                    refreshMedia()
                                     android.widget.Toast.makeText(
                                         context,
                                         "移动操作失败: ${result.message}",
@@ -4130,6 +4138,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 )
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
+                    refreshMedia()
                     android.widget.Toast.makeText(
                         context,
                         "移动操作失败: ${e.message}",
@@ -4162,6 +4171,14 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             return
         }
 
+        // ★ 乐观更新：立即反馈，不等文件处理完
+        selectionManager.toggleSelectionMode()
+        android.widget.Toast.makeText(
+            context,
+            "正在复制${snapshotImages.size}张图片到${targetAlbum.name}…",
+            android.widget.Toast.LENGTH_SHORT
+        ).show()
+
         currentOperationJob?.cancel()
         currentOperationJob = viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -4179,11 +4196,9 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                             viewModelScope.launch(Dispatchers.Main) {
                                 if (result.success) {
                                     refreshMedia()
-                                    selectionManager.toggleSelectionMode()
-
                                     android.widget.Toast.makeText(
                                         context,
-                                        "成功复制${snapshotImages.size}张图片到${targetAlbum.name}",
+                                        "已复制${snapshotImages.size}张图片到${targetAlbum.name}",
                                         android.widget.Toast.LENGTH_SHORT
                                     ).show()
                                 } else {

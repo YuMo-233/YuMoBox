@@ -93,16 +93,16 @@ object FileOperationManager {
     /**
      * 移动文件（保留元数据）
      */
-    private suspend fun moveFileWithMetadata(context: Context, sourceUri: Uri, targetFile: File): Boolean {
+    private suspend fun moveFileWithMetadata(context: Context, sourceUri: Uri, targetFile: File, sourcePath: String? = null): Boolean {
         return withContext(Dispatchers.IO) {
             try {
                 // 获取原文件的时间信息（dateAdded, dateModified, dateTaken）
                 val (originalDateAdded, originalDateModified, originalDateTaken) = getOriginalFileTimes(context, sourceUri)
                 
-                // 首先尝试获取源文件的实际路径
-                val sourcePath = getFilePathFromUri(context, sourceUri)
-                if (sourcePath != null) {
-                    val sourceFile = File(sourcePath)
+                // 尝试获取源文件的实际路径（调用方已解析则复用，避免重复 content resolver 查询）
+                val resolvedSourcePath = sourcePath ?: getFilePathFromUri(context, sourceUri)
+                if (resolvedSourcePath != null) {
+                    val sourceFile = File(resolvedSourcePath)
                     if (sourceFile.exists()) {
                         // 方法1: 尝试使用File.renameTo()（最简单且通常保留元数据）
                         if (sourceFile.renameTo(targetFile)) {
@@ -159,8 +159,8 @@ object FileOperationManager {
                 updateMediaStore(context, targetFile, originalDateAdded = originalDateAdded, originalDateModified = originalDateModified, originalDateTaken = originalDateTaken)
                 
                 // 尝试删除原文件（如果可能的话）
-                if (sourcePath != null) {
-                    val sourceFile = File(sourcePath)
+                if (resolvedSourcePath != null) {
+                    val sourceFile = File(resolvedSourcePath)
                     if (sourceFile.exists()) {
                         val deleteResult = FileUtils.deleteFile(sourceFile)
                         if (deleteResult > 0) {
@@ -596,7 +596,7 @@ object FileOperationManager {
                         }
                         
                         // 使用FileOperator库的移动方法（保留元数据）
-                        val moveSuccess = moveFileWithMetadata(context, image.uri, finalTargetFile)
+                        val moveSuccess = moveFileWithMetadata(context, image.uri, finalTargetFile, sourcePath)
                         
                         // 更新进度
                         callback.onProgress(index + 1, images.size, image.name ?: "未知文件")
