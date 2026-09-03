@@ -13,6 +13,8 @@ echo [INFO] Starting release build...
 call "%~dp0gradlew.bat" assembleRelease
 if errorlevel 1 (
     echo [ERROR] Build failed.
+    rem Play a low descending tone to clearly signal failure
+    powershell -NoProfile -WindowStyle Hidden -Command "[console]::beep(330,200); Start-Sleep -Milliseconds 80; [console]::beep(220,450)"
     pause
     exit /b 1
 )
@@ -23,6 +25,9 @@ set APK_PATH=app\build\outputs\apk\release\app-release.apk
 if exist "%APK_PATH%" (
     echo [INFO] Build succeeded.
     echo [INFO] APK: %APK_PATH%
+
+    rem Play a clear rising chime to signal successful completion
+    powershell -NoProfile -WindowStyle Hidden -Command "[console]::beep(523,150); Start-Sleep -Milliseconds 60; [console]::beep(659,150); Start-Sleep -Milliseconds 60; [console]::beep(784,150); Start-Sleep -Milliseconds 60; [console]::beep(1046,400)"
     
     rem Ask user if they want to install the APK
     echo.
@@ -64,6 +69,8 @@ if exist "%APK_PATH%" (
     )
 ) else (
     echo [WARN] Build completed but APK not found at %APK_PATH%.
+    rem Play a low tone to alert that the artifact is missing
+    powershell -NoProfile -WindowStyle Hidden -Command "[console]::beep(330,200); Start-Sleep -Milliseconds 80; [console]::beep(220,450)"
 )
 
 echo.
