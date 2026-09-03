@@ -13,8 +13,8 @@ echo [INFO] Starting release build...
 call "%~dp0gradlew.bat" assembleRelease
 if errorlevel 1 (
     echo [ERROR] Build failed.
-    rem Play a low descending tone to clearly signal failure
-    powershell -NoProfile -WindowStyle Hidden -Command "[console]::beep(330,200); Start-Sleep -Milliseconds 80; [console]::beep(220,450)"
+    rem Play an error sound to clearly signal failure
+    powershell -NoProfile -WindowStyle Hidden -Command "$p=New-Object System.Media.SoundPlayer 'C:\Windows\Media\Windows Error.wav';$p.PlaySync()"
     pause
     exit /b 1
 )
@@ -26,8 +26,8 @@ if exist "%APK_PATH%" (
     echo [INFO] Build succeeded.
     echo [INFO] APK: %APK_PATH%
 
-    rem Play a clear rising chime to signal successful completion
-    powershell -NoProfile -WindowStyle Hidden -Command "[console]::beep(523,150); Start-Sleep -Milliseconds 60; [console]::beep(659,150); Start-Sleep -Milliseconds 60; [console]::beep(784,150); Start-Sleep -Milliseconds 60; [console]::beep(1046,400)"
+    rem Play a clear success chime to signal successful completion
+    powershell -NoProfile -WindowStyle Hidden -Command "$p=New-Object System.Media.SoundPlayer 'C:\Windows\Media\tada.wav';$p.PlaySync()"
     
     rem Ask user if they want to install the APK
     echo.
@@ -69,8 +69,8 @@ if exist "%APK_PATH%" (
     )
 ) else (
     echo [WARN] Build completed but APK not found at %APK_PATH%.
-    rem Play a low tone to alert that the artifact is missing
-    powershell -NoProfile -WindowStyle Hidden -Command "[console]::beep(330,200); Start-Sleep -Milliseconds 80; [console]::beep(220,450)"
+    rem Play an error sound to alert that the artifact is missing
+    powershell -NoProfile -WindowStyle Hidden -Command "$p=New-Object System.Media.SoundPlayer 'C:\Windows\Media\Windows Error.wav';$p.PlaySync()"
 )
 
 echo.
