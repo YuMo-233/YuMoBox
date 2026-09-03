@@ -13,8 +13,8 @@ echo [INFO] Starting release build...
 call "%~dp0gradlew.bat" assembleRelease
 if errorlevel 1 (
     echo [ERROR] Build failed.
-    rem Play an error sound to clearly signal failure
-    powershell -NoProfile -WindowStyle Hidden -Command "$p=New-Object System.Media.SoundPlayer 'C:\Windows\Media\Windows Error.wav';$p.PlaySync()"
+    rem Alert loudly: try playing a sound and show an auto-close popup
+    powershell -NoProfile -WindowStyle Hidden -Command "$p=New-Object System.Media.SoundPlayer 'C:\Windows\Media\Windows Error.wav';$p.PlaySync();$s=New-Object -ComObject WScript.Shell;$s.Popup('Release build FAILED!',10,'YuMoBox Build',16)"
     pause
     exit /b 1
 )
@@ -26,8 +26,8 @@ if exist "%APK_PATH%" (
     echo [INFO] Build succeeded.
     echo [INFO] APK: %APK_PATH%
 
-    rem Play a clear success chime to signal successful completion
-    powershell -NoProfile -WindowStyle Hidden -Command "$p=New-Object System.Media.SoundPlayer 'C:\Windows\Media\tada.wav';$p.PlaySync()"
+    rem Alert loudly: try playing a sound and show an auto-close popup
+    powershell -NoProfile -WindowStyle Hidden -Command "$p=New-Object System.Media.SoundPlayer 'C:\Windows\Media\tada.wav';$p.PlaySync();$s=New-Object -ComObject WScript.Shell;$s.Popup('Release build completed OK!',5,'YuMoBox Build',64)"
     
     rem Ask user if they want to install the APK
     echo.
@@ -69,8 +69,8 @@ if exist "%APK_PATH%" (
     )
 ) else (
     echo [WARN] Build completed but APK not found at %APK_PATH%.
-    rem Play an error sound to alert that the artifact is missing
-    powershell -NoProfile -WindowStyle Hidden -Command "$p=New-Object System.Media.SoundPlayer 'C:\Windows\Media\Windows Error.wav';$p.PlaySync()"
+    rem Alert loudly: try playing a sound and show an auto-close popup
+    powershell -NoProfile -WindowStyle Hidden -Command "$p=New-Object System.Media.SoundPlayer 'C:\Windows\Media\Windows Error.wav';$p.PlaySync();$s=New-Object -ComObject WScript.Shell;$s.Popup('APK not found!',10,'YuMoBox Build',48)"
 )
 
 echo.
