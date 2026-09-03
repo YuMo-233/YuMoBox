@@ -23,6 +23,8 @@ import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.ui.components.ScrollProgressBar
 import com.example.yumoflatimagemanager.ui.components.SelectionBottomBar
+import com.example.yumoflatimagemanager.ui.components.SelectionMoreOverlay
+import com.example.yumoflatimagemanager.ui.components.SelectionSecondaryBottomBar
 import com.example.yumoflatimagemanager.ui.components.PrivacyButtonState
 import com.example.yumoflatimagemanager.ui.components.SelectionPageType
 import com.example.yumoflatimagemanager.ui.components.SimplifiedImageCard
@@ -54,6 +56,9 @@ fun AlbumGridScreen(
     val density = LocalDensity.current.density
     val spacingPx = with(LocalDensity.current) { 3.dp.toPx() }
     val coroutineScope = rememberCoroutineScope()
+
+    // “更多”浮层展开状态
+    var moreExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(lazyGridState.firstVisibleItemIndex, lazyGridState.firstVisibleItemScrollOffset) {
         val newIsNearTop = lazyGridState.firstVisibleItemIndex == 0 &&
@@ -104,8 +109,8 @@ fun AlbumGridScreen(
                     onMore = { },
                     privacyButtonState = privacyButtonState,
                     pageType = SelectionPageType.ALBUM_DETAIL,
-                    viewModel = viewModel,
-                    orderedImages = images
+                    moreExpanded = moreExpanded,
+                    onToggleMore = { moreExpanded = !moreExpanded }
                 )
             }
         }
@@ -216,6 +221,21 @@ fun AlbumGridScreen(
             }
 
             floatingActionButton()
+
+            // “更多”浮层：淡遮罩 + 悬浮于底部操作栏上方的操作卡片
+            SelectionMoreOverlay(
+                expanded = moreExpanded,
+                selectionActive = selectionManager.isSelectionMode,
+                bottomBarInset = paddingValues.calculateBottomPadding(),
+                onDismiss = { moreExpanded = false }
+            ) { panelModifier ->
+                SelectionSecondaryBottomBar(
+                    viewModel = viewModel,
+                    orderedImages = images,
+                    onDismiss = { moreExpanded = false },
+                    modifier = panelModifier
+                )
+            }
         }
     }
 }

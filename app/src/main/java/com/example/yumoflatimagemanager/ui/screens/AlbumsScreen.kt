@@ -2,11 +2,13 @@ package com.example.yumoflatimagemanager.ui.screens
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.remember
@@ -28,6 +30,7 @@ import com.example.yumoflatimagemanager.ui.components.AlbumCard
 import com.example.yumoflatimagemanager.ui.components.CreateAlbumCard
 import com.example.yumoflatimagemanager.ui.components.RenameAlbumDialog
 import com.example.yumoflatimagemanager.ui.components.SelectionBottomBar
+import com.example.yumoflatimagemanager.ui.components.SelectionMoreOverlay
 import com.example.yumoflatimagemanager.ui.components.PrivacyButtonState
 import com.example.yumoflatimagemanager.ui.components.SelectionPageType
 import androidx.compose.material.icons.Icons
@@ -50,6 +53,8 @@ fun AlbumsScreen(
 ) {
     val showRenameDialog = remember { mutableStateOf(false) }
     val albumToRename = remember { mutableStateOf<Album?>(null) }
+    // “更多”浮层展开状态
+    val moreExpanded = remember { mutableStateOf(false) }
     val totalAlbumCount = mainAlbums.size + customAlbums.size
 
     val showEditAlbum = remember {
@@ -142,7 +147,9 @@ fun AlbumsScreen(
                     showEditAlbum = showEditAlbum.value,
                     onTogglePrivacy = { viewModel.toggleSelectedAlbumsPrivacy() },
                     privacyButtonState = privacyButtonState.value,
-                    pageType = SelectionPageType.ALBUM_LIST
+                    pageType = SelectionPageType.ALBUM_LIST,
+                    moreExpanded = moreExpanded.value,
+                    onToggleMore = { moreExpanded.value = !moreExpanded.value }
                 )
             }
 
@@ -160,6 +167,7 @@ fun AlbumsScreen(
         topBar = {
         }
     ) { paddingValues ->
+        Box(modifier = Modifier.fillMaxSize()) {
         LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Fixed(viewModel.albumsGridColumnCount),
@@ -244,5 +252,35 @@ fun AlbumsScreen(
                 }
             }
         )
+
+            // “更多”浮层：淡遮罩 + 悬浮于底部操作栏上方的占位面板（预留给后续新增动作）
+            SelectionMoreOverlay(
+                expanded = moreExpanded.value,
+                selectionActive = isSelectionMode,
+                bottomBarInset = paddingValues.calculateBottomPadding(),
+                onDismiss = { moreExpanded.value = false }
+            ) { panelModifier ->
+                Surface(
+                    modifier = panelModifier,
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 8.dp
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp)
+                            .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "暂无更多操作",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
     }
 }

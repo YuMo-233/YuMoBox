@@ -34,6 +34,8 @@ import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.ui.components.ScrollProgressBar
 import com.example.yumoflatimagemanager.ui.components.SelectionBottomBar
+import com.example.yumoflatimagemanager.ui.components.SelectionMoreOverlay
+import com.example.yumoflatimagemanager.ui.components.SelectionSecondaryBottomBar
 import com.example.yumoflatimagemanager.ui.components.PrivacyButtonState
 import com.example.yumoflatimagemanager.ui.components.SelectionPageType
 import com.example.yumoflatimagemanager.ui.selection.SelectionManagerFacade
@@ -74,6 +76,9 @@ fun AlbumDetailScreen(
     val density = LocalDensity.current
     val spacingPx = with(density) { 2.dp.toPx() }
     val topBarHeightPx = with(density) { 120.dp.toPx() }
+
+    // “更多”浮层展开状态
+    var moreExpanded by remember { mutableStateOf(false) }
     
     // 滚动状态
     val scrollProgress = remember { mutableStateOf(0f) }
@@ -162,8 +167,8 @@ fun AlbumDetailScreen(
                     onMore = { /* 更多功能 */ },
                     privacyButtonState = privacyButtonState.value,
                     pageType = SelectionPageType.ALBUM_DETAIL,
-                    viewModel = viewModel,
-                    orderedImages = images
+                    moreExpanded = moreExpanded,
+                    onToggleMore = { moreExpanded = !moreExpanded }
                 )
             }
         }
@@ -228,6 +233,21 @@ fun AlbumDetailScreen(
                     imageVector = Icons.Filled.Menu,
                     contentDescription = "标签管理",
                     modifier = Modifier.size(24.dp)
+                )
+            }
+
+            // “更多”浮层：淡遮罩 + 悬浮于底部操作栏上方的操作卡片
+            SelectionMoreOverlay(
+                expanded = moreExpanded,
+                selectionActive = selectionManager.isSelectionMode,
+                bottomBarInset = paddingValues.calculateBottomPadding(),
+                onDismiss = { moreExpanded = false }
+            ) { panelModifier ->
+                SelectionSecondaryBottomBar(
+                    viewModel = viewModel,
+                    orderedImages = images,
+                    onDismiss = { moreExpanded = false },
+                    modifier = panelModifier
                 )
             }
         }
