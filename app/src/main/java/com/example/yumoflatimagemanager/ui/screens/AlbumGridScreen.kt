@@ -104,7 +104,8 @@ fun AlbumGridScreen(
                     onMore = { },
                     privacyButtonState = privacyButtonState,
                     pageType = SelectionPageType.ALBUM_DETAIL,
-                    viewModel = viewModel
+                    viewModel = viewModel,
+                    orderedImages = images
                 )
             }
         }

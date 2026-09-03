@@ -1,0 +1,7 @@
+def buildRoot = gradle.startParameter.projectProperties['yumoBuildRoot'] ?: (System.getenv('TEMP') + '/yumo-build')
+
+gradle.beforeProject { p ->
+    def base = new File(buildRoot)
+    def target = p == gradle.rootProject ? new File(base, 'root') : new File(base, p.name)
+    p.layout.buildDirectory.set(target)
+}

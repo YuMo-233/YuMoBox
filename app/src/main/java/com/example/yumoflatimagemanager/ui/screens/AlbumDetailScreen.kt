@@ -162,7 +162,8 @@ fun AlbumDetailScreen(
                     onMore = { /* 更多功能 */ },
                     privacyButtonState = privacyButtonState.value,
                     pageType = SelectionPageType.ALBUM_DETAIL,
-                    viewModel = viewModel
+                    viewModel = viewModel,
+                    orderedImages = images
                 )
             }
         }

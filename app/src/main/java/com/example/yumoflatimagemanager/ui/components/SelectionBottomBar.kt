@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.yumoflatimagemanager.R
 import com.example.yumoflatimagemanager.MainViewModel
+import com.example.yumoflatimagemanager.data.ImageItem
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.activity.compose.BackHandler
@@ -54,7 +55,8 @@ fun SelectionBottomBar(
     privacyButtonState: PrivacyButtonState = PrivacyButtonState.HIDDEN,
     pageType: SelectionPageType = SelectionPageType.ALBUM_LIST,
     modifier: Modifier = Modifier,
-    viewModel: MainViewModel? = null
+    viewModel: MainViewModel? = null,
+    orderedImages: List<ImageItem> = emptyList()
 ) {
     var showSecondaryMenu by remember { mutableStateOf(false) }
     
@@ -80,7 +82,8 @@ fun SelectionBottomBar(
                 SelectionSecondaryBottomBar(
                     viewModel = viewModel,
                     isVisible = showSecondaryMenu,
-                    onDismiss = { showSecondaryMenu = false }
+                    onDismiss = { showSecondaryMenu = false },
+                    orderedImages = orderedImages
                 )
             }
             

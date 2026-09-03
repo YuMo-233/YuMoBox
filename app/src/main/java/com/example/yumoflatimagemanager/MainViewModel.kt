@@ -3322,12 +3322,27 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         }
     }
 
-    fun updateSelectedModifyTime(modifyTimeMillis: Long) {
-        val targets = selectedImages
-        if (targets.isEmpty()) return
+    // 将选中图片的修改时间批量设为当前时间；按传入顺序（当前网格从上到下）每秒递减，
+    // 使结果在按修改时间排序时仍保持原有先后顺序
+    fun updateSelectedModifyTimeToNow(orderedTargets: List<ImageItem>) {
+        if (orderedTargets.isEmpty()) return
+        val nowSeconds = System.currentTimeMillis() / 1000
         viewModelScope.launch(Dispatchers.IO) {
-            targets.forEach { item ->
-                TimeMetadataUpdater.updateModifyTime(context, item.uri, modifyTimeMillis)
+            var success = 0
+            orderedTargets.forEachIndexed { index, item ->
+                val targetSeconds = nowSeconds - index
+                if (TimeMetadataUpdater.updateModifyTime(context, item.uri, targetSeconds * 1000L)) {
+                    success++
+                }
+            }
+            val failed = orderedTargets.size - success
+            val msg = if (failed == 0) {
+                "已将 ${orderedTargets.size} 张图片的修改时间更新为当前时间"
+            } else {
+                "更新成功 $success 张，失败 $failed 张"
+            }
+            withContext(Dispatchers.Main) {
+                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
             }
         }
     }

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -16,13 +17,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.yumoflatimagemanager.MainViewModel
+import com.example.yumoflatimagemanager.data.ImageItem
 
 @Composable
 fun SelectionSecondaryBottomBar(
     viewModel: MainViewModel,
     isVisible: Boolean,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    orderedImages: List<ImageItem> = emptyList()
 ) {
+    var showSetTimeConfirm by remember { mutableStateOf(false) }
+    // 保持当前网格顺序：以传入的显示顺序过滤出已选图片
+    val orderedSelected = orderedImages.filter { image ->
+        viewModel.selectedImages.any { it.id == image.id }
+    }
     AnimatedVisibility(
         visible = isVisible,
         enter = slideInVertically(
@@ -67,7 +75,42 @@ fun SelectionSecondaryBottomBar(
                         viewModel.temporaryExposeSelectedImages()
                     }
                 )
+                // 设为当前修改时间按钮（仅在存在图片多选上下文时显示）
+                if (orderedImages.isNotEmpty()) {
+                    SelectionActionButton(
+                        icon = Icons.Default.DateRange,
+                        label = "设为当前时间",
+                        onClick = {
+                            showSetTimeConfirm = true
+                        }
+                    )
+                }
             }
         }
+    }
+    if (showSetTimeConfirm) {
+        AlertDialog(
+            onDismissRequest = { showSetTimeConfirm = false },
+            title = { Text("更新修改时间") },
+            text = {
+                Text("将选中 ${orderedSelected.size} 张图片的修改日期更新为当前时间，并保持它们当前的先后顺序。是否继续？")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showSetTimeConfirm = false
+                        onDismiss()
+                        viewModel.updateSelectedModifyTimeToNow(orderedSelected)
+                    }
+                ) {
+                    Text("确定")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSetTimeConfirm = false }) {
+                    Text("取消")
+                }
+            }
+        )
     }
 }
