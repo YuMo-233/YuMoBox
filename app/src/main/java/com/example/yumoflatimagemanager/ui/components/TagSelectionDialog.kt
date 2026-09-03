@@ -184,7 +184,7 @@ fun TagSelectionDialog(
                     val filteredWithRefs = remember(withRefs, searchQuery) {
                         if (searchQuery.isBlank()) withRefs else {
                             withRefs.mapNotNull { twc ->
-                                val result = matchTreeWithScore(twc, searchQuery)
+                                val result = PinyinUtils.matchMultiTerm(listOf(twc.tag.name), searchQuery)
                                 if (result.matched) twc to result.score else null
                             }.sortedByDescending { it.second }.map { it.first }
                         }
@@ -192,42 +192,10 @@ fun TagSelectionDialog(
                     val filteredWithoutRefs = remember(withoutRefs, searchQuery) {
                         if (searchQuery.isBlank()) withoutRefs else {
                             withoutRefs.mapNotNull { twc ->
-                                val result = matchTreeWithScore(twc, searchQuery)
+                                val result = PinyinUtils.matchMultiTerm(listOf(twc.tag.name), searchQuery)
                                 if (result.matched) twc to result.score else null
                             }.sortedByDescending { it.second }.map { it.first }
                         }
-                    }
-
-                    // 自动展开包含匹配子项的父节点（仅对本地expandedTagIds生效）
-                    LaunchedEffect(searchQuery, tags) {
-                        if (searchQuery.isBlank()) return@LaunchedEffect
-                        val toExpand = mutableSetOf<Long>()
-                        fun collectParents(twc: TagWithChildren, query: String, path: MutableList<Long>) {
-                            val selfMatch = twc.tag.name.contains(query, ignoreCase = true)
-                            var childMatched = false
-                            // 检查子标签（TagEntity）
-                            twc.children.forEach { child ->
-                                val childPath = (path + twc.tag.id).toMutableList()
-                                if (child.name.contains(query, ignoreCase = true)) {
-                                    toExpand.addAll(childPath)
-                                    childMatched = true
-                                }
-                            }
-                            // 检查引用标签
-                            twc.referencedTags.forEach { ref ->
-                                val childPath = (path + twc.tag.id).toMutableList()
-                                if (ref.childTagId.toString().contains(query, ignoreCase = true)) {
-                                    toExpand.addAll(childPath)
-                                    childMatched = true
-                                }
-                            }
-                            if (selfMatch || childMatched) {
-                                toExpand.addAll(path)
-                            }
-                        }
-                        tags.forEach { collectParents(it, searchQuery, mutableListOf()) }
-                        // 搜索时临时展开匹配的标签，但不影响全局状态
-                        // 这里可以添加临时展开逻辑，但为了保持一致性，暂时不实现
                     }
 
                     // 绑定到全局 ViewModel 的展开集合，确保与标签抽屉保持一致且可持久化
@@ -700,10 +668,4 @@ private fun TagSelectionLeafItem(
             }
         }
     }
-}
-
-// 工具：树匹配（名称包含任一层），带拼音评分
-private fun matchTreeWithScore(node: TagWithChildren, query: String): PinyinUtils.PinyinMatchResult {
-    val texts = listOf(node.tag.name) + node.children.map { it.name }
-    return PinyinUtils.matchMultiTerm(texts, query)
 }
