@@ -37,6 +37,7 @@ import com.example.yumoflatimagemanager.auth.MsalAuthManager
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.NewImagePosition
 import com.example.yumoflatimagemanager.data.RandomConfig
+import com.example.yumoflatimagemanager.data.RandomMode
 import com.example.yumoflatimagemanager.data.ThemePresets
 import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.DriveQuotaInfo
@@ -123,25 +124,55 @@ private fun RandomSortConfigSection(viewModel: MainViewModel) {
         if (expanded) {
             Spacer(modifier = Modifier.height(12.dp))
 
+            // 随机模式已从相册排序二级菜单移到此处（全局配置），相册单击「随机排序」时采用当前模式
             Text(
-                text = "时间窗口（小时）",
+                text = "随机模式",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(modifier = Modifier.height(4.dp))
-            OutlinedTextField(
-                value = config.timeWindowHours.toString(),
-                onValueChange = { value ->
-                    val hours = value.toIntOrNull()
-                    if (hours != null && hours > 0) {
-                        config = config.copy(timeWindowHours = hours)
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SortModeChip(
+                    label = "完全随机",
+                    selected = config.mode == RandomMode.FULL_RANDOM,
+                    onClick = {
+                        config = config.copy(mode = RandomMode.FULL_RANDOM)
                         saveConfig(config)
                     }
-                },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                modifier = Modifier.width(120.dp)
-            )
+                )
+                SortModeChip(
+                    label = "时间相关性随机",
+                    selected = config.mode == RandomMode.RELEVANCE_RANDOM,
+                    onClick = {
+                        config = config.copy(mode = RandomMode.RELEVANCE_RANDOM)
+                        saveConfig(config)
+                    }
+                )
+            }
+
+            // 时间窗口仅对「时间相关性随机」有意义，完全随机模式下隐藏
+            if (config.mode == RandomMode.RELEVANCE_RANDOM) {
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = "时间窗口（小时）",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                OutlinedTextField(
+                    value = config.timeWindowHours.toString(),
+                    onValueChange = { value ->
+                        val hours = value.toIntOrNull()
+                        if (hours != null && hours > 0) {
+                            config = config.copy(timeWindowHours = hours)
+                            saveConfig(config)
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.width(120.dp)
+                )
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
 

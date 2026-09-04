@@ -1930,8 +1930,11 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         val sortConfig = if (savedSortConfig.type == SortType.RANDOM) {
             val globalRandomConfig = ConfigManager.readAlbumConfig().randomConfig ?: com.example.yumoflatimagemanager.data.RandomConfig()
             val albumRandomConfig = savedSortConfig.randomConfig ?: com.example.yumoflatimagemanager.data.RandomConfig()
+            // 随机模式已改为全局配置（设置页），重新进入相册时整体同步，避免相册快照残留旧模式
             val mergedRandomConfig = albumRandomConfig.copy(
+                mode = globalRandomConfig.mode,
                 timeWindowHours = globalRandomConfig.timeWindowHours,
+                similarityThreshold = globalRandomConfig.similarityThreshold,
                 newImagePosition = globalRandomConfig.newImagePosition
             )
             savedSortConfig.copy(randomConfig = mergedRandomConfig)
@@ -1965,8 +1968,11 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         val sortConfig = if (savedSortConfig.type == SortType.RANDOM) {
             val globalRandomConfig = config.randomConfig ?: com.example.yumoflatimagemanager.data.RandomConfig()
             val albumRandomConfig = savedSortConfig.randomConfig ?: com.example.yumoflatimagemanager.data.RandomConfig()
+            // 随机模式已改为全局配置（设置页），重新进入相册时整体同步，避免相册快照残留旧模式
             val mergedRandomConfig = albumRandomConfig.copy(
+                mode = globalRandomConfig.mode,
                 timeWindowHours = globalRandomConfig.timeWindowHours,
+                similarityThreshold = globalRandomConfig.similarityThreshold,
                 newImagePosition = globalRandomConfig.newImagePosition
             )
             savedSortConfig.copy(randomConfig = mergedRandomConfig)
@@ -1998,8 +2004,11 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         selectedAlbum?.let { album ->
             val globalRandomConfig = ConfigManager.readAlbumConfig().randomConfig ?: com.example.yumoflatimagemanager.data.RandomConfig()
             val currentRandomConfig = album.sortConfig.randomConfig ?: com.example.yumoflatimagemanager.data.RandomConfig()
+            // 随机模式已改为全局配置（设置页），刷新时整体同步，避免相册快照残留旧模式
             val mergedRandomConfig = currentRandomConfig.copy(
+                mode = globalRandomConfig.mode,
                 timeWindowHours = globalRandomConfig.timeWindowHours,
+                similarityThreshold = globalRandomConfig.similarityThreshold,
                 newImagePosition = globalRandomConfig.newImagePosition
             )
             val updatedConfig = album.sortConfig.copy(randomConfig = mergedRandomConfig)

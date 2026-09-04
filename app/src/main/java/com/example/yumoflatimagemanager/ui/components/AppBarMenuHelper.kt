@@ -2,15 +2,12 @@ package com.example.yumoflatimagemanager.ui.components
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Help
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.ui.Alignment
 import androidx.compose.runtime.*
@@ -52,7 +49,6 @@ object AppBarMenuHelper {
         onSortChange: ((SortConfig) -> Unit)? = null
     ) {
         var showSortSubMenu by remember { mutableStateOf(false) }
-        var showRandomSubMenu by remember { mutableStateOf(false) }
         val selectedAlbum = viewModel.selectedAlbum
 
         val currentSortConfig = sortConfig ?: selectedAlbum?.sortConfig ?: return
@@ -62,7 +58,6 @@ object AppBarMenuHelper {
         Box {
             IconButton(onClick = {
                 showSortSubMenu = true
-                showRandomSubMenu = false
             }) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Sort,
@@ -75,302 +70,203 @@ object AppBarMenuHelper {
                 expanded = showSortSubMenu,
                 onDismissRequest = {
                     showSortSubMenu = false
-                    showRandomSubMenu = false
                 }
             ) {
-                if (showRandomSubMenu) {
-                    // 随机排序子菜单
-                    val currentRandomMode = currentSortConfig.randomConfig?.mode ?: RandomMode.FULL_RANDOM
-
-                    DropdownMenuItem(
-                        text = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                // 主菜单。随机排序单击即应用（模式选择已移至设置页），不再有二级子菜单
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("按拍摄时间")
+                            if (currentSortConfig.type == SortType.CAPTURE_TIME) {
                                 Icon(
-                                    Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "返回",
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("随机排序", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                            }
-                        },
-                        onClick = {
-                            showRandomSubMenu = false
-                        }
-                    )
-                    HorizontalDivider()
-
-                    DropdownMenuItem(
-                        text = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("完全随机")
-                                if (currentRandomMode == RandomMode.FULL_RANDOM && currentSortConfig.type == SortType.RANDOM) {
-                                    Icon(
-                                        Icons.Filled.Check,
-                                        contentDescription = "当前模式",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        },
-                        onClick = {
-                            val globalRandomConfig = com.example.yumoflatimagemanager.data.ConfigManager.readAlbumConfig().randomConfig ?: RandomConfig()
-                            val newRandomConfig = globalRandomConfig.copy(mode = RandomMode.FULL_RANDOM)
-                            val newConfig = SortConfig(SortType.RANDOM, currentSortConfig.direction, newRandomConfig)
-                            if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
-                            android.widget.Toast.makeText(context, "完全随机", android.widget.Toast.LENGTH_SHORT).show()
-                            showSortSubMenu = false
-                            showRandomSubMenu = false
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("时间相关性随机")
-                                if (currentRandomMode == RandomMode.RELEVANCE_RANDOM && currentSortConfig.type == SortType.RANDOM) {
-                                    Icon(
-                                        Icons.Filled.Check,
-                                        contentDescription = "当前模式",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        },
-                        onClick = {
-                            val globalRandomConfig = com.example.yumoflatimagemanager.data.ConfigManager.readAlbumConfig().randomConfig ?: RandomConfig()
-                            val newRandomConfig = globalRandomConfig.copy(mode = RandomMode.RELEVANCE_RANDOM)
-                            val newConfig = SortConfig(SortType.RANDOM, currentSortConfig.direction, newRandomConfig)
-                            if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
-                            android.widget.Toast.makeText(context, "时间相关性随机", android.widget.Toast.LENGTH_SHORT).show()
-                            showSortSubMenu = false
-                            showRandomSubMenu = false
-                        }
-                    )
-                    HorizontalDivider()
-                    DropdownMenuItem(
-                        text = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    Icons.Default.Refresh,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("重新随机排序")
-                            }
-                        },
-                        onClick = {
-                            // 先确保当前排序是随机排序
-                            if (currentSortConfig.type != SortType.RANDOM) {
-                                val globalRandomConfig = com.example.yumoflatimagemanager.data.ConfigManager.readAlbumConfig().randomConfig
-                                val newConfig = SortConfig(SortType.RANDOM, currentSortConfig.direction, globalRandomConfig)
-                                if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
-                            }
-                            viewModel.triggerRandomRefresh()
-                            android.widget.Toast.makeText(context, "重新随机排序", android.widget.Toast.LENGTH_SHORT).show()
-                            showSortSubMenu = false
-                            showRandomSubMenu = false
-                        }
-                    )
-                } else {
-                    // 主菜单
-                    DropdownMenuItem(
-                        text = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("按拍摄时间")
-                                if (currentSortConfig.type == SortType.CAPTURE_TIME) {
-                                    Icon(
-                                        Icons.Filled.Check,
-                                        contentDescription = "当前排序",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        },
-                        onClick = {
-                            val newConfig = SortConfig(SortType.CAPTURE_TIME, currentSortConfig.direction)
-                            if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
-                            android.widget.Toast.makeText(context, "按拍摄时间", android.widget.Toast.LENGTH_SHORT).show()
-                            showSortSubMenu = false
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("按修改时间")
-                                if (currentSortConfig.type == SortType.MODIFY_TIME) {
-                                    Icon(
-                                        Icons.Filled.Check,
-                                        contentDescription = "当前排序",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        },
-                        onClick = {
-                            val newConfig = SortConfig(SortType.MODIFY_TIME, currentSortConfig.direction)
-                            if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
-                            android.widget.Toast.makeText(context, "按修改时间", android.widget.Toast.LENGTH_SHORT).show()
-                            showSortSubMenu = false
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("按创建时间")
-                                if (currentSortConfig.type == SortType.CREATE_TIME) {
-                                    Icon(
-                                        Icons.Filled.Check,
-                                        contentDescription = "当前排序",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        },
-                        onClick = {
-                            val newConfig = SortConfig(SortType.CREATE_TIME, currentSortConfig.direction)
-                            if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
-                            android.widget.Toast.makeText(context, "按创建时间", android.widget.Toast.LENGTH_SHORT).show()
-                            showSortSubMenu = false
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("按名称")
-                                if (currentSortConfig.type == SortType.NAME) {
-                                    Icon(
-                                        Icons.Filled.Check,
-                                        contentDescription = "当前排序",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        },
-                        onClick = {
-                            val newConfig = SortConfig(SortType.NAME, currentSortConfig.direction)
-                            if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
-                            android.widget.Toast.makeText(context, "按名称", android.widget.Toast.LENGTH_SHORT).show()
-                            showSortSubMenu = false
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("按大小")
-                                if (currentSortConfig.type == SortType.SIZE) {
-                                    Icon(
-                                        Icons.Filled.Check,
-                                        contentDescription = "当前排序",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        },
-                        onClick = {
-                            val newConfig = SortConfig(SortType.SIZE, currentSortConfig.direction)
-                            if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
-                            android.widget.Toast.makeText(context, "按大小", android.widget.Toast.LENGTH_SHORT).show()
-                            showSortSubMenu = false
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    if (currentSortConfig.type == SortType.RANDOM) {
-                                        val mode = currentSortConfig.randomConfig?.mode ?: RandomMode.FULL_RANDOM
-                                        "随机排序 (${if (mode == RandomMode.FULL_RANDOM) "完全" else "相关性"})"
-                                    } else {
-                                        "随机排序"
-                                    }
-                                )
-                                Icon(
-                                    Icons.Filled.KeyboardArrowRight,
-                                    contentDescription = "展开",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        },
-                        onClick = {
-                            showRandomSubMenu = true
-                        }
-                    )
-                    // 排序方向
-                    DropdownMenuItem(
-                        text = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("排序方向")
-                                Icon(
-                                    if (currentSortConfig.direction == SortDirection.ASCENDING) {
-                                        Icons.Filled.KeyboardArrowUp
-                                    } else {
-                                        Icons.Filled.KeyboardArrowDown
-                                    },
-                                    contentDescription = "当前排序方向",
+                                    Icons.Filled.Check,
+                                    contentDescription = "当前排序",
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
-                        },
-                        onClick = {
-                            val newDirection = if (currentSortConfig.direction == SortDirection.ASCENDING) SortDirection.DESCENDING else SortDirection.ASCENDING
-                            val newConfig = SortConfig(currentSortConfig.type, newDirection)
-                            if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
-                            val directionText = if (newDirection == SortDirection.ASCENDING) "正序 ↑" else "倒序 ↓"
-                            android.widget.Toast.makeText(context, directionText, android.widget.Toast.LENGTH_SHORT).show()
-                            showSortSubMenu = false
                         }
-                    )
-                }
+                    },
+                    onClick = {
+                        val newConfig = SortConfig(SortType.CAPTURE_TIME, currentSortConfig.direction)
+                        if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
+                        android.widget.Toast.makeText(context, "按拍摄时间", android.widget.Toast.LENGTH_SHORT).show()
+                        showSortSubMenu = false
+                    }
+                )
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("按修改时间")
+                            if (currentSortConfig.type == SortType.MODIFY_TIME) {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = "当前排序",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    },
+                    onClick = {
+                        val newConfig = SortConfig(SortType.MODIFY_TIME, currentSortConfig.direction)
+                        if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
+                        android.widget.Toast.makeText(context, "按修改时间", android.widget.Toast.LENGTH_SHORT).show()
+                        showSortSubMenu = false
+                    }
+                )
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("按创建时间")
+                            if (currentSortConfig.type == SortType.CREATE_TIME) {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = "当前排序",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    },
+                    onClick = {
+                        val newConfig = SortConfig(SortType.CREATE_TIME, currentSortConfig.direction)
+                        if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
+                        android.widget.Toast.makeText(context, "按创建时间", android.widget.Toast.LENGTH_SHORT).show()
+                        showSortSubMenu = false
+                    }
+                )
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("按名称")
+                            if (currentSortConfig.type == SortType.NAME) {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = "当前排序",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    },
+                    onClick = {
+                        val newConfig = SortConfig(SortType.NAME, currentSortConfig.direction)
+                        if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
+                        android.widget.Toast.makeText(context, "按名称", android.widget.Toast.LENGTH_SHORT).show()
+                        showSortSubMenu = false
+                    }
+                )
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("按大小")
+                            if (currentSortConfig.type == SortType.SIZE) {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = "当前排序",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    },
+                    onClick = {
+                        val newConfig = SortConfig(SortType.SIZE, currentSortConfig.direction)
+                        if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
+                        android.widget.Toast.makeText(context, "按大小", android.widget.Toast.LENGTH_SHORT).show()
+                        showSortSubMenu = false
+                    }
+                )
+                // 随机排序：单击直接应用设置页里的全局随机模式；已处于随机排序时再点无动作
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                if (currentSortConfig.type == SortType.RANDOM) {
+                                    val mode = currentSortConfig.randomConfig?.mode ?: RandomMode.FULL_RANDOM
+                                    "随机排序 (${if (mode == RandomMode.FULL_RANDOM) "完全" else "相关性"})"
+                                } else {
+                                    "随机排序"
+                                }
+                            )
+                            if (currentSortConfig.type == SortType.RANDOM) {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = "当前排序",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    },
+                    onClick = {
+                        // 已处于随机排序时再点无动作（避免误触反复打乱）
+                        if (currentSortConfig.type != SortType.RANDOM) {
+                            // 直接采用设置页的全局随机配置（含模式），作为该相册的随机快照
+                            val globalRandomConfig = com.example.yumoflatimagemanager.data.ConfigManager.readAlbumConfig().randomConfig ?: RandomConfig()
+                            val newConfig = SortConfig(SortType.RANDOM, currentSortConfig.direction, globalRandomConfig)
+                            if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
+                            val modeName = if (globalRandomConfig.mode == RandomMode.RELEVANCE_RANDOM) "时间相关性随机" else "完全随机"
+                            android.widget.Toast.makeText(context, "随机排序（$modeName）", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                        showSortSubMenu = false
+                    }
+                )
+                // 排序方向
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("排序方向")
+                            Icon(
+                                if (currentSortConfig.direction == SortDirection.ASCENDING) {
+                                    Icons.Filled.KeyboardArrowUp
+                                } else {
+                                    Icons.Filled.KeyboardArrowDown
+                                },
+                                contentDescription = "当前排序方向",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    },
+                    onClick = {
+                        val newDirection = if (currentSortConfig.direction == SortDirection.ASCENDING) SortDirection.DESCENDING else SortDirection.ASCENDING
+                        val newConfig = SortConfig(currentSortConfig.type, newDirection)
+                        if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
+                        val directionText = if (newDirection == SortDirection.ASCENDING) "正序 ↑" else "倒序 ↓"
+                        android.widget.Toast.makeText(context, directionText, android.widget.Toast.LENGTH_SHORT).show()
+                        showSortSubMenu = false
+                    }
+                )
             }
         }
     }
