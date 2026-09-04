@@ -1,7 +1,10 @@
 package com.example.yumoflatimagemanager.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -33,23 +36,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.roundToInt
+import kotlin.math.sign
 
 /**
  * 相册网格的“拖拽快滚”浮空胶囊（右侧竖向胶囊，内含 ↑↓）。
  *
- * 定位模型（业界 scrollbar 语义）：胶囊位置 = 已滚像素 / 真实最大可滚像素，再线性映射到活动区间。
- * 宿主传 scrollOffsetPxProvider（≈ 首可见行号×行距 + 行内滚动偏移，即“图片区已滚像素”），组件用
- * “行区总高 + 底部内容留白 − 容器可视高”作为可滚总量（分母）。旧实现把“行区总高”直接当分母，
- * 漏扣可视高：滚动到底时偏移量永远达不到分母 → 胶囊永远停在中途、离底部差一截；内容越接近一屏
- * （可滚量越小）错位越明显，甚至因位置停留在错误区域而“看不见”。
+ * 定位模型（业界 scrollbar 语义）：胶囊位置 = 已滚像素 / 真实最大可滚像素（= 行区总高 + 底部内容
+ * 留白 − 容器可视高），再线性映射到活动区间。跟随滚动用 [snapshotFlow] 驱动——宿主滚动状态每帧变化
+ * 都会触发更新，避免旧实现 30fps 轮询带来的“一顿一顿”感。
  *
+ * 手感细节：
  * - 内容不足一屏（无可滚动量）时整组件隐藏（原生滚动条行为，不渲染）；
- * - 滚动出现、静置 fadeDelayMs 淡出；首帧静默落位，不闪一下再消失；
- * - 按住出现气泡：时间排序给日期、其余给百分比；
- * - 胶囊：主题 surface 实体浅色底 + 主题主色描边，↑↓ 图标主色。
+ * - 首帧静默落位，不在进页面时闪一下；滚动出现、静止 [fadeDelayMs] 后淡出；
+ * - 拖动到底/顶采用“弹性过冲”：胶囊可以小幅冲出端点并在松手后弹簧回弹，同时滚动命令继续下发，
+ *   直到页面滚到 Lazy 网格的真实端点（消除“胶囊到端了页面还能再滚一点”的死区呆滞）；
+ * - 活动区间默认底部内缩 [bottomInsetDp]=16dp，胶囊不贴屏幕底边。
  *
  * @param scrollOffsetPxProvider 当前“图片区已滚像素”（宿主按各自 Lazy 状态近似：行号×行距 + 行内偏移）。
  * @param totalRows 总行数 = ceil(itemCount / spanCount)，用于估算行区总高与百分比。
@@ -57,9 +63,10 @@ import kotlin.math.roundToInt
  * @param labelForRow 可选：给目标行生成气泡文案；null 显示百分比。
  * @param topInsetDp 内容区顶部留白（如网格 contentPadding.top），只用于把活动区间起点对齐到“第一行
  *                   实际出现的位置”，不参与可滚量计算（顶部留白会先于首行被滚出屏幕）。
- * @param bottomInsetDp 容器底部视觉避让（让胶囊不要压到别的 UI），不参与可滚量计算。
+ * @param bottomInsetDp 容器底部视觉间距（默认 16dp），让胶囊不紧贴屏幕底部；不参与可滚量计算。
  * @param bottomContentPadDp 内容区底部额外滚动留白（如网格 contentPadding.bottom），会真实加长可滚总量。
  * @param rowHeightPx 单行像素高 = 单元格高 + 纵向间距（滚动脉冲单位与分母估算共用，须与真实网格一致）。
+ * @param fadeDelayMs 滚动/拖动停止后到开始淡出的静置时长。
  */
 @Composable
 fun DragScrollThumb(
@@ -69,10 +76,10 @@ fun DragScrollThumb(
     labelForRow: ((Int) -> String?)? = null,
     modifier: Modifier = Modifier,
     topInsetDp: Dp = 0.dp,
-    bottomInsetDp: Dp = 0.dp,
+    bottomInsetDp: Dp = 16.dp,
     bottomContentPadDp: Dp = 0.dp,
     rowHeightPx: Float = 200f,
-    fadeDelayMs: Long = 1200L
+    fadeDelayMs: Long = 2500L
 ) {
     if (totalRows <= 1 || rowHeightPx <= 0f) return
 
@@ -86,10 +93,13 @@ fun DragScrollThumb(
     var containerHeightPx by remember { mutableStateOf(0) }
     var thumbVisible by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
-    // NaN = 首帧尚未对齐。首帧静默落位，避免“一进页面顶部就闪一下然后消失”的假象
+    // NaN = 首帧尚未对齐。首帧静默落位，避免“一进页面顶部就闪一下”的假象
     var thumbPixel by remember { mutableFloatStateOf(Float.NaN) }
+    // 拖动越出端点时产生的视觉过冲量（px），松手后弹簧回 0
+    var overshootPx by remember { mutableFloatStateOf(0f) }
     var hideJob by remember { mutableStateOf<Job?>(null) }
 
+    // 活动区间（端点位置 = 胶囊中心），底部默认留 16dp 视觉间距
     val rangeTop = topInsetPx + capsuleHeightPx / 2f
     val rangeBottom = (containerHeightPx - bottomInsetPx - capsuleHeightPx / 2f)
         .coerceAtLeast(rangeTop + 1f)
@@ -103,17 +113,16 @@ fun DragScrollThumb(
     // 内容不足一屏（或容器尚未完成测量）→ 没有快滚价值，不渲染胶囊
     val canScroll = containerHeightPx > 0 && maxScrollPx > 1f
 
+    fun fractionToPixel(fraction: Float): Float =
+        rangeTop + travel * fraction.coerceIn(0f, 1f)
+
     fun pixelToFraction(px: Float): Float =
         if (travel <= 0f) 0f
         else ((px - rangeTop) / travel).coerceIn(0f, 1f)
 
-    fun fractionToPixel(fraction: Float): Float =
-        rangeTop + travel * fraction.coerceIn(0f, 1f)
-
     /**
      * 实时计算胶囊应处像素位。必须每次从 [containerHeightPx]（state）重新读取并现算几何，
-     * 不能复用组合期闭包里的 rangeBottom/travel——它们首次组合时容器还没测量（高=0），
-     * 捕获进协程会导致轮询永远按旧值算，胶囊永远不出现/不跟随。
+     * 不能复用组合期闭包里的 rangeBottom/travel——它们首次组合时容器还没测量（高=0）。
      * @return 无法滚动或容器未测量时返回 NaN。
      */
     fun currentPixel(): Float {
@@ -127,6 +136,15 @@ fun DragScrollThumb(
         return top + tr * (scrollOffsetPxProvider() / maxS).coerceIn(0f, 1f)
     }
 
+    /** 手指已越过端点的 fraction 换算成阻尼过冲量：越远越“顶住”，最多冲出端点约 15% 行程 */
+    fun overshootAmountFor(frac: Float): Float {
+        val clamped = frac.coerceIn(0f, 1f)
+        val extra = frac - clamped
+        if (extra == 0f) return 0f
+        val maxOver = travel * 0.15f
+        return sign(extra) * maxOver * (1f - exp(-abs(extra) * 3f))
+    }
+
     fun scheduleFadeOut() {
         hideJob?.cancel()
         if (!dragging) {
@@ -137,12 +155,12 @@ fun DragScrollThumb(
         }
     }
 
-    // 轮询对齐：页面滚动时胶囊始终跟到真实位置（不依赖离散行号，避免“对不上/不动”）。
-    // key 随 totalRows/rowHeightPx 变化，保证切相册/换列数后按新内容计算
+    // 帧同步跟随：宿主 Lazy 滚动 offset 是 snapshot state，每帧变化都会重新发射并驱动胶囊落位，
+    // 不再用固定频率轮询，避免滚动跟随时“一顿一顿”。
+    // key 随 totalRows/rowHeightPx 变化，切相册/换列数后按新内容计算。
     LaunchedEffect(totalRows, rowHeightPx) {
-        while (true) {
+        snapshotFlow { currentPixel() }.collectLatest { target ->
             if (!dragging) {
-                val target = currentPixel()
                 if (!target.isNaN()) {
                     if (thumbPixel.isNaN()) {
                         thumbPixel = target // 首帧静默落位
@@ -153,7 +171,6 @@ fun DragScrollThumb(
                     }
                 }
             }
-            delay(33) // ≈30fps，开销低
         }
     }
 
@@ -162,8 +179,10 @@ fun DragScrollThumb(
             hideJob?.cancel()
             thumbVisible = true
         } else {
+            // 松手：吸附到真实位置，过冲量弹簧回弹到 0，再开始静置倒计时
             val target = currentPixel()
             if (!target.isNaN()) thumbPixel = target
+            overshootPx = 0f
             scheduleFadeOut()
         }
     }
@@ -177,11 +196,23 @@ fun DragScrollThumb(
     val bubbleText = labelForRow?.invoke(bubbleRow)
         ?: "${(bubbleRow * 100f / (totalRows - 1)).roundToInt()}%"
 
+    // 过冲动画：拖动中跟手（高刚性弹簧），松手 target=0 产生轻微回弹
+    val animatedOvershoot by animateFloatAsState(
+        targetValue = overshootPx,
+        animationSpec = spring(
+            dampingRatio = if (dragging) Spring.DampingRatioNoBouncy else Spring.DampingRatioLowBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "dragCapsuleOvershoot"
+    )
     val capsuleTopDp by animateDpAsState(
         targetValue = with(density) {
             ((if (thumbPixel.isNaN()) rangeTop else thumbPixel) - capsuleHeightPx / 2f).toDp()
         },
-        animationSpec = tween(durationMillis = if (dragging) 0 else 100),
+        animationSpec = spring(
+            dampingRatio = if (dragging) Spring.DampingRatioNoBouncy else Spring.DampingRatioMediumBouncy,
+            stiffness = if (dragging) Spring.StiffnessHigh else Spring.StiffnessMedium
+        ),
         label = "dragCapsuleTop"
     )
 
@@ -199,7 +230,8 @@ fun DragScrollThumb(
                     .offset {
                         IntOffset(
                             x = 0,
-                            y = with(density) { capsuleTopDp.toPx() }.roundToInt()
+                            y = with(density) { capsuleTopDp.toPx() }.roundToInt() +
+                                animatedOvershoot.roundToInt()
                         )
                     },
                 enter = fadeIn(tween(160)) + scaleIn(initialScale = 0.85f, animationSpec = tween(160)),
@@ -250,19 +282,26 @@ fun DragScrollThumb(
                                         if (thumbPixel.isNaN()) thumbPixel = currentPixel()
                                         startFraction = pixelToFraction(thumbPixel)
                                         accumulatedFraction = 0f
+                                        overshootPx = 0f
                                         thumbVisible = true
                                     },
                                     onDrag = { change, dragAmount ->
                                         change.consume()
-                                        // 按行程比例换算：整段手指 ≈ 整段滚动（拖动量与 thumb 视觉位置同源）
+                                        // 行程比例换算：整段手指 ≈ 整段滚动
                                         accumulatedFraction += dragAmount.y / travel
-                                        val fraction = (startFraction + accumulatedFraction)
-                                            .coerceIn(0f, 1f)
-                                        thumbPixel = fractionToPixel(fraction)
+                                        val rawFraction = startFraction + accumulatedFraction
+                                        // 胶囊本体停在端点内，越出的部分转成视觉过冲
+                                        thumbPixel = fractionToPixel(rawFraction)
+                                        overshootPx = overshootAmountFor(rawFraction)
+                                        // 滚动命令不因胶囊到端而停发：Lazy 内部会自行在真实端点截断，
+                                        // 从而把“估算端点”与“真实端点”之间的死区也消化掉
                                         scrollByPx(dragAmount.y * fingerToScrollFactor)
                                     },
                                     onDragEnd = { dragging = false },
-                                    onDragCancel = { dragging = false }
+                                    onDragCancel = {
+                                        overshootPx = 0f
+                                        dragging = false
+                                    }
                                 )
                             }
                     ) {
