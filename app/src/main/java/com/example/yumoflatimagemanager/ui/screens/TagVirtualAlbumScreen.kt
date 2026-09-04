@@ -105,6 +105,28 @@ fun TagVirtualAlbumScreen(
         }
     }
 
+    // 快拖气泡文案：按时间类排序时给日期，其余（名称/大小/随机）给 null → 组件显示百分比
+    val tagThumbLabel: (Int) -> String? = remember(images, sortConfig.type, gridColumns) {
+        val cols = gridColumns.coerceAtLeast(1)
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault())
+        val provider: (Int) -> String? = { row: Int ->
+            val idx = row * cols
+            if (idx >= images.size) {
+                null
+            } else {
+                val item = images[idx]
+                val millis = when (sortConfig.type) {
+                    com.example.yumoflatimagemanager.data.SortType.CAPTURE_TIME -> item.captureTime
+                    com.example.yumoflatimagemanager.data.SortType.MODIFY_TIME -> item.modifyTime
+                    com.example.yumoflatimagemanager.data.SortType.CREATE_TIME -> item.createTime
+                    else -> 0L
+                }
+                if (millis > 0L) fmt.format(java.util.Date(millis)) else null
+            }
+        }
+        provider
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         TagDrawerHost(
             viewModel = viewModel,
@@ -238,6 +260,7 @@ fun TagVirtualAlbumScreen(
                     onImageClick = onImageClick,
                     onImageLongClick = { },
                     slideSelectionHandler = slideSelectionHandler,
+                    dragThumbLabel = tagThumbLabel,
                     modifier = Modifier.weight(1f)
                 )
             }

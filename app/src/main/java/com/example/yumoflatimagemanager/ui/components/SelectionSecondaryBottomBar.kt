@@ -84,9 +84,9 @@ fun SelectionSecondaryBottomBar(
     if (showSetTimeConfirm) {
         AlertDialog(
             onDismissRequest = { showSetTimeConfirm = false },
-            title = { Text("更新修改时间") },
+            title = { Text("更新图片时间") },
             text = {
-                Text("将选中 ${orderedSelected.size} 张图片的修改日期更新为当前时间，并保持它们当前的先后顺序。是否继续？")
+                Text("将选中 ${orderedSelected.size} 张图片的修改时间与拍摄时间更新为当前时间，并保持它们当前的先后顺序。是否继续？")
             },
             confirmButton = {
                 TextButton(

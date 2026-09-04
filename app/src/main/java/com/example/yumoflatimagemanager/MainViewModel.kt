@@ -3322,27 +3322,37 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         }
     }
 
-    // 将选中图片的修改时间批量设为当前时间；按传入顺序（当前网格从上到下）每秒递减，
-    // 使结果在按修改时间排序时仍保持原有先后顺序
+    // 将选中图片的修改时间与拍摄时间批量设为当前时间；按传入顺序（当前网格从上到下）每秒递减，
+    // 使结果在按修改时间/拍摄时间排序时仍保持原有先后顺序
     fun updateSelectedModifyTimeToNow(orderedTargets: List<ImageItem>) {
         if (orderedTargets.isEmpty()) return
         val nowSeconds = System.currentTimeMillis() / 1000
         viewModelScope.launch(Dispatchers.IO) {
-            var success = 0
+            var modifyOk = 0
+            var takenOk = 0
             orderedTargets.forEachIndexed { index, item ->
-                val targetSeconds = nowSeconds - index
-                if (TimeMetadataUpdater.updateModifyTime(context, item.uri, targetSeconds * 1000L)) {
-                    success++
+                val targetMillis = (nowSeconds - index) * 1000L
+                // 先写拍摄时间（EXIF），再落修改时间（文件 mtime）；两次重扫后 MediaStore 的
+                // DATE_TAKEN 与 DATE_MODIFIED 都来自同一份文件状态，避免先改 mtime 使拍摄时间被带偏
+                if (TimeMetadataUpdater.updateTakenTimeWithExif(context, item.uri, targetMillis)) {
+                    takenOk++
+                }
+                if (TimeMetadataUpdater.updateModifyTime(context, item.uri, targetMillis)) {
+                    modifyOk++
                 }
             }
-            val failed = orderedTargets.size - success
-            val msg = if (failed == 0) {
-                "已将 ${orderedTargets.size} 张图片的修改时间更新为当前时间"
-            } else {
-                "更新成功 $success 张，失败 $failed 张"
+            val failed = orderedTargets.size - modifyOk
+            val msg = when {
+                failed == 0 && takenOk == orderedTargets.size ->
+                    "已将 ${orderedTargets.size} 张图片的修改时间与拍摄时间更新为当前时间"
+                failed == 0 ->
+                    "修改时间已全部更新，拍摄时间成功 $takenOk 张（其余可能为不支持格式）"
+                else -> "更新成功 $modifyOk 张，失败 $failed 张"
             }
             withContext(Dispatchers.Main) {
                 android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                // 时间戳变化后重新读取媒体并应用当前排序，等价于手动“刷新”，否则列表顺序不会更新
+                if (modifyOk > 0) refreshMedia()
             }
         }
     }
