@@ -10,7 +10,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.animation.AnimatedVisibility
@@ -21,6 +23,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.ImageItem
+import com.example.yumoflatimagemanager.ui.components.DragScrollThumb
 import com.example.yumoflatimagemanager.ui.components.ScrollProgressBar
 import com.example.yumoflatimagemanager.ui.components.SelectionBottomBar
 import com.example.yumoflatimagemanager.ui.components.SelectionMoreOverlay
@@ -48,7 +51,8 @@ fun AlbumGridScreen(
     privacyButtonState: PrivacyButtonState = PrivacyButtonState.HIDDEN,
     floatingActionButton: @Composable () -> Unit = {},
     modifier: Modifier = Modifier,
-    slideSelectionHandler: SlideSelectionHandler? = null
+    slideSelectionHandler: SlideSelectionHandler? = null,
+    dragThumbLabel: ((Int) -> String?)? = null
 ) {
     val scrollProgress = remember { mutableFloatStateOf(0f) }
     val lazyGridState = rememberLazyGridState()
@@ -234,6 +238,29 @@ fun AlbumGridScreen(
                     orderedImages = images,
                     onDismiss = { moreExpanded = false },
                     modifier = panelModifier
+                )
+            }
+
+            // 拖拽快滚胶囊（占满内容区做命中区，实际可拖的只有右侧胶囊）
+            if (images.isNotEmpty() && !isLoading) {
+                val cols = gridColumnCount.coerceAtLeast(1)
+                val totalRows = (images.size + cols - 1) / cols
+                val usableWidth = with(LocalDensity.current) {
+                    LocalConfiguration.current.screenWidthDp.toFloat().dp.toPx()
+                }
+                val rowH = (usableWidth - (cols - 1) * spacingPx) / cols + spacingPx
+                DragScrollThumb(
+                    scrollOffsetPxProvider = {
+                         lazyGridState.firstVisibleItemScrollOffset.toFloat() +
+                             (lazyGridState.firstVisibleItemIndex / cols) * rowH
+                     },
+                    totalRows = totalRows,
+                    scrollByPx = { delta ->
+                        coroutineScope.launch { lazyGridState.scrollBy(delta) }
+                    },
+                    labelForRow = dragThumbLabel,
+                    modifier = Modifier.fillMaxSize(),
+                    rowHeightPx = rowH
                 )
             }
         }

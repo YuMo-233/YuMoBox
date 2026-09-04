@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.*
@@ -32,6 +33,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.activity.compose.BackHandler
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.ImageItem
+import com.example.yumoflatimagemanager.data.SortType
+import com.example.yumoflatimagemanager.ui.components.DragScrollThumb
 import com.example.yumoflatimagemanager.ui.components.ScrollProgressBar
 import com.example.yumoflatimagemanager.ui.components.SelectionBottomBar
 import com.example.yumoflatimagemanager.ui.components.SelectionMoreOverlay
@@ -134,6 +137,33 @@ fun AlbumDetailScreen(
         onScrollPositionChange(isNearTop.value)
     }
     
+    // 快拖气泡文案：仅当按时间类排序时给“yyyy-MM-dd”，其余返回 null（组件自动回退百分比）
+    val thumbTimeLabel: (Int) -> String? = remember(
+        images,
+        viewModel.selectedAlbum?.sortConfig?.type,
+        viewModel.gridColumnCount
+    ) {
+        val sortType = viewModel.selectedAlbum?.sortConfig?.type
+        val cols = viewModel.gridColumnCount
+        val formatter = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault())
+        val provider: (Int) -> String? = { row: Int ->
+            val idx = row * cols
+            if (sortType == null || idx >= images.size) {
+                null
+            } else {
+                val item = images[idx]
+                val millis = when (sortType) {
+                    SortType.CAPTURE_TIME -> item.captureTime
+                    SortType.MODIFY_TIME -> item.modifyTime
+                    SortType.CREATE_TIME -> item.createTime
+                    else -> 0L
+                }
+                if (millis > 0L) formatter.format(java.util.Date(millis)) else null
+            }
+        }
+        provider
+    }
+    
     // 监听选择模式变化，重置拖拽状态
     LaunchedEffect(selectionManager.isSelectionMode) {
         if (!selectionManager.isSelectionMode) {
@@ -188,30 +218,60 @@ fun AlbumDetailScreen(
                 ) {
                     // 标签管理功能已移至侧边栏菜单
 
-                    // 图片网格
-                    AlbumDetailGrid(
-                        images = images,
-                        selectionManager = selectionManager,
-                        lazyGridState = lazyGridState,
-                        gridColumnCount = viewModel.gridColumnCount,
-                        spacingPx = spacingPx,
-                        topBarHeightPx = topBarHeightPx,
-                        onImageClick = onImageClick,
-                        onImageLongClick = onImageLongClick,
-                        onImageDragSelect = { selectedImages ->
-                            onImageDragSelect(selectedImages)
-                        },
-                        isAlbumEmpty = isAlbumEmpty,
-                        showFilterEmptyHint = showFilterEmptyHint,
-                        onClearTagFilters = onClearTagFilters,
-                        onShowResetConfirmation = { 
-                            drawerController.openTagManager()
-                            viewModel.showResetConfirmationDialog()
-                        },
-                        movedImageNames = viewModel.movedImageNames,
-                        tagFlashGreen = viewModel.tagFlashGreen,
-                        tagFlashRed = viewModel.tagFlashRed
-                    )
+                    // 图片网格（外包裹一层 Box 以便叠加“拖拽快滚”胶囊）
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        AlbumDetailGrid(
+                            images = images,
+                            selectionManager = selectionManager,
+                            lazyGridState = lazyGridState,
+                            gridColumnCount = viewModel.gridColumnCount,
+                            spacingPx = spacingPx,
+                            topBarHeightPx = topBarHeightPx,
+                            onImageClick = onImageClick,
+                            onImageLongClick = onImageLongClick,
+                            onImageDragSelect = { selectedImages ->
+                                onImageDragSelect(selectedImages)
+                            },
+                            isAlbumEmpty = isAlbumEmpty,
+                            showFilterEmptyHint = showFilterEmptyHint,
+                            onClearTagFilters = onClearTagFilters,
+                            onShowResetConfirmation = {
+                                drawerController.openTagManager()
+                                viewModel.showResetConfirmationDialog()
+                            },
+                            movedImageNames = viewModel.movedImageNames,
+                            tagFlashGreen = viewModel.tagFlashGreen,
+                            tagFlashRed = viewModel.tagFlashRed
+                        )
+
+                        // 时间排序时给日期气泡，其余排序给百分比（由组件内兜底）
+                        if (images.isNotEmpty() && !isAlbumEmpty && !showFilterEmptyHint) {
+                            val cols = viewModel.gridColumnCount
+                            val totalRows = (images.size + cols - 1) / cols
+                            // 单元格约等于正方形（2dp 间距），用于判断内容是否超出一屏
+                            val usableWidth = with(density) {
+                                LocalConfiguration.current.screenWidthDp.toFloat().dp.toPx()
+                            }
+                            val rowH = (usableWidth - (cols - 1) * spacingPx) / cols + spacingPx
+                            DragScrollThumb(
+                                scrollOffsetPxProvider = {
+                                    lazyGridState.firstVisibleItemScrollOffset.toFloat() +
+                                        (lazyGridState.firstVisibleItemIndex / cols) * rowH
+                                },
+                                totalRows = totalRows,
+                                scrollByPx = { delta ->
+                                    coroutineScope.launch { lazyGridState.scrollBy(delta) }
+                                },
+                                labelForRow = thumbTimeLabel,
+                                modifier = Modifier.fillMaxSize(),
+                                // 顶部 120dp = 网格 contentPadding.top（首行实际出现位置），
+                                // 底部一行 rowH = 网格 contentPadding.bottom(extraBottomScroll) 的真实额外滚程
+                                topInsetDp = with(density) { topBarHeightPx.toDp() },
+                                bottomContentPadDp = with(density) { rowH.toDp() },
+                                rowHeightPx = rowH
+                            )
+                        }
+                    }
                 }
             }
             

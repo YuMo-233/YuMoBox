@@ -1,13 +1,19 @@
 package com.example.yumoflatimagemanager.ui.screens
 
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
@@ -15,7 +21,9 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.paging.MediaPagingSource
+import com.example.yumoflatimagemanager.ui.components.DragScrollThumb
 import com.example.yumoflatimagemanager.ui.components.SimplifiedImageCard
+import kotlinx.coroutines.launch
 
 @Composable
 fun AllMediaScreen(viewModel: MainViewModel, onImageClick: (ImageItem) -> Unit) {
@@ -29,26 +37,57 @@ fun AllMediaScreen(viewModel: MainViewModel, onImageClick: (ImageItem) -> Unit) 
 		}
 	}
 	val lazyItems = pager.flow.collectAsLazyPagingItems()
+	val listState = rememberLazyListState()
+	val scope = rememberCoroutineScope()
+	val density = LocalDensity.current
 
-	LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        items(lazyItems.itemCount) {
-            val image = lazyItems[it]
-            if (image != null) {
-                SimplifiedImageCard(
-                    image = image,
-                    onImageClick = onImageClick,
-                    onImageLongClick = { },
-                    isSelected = false,
-                    isSelectionMode = false,
-                    columnCount = 4 // 默认4列
-                )
-            }
-        }
-    }
+	// 分页源总长 = 内存列表长度（当前演示分页即其切片），单列一行一图。
+	// 行距必须用“真实行高”：卡片 fillMaxWidth+forceSquare → 卡高 = 屏宽 − LazyColumn 左右各 8dp 的 contentPadding；
+	// 再叠加纵向 spacedBy(8.dp) 间距。旧实现误用“屏宽/4（≈列宽）”当行高，行号换算整体错位。
+	val totalItems = viewModel.filteredImages.size
+	val rowHeightPx = with(density) {
+		(LocalConfiguration.current.screenWidthDp.toFloat().dp - 16.dp).toPx() + 8.dp.toPx()
+	}
+
+	Box(modifier = Modifier.fillMaxSize()) {
+		LazyColumn(
+			state = listState,
+			modifier = Modifier.fillMaxSize(),
+			contentPadding = PaddingValues(8.dp),
+			verticalArrangement = Arrangement.spacedBy(8.dp)
+		) {
+			items(lazyItems.itemCount) {
+				val image = lazyItems[it]
+				if (image != null) {
+					SimplifiedImageCard(
+						image = image,
+						onImageClick = onImageClick,
+						onImageLongClick = { },
+						isSelected = false,
+						isSelectionMode = false,
+						columnCount = 4 // 默认4列
+					)
+				}
+			}
+		}
+
+		// 拖拽快滚胶囊：所有媒体为单列分页，按行=item 映射
+		if (totalItems > 1) {
+			DragScrollThumb(
+				scrollOffsetPxProvider = {
+					listState.firstVisibleItemScrollOffset.toFloat() +
+						listState.firstVisibleItemIndex * rowHeightPx
+				},
+				totalRows = totalItems,
+				scrollByPx = { delta ->
+					scope.launch { listState.scrollBy(delta) }
+				},
+				modifier = Modifier.fillMaxSize(),
+			// LazyColumn 的 contentPadding：顶部 8dp 决定胶囊起始对齐，底部 8dp 是可继续滚动的真实行程
+			topInsetDp = 8.dp,
+			bottomContentPadDp = 8.dp,
+			rowHeightPx = rowHeightPx
+			)
+		}
+	}
 }
-
-
