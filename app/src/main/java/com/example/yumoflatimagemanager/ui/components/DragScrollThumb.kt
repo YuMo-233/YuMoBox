@@ -103,18 +103,29 @@ fun DragScrollThumb(
     // 内容不足一屏（或容器尚未完成测量）→ 没有快滚价值，不渲染胶囊
     val canScroll = containerHeightPx > 0 && maxScrollPx > 1f
 
-    fun offsetToFraction(offsetPx: Float): Float =
-        if (maxScrollPx <= 1f) 0f
-        else (offsetPx / maxScrollPx).coerceIn(0f, 1f)
-
-    fun fractionToPixel(fraction: Float): Float =
-        rangeTop + travel * fraction.coerceIn(0f, 1f)
-
     fun pixelToFraction(px: Float): Float =
         if (travel <= 0f) 0f
         else ((px - rangeTop) / travel).coerceIn(0f, 1f)
 
-    fun currentPixel(): Float = fractionToPixel(offsetToFraction(scrollOffsetPxProvider()))
+    fun fractionToPixel(fraction: Float): Float =
+        rangeTop + travel * fraction.coerceIn(0f, 1f)
+
+    /**
+     * 实时计算胶囊应处像素位。必须每次从 [containerHeightPx]（state）重新读取并现算几何，
+     * 不能复用组合期闭包里的 rangeBottom/travel——它们首次组合时容器还没测量（高=0），
+     * 捕获进协程会导致轮询永远按旧值算，胶囊永远不出现/不跟随。
+     * @return 无法滚动或容器未测量时返回 NaN。
+     */
+    fun currentPixel(): Float {
+        val h = containerHeightPx
+        if (h <= 0) return Float.NaN
+        val top = topInsetPx + capsuleHeightPx / 2f
+        val bottom = (h - bottomInsetPx - capsuleHeightPx / 2f).coerceAtLeast(top + 1f)
+        val tr = bottom - top
+        val maxS = (totalRows * rowHeightPx + bottomContentPadPx - h).coerceAtLeast(0f)
+        if (maxS <= 1f) return Float.NaN
+        return top + tr * (scrollOffsetPxProvider() / maxS).coerceIn(0f, 1f)
+    }
 
     fun scheduleFadeOut() {
         hideJob?.cancel()
@@ -126,17 +137,20 @@ fun DragScrollThumb(
         }
     }
 
-    // 轮询对齐：页面滚动时胶囊始终跟到真实位置（不依赖离散行号，避免“对不上/不动”）
-    LaunchedEffect(Unit) {
+    // 轮询对齐：页面滚动时胶囊始终跟到真实位置（不依赖离散行号，避免“对不上/不动”）。
+    // key 随 totalRows/rowHeightPx 变化，保证切相册/换列数后按新内容计算
+    LaunchedEffect(totalRows, rowHeightPx) {
         while (true) {
-            if (!dragging && canScroll) {
+            if (!dragging) {
                 val target = currentPixel()
-                if (thumbPixel.isNaN()) {
-                    thumbPixel = target // 首帧静默落位
-                } else if (abs(target - thumbPixel) > 0.5f) {
-                    thumbPixel = target
-                    thumbVisible = true
-                    scheduleFadeOut()
+                if (!target.isNaN()) {
+                    if (thumbPixel.isNaN()) {
+                        thumbPixel = target // 首帧静默落位
+                    } else if (abs(target - thumbPixel) > 0.5f) {
+                        thumbPixel = target
+                        thumbVisible = true
+                        scheduleFadeOut()
+                    }
                 }
             }
             delay(33) // ≈30fps，开销低
@@ -148,7 +162,8 @@ fun DragScrollThumb(
             hideJob?.cancel()
             thumbVisible = true
         } else {
-            if (!thumbPixel.isNaN()) thumbPixel = currentPixel()
+            val target = currentPixel()
+            if (!target.isNaN()) thumbPixel = target
             scheduleFadeOut()
         }
     }
