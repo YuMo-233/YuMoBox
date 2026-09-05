@@ -117,6 +117,11 @@ fun SimplifiedImageCard(
 ) {
     val context = LocalContext.current
 
+    // 极快滚动(HOLD)期间格子在高速掠过，不需要点击/长按交互：
+    // 跳过 pointerInput 手势监听的注册与驻留协程，显著降低每帧进出几十格时的组合成本
+    //（大相册瞬间甩滚时主线程被每格完整组装吃满 → ANR 的主因之一）
+    val interactive = loadMode != ScrollLoadMode.HOLD
+
     // 检测是否为临时展示图片：走进程级预查询索引(O(1))，避免每格入场时在主线程同步 query MediaStore
     val isTemporary = remember(image.uri) {
         TemporaryUriIndex.isTemporaryUri(image.uri)
@@ -225,7 +230,7 @@ fun SimplifiedImageCard(
     val flashBorderColor = flashColor?.copy(alpha = flashAlpha.value)
 
     Box(
-        modifier = pointerModifier
+        modifier = (if (interactive) pointerModifier else modifier.fillMaxWidth().forceSquare())
             .scale(animatedScale)
             .clipToBounds()
             .then(if (flashBorderColor != null) Modifier.border(3.dp, flashBorderColor, RoundedCornerShape(4.dp)) else Modifier)
