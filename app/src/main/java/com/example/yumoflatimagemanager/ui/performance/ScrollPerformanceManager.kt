@@ -45,7 +45,8 @@ enum class ScrollLoadMode { LOAD, DEFERRED, HOLD }
  *
  * 位移/速度度量只用滚动位置（单调位置 = 行号×行高+行内偏移），不依赖 isScrollInProgress：
  * 胶囊拖动是逐次短促 scrollBy，isScrollInProgress 会在每次调用间隙回落，若据此判定会导致快滚状态复位。
- * 滚动完全停住后由看门狗兜底复位到 LOAD。
+ * "静止"只看位移：手指按住不动（即使 isScrollInProgress 因拖拽会话仍为 true）持续超过宽限，
+ * 也视为已停稳并复位到 LOAD，避免"按住就不加载、松手才加载"的怪现象。
  */
 object ScrollPerformanceManager {
 
@@ -134,16 +135,15 @@ object ScrollPerformanceManager {
             }
         }
 
-        // 静止看门狗：真正停住（无位移且非滚动中）超过宽限 → 复位 LOAD，兜底触发恢复加载
+        // 静止看门狗：只看"最后一次位移"距今的时长——无位移持续超过宽限即复位 LOAD。
+        // 故意不判 isScrollInProgress：手指按住不动时 Compose 拖拽会话会让它保持 true，
+        // 若依赖它，"快滚后按住看"会一直停在 HOLD 不加载，直到松手才恢复。
         LaunchedEffect(lazyGridState, spanCount) {
             while (true) {
                 delay(WATCHDOG_TICK_MS)
                 val nowMs = SystemClock.uptimeMillis()
                 val lastMove = lastMoveMs.longValue
-                if (lastMove != Long.MIN_VALUE &&
-                    !lazyGridState.isScrollInProgress &&
-                    nowMs - lastMove >= IDLE_RESET_MS
-                ) {
+                if (lastMove != Long.MIN_VALUE && nowMs - lastMove >= IDLE_RESET_MS) {
                     if (mode.value != ScrollLoadMode.LOAD) mode.value = ScrollLoadMode.LOAD
                 }
             }
