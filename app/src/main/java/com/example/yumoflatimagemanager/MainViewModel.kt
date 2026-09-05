@@ -1165,9 +1165,9 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             }
             clearTagSelection()
             hideTagSelectionDialog()
-            // 2.2 秒后清除边框闪烁
+            // 4.2 秒后清除边框闪烁（比淡出时长 4 秒稍长，保证动画播完）
             launch {
-                kotlinx.coroutines.delay(2200)
+                kotlinx.coroutines.delay(4200)
                 clearTagFlash()
             }
         }

@@ -218,12 +218,12 @@ fun SimplifiedImageCard(
         label = "selScale"
     )
 
-    // 边框闪烁动画：亮起后约 2 秒淡出
+    // 边框闪烁动画：亮起后约 4 秒淡出
     val flashAlpha = remember { Animatable(0f) }
     LaunchedEffect(flashColor) {
         if (flashColor != null) {
             flashAlpha.snapTo(1f)
-            flashAlpha.animateTo(0f, animationSpec = tween(2000))
+            flashAlpha.animateTo(0f, animationSpec = tween(4000))
         } else {
             flashAlpha.snapTo(0f)
         }
