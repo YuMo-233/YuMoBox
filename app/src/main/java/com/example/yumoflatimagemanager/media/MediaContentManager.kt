@@ -162,6 +162,9 @@ class MediaContentManager(private val context: Context) {
         // 加载所有视频
         allVideos = MediaManager.loadVideosFromDevice(context)
         
+        // 批量刷新"临时展示图片"索引（替代每个格子逐张主线程 DB 查询，快速滚动卡顿修复）
+        runCatching { TemporaryUriIndex.refresh(context) }
+        
         // 扫描相册
         scanAlbums()
         
@@ -176,7 +179,10 @@ class MediaContentManager(private val context: Context) {
         coroutineScope.launch {
             val images = MediaManager.loadImagesFromDevice(context)
             val videos = MediaManager.loadVideosFromDevice(context)
-            
+
+            // 批量刷新"临时展示图片"索引（替代每个格子逐张主线程 DB 查询，快速滚动卡顿修复）
+            runCatching { TemporaryUriIndex.refresh(context) }
+
             // 在主线程更新UI状态
             withContext(Dispatchers.Main) {
                 privateContentDirty = true

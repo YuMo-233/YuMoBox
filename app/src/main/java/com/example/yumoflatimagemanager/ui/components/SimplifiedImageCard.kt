@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import com.example.yumoflatimagemanager.data.ImageItem
 import android.net.Uri
 import com.example.yumoflatimagemanager.media.SimpleImageEngine
+import com.example.yumoflatimagemanager.media.TemporaryUriIndex
 import com.example.yumoflatimagemanager.media.VideoThumbnailHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -116,28 +117,9 @@ fun SimplifiedImageCard(
 ) {
     val context = LocalContext.current
 
-    // 检测是否为临时展示图片（content:// URI 需查询 _DATA 列解析真实路径）
+    // 检测是否为临时展示图片：走进程级预查询索引(O(1))，避免每格入场时在主线程同步 query MediaStore
     val isTemporary = remember(image.uri) {
-        val uri = image.uri
-        when (uri.scheme) {
-            "file" -> uri.path?.contains("/YuMoBox/temporary/") == true
-            "content" -> {
-                try {
-                    val projection = arrayOf(android.provider.MediaStore.Images.Media.DATA)
-                    context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
-                        if (cursor.moveToFirst()) {
-                            val idx = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.DATA)
-                            if (idx >= 0) {
-                                cursor.getString(idx)?.contains("/YuMoBox/temporary/") == true
-                            } else false
-                        } else false
-                    } ?: false
-                } catch (e: Exception) {
-                    false
-                }
-            }
-            else -> false
-        }
+        TemporaryUriIndex.isTemporaryUri(image.uri)
     }
     
     // 性能优化：缓存计算结果，减少重组
