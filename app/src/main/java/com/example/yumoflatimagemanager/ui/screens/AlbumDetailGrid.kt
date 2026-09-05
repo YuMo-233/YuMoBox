@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.ui.components.SimplifiedImageCard
+import com.example.yumoflatimagemanager.ui.components.gridReleaseStaggerMs
 import com.example.yumoflatimagemanager.ui.selection.*
 import com.example.yumoflatimagemanager.ui.selection.detectSlideSelection
 import kotlinx.coroutines.launch
@@ -98,8 +99,8 @@ fun AlbumDetailGrid(
         }
     }
     
-    // 快速滚动检测：飞滚/拖拽快滚期间暂停逐格图片加载，停止或明显放慢后再恢复（参考 vivo 相册"快速滑动不加载"）
-    val isFastScrolling by ScrollPerformanceManager.rememberIsFastScrolling(
+    // 滚动加载档位检测：停稳/慢速 LOAD 正常加载、稍快 DEFERRED 驻留后才加载、极快 HOLD 不加载
+    val scrollLoadMode by ScrollPerformanceManager.rememberScrollLoadMode(
         lazyGridState = lazyGridState,
         spanCount = gridColumnCount
     )
@@ -233,7 +234,8 @@ fun AlbumDetailGrid(
                     isSelected = selectionManager.isImageSelected(image),
                     isSelectionMode = selectionManager.isSelectionMode,
                     columnCount = gridColumnCount,
-                    shouldLoadImage = !isFastScrolling,
+                    loadMode = scrollLoadMode,
+                    releaseStaggerMs = gridReleaseStaggerMs(index),
                     onPreviewClick = { previewImage ->
                         val activity = context as? Activity
                         if (activity != null) {
@@ -305,7 +307,8 @@ fun AlbumDetailGrid(
                 isSelected = selectionManager.isImageSelected(image),
                 isSelectionMode = selectionManager.isSelectionMode,
                 columnCount = gridColumnCount,
-                shouldLoadImage = !isFastScrolling, // 快速滚动不发起加载，停下/放慢后恢复
+                loadMode = scrollLoadMode, // LOAD 正常 / DEFERRED 驻留后加载 / HOLD 极快不加载
+                releaseStaggerMs = gridReleaseStaggerMs(index),
                 onPreviewClick = { previewImage ->
                     // 多选模式下的预览功能：打开大图查看器
                     val activity = context as? Activity

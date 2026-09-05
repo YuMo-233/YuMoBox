@@ -62,6 +62,30 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import com.example.yumoflatimagemanager.utils.VibrationHelper
+import com.example.yumoflatimagemanager.ui.performance.ScrollLoadMode
+
+// 中速档(DEFERRED)：未加载过的图须驻留屏上这么久才真正发起加载（掠过的不发请求，稍作停留的缓缓出图）
+private const val DEFERRED_START_DELAY_MS = 90L
+
+// 从极快档(HOLD)恢复 LOAD 时的交错铺满参数：格子按(窗口内序号×步长)延迟启动，避免整屏同时弹出
+private const val HOLD_RELEASE_WINDOW = 32
+private const val HOLD_RELEASE_STEP_MS = 6L
+
+// 全局记录"曾成功加载过的图片 URI"（跨格子生命周期，滚回秒显、不闪空白）。
+// 用 SnapshotStateMap：composition 按 key 读取只会订阅该 key，不会整表失效。
+private val everLoadedImageUris = mutableStateMapOf<String, Boolean>()
+
+private fun isImageEverLoaded(uriKey: String): Boolean = everLoadedImageUris.containsKey(uriKey)
+
+private fun markImageLoaded(uriKey: String) {
+    if (!everLoadedImageUris.containsKey(uriKey)) everLoadedImageUris[uriKey] = true
+}
+
+/**
+ * 交错铺满延迟：根据网格 item 序号生成确定性的交错量。
+ * 刻意不依赖滚动状态/可视行号，避免每个 cell 订阅滚动位置导致每帧重组。
+ */
+fun gridReleaseStaggerMs(index: Int): Int = (index % HOLD_RELEASE_WINDOW) * HOLD_RELEASE_STEP_MS.toInt()
 
 /**
  * 计算两点之间的距离
@@ -83,7 +107,8 @@ fun SimplifiedImageCard(
     isSelected: Boolean,
     isSelectionMode: Boolean,
     columnCount: Int = 4, // 支持动态列数
-    shouldLoadImage: Boolean = true,
+    loadMode: ScrollLoadMode = ScrollLoadMode.LOAD, // 滚动加载档位：LOAD 正常 / DEFERRED 驻留后才加载 / HOLD 不加载
+    releaseStaggerMs: Int = 0, // 从 HOLD 恢复时的交错延迟(ms)，让铺满渐次出现
     onPreviewClick: ((ImageItem) -> Unit)? = null, // 预览按钮点击回调
     showMovedBadge: Boolean = false, // 显示移动角标
     flashColor: Color? = null, // 边框闪烁颜色（绿=新增，红=已存在）
@@ -228,7 +253,7 @@ fun SimplifiedImageCard(
             // 视频处理 - 保持原有功能
             VideoContent(
                 image = image,
-                shouldLoadImage = shouldLoadImage,
+                loadMode = loadMode,
                 videoDuration = videoDuration,
                 onDurationUpdate = { videoDuration = it },
                 onError = { imageLoadError = true }
@@ -237,8 +262,9 @@ fun SimplifiedImageCard(
             // 图片处理 - 使用简化的加载逻辑
             ImageContent(
                 image = image,
-                shouldLoadImage = shouldLoadImage,
+                loadMode = loadMode,
                 columnCount = columnCount,
+                releaseStaggerMs = releaseStaggerMs,
                 onError = { imageLoadError = true }
             )
         }
@@ -405,34 +431,69 @@ fun SimplifiedImageCard(
 
 /**
  * 图片内容组件
- * 使用简化的图片加载逻辑
+ * 使用简化的加载逻辑
  */
 @Composable
 private fun ImageContent(
     image: ImageItem,
-    shouldLoadImage: Boolean,
+    loadMode: ScrollLoadMode,
     columnCount: Int,
+    releaseStaggerMs: Int,
     onError: () -> Unit
 ) {
-    // 曾成功显示过该图？成功后保持显示，不被快速滚动门控打回空白（"已加载的不要变"）
-    var everLoaded by remember(image.uri) { mutableStateOf(false) }
+    val uriKey = image.uri.toString()
 
-    if (shouldLoadImage || everLoaded) {
-        // 使用缓存的图片尺寸，减少计算
+    // 曾成功加载过的图：直接显示、滚回秒显，不再受滚动档位影响
+    if (isImageEverLoaded(uriKey)) {
         val imageSize = remember(columnCount) {
             SimpleImageEngine.getGridImageSize(columnCount)
         }
-
         PixelArtAsyncImage(
             model = image.uri,
             contentDescription = image.name ?: "图片",
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop,
             targetSize = imageSize,
-            onLoaded = { everLoaded = true }
+            onLoaded = { markImageLoaded(uriKey) }
+        )
+        return
+    }
+
+    // 未加载过：按档位决定何时真正发起首次加载（started 一旦置位即不再受档位影响，已在途的不中断）
+    var started by remember(uriKey) { mutableStateOf(false) }
+    var sawHold by remember(uriKey) { mutableStateOf(false) }
+
+    LaunchedEffect(uriKey, loadMode) {
+        if (started) return@LaunchedEffect
+        when (loadMode) {
+            ScrollLoadMode.HOLD -> sawHold = true // 极快滚动：暂不加载，等档位降下来
+            ScrollLoadMode.DEFERRED -> {
+                // 中速：驻留一小段才加载（掠过的不发请求，稍作停留的缓缓出图）
+                delay(DEFERRED_START_DELAY_MS)
+                started = true
+            }
+            ScrollLoadMode.LOAD -> {
+                // 停稳/慢速：立即加载；若刚从 HOLD 退出，先按交错延迟错开，铺满时渐次出现
+                if (sawHold && releaseStaggerMs > 0) delay(releaseStaggerMs.toLong())
+                started = true
+            }
+        }
+    }
+
+    if (started || isImageEverLoaded(uriKey)) {
+        val imageSize = remember(columnCount) {
+            SimpleImageEngine.getGridImageSize(columnCount)
+        }
+        PixelArtAsyncImage(
+            model = image.uri,
+            contentDescription = image.name ?: "图片",
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop,
+            targetSize = imageSize,
+            onLoaded = { markImageLoaded(uriKey) }
         )
     } else {
-        // 快速滚动且该图从未加载成功：完全空白，不发起请求（参考 vivo"快速滑动不加载"）
+        // 未到加载时机：完全空白，不发起请求
         Box(modifier = Modifier.fillMaxSize())
     }
 }
@@ -444,7 +505,7 @@ private fun ImageContent(
 @Composable
 private fun VideoContent(
     image: ImageItem,
-    shouldLoadImage: Boolean,
+    loadMode: ScrollLoadMode,
     videoDuration: String,
     onDurationUpdate: (String) -> Unit,
     onError: () -> Unit
@@ -452,25 +513,28 @@ private fun VideoContent(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var fallbackThumbnail by remember { mutableStateOf<Bitmap?>(null) }
-    var isLoading by remember { mutableStateOf(shouldLoadImage) }
-    
+    // 视频缩略图解码较重：只有 LOAD（停稳/慢速）才真正发起；DEFERRED/HOLD 不发起，等回到 LOAD 再补
+    val decodeAllowed = loadMode == ScrollLoadMode.LOAD
+    var isLoading by remember(image.uri) { mutableStateOf(decodeAllowed) }
+
     // 视频缩略图加载
-    LaunchedEffect(image.uri, shouldLoadImage) {
-        if (!shouldLoadImage) {
+    LaunchedEffect(image.uri, decodeAllowed) {
+        if (!decodeAllowed) {
             isLoading = false
             return@LaunchedEffect
         }
-        
+
         if (fallbackThumbnail != null) {
             isLoading = false
             return@LaunchedEffect
         }
-        
+        isLoading = true
+
         coroutineScope.launch(Dispatchers.IO) {
             try {
                 val durationMs = VideoThumbnailHelper.getVideoDuration(context, image.uri)
                 val bitmap = VideoThumbnailHelper.getVideoThumbnail(context, image.uri)
-                
+
                 withContext(Dispatchers.Main) {
                     onDurationUpdate(VideoThumbnailHelper.formatDuration(durationMs))
                     if (bitmap != null && !bitmap.isRecycled) {
@@ -489,7 +553,7 @@ private fun VideoContent(
             }
         }
     }
-    
+
     when {
         fallbackThumbnail != null && !fallbackThumbnail!!.isRecycled -> {
             Image(
@@ -499,7 +563,7 @@ private fun VideoContent(
                 contentScale = ContentScale.Crop
             )
         }
-        shouldLoadImage && isLoading -> {
+        decodeAllowed && isLoading -> {
             LoadingPlaceholder()
         }
         else -> {

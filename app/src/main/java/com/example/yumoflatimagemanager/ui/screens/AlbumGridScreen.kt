@@ -31,6 +31,7 @@ import com.example.yumoflatimagemanager.ui.components.SelectionSecondaryBottomBa
 import com.example.yumoflatimagemanager.ui.components.PrivacyButtonState
 import com.example.yumoflatimagemanager.ui.components.SelectionPageType
 import com.example.yumoflatimagemanager.ui.components.SimplifiedImageCard
+import com.example.yumoflatimagemanager.ui.components.gridReleaseStaggerMs
 import com.example.yumoflatimagemanager.ui.components.PhotoViewerActivity
 import com.example.yumoflatimagemanager.ui.selection.SelectionManagerFacade
 import com.example.yumoflatimagemanager.ui.selection.SlideSelectionHandler
@@ -62,8 +63,8 @@ fun AlbumGridScreen(
     val spacingPx = with(LocalDensity.current) { 3.dp.toPx() }
     val coroutineScope = rememberCoroutineScope()
 
-    // 快速滚动检测：飞滚/拖拽快滚时暂停逐格图片加载，缓解大相册（如标签相册上千张）的瞬时解码压力
-    val isFastScrolling by ScrollPerformanceManager.rememberIsFastScrolling(
+    // 滚动加载档位检测：停稳/慢速 LOAD 正常加载、稍快 DEFERRED 驻留后才加载、极快 HOLD 不加载
+    val scrollLoadMode by ScrollPerformanceManager.rememberScrollLoadMode(
         lazyGridState = lazyGridState,
         spanCount = gridColumnCount.coerceAtLeast(1)
     )
@@ -187,7 +188,7 @@ fun AlbumGridScreen(
                                     .fillMaxSize()
                                     .padding(start = 3.dp, end = 3.dp, bottom = 3.dp)
                             ) {
-                                items(images, key = { it.uri.toString() }) { image ->
+                                itemsIndexed(images, key = { _, image -> image.uri.toString() }) { index, image ->
                                     SimplifiedImageCard(
                                         image = image,
                                         onImageClick = {
@@ -202,16 +203,17 @@ fun AlbumGridScreen(
                                                 selectionManager.toggleSelectionMode()
                                                 selectionManager.selectImage(image)
                                                 onImageLongClick(image)
-                                                val index = images.indexOf(image)
-                                                if (index >= 0) {
-                                                    slideSelectionHandler?.start(index, images, triggerHaptic = false)
+                                                val idx = images.indexOf(image)
+                                                if (idx >= 0) {
+                                                    slideSelectionHandler?.start(idx, images, triggerHaptic = false)
                                                 }
                                             }
                                         },
                                         isSelected = selectionManager.selectedImages.contains(image),
                                         isSelectionMode = selectionManager.isSelectionMode,
                                         columnCount = gridColumnCount,
-                                        shouldLoadImage = !isFastScrolling, // 快速滚动不发起加载，停下/放慢后恢复
+                                        loadMode = scrollLoadMode, // LOAD 正常 / DEFERRED 驻留后加载 / HOLD 极快不加载
+                                        releaseStaggerMs = gridReleaseStaggerMs(index),
                                         onPreviewClick = { previewImage ->
                                             val activity = context as? Activity
                                             if (activity != null) {
