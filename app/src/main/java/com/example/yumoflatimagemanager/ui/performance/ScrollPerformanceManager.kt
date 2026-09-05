@@ -24,28 +24,28 @@ import kotlinx.coroutines.flow.collect
 
 /**
  * 网格图片加载档位：宿主根据滚动速度选择当前该让 cell 怎么加载。
- * - [LOAD]：正常加载（停稳/慢速浏览）。此时格子可直接发起加载；若刚从 HOLD 退出会带交错延迟，铺满时渐次出现。
- * - [DEFERRED]：稍快的滚动。图片仍允许加载，但必须先在屏上驻留一小段（由组件实现），
- *   掠过的格子不发请求、稍作停留的格子会缓缓出图——即"稍快还是可以缓缓加载一点"。
- * - [HOLD]：极快滚动。彻底不发起新加载（已加载过的图仍直接显示），等速度降下来再加载。
+ * - [LOAD]：正常加载（停稳/慢速浏览，或"减速预判"认为快要停稳时提前错峰补载）。
+ * - [DEFERRED]：稍快的滚动。允许加载但必须先在屏上驻留一小段（由组件实现），掠过的格子不发请求。
+ * - [HOLD]：极快滚动，彻底不发起新加载（已加载过的图仍直接显示），等速度降下来再加载。
  */
 enum class ScrollLoadMode { LOAD, DEFERRED, HOLD }
 
 /**
- * 快速滚动检测器
+ * 滚动加载档位检测器
  *
- * 职责：测量 LazyVerticalGrid 的滚动速度，折算成 [ScrollLoadMode] 供网格按档位加载图片，
- * 参考 vivo 系统相册与 PictureSelector 的"快速滑动不加载"思路，但把二值门控细化为三档：
- * - 停稳/慢速(<=约3.5行/秒) → LOAD
- * - 中速(约3.5~14行/秒)   → DEFERRED（"稍快仍缓缓加载"）
- * - 极快(>约14行/秒)      → HOLD（彻底不加载）
+ * 职责：测量 LazyVerticalGrid 的滚动速度，折算成 [ScrollLoadMode] 供网格按档位加载图片。
+ * 只用"速度"做闸门（高速风暴要靠速度识别），并额外引入两个让切换更丝滑的手段：
  *
- * 速度用 EMA 平滑，避免单帧抖动造成档位来回跳。速度按"行/秒"计量（行高取自 layoutInfo），
- * 因此不同列数/屏幕密度下行为一致。
+ * 1. 减速预判：速度只是 EMA 平滑后的"当前速度"，但人甩动后总是会减速停下。
+ *    当检测到明显减速（加速度为较大负值）且速度已落到中低速段时，不等完全停稳就提前切到
+ *    [ScrollLoadMode.LOAD]，让"将要停住的区域"提前错峰补载——停下来时不会整屏同时弹图，
+ *    观感更像水漫铺满。
+ * 2. 档位去抖：离开 HOLD（高档）需要连续若干次采样都低于阈值才生效，避免速度在档位边界
+ *    附近抖动导致格子反复"加载↔不加载"。
  *
  * 位移/速度度量只用滚动位置（单调位置 = 行号×行高+行内偏移），不依赖 isScrollInProgress：
  * 胶囊拖动是逐次短促 scrollBy，isScrollInProgress 会在每次调用间隙回落，若据此判定会导致快滚状态复位。
- * 滚动停住后由看门狗兜底复位到 LOAD，避免卡在高档位不加载。
+ * 滚动完全停住后由看门狗兜底复位到 LOAD。
  */
 object ScrollPerformanceManager {
 
@@ -53,8 +53,17 @@ object ScrollPerformanceManager {
     private const val ROWS_PER_SEC_LOAD_MAX = 3.5f   // 低于它视为慢速浏览 → LOAD
     private const val ROWS_PER_SEC_HOLD_MIN = 14f    // 高于它视为极快滚动 → HOLD
 
-    // EMA 平滑系数：新瞬时速度占比，越大越快适应当前速度
+    // 减速预判：明显减速（加速度低于该值，单位 行/秒²）且速度已 <= 该值时，
+    // 提前放行 LOAD，让将停区域先出图（错峰、更丝滑）
+    private const val ROWS_PER_SEC_EARLY_RELEASE_MAX = 6f
+    private const val ACCEL_DECEL_THRESHOLD = -60f
+
+    // 档位去抖：离开 HOLD 需要连续几次采样都低于阈值才生效
+    private const val ZONE_SETTLE_SAMPLES = 2
+
+    // EMA 平滑系数：速度 vs 加速度（加速度系数更小 → 更平滑，只用于识别"趋势"不用于闸门）
     private const val VELOCITY_EMA_ALPHA = 0.45f
+    private const val ACCEL_EMA_ALPHA = 0.3f
 
     // 看门狗：停稳后超过该时长仍无位移 → 复位 LOAD
     private const val IDLE_RESET_MS = 150L
@@ -79,11 +88,14 @@ object ScrollPerformanceManager {
         // 上一次"发生位移"的时间，供两个协程共享：速度采集器更新它，静止看门狗读取它
         val lastMoveMs = remember { mutableLongStateOf(Long.MIN_VALUE) }
 
-        // 速度采集器：位置变化时按"行/秒"更新 EMA 速度并映射到档位（不依赖 isScrollInProgress）
+        // 速度采集器：位置变化时按"行/秒"更新 EMA 速度/加速度并映射到档位（不依赖 isScrollInProgress）
         LaunchedEffect(lazyGridState, spanCount) {
             var lastPos = scrollPositionPx(lazyGridState, spanCount)
             var lastEventMs = SystemClock.uptimeMillis()
-            var emaRowsPerSec = -1f
+            var emaRowsPerSec = -1f   // <0 表示尚未有速度样本
+            var emaAccel = 0f
+            // 离开 HOLD 的去抖计数：需要连续低速采样达到 [ZONE_SETTLE_SAMPLES] 才生效
+            var settleCount = 0
 
             snapshotFlow {
                 scrollPositionPx(lazyGridState, spanCount)
@@ -96,18 +108,26 @@ object ScrollPerformanceManager {
                     val dtSec = (nowMs - lastEventMs).coerceAtLeast(1L).toFloat() / 1000f
                     val instRowsPerSec = (deltaPx / rowHeightPx) / dtSec
 
-                    if (emaRowsPerSec < 0f) emaRowsPerSec = instRowsPerSec
-                    else emaRowsPerSec = emaRowsPerSec * (1f - VELOCITY_EMA_ALPHA) + instRowsPerSec * VELOCITY_EMA_ALPHA
+                    if (emaRowsPerSec < 0f) {
+                        emaRowsPerSec = instRowsPerSec
+                    } else {
+                        val prevVelocity = emaRowsPerSec
+                        emaRowsPerSec = prevVelocity * (1f - VELOCITY_EMA_ALPHA) + instRowsPerSec * VELOCITY_EMA_ALPHA
+                        val instAccel = (emaRowsPerSec - prevVelocity) / dtSec // 行/秒²
+                        emaAccel = emaAccel * (1f - ACCEL_EMA_ALPHA) + instAccel * ACCEL_EMA_ALPHA
+                    }
 
                     lastPos = pos
                     lastEventMs = nowMs
                     lastMoveMs.longValue = nowMs
 
-                    val newMode = when {
-                        emaRowsPerSec > ROWS_PER_SEC_HOLD_MIN -> ScrollLoadMode.HOLD
-                        emaRowsPerSec > ROWS_PER_SEC_LOAD_MAX -> ScrollLoadMode.DEFERRED
-                        else -> ScrollLoadMode.LOAD
-                    }
+                    val newMode = nextMode(
+                        velocity = emaRowsPerSec,
+                        accel = emaAccel,
+                        current = mode.value,
+                        settleCountRef = { settleCount = it },
+                        currentSettleCount = settleCount
+                    )
                     if (newMode != mode.value) mode.value = newMode
                 }
                 // 无位移帧不处理（胶囊短促间隙等），交给看门狗按静止时长判定
@@ -130,6 +150,43 @@ object ScrollPerformanceManager {
         }
 
         return mode
+    }
+
+    /**
+     * 由"EMA 速度 + EMA 加速度 + 当前档位"推算下一档位（纯函数便于推理）。
+     * - 速度 > HOLD 阈值：直接 HOLD，重置去抖计数。
+     * - 刚从 HOLD 掉下来：需连续 [ZONE_SETTLE_SAMPLES] 次低速（去抖）；若期间"明显减速且速度
+     *   已很低"则提前切 LOAD（减速预判，提前错峰补载）。
+     * - 常态（非 HOLD）：按速度映射 DEFERRED / LOAD。
+     */
+    private fun nextMode(
+        velocity: Float,
+        accel: Float,
+        current: ScrollLoadMode,
+        currentSettleCount: Int,
+        settleCountRef: (Int) -> Unit
+    ): ScrollLoadMode {
+        if (velocity > ROWS_PER_SEC_HOLD_MIN) {
+            settleCountRef(0)
+            return ScrollLoadMode.HOLD
+        }
+
+        if (current == ScrollLoadMode.HOLD) {
+            // 正在从高速回落：先累积"低速确认"次数，避免在阈值边缘抖动
+            val newSettle = currentSettleCount + 1
+            val decelEarlyRelease = accel < ACCEL_DECEL_THRESHOLD && velocity <= ROWS_PER_SEC_EARLY_RELEASE_MAX
+            if (newSettle >= ZONE_SETTLE_SAMPLES || decelEarlyRelease) {
+                settleCountRef(0)
+                // 减速预判：明显减速且速度已低 → 直接 LOAD（不等驻留），让将停区域先出图
+                if (decelEarlyRelease) return ScrollLoadMode.LOAD
+                return if (velocity > ROWS_PER_SEC_LOAD_MAX) ScrollLoadMode.DEFERRED else ScrollLoadMode.LOAD
+            }
+            settleCountRef(newSettle)
+            return ScrollLoadMode.HOLD
+        }
+
+        settleCountRef(0)
+        return if (velocity > ROWS_PER_SEC_LOAD_MAX) ScrollLoadMode.DEFERRED else ScrollLoadMode.LOAD
     }
 
     /**

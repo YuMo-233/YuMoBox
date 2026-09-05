@@ -66,7 +66,8 @@ import com.example.yumoflatimagemanager.utils.VibrationHelper
 import com.example.yumoflatimagemanager.ui.performance.ScrollLoadMode
 
 // 中速档(DEFERRED)：未加载过的图须驻留屏上这么久才真正发起加载（掠过的不发请求，稍作停留的缓缓出图）
-private const val DEFERRED_START_DELAY_MS = 90L
+// 取较短值：既拦住掠过的格子，又让稍慢一点的滚动出图更及时，减少"大片空白"的观感
+private const val DEFERRED_START_DELAY_MS = 45L
 
 // 从极快档(HOLD)恢复 LOAD 时的交错铺满参数：格子按(窗口内序号×步长)延迟启动，避免整屏同时弹出
 private const val HOLD_RELEASE_WINDOW = 32
