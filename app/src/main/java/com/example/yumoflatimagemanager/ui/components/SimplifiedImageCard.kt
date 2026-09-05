@@ -20,7 +20,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.automirrored.filled.Reply
@@ -415,22 +414,26 @@ private fun ImageContent(
     columnCount: Int,
     onError: () -> Unit
 ) {
-    if (!shouldLoadImage) {
-        // 占位符
-        PlaceholderContent()
-    } else {
+    // 曾成功显示过该图？成功后保持显示，不被快速滚动门控打回空白（"已加载的不要变"）
+    var everLoaded by remember(image.uri) { mutableStateOf(false) }
+
+    if (shouldLoadImage || everLoaded) {
         // 使用缓存的图片尺寸，减少计算
         val imageSize = remember(columnCount) {
             SimpleImageEngine.getGridImageSize(columnCount)
         }
-        
+
         PixelArtAsyncImage(
             model = image.uri,
             contentDescription = image.name ?: "图片",
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop,
-            targetSize = imageSize
+            targetSize = imageSize,
+            onLoaded = { everLoaded = true }
         )
+    } else {
+        // 快速滚动且该图从未加载成功：完全空白，不发起请求（参考 vivo"快速滑动不加载"）
+        Box(modifier = Modifier.fillMaxSize())
     }
 }
 
@@ -507,25 +510,11 @@ private fun VideoContent(
 
 /**
  * 占位符内容
+ * 未加载格子的"空白"：完全透明、不加图标/底色，避免看起来像专门的占位符设计
  */
 @Composable
 private fun PlaceholderContent() {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
-                RoundedCornerShape(4.dp)
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = Icons.Default.Folder,
-            contentDescription = "占位符",
-            modifier = Modifier.size(24.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-        )
-    }
+    Box(modifier = Modifier.fillMaxSize())
 }
 
 /**
