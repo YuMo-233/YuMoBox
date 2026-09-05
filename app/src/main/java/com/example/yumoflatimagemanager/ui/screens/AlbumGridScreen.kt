@@ -35,6 +35,7 @@ import com.example.yumoflatimagemanager.ui.components.PhotoViewerActivity
 import com.example.yumoflatimagemanager.ui.selection.SelectionManagerFacade
 import com.example.yumoflatimagemanager.ui.selection.SlideSelectionHandler
 import com.example.yumoflatimagemanager.ui.selection.detectSlideSelection
+import com.example.yumoflatimagemanager.ui.performance.ScrollPerformanceManager
 import kotlinx.coroutines.launch
 
 @Composable
@@ -60,6 +61,12 @@ fun AlbumGridScreen(
     val density = LocalDensity.current.density
     val spacingPx = with(LocalDensity.current) { 3.dp.toPx() }
     val coroutineScope = rememberCoroutineScope()
+
+    // 快速滚动检测：飞滚/拖拽快滚时暂停逐格图片加载，缓解大相册（如标签相册上千张）的瞬时解码压力
+    val isFastScrolling by ScrollPerformanceManager.rememberIsFastScrolling(
+        lazyGridState = lazyGridState,
+        spanCount = gridColumnCount.coerceAtLeast(1)
+    )
 
     // “更多”浮层展开状态
     var moreExpanded by remember { mutableStateOf(false) }
@@ -204,7 +211,7 @@ fun AlbumGridScreen(
                                         isSelected = selectionManager.selectedImages.contains(image),
                                         isSelectionMode = selectionManager.isSelectionMode,
                                         columnCount = gridColumnCount,
-                                        shouldLoadImage = true,
+                                        shouldLoadImage = !isFastScrolling, // 快速滚动不发起加载，停下/放慢后恢复
                                         onPreviewClick = { previewImage ->
                                             val activity = context as? Activity
                                             if (activity != null) {

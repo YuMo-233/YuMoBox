@@ -2018,35 +2018,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     }
 
     /**
-     * 预热加载相册图片
-     */
-    private fun preloadAlbumImages(album: Album) {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                // 获取相册中的所有图片
-                val albumImages = mediaContentManager.getImagesByAlbumId(album.id, album.sortConfig)
-                if (albumImages.isNotEmpty()) {
-                    android.util.Log.d("MainViewModel", "开始预热加载相册 ${album.name} 的 ${albumImages.size} 张图片")
-                    
-                    // 立即预加载可见区域的图片（前100张）
-                    val visibleRange = 100 // 增加预加载数量
-                    val visibleImages = albumImages.take(visibleRange)
-                    if (visibleImages.isNotEmpty()) {
-                        val uris = visibleImages.map { it.uri }
-                        SimplifiedImageLoaderHelper.preloadLowQualityImages(context, uris)
-                        android.util.Log.d("MainViewModel", "立即预加载可见区域 ${visibleImages.size} 张图片")
-                    }
-                    
-                    // 然后异步预加载整个相册
-                    SimplifiedImageLoaderHelper.preloadAlbumLowQualityImages(context, albumImages)
-                }
-            } catch (e: Exception) {
-                android.util.Log.e("MainViewModel", "预热加载相册图片失败: ${e.message}")
-            }
-        }
-    }
-    
-    /**
      * 确保存储权限（特别是“管理所有文件”）满足文件操作需求
      */
     private fun ensureManageAllFilesPermissionForFileOps(): Boolean {
@@ -2138,9 +2109,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         
         // 加载该相册的图片
         loadAlbumImages(album)
-        
-        // 预热加载整个相册的最低质量缩略图
-        preloadAlbumImages(album)
     }
 
     /**

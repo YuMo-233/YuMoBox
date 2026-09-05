@@ -31,12 +31,10 @@ import kotlinx.coroutines.withContext
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import com.example.yumoflatimagemanager.media.SimplifiedImageLoaderHelper
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.ExperimentalFoundationApi
-import android.content.Context
 import android.app.Activity
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
@@ -100,30 +98,11 @@ fun AlbumDetailGrid(
         }
     }
     
-    // 使用新的滚动性能管理器
-    val scrollPerformanceState = ScrollPerformanceManager.rememberScrollPerformanceState(
+    // 快速滚动检测：飞滚/拖拽快滚期间暂停逐格图片加载，停止或明显放慢后再恢复（参考 vivo 相册"快速滑动不加载"）
+    val isFastScrolling by ScrollPerformanceManager.rememberIsFastScrolling(
         lazyGridState = lazyGridState,
-        images = images,
-        gridColumnCount = gridColumnCount,
-        scrollStateListener = object : ScrollPerformanceManager.ScrollStateListener {
-            override fun onScrollFast() {
-                // 快速滚动时的优化
-            }
-            override fun onScrollSlow() {
-                // 慢速滚动时的优化
-            }
-            override fun onScrollIdle() {
-                // 滚动停止时的优化
-            }
-        },
-        preloadListener = object : ScrollPerformanceManager.PreloadListener {
-            override fun onPreloadImages(uris: List<android.net.Uri>) {
-                // 预加载图片
-            }
-        }
+        spanCount = gridColumnCount
     )
-    
-    // 预加载逻辑已移至ScrollPerformanceManager中处理
     
     // 滑动性能优化：使用稳定的key避免重组
     val optimizedImages = remember(images) {
@@ -254,7 +233,7 @@ fun AlbumDetailGrid(
                     isSelected = selectionManager.isImageSelected(image),
                     isSelectionMode = selectionManager.isSelectionMode,
                     columnCount = gridColumnCount,
-                    shouldLoadImage = true,
+                    shouldLoadImage = !isFastScrolling,
                     onPreviewClick = { previewImage ->
                         val activity = context as? Activity
                         if (activity != null) {
@@ -326,7 +305,7 @@ fun AlbumDetailGrid(
                 isSelected = selectionManager.isImageSelected(image),
                 isSelectionMode = selectionManager.isSelectionMode,
                 columnCount = gridColumnCount,
-                shouldLoadImage = true, // 始终加载，参考PictureSelector
+                shouldLoadImage = !isFastScrolling, // 快速滚动不发起加载，停下/放慢后恢复
                 onPreviewClick = { previewImage ->
                     // 多选模式下的预览功能：打开大图查看器
                     val activity = context as? Activity
@@ -359,225 +338,6 @@ fun AlbumDetailGrid(
         
         }
     }
-}
-
-/**
- * 计算针对高密度网格的智能预加载范围
- */
-private fun calculatePreloadRangeForDenseGrid(
-    firstVisibleIndex: Int,
-    lastVisibleIndex: Int,
-    direction: Int,
-    velocity: Float,
-    isFastScrolling: Boolean,
-    gridColumnCount: Int,
-    totalImages: Int
-): Pair<Int, Int> {
-    val absVelocity = kotlin.math.abs(velocity)
-    val isDenseGrid = gridColumnCount >= 6
-    
-    return when {
-        // 极快滑动：不预加载或只预加载很少
-        absVelocity > 1500f -> {
-            val preloadCount = if (isDenseGrid) 0 else gridColumnCount / 4 // 极快滑动时大幅减少预加载
-            if (preloadCount == 0) {
-                firstVisibleIndex to firstVisibleIndex // 不预加载
-            } else if (direction > 0) {
-                val start = lastVisibleIndex + 1
-                val end = minOf(totalImages - 1, start + preloadCount - 1)
-                start to end
-            } else {
-                val end = firstVisibleIndex - 1
-                val start = maxOf(0, end - preloadCount + 1)
-                start to end
-            }
-        }
-        
-        // 快速滑动：大幅减少预加载
-        absVelocity > 800f -> {
-            val preloadCount = if (isDenseGrid) gridColumnCount / 2 else gridColumnCount
-            if (direction > 0) {
-                val start = lastVisibleIndex + 1
-                val end = minOf(totalImages - 1, start + preloadCount - 1)
-                start to end
-            } else {
-                val end = firstVisibleIndex - 1
-                val start = maxOf(0, end - preloadCount + 1)
-                start to end
-            }
-        }
-        
-        // 缓慢滑动：大幅增加预加载 - 针对高密度网格优化
-        absVelocity < 200f -> {
-            val preloadCount = if (isDenseGrid) gridColumnCount * 3 else gridColumnCount * 5 // 高密度网格减少预加载
-            if (direction > 0) {
-                val start = lastVisibleIndex + 1
-                val end = minOf(totalImages - 1, start + preloadCount - 1)
-                start to end
-            } else {
-                val end = firstVisibleIndex - 1
-                val start = maxOf(0, end - preloadCount + 1)
-                start to end
-            }
-        }
-        
-        // 正常滑动：适度预加载 - 针对高密度网格优化
-        else -> {
-            val preloadCount = if (isDenseGrid) gridColumnCount * 2 else gridColumnCount * 4 // 高密度网格减少预加载
-            if (direction > 0) {
-                val start = lastVisibleIndex + 1
-                val end = minOf(totalImages - 1, start + preloadCount - 1)
-                start to end
-            } else {
-                val end = firstVisibleIndex - 1
-                val start = maxOf(0, end - preloadCount + 1)
-                start to end
-            }
-        }
-    }
-}
-
-/**
- * 计算智能预加载范围（保留原函数作为备用）
- */
-private fun calculatePreloadRange(
-    firstVisibleIndex: Int,
-    lastVisibleIndex: Int,
-    direction: Int,
-    velocity: Float,
-    isFastScrolling: Boolean,
-    gridColumnCount: Int,
-    totalImages: Int
-): Pair<Int, Int> {
-    val absVelocity = kotlin.math.abs(velocity)
-    
-    return when {
-        // 极快滑动：只预加载1行
-        absVelocity > 2000f -> {
-            if (direction > 0) {
-                val start = lastVisibleIndex + 1
-                val end = minOf(totalImages - 1, start + gridColumnCount - 1)
-                start to end
-            } else {
-                val end = firstVisibleIndex - 1
-                val start = maxOf(0, end - gridColumnCount + 1)
-                start to end
-            }
-        }
-        
-        // 快速滑动：预加载2行
-        absVelocity > 1000f -> {
-            if (direction > 0) {
-                val start = lastVisibleIndex + 1
-                val end = minOf(totalImages - 1, start + gridColumnCount * 2 - 1)
-                start to end
-            } else {
-                val end = firstVisibleIndex - 1
-                val start = maxOf(0, end - gridColumnCount * 2 + 1)
-                start to end
-            }
-        }
-        
-        // 正常滑动：预加载3行
-        else -> {
-            if (direction > 0) {
-                val start = lastVisibleIndex + 1
-                val end = minOf(totalImages - 1, start + gridColumnCount * 3 - 1)
-                start to end
-            } else {
-                val end = firstVisibleIndex - 1
-                val start = maxOf(0, end - gridColumnCount * 3 + 1)
-                start to end
-            }
-        }
-    }
-}
-
-/**
- * 执行针对高密度网格的智能预加载
- */
-private fun executeDenseGridPreload(
-    context: Context,
-    images: List<ImageItem>,
-    preloadRange: Pair<Int, Int>,
-    isFastScrolling: Boolean,
-    gridColumnCount: Int,
-    preloadedIndices: Set<Int>,
-    onPreloadComplete: (Set<Int>) -> Unit
-) {
-    val (start, end) = preloadRange
-    if (start > end || start < 0 || end >= images.size) return
-    
-    // 过滤出需要预加载的图片（排除已预加载的）
-    val indicesToPreload = (start..end).filter { it !in preloadedIndices }
-    if (indicesToPreload.isEmpty()) return
-    
-    val preloadImages = indicesToPreload.map { images[it] }
-    val preloadUris = preloadImages.map { it.uri }
-    
-    // 针对高密度网格的预加载策略 - 更激进的策略
-    val isDenseGrid = gridColumnCount >= 6
-    val isThumbnail = when {
-        isFastScrolling && isDenseGrid -> true // 高密度快速滑动：强制缩略图
-        isFastScrolling -> true // 普通快速滑动：缩略图
-        isDenseGrid && preloadImages.size > 25 -> true // 高密度大量图片：缩略图（大幅提高阈值）
-        preloadImages.size > 35 -> true // 普通大量图片：缩略图（大幅提高阈值）
-        else -> false // 其他情况：标准质量，确保缓慢滑动时使用高质量
-    }
-    
-    // 高密度网格使用批量预加载 - 针对高密度网格优化批次大小
-    if (isDenseGrid) {
-        val batchSize = when {
-            isFastScrolling -> 2 // 快速滑动时更小的批次
-            preloadImages.size > 25 -> 4 // 大量图片时中等批次
-            else -> 6 // 正常情况，减少批次大小
-        }
-        SimplifiedImageLoaderHelper.preloadImages(context, preloadUris, isThumbnail)
-    } else {
-        // 普通网格也使用批量预加载，提高效率
-        val batchSize = when {
-            isFastScrolling -> 4 // 快速滑动时小批次
-            preloadImages.size > 35 -> 7 // 大量图片时中等批次
-            else -> 10 // 正常情况，大幅增加批次大小
-        }
-        SimplifiedImageLoaderHelper.preloadImages(context, preloadUris, isThumbnail)
-    }
-    
-    // 更新预加载状态
-    val newPreloadedIndices = preloadedIndices + indicesToPreload.toSet()
-    onPreloadComplete(newPreloadedIndices)
-}
-
-/**
- * 执行智能预加载（保留原函数作为备用）
- */
-private fun executeSmartPreload(
-    context: Context,
-    images: List<ImageItem>,
-    preloadRange: Pair<Int, Int>,
-    isFastScrolling: Boolean,
-    preloadedIndices: Set<Int>,
-    onPreloadComplete: (Set<Int>) -> Unit
-) {
-    val (start, end) = preloadRange
-    if (start > end || start < 0 || end >= images.size) return
-    
-    // 过滤出需要预加载的图片（排除已预加载的）
-    val indicesToPreload = (start..end).filter { it !in preloadedIndices }
-    if (indicesToPreload.isEmpty()) return
-    
-    val preloadImages = indicesToPreload.map { images[it] }
-    val preloadUris = preloadImages.map { it.uri }
-    
-    // 根据滑动状态选择预加载策略
-    val isThumbnail = isFastScrolling || preloadImages.size > 15
-    
-    // 执行预加载
-    SimplifiedImageLoaderHelper.preloadImages(context, preloadUris, isThumbnail)
-    
-    // 更新预加载状态
-    val newPreloadedIndices = preloadedIndices + indicesToPreload.toSet()
-    onPreloadComplete(newPreloadedIndices)
 }
 
 /**
