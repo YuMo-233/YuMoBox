@@ -30,6 +30,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.example.yumoflatimagemanager.DebugEnv
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -83,15 +86,23 @@ fun DragScrollThumb(
 ) {
     if (totalRows <= 1 || rowHeightPx <= 0f) return
 
+    // debug 构建下的 AI 调试优化：胶囊常驻不淡出且整体加大，提高 AI「截图→看坐标→点击/拖动」的命中容错
+    val debugMode = DebugEnv.isDebug
+    val capsuleWidth = if (debugMode) 36.dp else 26.dp
+    val capsuleHeight = if (debugMode) 80.dp else 60.dp
+    val capsuleCorner = if (debugMode) 15.dp else 13.dp
+    val arrowIconSize = if (debugMode) 22.dp else 18.dp
+
     val density = LocalDensity.current
     val topInsetPx = with(density) { topInsetDp.toPx() }
     val bottomInsetPx = with(density) { bottomInsetDp.toPx() }
     val bottomContentPadPx = with(density) { bottomContentPadDp.toPx() }
-    val capsuleHeightPx = with(density) { 60.dp.toPx() }
+    val capsuleHeightPx = with(density) { capsuleHeight.toPx() }
     val scope = rememberCoroutineScope()
 
     var containerHeightPx by remember { mutableStateOf(0) }
-    var thumbVisible by remember { mutableStateOf(false) }
+    // debug 下初始即可见（常驻）；release 保持旧行为：滚动才出现、静止后淡出
+    var thumbVisible by remember { mutableStateOf(debugMode) }
     var dragging by remember { mutableStateOf(false) }
     // NaN = 首帧尚未对齐。首帧静默落位，避免“一进页面顶部就闪一下”的假象
     var thumbPixel by remember { mutableFloatStateOf(Float.NaN) }
@@ -146,6 +157,8 @@ fun DragScrollThumb(
     }
 
     fun scheduleFadeOut() {
+        // debug 下常驻不淡出：AI 靠截图定位，会消失的控件每次截图状态都不同，无法可靠命中
+        if (debugMode) return
         hideJob?.cancel()
         if (!dragging) {
             hideJob = scope.launch {
@@ -260,18 +273,24 @@ fun DragScrollThumb(
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .width(26.dp)
-                            .height(60.dp)
+                            .width(capsuleWidth)
+                            .height(capsuleHeight)
                             .graphicsLayer {
                                 scaleX = if (dragging) 1.08f else 1f
                                 scaleY = if (dragging) 1.08f else 1f
                             }
-                            .clip(RoundedCornerShape(13.dp))
+                            .clip(RoundedCornerShape(capsuleCorner))
                             .background(MaterialTheme.colorScheme.surface)
                             .border(
                                 width = 1.5.dp,
                                 color = MaterialTheme.colorScheme.primary,
-                                shape = RoundedCornerShape(13.dp)
+                                shape = RoundedCornerShape(capsuleCorner)
+                            )
+                            .then(
+                                // debug 下暴露无障碍语义，让 mobile-mcp 的 list_elements_on_screen 能在元素树中发现它
+                                if (debugMode) Modifier.semantics {
+                                    contentDescription = "快滚胶囊"
+                                } else Modifier
                             )
                             .pointerInput(travel, maxScrollPx) {
                                 var startFraction = 0f
@@ -310,14 +329,14 @@ fun DragScrollThumb(
                                 imageVector = Icons.Filled.KeyboardArrowUp,
                                 contentDescription = "向上",
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(arrowIconSize)
                             )
                             Spacer(Modifier.height(2.dp))
                             Icon(
                                 imageVector = Icons.Filled.KeyboardArrowDown,
                                 contentDescription = "向下",
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(arrowIconSize)
                             )
                         }
                     }
