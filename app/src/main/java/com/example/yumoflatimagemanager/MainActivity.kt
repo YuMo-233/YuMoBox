@@ -29,6 +29,10 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.example.yumoflatimagemanager.debug.DebugAlbumGenerator
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -1090,6 +1094,11 @@ private fun ReferenceSnackbar(
         onDismiss = { tagViewModel.hideTagReferenceMessage() }
     )
 
+    // debug 相册生成器：一键生成指定张数的测试相册（右下角悬浮按钮，AI 可通过语义标签发现）
+    if (DebugEnv.isDebug && currentScreen is Screen.Albums) {
+        DebugAlbumGeneratorUi(viewModel)
+    }
+
     // debug 状态条：常驻底部，报告当前页面/选中数/相册数/已打开的覆盖层，供 AI 截图即读
     if (DebugEnv.isDebug) {
         val screenLabel = when (currentScreen) {
@@ -1168,6 +1177,64 @@ private fun ReferenceSnackbar(
             }
         }
     }
+    }
+}
+
+/**
+ * debug 相册生成器入口：右下角悬浮按钮（带"生成测试相册"语义标签，AI 用 list_elements_on_screen 可发现），
+ * 点击弹出张数档位选择，生成后触发媒体重载，新相册自动出现在列表里。
+ */
+@Composable
+private fun DebugAlbumGeneratorUi(viewModel: MainViewModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var showDialog by remember { mutableStateOf(false) }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        FloatingActionButton(
+            onClick = { showDialog = true },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = 170.dp)
+                .semantics { contentDescription = "生成测试相册" },
+            containerColor = MaterialTheme.colorScheme.tertiary,
+            contentColor = Color.White
+        ) {
+            Text("AI", style = MaterialTheme.typography.labelLarge)
+        }
+
+        if (showDialog) {
+            AlertDialog(
+                onDismissRequest = { showDialog = false },
+                title = { Text("生成测试相册") },
+                text = {
+                    Column {
+                        // 预设档位：AI 点按钮比输入数字更可靠，避免 type_keys 输入的不确定性
+                        listOf(50, 200, 500, 1000).forEach { n ->
+                            TextButton(
+                                onClick = {
+                                    showDialog = false
+                                    scope.launch {
+                                        val name = "DebugAlbum_${n}_${System.currentTimeMillis() / 1000}"
+                                        withContext(Dispatchers.IO) {
+                                            DebugAlbumGenerator.generate(context, name, n)
+                                        }
+                                        viewModel.loadMediaData()
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("$n 张")
+                            }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = { showDialog = false }) { Text("取消") }
+                }
+            )
+        }
     }
 }
 
