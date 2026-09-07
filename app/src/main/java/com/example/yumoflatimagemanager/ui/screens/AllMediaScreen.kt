@@ -82,14 +82,7 @@ fun AllMediaScreen(viewModel: MainViewModel, onImageClick: (ImageItem) -> Unit) 
 				scrollByPx = { delta ->
 				scope.launch { listState.scrollBy(delta) }
 			},
-			// 拖动直跳：LazyColumn 按 item(=行) O(1) 落位，千张媒体远距拖动不再逐帧大位移 scrollBy
-			scrollToFraction = { frac ->
-				scope.launch {
-					val r = (frac * (totalItems - 1)).toInt().coerceIn(0, totalItems - 1)
-					listState.scrollToItem(r)
-				}
-			},
-				modifier = Modifier.fillMaxSize(),
+			modifier = Modifier.fillMaxSize(),
 			// LazyColumn 的 contentPadding：顶部 8dp 决定胶囊起始对齐，底部 8dp 是可继续滚动的真实行程
 			topInsetDp = 8.dp,
 			bottomContentPadDp = 8.dp,

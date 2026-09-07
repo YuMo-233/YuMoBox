@@ -46,6 +46,12 @@ import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sign
 
+// 快速档判定：最近 4 帧拖动"净位移"（带符号累加，滑动窗口）判定当前是否真甩动。
+// 带滞回避免边界抖动：净位移 ≥ FAST_DRAG_NET_PX 进入直跳档；≤ FAST_DRAG_EXIT_NET_PX 退回平滑 1:1
+//（快甩后不松手放慢速度也能自动回平滑）。手抖正负抵消净量小，始终走平滑。
+private const val FAST_DRAG_NET_PX = 90f
+private const val FAST_DRAG_EXIT_NET_PX = 50f
+
 /**
  * 相册网格的“拖拽快滚”浮空胶囊（右侧竖向胶囊，内含 ↑↓）。
  *
@@ -72,7 +78,9 @@ import kotlin.math.sign
  * @param fadeDelayMs 滚动/拖动停止后到开始淡出的静置时长。
  * @param scrollToFraction 可选"按比例直跳"命令（fraction∈[0,1]）。大相册拖动胶囊时若走 scrollByPx，
  *                        一次大幅位移会让 Lazy 逐行迭代定位（O(滚过行数)）导致明显卡顿；宿主应改传该回调，
- *                        用 Lazy 的 scrollToItem(行号) 直接落位（O(1)）。提供时拖动优先走直跳，否则退回 scrollByPx。
+ *                        用 Lazy 的 scrollToItem(行号) 直接落位（O(1)）。提供后拖动按手指速度分流：
+ *                        慢速拖动（本帧位移小）→ 内容按 1:1 像素平滑跟手、可正常出图，不放大不跳行；
+ *                        快速甩动（本帧位移大）→ scrollToItem 直跳，O(1) 秒达。避免整行瞬移的"一闪一闪"。
  */
 @Composable
 fun DragScrollThumb(
@@ -299,6 +307,12 @@ fun DragScrollThumb(
                             .pointerInput(travel, maxScrollPx) {
                                 var startFraction = 0f
                                 var accumulatedFraction = 0f
+                                // 快速甩动识别：用"最近4帧净位移"判速（滑动窗口，抗手抖）——
+                                // 手抖是高频正负交替，净位移很小不会误判；真甩动连续同向大位移净量很快超过阈值
+                                val lastDys = FloatArray(4)
+                                var dysIdx = 0
+                                var dysNet = 0f
+                                var fastEngaged = false
                                 detectDragGestures(
                                     onDragStart = {
                                         dragging = true
@@ -307,6 +321,10 @@ fun DragScrollThumb(
                                         accumulatedFraction = 0f
                                         overshootPx = 0f
                                         thumbVisible = true
+                                        lastDys.fill(0f)
+                                        dysIdx = 0
+                                        dysNet = 0f
+                                        fastEngaged = false
                                     },
                                     onDrag = { change, dragAmount ->
                                         change.consume()
@@ -316,11 +334,27 @@ fun DragScrollThumb(
                                         // 胶囊本体停在端点内，越出的部分转成视觉过冲
                                         thumbPixel = fractionToPixel(rawFraction)
                                         overshootPx = overshootAmountFor(rawFraction)
-                                        // 落位命令：优先按比例 scrollToItem 直跳——大相册从顶拖到底只有几十次
-                                        // O(1) 定位，秒到不卡；否则退回逐帧像素 scrollBy（小范围跟手）。
-                                        // 越出端点(过冲)时 fraction 已被 clamp，宿主按真实端点自行截断
-                                        if (scrollToFraction != null) {
+
+                                        // 净位移窗口每帧更新（带滞回）：
+                                        // 净量 ≥ 进入阈值 → 直跳档；净量 ≤ 退出阈值 → 退回平滑 1:1（不松手也能降速回平滑）。
+                                        // 中间区保持当前档位，避免边缘抖动来回切
+                                        dysNet -= lastDys[dysIdx]
+                                        lastDys[dysIdx] = dragAmount.y
+                                        dysNet += dragAmount.y
+                                        dysIdx = (dysIdx + 1) % lastDys.size
+                                        if (abs(dysNet) >= FAST_DRAG_NET_PX) {
+                                            fastEngaged = true
+                                        } else if (abs(dysNet) <= FAST_DRAG_EXIT_NET_PX) {
+                                            fastEngaged = false
+                                        }
+                                        // 落位按是否"真甩动"分流：
+                                        // - 非快速档（慢速/手抖/甩后降速）→ 内容 1:1 像素跟手，平滑逐图浏览、可正常出图；
+                                        // - 快速档（连续同向大幅位移）→ scrollToItem 按行直跳 O(1) 秒达。
+                                        // 无 scrollToFraction 的宿主退回原放大行程 scrollBy 保兼容。
+                                        if (fastEngaged && scrollToFraction != null) {
                                             scrollToFraction(rawFraction.coerceIn(0f, 1f))
+                                        } else if (scrollToFraction != null) {
+                                            scrollByPx(dragAmount.y)
                                         } else {
                                             scrollByPx(dragAmount.y * fingerToScrollFactor)
                                         }
