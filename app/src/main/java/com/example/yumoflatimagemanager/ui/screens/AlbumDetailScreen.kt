@@ -44,6 +44,7 @@ import com.example.yumoflatimagemanager.ui.components.SelectionPageType
 import com.example.yumoflatimagemanager.ui.selection.SelectionManagerFacade
 import com.example.yumoflatimagemanager.ui.selection.createSelectionManagerFacade
 import com.example.yumoflatimagemanager.ui.drawer.DrawerController
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -79,6 +80,10 @@ fun AlbumDetailScreen(
     val density = LocalDensity.current
     val spacingPx = with(density) { 2.dp.toPx() }
     val topBarHeightPx = with(density) { 120.dp.toPx() }
+
+    // 胶囊滚动命令 job：瞬跳(scrollToItem) 与松手惯性(animateScrollToItem) 共用，
+    // 新的命令到来先取消上一个，避免"惯性动画未结束又拖胶囊"两路争抢 LazyState
+    val capsuleScrollJob = remember { mutableStateOf<Job?>(null) }
 
     // “更多”浮层展开状态
     var moreExpanded by remember { mutableStateOf(false) }
@@ -264,9 +269,18 @@ fun AlbumDetailScreen(
                                 },
                                 // 拖动直跳：scrollToItem 按行 O(1) 落位，大相册远距拖动不再逐帧大位移 scrollBy
                                 scrollToFraction = { frac ->
-                                    coroutineScope.launch {
+                                    capsuleScrollJob.value?.cancel()
+                                    capsuleScrollJob.value = coroutineScope.launch {
                                         val r = (frac * (totalRows - 1)).toInt().coerceIn(0, totalRows - 1)
                                         lazyGridState.scrollToItem(r * cols)
+                                    }
+                                },
+                                // 松手惯性落位：animateScrollToItem 走 Compose 协作区，新触摸会打断它接管（不抢滚动）
+                                settleToFraction = { frac ->
+                                    capsuleScrollJob.value?.cancel()
+                                    capsuleScrollJob.value = coroutineScope.launch {
+                                        val r = (frac * (totalRows - 1)).toInt().coerceIn(0, totalRows - 1)
+                                        lazyGridState.animateScrollToItem(r * cols)
                                     }
                                 },
                                 labelForRow = thumbTimeLabel,

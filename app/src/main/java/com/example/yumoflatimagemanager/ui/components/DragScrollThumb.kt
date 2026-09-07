@@ -87,6 +87,9 @@ private const val FOLLOW_TICK_MS = 16L
  *                        用 Lazy 的 scrollToItem(行号) 直接落位（O(1)）。提供后拖动按手指速度分流：
  *                        慢速拖动（本帧位移小）→ 内容按 1:1 像素平滑跟手、可正常出图，不放大不跳行；
  *                        快速甩动（本帧位移大）→ scrollToItem 直跳，O(1) 秒达。避免整行瞬移的"一闪一闪"。
+ * @param settleToFraction 松手时的"惯性收尾"命令（fraction∈[0,1]）。宿主应实现为 Lazy 的
+ *                        animateScrollToItem —— 走 Compose 滚动协作区，用户一旦开始普通滚动会
+ *                       自动打断该动画并接管，避免"胶囊补位动画与手指普通滚动抢 LazyState"造成闪烁。
  */
 @Composable
 fun DragScrollThumb(
@@ -100,7 +103,8 @@ fun DragScrollThumb(
     bottomContentPadDp: Dp = 0.dp,
     rowHeightPx: Float = 200f,
     fadeDelayMs: Long = 2500L,
-    scrollToFraction: ((Float) -> Unit)? = null
+    scrollToFraction: ((Float) -> Unit)? = null,
+    settleToFraction: ((Float) -> Unit)? = null
 ) {
     if (totalRows <= 1 || rowHeightPx <= 0f) return
 
@@ -409,7 +413,24 @@ fun DragScrollThumb(
                                             scrollByPx(dragAmount.y * fingerToScrollFactor)
                                         }
                                     },
-                                    onDragEnd = { dragging = false },
+                                    onDragEnd = {
+                                        dragging = false
+                                        // 松手：停止自驱追尾协程，把剩余距离交给宿主 Lazy 动画一次性惯性落位。
+                                        // 用 animateScrollToItem 走 Compose 滚动协作区——用户立刻开始普通滚动会自动打断它接管，
+                                        // 不会再出现"补位动画 vs 手指滚动"抢 LazyState 的双驱闪烁
+                                        followJob.value?.cancel()
+                                        followJob.value = null
+                                        val f = pendingFraction
+                                        if (!f.isNaN()) {
+                                            if (settleToFraction != null) {
+                                                settleToFraction(f)
+                                            } else {
+                                                scrollToFraction?.invoke(f.coerceIn(0f, 1f))
+                                            }
+                                        }
+                                        pendingFraction = Float.NaN
+                                        fastEngaged = false
+                                    },
                                     onDragCancel = {
                                         overshootPx = 0f
                                         dragging = false

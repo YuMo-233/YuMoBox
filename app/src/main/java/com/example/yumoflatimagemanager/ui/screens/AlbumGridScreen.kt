@@ -37,6 +37,7 @@ import com.example.yumoflatimagemanager.ui.selection.SelectionManagerFacade
 import com.example.yumoflatimagemanager.ui.selection.SlideSelectionHandler
 import com.example.yumoflatimagemanager.ui.selection.detectSlideSelection
 import com.example.yumoflatimagemanager.ui.performance.ScrollPerformanceManager
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @Composable
@@ -62,6 +63,10 @@ fun AlbumGridScreen(
     val density = LocalDensity.current.density
     val spacingPx = with(LocalDensity.current) { 3.dp.toPx() }
     val coroutineScope = rememberCoroutineScope()
+
+    // 胶囊滚动命令 job：瞬跳(scrollToItem) 与松手惯性(animateScrollToItem) 共用，
+    // 新命令先取消上一个，避免"惯性动画未结束又拖胶囊"两路争抢 LazyState
+    val capsuleScrollJob = remember { mutableStateOf<Job?>(null) }
 
     // 滚动加载档位检测：停稳/慢速 LOAD 正常加载、稍快 DEFERRED 驻留后才加载、极快 HOLD 不加载
     val scrollLoadMode by ScrollPerformanceManager.rememberScrollLoadMode(
@@ -269,9 +274,18 @@ fun AlbumGridScreen(
                     },
                     // 拖动直跳：scrollToItem 按行 O(1) 落位，大相册远距拖动不再逐帧大位移 scrollBy
                     scrollToFraction = { frac ->
-                        coroutineScope.launch {
+                        capsuleScrollJob.value?.cancel()
+                        capsuleScrollJob.value = coroutineScope.launch {
                             val r = (frac * (totalRows - 1)).toInt().coerceIn(0, totalRows - 1)
                             lazyGridState.scrollToItem(r * cols)
+                        }
+                    },
+                    // 松手惯性落位：animateScrollToItem 走 Compose 协作区，新触摸会打断它接管（不抢滚动）
+                    settleToFraction = { frac ->
+                        capsuleScrollJob.value?.cancel()
+                        capsuleScrollJob.value = coroutineScope.launch {
+                            val r = (frac * (totalRows - 1)).toInt().coerceIn(0, totalRows - 1)
+                            lazyGridState.animateScrollToItem(r * cols)
                         }
                     },
                     labelForRow = dragThumbLabel,
