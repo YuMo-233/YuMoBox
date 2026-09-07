@@ -43,7 +43,8 @@ enum class NewImagePosition {
  * 随机排序子配置
  */
 data class RandomConfig(
-    val mode: RandomMode = RandomMode.FULL_RANDOM,
+    // 默认采用时间相关性随机：既随机又让相近时间拍摄的照片聚类，浏览体验比纯随机更连贯
+    val mode: RandomMode = RandomMode.RELEVANCE_RANDOM,
     val timeWindowHours: Int = 1,
     val similarityThreshold: Float = 0.8f,
     val newImagePosition: NewImagePosition = NewImagePosition.TOP
