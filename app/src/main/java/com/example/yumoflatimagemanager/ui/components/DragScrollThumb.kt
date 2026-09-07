@@ -339,32 +339,35 @@ fun DragScrollThumb(
                                 } else Modifier
                             )
                             .pointerInput(travel, maxScrollPx) {
-                                var startFraction = 0f
-                                var accumulatedFraction = 0f
+                                // 按住偏移：按下时"手指位置 − 拇指当前位置"的差值，拖动全程保持恒定。
+                                // 由此无论长按拇指的上半/下半/中段，拖多远拇指都相对手指不漂移——
+                                // 是真实滚动条"手指拎着拇指拖"的手感（修掉"按上段拖到下面"的跳位）
+                                var grabOffsetPx: Float? = null
                                 detectDragGestures(
                                     onDragStart = {
                                         dragging = true
                                         if (thumbPixel.isNaN()) thumbPixel = currentPixel()
-                                        startFraction = pixelToFraction(thumbPixel)
-                                        accumulatedFraction = 0f
+                                        grabOffsetPx = null // 由首个 onDrag 帧的绝对位置初始化
                                         overshootPx = 0f
                                         thumbVisible = true
                                         pendingFraction = Float.NaN
                                         followJob.value?.cancel()
                                         followJob.value = null
                                     },
-                                    onDrag = { change, dragAmount ->
+                                    onDrag = { change, _ ->
                                         change.consume()
-                                        // 行程比例换算：整段手指 ≈ 整段滚动
-                                        accumulatedFraction += dragAmount.y / travel
-                                        val rawFraction = startFraction + accumulatedFraction
-                                        // 拇指完全跟手：手指拖到轨道哪里，拇指就在哪里
-                                        thumbPixel = fractionToPixel(rawFraction)
-                                        // 越出端点产生阻尼过冲视觉（独立于拇指定位叠加）
+                                        val fingerY = change.position.y
+                                        if (grabOffsetPx == null) {
+                                            val base = if (thumbPixel.isNaN()) currentPixel() else thumbPixel
+                                            grabOffsetPx = if (base.isNaN()) 0f else fingerY - base
+                                        }
+                                        // 拇指目标 = 手指位置 − 固定按住偏移：保持"拎着"的相对关系
+                                        val thumbTargetY = fingerY - grabOffsetPx!!
+                                        // 拇指视觉在轨道端点内跟随；越出端点部分折算成弹性过冲视觉
+                                        thumbPixel = thumbTargetY.coerceIn(rangeTop, rangeBottom)
+                                        val rawFraction = (thumbTargetY - rangeTop) / travel
                                         overshootPx = overshootAmountFor(rawFraction)
-
-                                        // 内容滚动：统一交给跟随协程逐帧像素级追向拇指目标。
-                                        // 小差距 1px 也有响应（不整行取整），大差距按屏高上限连续流动（不整屏瞬换）
+                                        // 内容滚动：像素级逐帧追向拇指目标比例（端点由 Lazy 自行截断）
                                         requestFollow(rawFraction.coerceIn(0f, 1f))
                                     },
                                     onDragEnd = {
