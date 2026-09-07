@@ -103,8 +103,7 @@ fun AlbumCard(
                                             model = images[0].uri,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize(),
-                                            forceSmooth = true
+                                            modifier = Modifier.fillMaxSize()
                                         )
                                     }
                                 } else {
@@ -116,8 +115,7 @@ fun AlbumCard(
                                             model = images[1].uri,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize(),
-                                            forceSmooth = true
+                                            modifier = Modifier.fillMaxSize()
                                         )
                                     }
                                 } else {
@@ -131,8 +129,7 @@ fun AlbumCard(
                                             model = images[2].uri,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize(),
-                                            forceSmooth = true
+                                            modifier = Modifier.fillMaxSize()
                                         )
                                     }
                                 } else {
@@ -144,8 +141,7 @@ fun AlbumCard(
                                             model = images[3].uri,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize(),
-                                            forceSmooth = true
+                                            modifier = Modifier.fillMaxSize()
                                         )
                                     }
                                 } else {
@@ -166,8 +162,7 @@ fun AlbumCard(
                         model = album.coverUri,
                         contentDescription = album.name,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                        forceSmooth = true
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
 

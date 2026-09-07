@@ -54,8 +54,7 @@ fun MoveDialog(
                                 modifier = Modifier
                                     .size(40.dp)
                                     .clip(RoundedCornerShape(4.dp)),
-                                contentScale = ContentScale.Crop,
-                                forceSmooth = true
+                                contentScale = ContentScale.Crop
                             )
                         } else {
                             // 使用占位符图片
