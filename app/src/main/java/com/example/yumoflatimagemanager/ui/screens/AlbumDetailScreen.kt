@@ -262,6 +262,13 @@ fun AlbumDetailScreen(
                                 scrollByPx = { delta ->
                                     coroutineScope.launch { lazyGridState.scrollBy(delta) }
                                 },
+                                // 拖动直跳：scrollToItem 按行 O(1) 落位，大相册远距拖动不再逐帧大位移 scrollBy
+                                scrollToFraction = { frac ->
+                                    coroutineScope.launch {
+                                        val r = (frac * (totalRows - 1)).toInt().coerceIn(0, totalRows - 1)
+                                        lazyGridState.scrollToItem(r * cols)
+                                    }
+                                },
                                 labelForRow = thumbTimeLabel,
                                 modifier = Modifier.fillMaxSize(),
                                 // 顶部 120dp = 网格 contentPadding.top（首行实际出现位置），

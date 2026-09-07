@@ -70,6 +70,9 @@ import kotlin.math.sign
  * @param bottomContentPadDp 内容区底部额外滚动留白（如网格 contentPadding.bottom），会真实加长可滚总量。
  * @param rowHeightPx 单行像素高 = 单元格高 + 纵向间距（滚动脉冲单位与分母估算共用，须与真实网格一致）。
  * @param fadeDelayMs 滚动/拖动停止后到开始淡出的静置时长。
+ * @param scrollToFraction 可选"按比例直跳"命令（fraction∈[0,1]）。大相册拖动胶囊时若走 scrollByPx，
+ *                        一次大幅位移会让 Lazy 逐行迭代定位（O(滚过行数)）导致明显卡顿；宿主应改传该回调，
+ *                        用 Lazy 的 scrollToItem(行号) 直接落位（O(1)）。提供时拖动优先走直跳，否则退回 scrollByPx。
  */
 @Composable
 fun DragScrollThumb(
@@ -82,7 +85,8 @@ fun DragScrollThumb(
     bottomInsetDp: Dp = 16.dp,
     bottomContentPadDp: Dp = 0.dp,
     rowHeightPx: Float = 200f,
-    fadeDelayMs: Long = 2500L
+    fadeDelayMs: Long = 2500L,
+    scrollToFraction: ((Float) -> Unit)? = null
 ) {
     if (totalRows <= 1 || rowHeightPx <= 0f) return
 
@@ -312,9 +316,14 @@ fun DragScrollThumb(
                                         // 胶囊本体停在端点内，越出的部分转成视觉过冲
                                         thumbPixel = fractionToPixel(rawFraction)
                                         overshootPx = overshootAmountFor(rawFraction)
-                                        // 滚动命令不因胶囊到端而停发：Lazy 内部会自行在真实端点截断，
-                                        // 从而把“估算端点”与“真实端点”之间的死区也消化掉
-                                        scrollByPx(dragAmount.y * fingerToScrollFactor)
+                                        // 落位命令：优先按比例 scrollToItem 直跳——大相册从顶拖到底只有几十次
+                                        // O(1) 定位，秒到不卡；否则退回逐帧像素 scrollBy（小范围跟手）。
+                                        // 越出端点(过冲)时 fraction 已被 clamp，宿主按真实端点自行截断
+                                        if (scrollToFraction != null) {
+                                            scrollToFraction(rawFraction.coerceIn(0f, 1f))
+                                        } else {
+                                            scrollByPx(dragAmount.y * fingerToScrollFactor)
+                                        }
                                     },
                                     onDragEnd = { dragging = false },
                                     onDragCancel = {

@@ -267,6 +267,13 @@ fun AlbumGridScreen(
                     scrollByPx = { delta ->
                         coroutineScope.launch { lazyGridState.scrollBy(delta) }
                     },
+                    // 拖动直跳：scrollToItem 按行 O(1) 落位，大相册远距拖动不再逐帧大位移 scrollBy
+                    scrollToFraction = { frac ->
+                        coroutineScope.launch {
+                            val r = (frac * (totalRows - 1)).toInt().coerceIn(0, totalRows - 1)
+                            lazyGridState.scrollToItem(r * cols)
+                        }
+                    },
                     labelForRow = dragThumbLabel,
                     modifier = Modifier.fillMaxSize(),
                     rowHeightPx = rowH
