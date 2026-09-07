@@ -47,12 +47,8 @@ import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sign
 
-// 内容滑行跟手参数：每 tick 消除"内容当前比例→拇指目标比例"剩余差距的比例 + 间隔(ms)。
-// 步长只由目标差距决定，与手指速度、相册大小无关——小相册小幅拖动自动平滑不误跳，
-// 大相册远距拖动快速同步但仍有连续轨迹。趋近阈值内精确落定。
-private const val FOLLOW_APPROACH_RATE = 0.45f
+// 内容滑行跟手节拍：跟随协程每 tick 推进一次"目标像素−当前像素"（单帧步长另有屏高上限保证画面连续）。
 private const val FOLLOW_TICK_MS = 16L
-private const val FOLLOW_SETTLE_FRAC = 0.006f
 
 /**
  * 相册网格的“拖拽快滚”浮空胶囊（右侧竖向胶囊，内含 ↑↓）。
@@ -223,35 +219,30 @@ fun DragScrollThumb(
         }
     }
 
-    // 手指在整个区间行程上滑过 ≈ 滚动 maxScrollPx 像素（拖动量与真实可滚量严格对应）
-    val fingerToScrollFactor = (maxScrollPx / travel).coerceAtLeast(1f)
-
-    /** 内容当前滚动位置占可滚总量的比例（0..1），供追尾动画估算当前位置 */
-    fun contentFraction(): Float =
-        if (maxScrollPx <= 1f) 0f
-        else (scrollOffsetPxProvider() / maxScrollPx).coerceIn(0f, 1f)
-
     /**
-     * 请求把内容平滑滑行到 [target]（0..1）。首个请求启动跟随协程：每帧按"剩余差距×逼近率"
-     * 向最新 pendingFraction 推进（拖动中只需不断更新 pendingFraction，循环自动追最新目标）。
-     * 步长只取决于目标与当前内容差距——小相册/小幅拖动自动小步平滑，大相册远距也能快速同步。
-     * 追近到容差内精确落定结束。
+     * 请求把内容平滑滑到拇指目标比例 [target]。启动跟随协程：每帧以"目标像素−当前像素"的差距为步长，
+     * 但单帧不超过约一屏（保证相邻帧画面重叠、滚动像普通滑动一样连续，而非整行瞬移），小差距则像素级跟手。
+     * 手指慢移时 1px 也有响应（小相册不再"没反应"）；远距拖动时快速流动但画面连续。拖动中循环自动追最新目标。
      */
     fun requestFollow(target: Float) {
-        if (scrollToFraction == null) return
         pendingFraction = target.coerceIn(0f, 1f)
         if (followJob.value?.isActive != true) {
             followJob.value = scope.launch {
                 while (isActive) {
                     val t = pendingFraction
-                    if (t.isNaN()) break                    // 手势已结束/复位
-                    val cur = contentFraction()
-                    if (abs(t - cur) < FOLLOW_SETTLE_FRAC) { // 贴近目标，精确落定一次后结束
-                        scrollToFraction(t)
+                    if (t.isNaN()) break                    // 手势结束/复位
+                    val curPx = scrollOffsetPxProvider().coerceIn(0f, maxScrollPx)
+                    val targetPx = t * maxScrollPx
+                    val delta = targetPx - curPx
+                    if (abs(delta) <= 0.5f) {               // 已贴近，精确收尾
+                        scrollByPx(delta)
                         pendingFraction = Float.NaN
                         break
                     }
-                    scrollToFraction(cur + (t - cur) * FOLLOW_APPROACH_RATE)
+                    // 单帧最大移动量 ≤ 约一屏：任何一帧都不让画面整体被新内容整屏替换（连续感来源）
+                    val maxStepPx = containerHeightPx.toFloat().coerceAtLeast(1f) * 0.8f
+                    val stepPx = if (abs(delta) > maxStepPx) sign(delta) * maxStepPx else delta
+                    scrollByPx(stepPx)
                     delay(FOLLOW_TICK_MS)
                 }
             }
@@ -372,27 +363,26 @@ fun DragScrollThumb(
                                         // 越出端点产生阻尼过冲视觉（独立于拇指定位叠加）
                                         overshootPx = overshootAmountFor(rawFraction)
 
-                                        // 内容滚动：让 requestFollow 按"剩余差距×逼近率"逐帧追向拇指所在比例。
-                                        // 步长由差距决定，与手指速度/相册大小无关：小相册小幅拖动平滑到位，
-                                        // 远距拖动快速同步。宿主不支持时退回原放大行程 scrollBy（缩放与拇指一致）。
-                                        if (scrollToFraction != null) {
-                                            requestFollow(rawFraction.coerceIn(0f, 1f))
-                                        } else {
-                                            scrollByPx(dragAmount.y * fingerToScrollFactor)
-                                        }
+                                        // 内容滚动：统一交给跟随协程逐帧像素级追向拇指目标。
+                                        // 小差距 1px 也有响应（不整行取整），大差距按屏高上限连续流动（不整屏瞬换）
+                                        requestFollow(rawFraction.coerceIn(0f, 1f))
                                     },
                                     onDragEnd = {
                                         dragging = false
-                                        // 松手：停自驱追赶，余量交给宿主 Lazy 动画一次性惯性落位。
-                                        // animateScrollToItem 走 Compose 滚动协作区，用户立刻普通滚动会自动打断接管
+                                        // 松手：停自驱追赶，残余距离收尾。
+                                        // 优先走宿主 Lazy 动画（Compose 协作区，用户普通滚动会自动打断接管）；
+                                        // 无行定位能力的单列页直接像素补齐（残余 ≤ 一屏，成本可控）
                                         followJob.value?.cancel()
                                         followJob.value = null
                                         val f = pendingFraction
                                         if (!f.isNaN()) {
-                                            if (settleToFraction != null) {
-                                                settleToFraction(f)
-                                            } else {
-                                                scrollToFraction?.invoke(f.coerceIn(0f, 1f))
+                                            when {
+                                                settleToFraction != null -> settleToFraction(f)
+                                                scrollToFraction != null -> scrollToFraction(f)
+                                                else -> scrollByPx(
+                                                    (f * maxScrollPx) -
+                                                        scrollOffsetPxProvider().coerceIn(0f, maxScrollPx)
+                                                )
                                             }
                                         }
                                         pendingFraction = Float.NaN
