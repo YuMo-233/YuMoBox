@@ -23,6 +23,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.CircleShape
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -467,6 +474,9 @@ private fun ReferenceSnackbar(
             return
         }
         
+        // debug 触摸点回显：记录最后一次按下的屏幕坐标，供 AI 截图核对点击位置
+        var debugLastTouch by remember { mutableStateOf<Offset?>(null) }
+
         // 获取当前屏幕状态
         val currentScreen = viewModel.currentScreen
         // 获取是否处于相册详情页顶部的状态
@@ -534,7 +544,25 @@ private fun ReferenceSnackbar(
     }
     
     // 构建应用UI
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(
+                // debug 下在最外层监听指针按下坐标（不消费事件，不影响任何点击行为）
+                if (DebugEnv.isDebug) {
+                    Modifier.pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                event.changes.firstOrNull { it.pressed }?.let { c ->
+                                    debugLastTouch = c.position
+                                }
+                            }
+                        }
+                    }
+                } else Modifier
+            )
+    ) {
         android.util.Log.d("HomeScreenSnapshot", "Compose渲染: snapshotVisible=$snapshotVisible, hasImageBitmap=${snapshotImageBitmap != null}")
         
         LaunchedEffect(hasAlbums, snapshotVisible) {
@@ -1055,6 +1083,45 @@ private fun ReferenceSnackbar(
         message = viewModel.tagReferenceMessage,
         onDismiss = { tagViewModel.hideTagReferenceMessage() }
     )
+
+    // debug 触摸点回显：红圈+实心点+坐标标注最后点击位置，让 AI 截图后能核对自己实际点到了哪
+    if (DebugEnv.isDebug) {
+        debugLastTouch?.let { p ->
+            val px = p.x.roundToInt()
+            val py = p.y.roundToInt()
+            // 外圈（半透明描边，复杂背景上也好定位）
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(px - 24, py - 24) }
+                    .size(48.dp)
+                    .border(2.dp, Color.Red.copy(alpha = 0.9f), CircleShape)
+                    .zIndex(9998f)
+            )
+            // 中心实心点，标定精确位置
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(px - 3, py - 3) }
+                    .size(6.dp)
+                    .background(Color.Red, CircleShape)
+                    .zIndex(9999f)
+            )
+            // 坐标文本：显示在红点右下，AI 可直接读数值校准点击偏差
+            Surface(
+                modifier = Modifier
+                    .offset { IntOffset(px + 12, py + 12) }
+                    .zIndex(9999f),
+                color = Color(0xFF1C1C1E).copy(alpha = 0.85f),
+                shape = RoundedCornerShape(6.dp)
+            ) {
+                Text(
+                    text = "$px,$py",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
     }
 }
 
