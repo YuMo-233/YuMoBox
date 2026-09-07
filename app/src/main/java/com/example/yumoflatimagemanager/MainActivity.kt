@@ -384,6 +384,8 @@ private fun ReferenceSnackbar(
         if (visible) {
             running.value = true
             remaining.value = countdownMillis
+            // debug 下提示常驻不自动消失：AI 截图节奏慢，4 秒一闪而过的提示容易漏看；点击提示条或按钮才关闭
+            if (DebugEnv.isDebug) return@LaunchedEffect
             val start = System.currentTimeMillis()
             while (running.value && System.currentTimeMillis() - start < countdownMillis) {
                 remaining.value = countdownMillis - (System.currentTimeMillis() - start)
@@ -1185,6 +1187,8 @@ private fun UndoSnackbar(
         if (visible) {
             running.value = true
             remaining.value = countdownMillis
+            // debug 下提示常驻不自动消失：AI 截图节奏慢，4 秒一闪而过的提示容易漏看；点击提示条或按钮才关闭
+            if (DebugEnv.isDebug) return@LaunchedEffect
             val start = System.currentTimeMillis()
             while (running.value && System.currentTimeMillis() - start < countdownMillis) {
                 remaining.value = countdownMillis - (System.currentTimeMillis() - start)
