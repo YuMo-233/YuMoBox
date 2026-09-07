@@ -1084,6 +1084,46 @@ private fun ReferenceSnackbar(
         onDismiss = { tagViewModel.hideTagReferenceMessage() }
     )
 
+    // debug 状态条：常驻底部，报告当前页面/选中数/相册数/已打开的覆盖层，供 AI 截图即读
+    if (DebugEnv.isDebug) {
+        val screenLabel = when (currentScreen) {
+            Screen.Albums -> "相册"
+            Screen.AlbumDetail -> "相册详情"
+            Screen.Settings -> "设置"
+            Screen.About -> "关于"
+            Screen.DeletedImages -> "已删除"
+            Screen.AlbumEdit -> "分类编辑"
+            else -> currentScreen.toString()
+        }
+        val overlays = buildList {
+            if (drawerController.isTagManagerOpen) add("标签抽屉")
+            if (drawerController.isDeletedImagesOverlayOpen) add("删除归档")
+            if (drawerController.isSubTagAlbumOpen) add("子标签")
+            if (drawerController.isVirtualAlbumOpen) add("虚拟相册")
+        }.joinToString("+")
+        val statusText = buildString {
+            append(screenLabel)
+            append(" | 选中").append(selectedImagesCount)
+            append(" | 相册").append(viewModel.mainAlbums.size + viewModel.customAlbums.size)
+            if (overlays.isNotEmpty()) append(" | ").append(overlays)
+        }
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 8.dp)
+                .zIndex(9997f),
+            color = Color(0xFF1C1C1E).copy(alpha = 0.85f),
+            shape = RoundedCornerShape(10.dp)
+        ) {
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+        }
+    }
+
     // debug 触摸点回显：红圈+实心点+坐标标注最后点击位置，让 AI 截图后能核对自己实际点到了哪
     if (DebugEnv.isDebug) {
         debugLastTouch?.let { p ->
