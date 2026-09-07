@@ -72,6 +72,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import android.content.Intent
 import android.net.Uri
+import android.view.WindowManager
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import android.provider.MediaStore
@@ -197,6 +198,11 @@ class MainActivity : ComponentActivity() {
     
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        
+        // debug 下屏幕常亮：AI 截图+坐标操作有延迟，防止调试中途自动锁屏打断时序
+        if (DebugEnv.isDebug) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
         
         drawerController.attach(this)
         
