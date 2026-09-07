@@ -49,6 +49,8 @@ import kotlin.math.sign
 
 // 内容滑行跟手节拍：跟随协程每 tick 推进一次"目标像素−当前像素"（单帧步长另有屏高上限保证画面连续）。
 private const val FOLLOW_TICK_MS = 16L
+// 松手后 settle 动画的锁存时长：期间拇指保持手指目标位，超过该时长内容必然已追平，解锁交给 snapshot
+private const val SETTLE_LOCK_MS = 420L
 
 /**
  * 相册网格的“拖拽快滚”浮空胶囊（右侧竖向胶囊，内含 ↑↓）。
@@ -118,6 +120,8 @@ fun DragScrollThumb(
     // debug 下初始即可见（常驻）；release 保持旧行为：滚动才出现、静止后淡出
     var thumbVisible by remember { mutableStateOf(debugMode) }
     var dragging by remember { mutableStateOf(false) }
+    // 松手收尾动画进行中：期间拇指锁定在手指目标处，不被 snapshot 拉回（内容尚在追赶）
+    var settling by remember { mutableStateOf(false) }
     // NaN = 首帧尚未对齐。首帧静默落位，避免“一进页面顶部就闪一下”的假象
     var thumbPixel by remember { mutableFloatStateOf(Float.NaN) }
     // 拖动越出端点时产生的视觉过冲量（px），松手后弹簧回 0
@@ -190,9 +194,10 @@ fun DragScrollThumb(
     // 帧同步跟随：宿主 Lazy 滚动 offset 是 snapshot state，每帧变化都会重新发射并驱动胶囊落位，
     // 不再用固定频率轮询，避免滚动跟随时“一顿一顿”。
     // key 随 totalRows/rowHeightPx 变化，切相册/换列数后按新内容计算。
+    // settling=true（松手收尾动画期间）不覆盖拇指：拇指停在手指目标处，避免被尚在追赶的内容拉回跳位
     LaunchedEffect(totalRows, rowHeightPx) {
         snapshotFlow { currentPixel() }.collectLatest { target ->
-            if (!dragging) {
+            if (!dragging && !settling) {
                 if (!target.isNaN()) {
                     if (thumbPixel.isNaN()) {
                         thumbPixel = target // 首帧静默落位
@@ -211,9 +216,12 @@ fun DragScrollThumb(
             hideJob?.cancel()
             thumbVisible = true
         } else {
-            // 松手：吸附到真实位置，过冲量弹簧回弹到 0，再开始静置倒计时
-            val target = currentPixel()
-            if (!target.isNaN()) thumbPixel = target
+            // 松手：过冲量弹簧回弹到 0。
+            // 若正处在 settle 收尾动画中则不移位拇指（内容在追向手指目标，追平后由 snapshot 接管无缝衔接）
+            if (!settling) {
+                val target = currentPixel()
+                if (!target.isNaN()) thumbPixel = target
+            }
             overshootPx = 0f
             scheduleFadeOut()
         }
@@ -339,60 +347,67 @@ fun DragScrollThumb(
                                 } else Modifier
                             )
                             .pointerInput(travel, maxScrollPx) {
-                                // 按住偏移：按下时"手指位置 − 拇指当前位置"的差值，拖动全程保持恒定。
-                                // 由此无论长按拇指的上半/下半/中段，拖多远拇指都相对手指不漂移——
-                                // 是真实滚动条"手指拎着拇指拖"的手感（修掉"按上段拖到下面"的跳位）
-                                var grabOffsetPx: Float? = null
+                                // 拖动模型：内容/拇指都用"比例增量"推进（轨道坐标基准统一，无局部/全局坐标混淆）。
+                                // 按下起点即当前内容比例位置；每次 onDrag 只累积手指相对位移，避免绝对坐标错位。
+                                var startFraction = 0f
+                                var accumulatedFraction = 0f
                                 detectDragGestures(
                                     onDragStart = {
                                         dragging = true
                                         if (thumbPixel.isNaN()) thumbPixel = currentPixel()
-                                        grabOffsetPx = null // 由首个 onDrag 帧的绝对位置初始化
+                                        startFraction = pixelToFraction(thumbPixel)
+                                        accumulatedFraction = 0f
                                         overshootPx = 0f
                                         thumbVisible = true
+                                        settling = false
                                         pendingFraction = Float.NaN
                                         followJob.value?.cancel()
                                         followJob.value = null
                                     },
-                                    onDrag = { change, _ ->
+                                    onDrag = { change, dragAmount ->
                                         change.consume()
-                                        val fingerY = change.position.y
-                                        if (grabOffsetPx == null) {
-                                            val base = if (thumbPixel.isNaN()) currentPixel() else thumbPixel
-                                            grabOffsetPx = if (base.isNaN()) 0f else fingerY - base
-                                        }
-                                        // 拇指目标 = 手指位置 − 固定按住偏移：保持"拎着"的相对关系
-                                        val thumbTargetY = fingerY - grabOffsetPx!!
-                                        // 拇指视觉在轨道端点内跟随；越出端点部分折算成弹性过冲视觉
-                                        thumbPixel = thumbTargetY.coerceIn(rangeTop, rangeBottom)
-                                        val rawFraction = (thumbTargetY - rangeTop) / travel
+                                        // 整段手指行程 ≈ 整段轨道滚动
+                                        accumulatedFraction += dragAmount.y / travel
+                                        val rawFraction = startFraction + accumulatedFraction
+                                        // 拇指跟手（可越出端点一小段，视觉过冲由 overshoot 绘制）
+                                        thumbPixel = fractionToPixel(rawFraction)
                                         overshootPx = overshootAmountFor(rawFraction)
-                                        // 内容滚动：像素级逐帧追向拇指目标比例（端点由 Lazy 自行截断）
+                                        // 内容：像素级逐帧追向拇指目标比例（端点由 Lazy 自行截断）
                                         requestFollow(rawFraction.coerceIn(0f, 1f))
                                     },
                                     onDragEnd = {
                                         dragging = false
-                                        // 松手：停自驱追赶，残余距离收尾。
-                                        // 优先走宿主 Lazy 动画（Compose 协作区，用户普通滚动会自动打断接管）；
-                                        // 无行定位能力的单列页直接像素补齐（残余 ≤ 一屏，成本可控）
+                                        // 松手：停自驱追赶并把残余距离收尾（settle 动画可被用户新触摸打断）。
+                                        // 仅"动画式收尾"需要锁存拇指（内容尚在追赶）；即时定位立刻到位无需锁
                                         followJob.value?.cancel()
                                         followJob.value = null
                                         val f = pendingFraction
                                         if (!f.isNaN()) {
                                             when {
-                                                settleToFraction != null -> settleToFraction(f)
+                                                settleToFraction != null -> {
+                                                    settling = true
+                                                    settleToFraction(f)
+                                                    // 动画必然在锁存期内完成，解锁后内容已就位、snapshot 接管无跳变
+                                                    scope.launch {
+                                                        delay(SETTLE_LOCK_MS)
+                                                        settling = false
+                                                    }
+                                                }
                                                 scrollToFraction != null -> scrollToFraction(f)
                                                 else -> scrollByPx(
                                                     (f * maxScrollPx) -
                                                         scrollOffsetPxProvider().coerceIn(0f, maxScrollPx)
                                                 )
                                             }
+                                        } else {
+                                            settling = false
                                         }
                                         pendingFraction = Float.NaN
                                     },
                                     onDragCancel = {
                                         overshootPx = 0f
                                         dragging = false
+                                        settling = false
                                         pendingFraction = Float.NaN
                                         followJob.value?.cancel()
                                         followJob.value = null
