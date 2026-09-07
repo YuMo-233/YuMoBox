@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.exp
@@ -51,6 +52,11 @@ import kotlin.math.sign
 //（快甩后不松手放慢速度也能自动回平滑）。手抖正负抵消净量小，始终走平滑。
 private const val FAST_DRAG_NET_PX = 90f
 private const val FAST_DRAG_EXIT_NET_PX = 50f
+
+// 追尾滑行动画参数：每 tick 向目标推进"剩余差距"的比例 + tick 间隔(ms)。
+// 快速甩动远距时每帧走大比例（滑行快），越近步长越小，形成近似惯性的减速落点
+private const val FOLLOW_APPROACH_RATE = 0.25f
+private const val FOLLOW_TICK_MS = 16L
 
 /**
  * 相册网格的“拖拽快滚”浮空胶囊（右侧竖向胶囊，内含 ↑↓）。
@@ -121,6 +127,13 @@ fun DragScrollThumb(
     // 拖动越出端点时产生的视觉过冲量（px），松手后弹簧回 0
     var overshootPx by remember { mutableFloatStateOf(0f) }
     var hideJob by remember { mutableStateOf<Job?>(null) }
+
+    // 快速甩动"追尾滑行"状态：fastEngaged 升到组件级，让拖动手势与跟随协程共享。
+    // 甩动中不瞬跳，而是由协程每帧向 pendingFraction 指数逼近（有连续退场/进场运动轨迹）；
+    // 松手后协程继续惯性补位到目标，速度降回慢速档则协程自动让位给 1:1 像素滚动。
+    var fastEngaged by remember { mutableStateOf(false) }
+    var pendingFraction by remember { mutableFloatStateOf(Float.NaN) }
+    val followJob = remember { mutableStateOf<Job?>(null) }
 
     // 活动区间（端点位置 = 胶囊中心），底部默认留 16dp 视觉间距
     val rangeTop = topInsetPx + capsuleHeightPx / 2f
@@ -214,6 +227,39 @@ fun DragScrollThumb(
 
     // 手指在整个区间行程上滑过 ≈ 滚动 maxScrollPx 像素（拖动量与真实可滚量严格对应）
     val fingerToScrollFactor = (maxScrollPx / travel).coerceAtLeast(1f)
+
+    /** 内容当前滚动位置占可滚总量的比例（0..1），供追尾动画估算当前位置 */
+    fun contentFraction(): Float =
+        if (maxScrollPx <= 1f) 0f
+        else (scrollOffsetPxProvider() / maxScrollPx).coerceIn(0f, 1f)
+
+    /**
+     * 请求把内容平滑滑行到 [target]（0..1）。首个请求启动跟随协程：每帧以指数逼近方式
+     * 向最新 pendingFraction 滑一步，产生连续运动轨迹（旧内容退场/新内容进场都可见）；
+     * 追近到容差内精确落定即结束。快速档持续拖动手势时只需不断更新 pendingFraction。
+     */
+    fun requestFollow(target: Float) {
+        if (scrollToFraction == null) return
+        pendingFraction = target.coerceIn(0f, 1f)
+        if (followJob.value?.isActive != true) {
+            followJob.value = scope.launch {
+                // 每帧逼近当前 pending：快甩远距先大步快速滑行，越近步长越小（近似惯性落点）
+                while (isActive) {
+                    if (!fastEngaged) break                 // 降速回平滑档 → 让位 1:1
+                    val t = pendingFraction
+                    if (t.isNaN()) break                    // 手势已结束/复位
+                    val cur = contentFraction()
+                    if (abs(t - cur) < 0.002f) {            // 贴近目标，精确落定一次后结束
+                        scrollToFraction(t)
+                        pendingFraction = Float.NaN
+                        break
+                    }
+                    scrollToFraction(cur + (t - cur) * FOLLOW_APPROACH_RATE)
+                    delay(FOLLOW_TICK_MS)
+                }
+            }
+        }
+    }
 
     // 气泡内容按当前胶囊比例映射到“行”
     val bubbleFraction = if (thumbPixel.isNaN()) 0f else pixelToFraction(thumbPixel)
@@ -312,7 +358,6 @@ fun DragScrollThumb(
                                 val lastDys = FloatArray(4)
                                 var dysIdx = 0
                                 var dysNet = 0f
-                                var fastEngaged = false
                                 detectDragGestures(
                                     onDragStart = {
                                         dragging = true
@@ -324,7 +369,11 @@ fun DragScrollThumb(
                                         lastDys.fill(0f)
                                         dysIdx = 0
                                         dysNet = 0f
+                                        // 新手势复位快速档/动画，避免上一次惯性滑行残留
                                         fastEngaged = false
+                                        pendingFraction = Float.NaN
+                                        followJob.value?.cancel()
+                                        followJob.value = null
                                     },
                                     onDrag = { change, dragAmount ->
                                         change.consume()
@@ -336,7 +385,7 @@ fun DragScrollThumb(
                                         overshootPx = overshootAmountFor(rawFraction)
 
                                         // 净位移窗口每帧更新（带滞回）：
-                                        // 净量 ≥ 进入阈值 → 直跳档；净量 ≤ 退出阈值 → 退回平滑 1:1（不松手也能降速回平滑）。
+                                        // 净量 ≥ 进入阈值 → 快速档；净量 ≤ 退出阈值 → 退回平滑档（不松手也能降速回平滑）。
                                         // 中间区保持当前档位，避免边缘抖动来回切
                                         dysNet -= lastDys[dysIdx]
                                         lastDys[dysIdx] = dragAmount.y
@@ -348,11 +397,12 @@ fun DragScrollThumb(
                                             fastEngaged = false
                                         }
                                         // 落位按是否"真甩动"分流：
-                                        // - 非快速档（慢速/手抖/甩后降速）→ 内容 1:1 像素跟手，平滑逐图浏览、可正常出图；
-                                        // - 快速档（连续同向大幅位移）→ scrollToItem 按行直跳 O(1) 秒达。
+                                        // - 慢速/手抖/甩后降速 → 内容 1:1 像素跟手，平滑逐图浏览、可正常出图；
+                                        // - 快速甩动 → 启动"追尾滑行"：由跟随协程每帧指数逼近 pending，
+                                        //   内容有连续退场/进场运动（不瞬切整屏），松手后惯性补位到目标。
                                         // 无 scrollToFraction 的宿主退回原放大行程 scrollBy 保兼容。
                                         if (fastEngaged && scrollToFraction != null) {
-                                            scrollToFraction(rawFraction.coerceIn(0f, 1f))
+                                            requestFollow(rawFraction.coerceIn(0f, 1f))
                                         } else if (scrollToFraction != null) {
                                             scrollByPx(dragAmount.y)
                                         } else {
@@ -363,6 +413,10 @@ fun DragScrollThumb(
                                     onDragCancel = {
                                         overshootPx = 0f
                                         dragging = false
+                                        fastEngaged = false
+                                        pendingFraction = Float.NaN
+                                        followJob.value?.cancel()
+                                        followJob.value = null
                                     }
                                 )
                             }
