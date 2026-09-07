@@ -118,6 +118,10 @@ import com.example.yumoflatimagemanager.ui.screens.AlbumEditScreen
 import com.example.yumoflatimagemanager.ui.screens.AlbumSelectionScreen
 import com.example.yumoflatimagemanager.startup.HomeScreenSnapshotManager
 
+// debug 下页面切换动画压到 0ms：AI 的"截图→查坐标→点击"闭环有延迟，动画中间态会让每次截图内容都不一样，无法可靠定位
+private val pageSlideMillis: Int get() = if (DebugEnv.isDebug) 0 else 300
+private val pageFadeMillis: Int get() = if (DebugEnv.isDebug) 0 else 200
+
 /**
  * 应用的主Activity，使用模块化组件实现图片管理器功能
  */
@@ -629,15 +633,15 @@ private fun ReferenceSnackbar(
                 visible = currentScreen is Screen.Albums,
                 enter = slideInHorizontally(
                     initialOffsetX = { -it },
-                    animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
                 ) + fadeIn(
-                    animationSpec = tween(durationMillis = 200)
+                    animationSpec = tween(durationMillis = pageFadeMillis)
                 ),
                 exit = slideOutHorizontally(
                     targetOffsetX = { -it },
-                    animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
                 ) + fadeOut(
-                    animationSpec = tween(durationMillis = 200)
+                    animationSpec = tween(durationMillis = pageFadeMillis)
                 ),
                 modifier = Modifier.fillMaxSize()
             ) {
@@ -660,15 +664,15 @@ private fun ReferenceSnackbar(
                 visible = currentScreen is Screen.Settings,
                 enter = slideInHorizontally(
                     initialOffsetX = { it },
-                    animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
                 ) + fadeIn(
-                    animationSpec = tween(durationMillis = 200)
+                    animationSpec = tween(durationMillis = pageFadeMillis)
                 ),
                 exit = slideOutHorizontally(
                     targetOffsetX = { it },
-                    animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
                 ) + fadeOut(
-                    animationSpec = tween(durationMillis = 200)
+                    animationSpec = tween(durationMillis = pageFadeMillis)
                 ),
                 modifier = Modifier.fillMaxSize()
             ) {
@@ -682,15 +686,15 @@ private fun ReferenceSnackbar(
                 visible = currentScreen is Screen.About,
                 enter = slideInHorizontally(
                     initialOffsetX = { it },
-                    animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
                 ) + fadeIn(
-                    animationSpec = tween(durationMillis = 200)
+                    animationSpec = tween(durationMillis = pageFadeMillis)
                 ),
                 exit = slideOutHorizontally(
                     targetOffsetX = { it },
-                    animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
                 ) + fadeOut(
-                    animationSpec = tween(durationMillis = 200)
+                    animationSpec = tween(durationMillis = pageFadeMillis)
                 ),
                 modifier = Modifier.fillMaxSize()
             ) {
@@ -704,15 +708,15 @@ private fun ReferenceSnackbar(
                 visible = currentScreen is Screen.AlbumDetail,
                 enter = slideInHorizontally(
                     initialOffsetX = { it },
-                    animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
                 ) + fadeIn(
-                    animationSpec = tween(durationMillis = 200)
+                    animationSpec = tween(durationMillis = pageFadeMillis)
                 ),
                 exit = slideOutHorizontally(
                     targetOffsetX = { it },
-                    animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
                 ) + fadeOut(
-                    animationSpec = tween(durationMillis = 200)
+                    animationSpec = tween(durationMillis = pageFadeMillis)
                 ),
                 modifier = Modifier.fillMaxSize()
             ) {
@@ -779,15 +783,15 @@ private fun ReferenceSnackbar(
                 visible = currentScreen is Screen.AlbumEdit,
                 enter = slideInHorizontally(
                     initialOffsetX = { it },
-                    animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
                 ) + fadeIn(
-                    animationSpec = tween(durationMillis = 200)
+                    animationSpec = tween(durationMillis = pageFadeMillis)
                 ),
                 exit = slideOutHorizontally(
                     targetOffsetX = { it },
-                    animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
                 ) + fadeOut(
-                    animationSpec = tween(durationMillis = 200)
+                    animationSpec = tween(durationMillis = pageFadeMillis)
                 ),
                 modifier = Modifier
                     .fillMaxSize()
@@ -895,15 +899,15 @@ private fun ReferenceSnackbar(
             visible = drawerController.isDeletedImagesOverlayOpen,
             enter = slideInHorizontally(
                 initialOffsetX = { it },
-                animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
             ) + fadeIn(
-                animationSpec = tween(durationMillis = 200)
+                animationSpec = tween(durationMillis = pageFadeMillis)
             ),
             exit = slideOutHorizontally(
                 targetOffsetX = { it },
-                animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
             ) + fadeOut(
-                animationSpec = tween(durationMillis = 200)
+                animationSpec = tween(durationMillis = pageFadeMillis)
             ),
             modifier = Modifier
                 .fillMaxSize()
@@ -921,12 +925,12 @@ private fun ReferenceSnackbar(
             visible = drawerController.isSubTagAlbumOpen,
             enter = slideInHorizontally(
                 initialOffsetX = { it },
-                animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-            ) + fadeIn(animationSpec = tween(durationMillis = 200)),
+                animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            ) + fadeIn(animationSpec = tween(durationMillis = pageFadeMillis)),
             exit = slideOutHorizontally(
                 targetOffsetX = { it },
-                animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-            ) + fadeOut(animationSpec = tween(durationMillis = 200)),
+                animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            ) + fadeOut(animationSpec = tween(durationMillis = pageFadeMillis)),
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(200f)
@@ -947,12 +951,12 @@ private fun ReferenceSnackbar(
             visible = drawerController.isVirtualAlbumOpen,
             enter = slideInHorizontally(
                 initialOffsetX = { it },
-                animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-            ) + fadeIn(animationSpec = tween(durationMillis = 200)),
+                animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            ) + fadeIn(animationSpec = tween(durationMillis = pageFadeMillis)),
             exit = slideOutHorizontally(
                 targetOffsetX = { it },
-                animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-            ) + fadeOut(animationSpec = tween(durationMillis = 200)),
+                animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            ) + fadeOut(animationSpec = tween(durationMillis = pageFadeMillis)),
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(250f)
@@ -973,16 +977,16 @@ private fun ReferenceSnackbar(
             visible = viewModel.showAlbumSelectionScreen,
             enter = slideInHorizontally(
                 initialOffsetX = { -it },
-                animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
             ) + fadeIn(
-                animationSpec = tween(durationMillis = 200)
+                animationSpec = tween(durationMillis = pageFadeMillis)
             ),
             exit = when (viewModel.albumSelectionExitAnimation) {
                 AlbumSelectionExitAnimation.SLIDE_OUT -> slideOutHorizontally(
                     targetOffsetX = { -it },
-                    animationSpec = tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
                 ) + fadeOut(
-                    animationSpec = tween(durationMillis = 200)
+                    animationSpec = tween(durationMillis = pageFadeMillis)
                 )
                 AlbumSelectionExitAnimation.FADE_OUT -> fadeOut(
                     animationSpec = tween(durationMillis = 250, easing = androidx.compose.animation.core.FastOutSlowInEasing)
