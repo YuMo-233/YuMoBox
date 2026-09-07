@@ -194,6 +194,13 @@ private fun TagManagerContent(
     val coroutineScope = rememberCoroutineScope()
     val tags by viewModel.tagsFlow.collectAsState(initial = emptyList())
     var searchQuery by remember { mutableStateOf("") }
+
+    // 标签列表加载后后台预热 HanLP 拼音缓存，避免首次搜索时在 UI 线程逐标签现算转拼音
+    LaunchedEffect(tags) {
+        PinyinUtils.warmUpWhenReady(tags.flatMap { twc ->
+            listOf(twc.tag.name) + twc.children.map { it.name }
+        }.distinct())
+    }
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     

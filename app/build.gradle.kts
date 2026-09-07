@@ -162,4 +162,6 @@ dependencies {
     
     // tiny-pinyin for pinyin search
     implementation("com.belerweb:pinyin4j:2.5.0")
+    // HanLP portable：多音字上下文消歧（仅拼音转换，词典内嵌 jar 零配置）
+    implementation("com.hankcs:hanlp:portable-1.8.6")
 }

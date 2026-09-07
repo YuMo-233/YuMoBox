@@ -83,8 +83,15 @@ class BackgroundInitService : Service() {
                 ImageHashCache.initialize(this@BackgroundInitService)
                 android.util.Log.d("BackgroundInitService", "图片哈希缓存初始化完成")
             }
+
+            // 4. HanLP 拼音引擎预热（多音字搜索主引擎，词典惰性加载较重，提前后台加载；
+            //    失败自动走 pinyin4j 兜底，搜索功能不中断）
+            runCatching {
+                com.example.yumoflatimagemanager.utils.PinyinUtils.initHanLpEngine()
+                android.util.Log.d("BackgroundInitService", "HanLP拼音引擎初始化完成")
+            }
             
-            // 4. MSAL认证
+            // 5. MSAL认证
             runCatching {
                 MsalAuthManager.initialize(this@BackgroundInitService)
                 android.util.Log.d("BackgroundInitService", "MSAL初始化完成")

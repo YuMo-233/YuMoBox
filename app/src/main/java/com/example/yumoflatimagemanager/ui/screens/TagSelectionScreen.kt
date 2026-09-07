@@ -97,6 +97,15 @@ fun TagSelectionScreen(
         }
     }
 
+    // 标签列表加载后后台预热 HanLP 拼音缓存，避免首次搜索时在 UI 线程逐标签现算转拼音
+    LaunchedEffect(tags) {
+        com.example.yumoflatimagemanager.utils.PinyinUtils.warmUpWhenReady(
+            tags.flatMap { twc ->
+                listOf(twc.tag.name) + twc.children.map { it.name }
+            }.distinct()
+        )
+    }
+
     // 缓存当前选中标签组的标签ID集合，避免在组合中直接调用挂起函数
     LaunchedEffect(selectedTagGroupId, tags) {
         if (selectedTagGroupId == null) {
