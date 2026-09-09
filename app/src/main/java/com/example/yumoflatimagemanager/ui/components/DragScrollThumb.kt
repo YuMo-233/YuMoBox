@@ -51,6 +51,10 @@ import kotlin.math.sign
 private const val FOLLOW_TICK_MS = 16L
 // 松手后 settle 动画的锁存时长：期间拇指保持手指目标位，超过该时长内容必然已追平，解锁交给 snapshot
 private const val SETTLE_LOCK_MS = 420L
+// 长按拖动中"静止自动收尾"：手指在目标位置停住但仍按住、内容还没追上时，间隔该时长触发一次松手式收尾跳转
+private const val STATIONARY_JUMP_DELAY_MS = 300L
+// 触发静止自动收尾要求本次拖动累计行程至少占轨道 30%，避免小范围捏拖也频繁跳转
+private const val MIN_TRAVEL_FOR_STATIONARY_JUMP = 0.3f
 
 /**
  * 相册网格的“拖拽快滚”浮空胶囊（右侧竖向胶囊，内含 ↑↓）。
@@ -64,7 +68,7 @@ private const val SETTLE_LOCK_MS = 420L
  * - 首帧静默落位，不在进页面时闪一下；滚动出现、静止 [fadeDelayMs] 后淡出；
  * - 拖动到底/顶采用“弹性过冲”：胶囊可以小幅冲出端点并在松手后弹簧回弹，同时滚动命令继续下发，
  *   直到页面滚到 Lazy 网格的真实端点（消除“胶囊到端了页面还能再滚一点”的死区呆滞）；
- * - 活动区间默认底部内缩 [bottomInsetDp]=16dp，胶囊不贴屏幕底边。
+ * - 活动区间默认底部内缩 [bottomInsetDp]=24dp，胶囊不贴屏幕底边（比默认 16dp 再往上削，便于滑到最底端）。
  *
  * @param scrollOffsetPxProvider 当前“图片区已滚像素”（宿主按各自 Lazy 状态近似：行号×行距 + 行内偏移）。
  * @param totalRows 总行数 = ceil(itemCount / spanCount)，用于估算行区总高与百分比。
@@ -72,7 +76,7 @@ private const val SETTLE_LOCK_MS = 420L
  * @param labelForRow 可选：给目标行生成气泡文案；null 显示百分比。
  * @param topInsetDp 内容区顶部留白（如网格 contentPadding.top），只用于把活动区间起点对齐到“第一行
  *                   实际出现的位置”，不参与可滚量计算（顶部留白会先于首行被滚出屏幕）。
- * @param bottomInsetDp 容器底部视觉间距（默认 16dp），让胶囊不紧贴屏幕底部；不参与可滚量计算。
+ * @param bottomInsetDp 容器底部视觉间距（默认 24dp），让胶囊不紧贴屏幕底部；不参与可滚量计算。
  * @param bottomContentPadDp 内容区底部额外滚动留白（如网格 contentPadding.bottom），会真实加长可滚总量。
  * @param rowHeightPx 单行像素高 = 单元格高 + 纵向间距（滚动脉冲单位与分母估算共用，须与真实网格一致）。
  * @param fadeDelayMs 滚动/拖动停止后到开始淡出的静置时长。
@@ -93,7 +97,7 @@ fun DragScrollThumb(
     labelForRow: ((Int) -> String?)? = null,
     modifier: Modifier = Modifier,
     topInsetDp: Dp = 0.dp,
-    bottomInsetDp: Dp = 16.dp,
+    bottomInsetDp: Dp = 64.dp,
     bottomContentPadDp: Dp = 0.dp,
     rowHeightPx: Float = 200f,
     fadeDelayMs: Long = 2500L,
@@ -132,8 +136,12 @@ fun DragScrollThumb(
     // 以受步长约束的方式逐帧追向它（拖动中拇指即时到位、内容快速跟上，最终比例一致）。
     var pendingFraction by remember { mutableFloatStateOf(Float.NaN) }
     val followJob = remember { mutableStateOf<Job?>(null) }
+    // 本次拖动到达的最大行程占比（相对拖动起点），用于"很长距离"判定；每次 onDrag 重置计时
+    var maxTravelFraction by remember { mutableFloatStateOf(0f) }
+    // 手指静止检测 job：指头停住仍按住时延迟触发一次自动收尾跳转
+    val stationaryJob = remember { mutableStateOf<Job?>(null) }
 
-    // 活动区间（端点位置 = 胶囊中心），底部默认留 16dp 视觉间距
+    // 活动区间（端点位置 = 胶囊中心），底部保留 24dp 视觉间隙（"往上削"，避免胶囊贴底不方便滑到最下面）
     val rangeTop = topInsetPx + capsuleHeightPx / 2f
     val rangeBottom = (containerHeightPx - bottomInsetPx - capsuleHeightPx / 2f)
         .coerceAtLeast(rangeTop + 1f)
@@ -257,6 +265,47 @@ fun DragScrollThumb(
         }
     }
 
+    /**
+     * 长按拖动中的"静止自动收尾"：用户把胶囊拖到目标位置后手指停住但仍按住，
+     * 若内容还在慢速追赶（落后超过约一行）且本段拖动行程 ≥ 轨道 30%，则执行一次与松手
+     * 完全一致的收尾跳转（settleToFraction / scrollToFraction / scrollByPx），免去漫长等待；
+     * 手指继续移动时会取消 [settling] 并恢复跟手。
+     */
+    fun maybeJumpWhileHolding() {
+        if (!dragging) return
+        if (maxTravelFraction < MIN_TRAVEL_FOR_STATIONARY_JUMP) return
+        val f = pendingFraction
+        if (f.isNaN() || travel <= 0f || maxScrollPx <= 0f) return
+        val curPx = scrollOffsetPxProvider().coerceIn(0f, maxScrollPx)
+        val targetPx = f * maxScrollPx
+        // 落后 ≤ 约一行就视为已追上，无需再跳
+        if (abs(targetPx - curPx) <= rowHeightPx) return
+        // 停止自驱追赶，交给与松手一致的收尾（可被用户继续拖动打断）
+        followJob.value?.cancel()
+        followJob.value = null
+        when {
+            settleToFraction != null -> {
+                settling = true
+                settleToFraction(f)
+                scope.launch {
+                    delay(SETTLE_LOCK_MS)
+                    settling = false
+                }
+            }
+            scrollToFraction != null -> scrollToFraction(f)
+            else -> scrollByPx(targetPx - curPx)
+        }
+    }
+
+    /** 重置手指静止计时：手指每移动一次重新计时，停住 [STATIONARY_JUMP_DELAY_MS] 后尝试自动收尾 */
+    fun resetStationaryTimer() {
+        stationaryJob.value?.cancel()
+        stationaryJob.value = scope.launch {
+            delay(STATIONARY_JUMP_DELAY_MS)
+            maybeJumpWhileHolding()
+        }
+    }
+
     // 气泡内容按当前胶囊比例映射到“行”
     val bubbleFraction = if (thumbPixel.isNaN()) 0f else pixelToFraction(thumbPixel)
     val bubbleRow = (bubbleFraction * (totalRows - 1)).roundToInt()
@@ -347,8 +396,8 @@ fun DragScrollThumb(
                                 } else Modifier
                             )
                             .pointerInput(travel, maxScrollPx) {
-                                // 拖动模型：内容/拇指都用"比例增量"推进（轨道坐标基准统一，无局部/全局坐标混淆）。
-                                // 按下起点即当前内容比例位置；每次 onDrag 只累积手指相对位移，避免绝对坐标错位。
+                                // 拖动模型：内容/拇指都用"比例增量"推进（dragAmount 是手指帧间相对位移，
+                                // 与坐标系/胶囊移动无关，天然不漂移）。端点由 fractionToPixel 的 clamp + overshoot 兜住。
                                 var startFraction = 0f
                                 var accumulatedFraction = 0f
                                 detectDragGestures(
@@ -357,6 +406,9 @@ fun DragScrollThumb(
                                         if (thumbPixel.isNaN()) thumbPixel = currentPixel()
                                         startFraction = pixelToFraction(thumbPixel)
                                         accumulatedFraction = 0f
+                                        maxTravelFraction = 0f
+                                        stationaryJob.value?.cancel()
+                                        stationaryJob.value = null
                                         overshootPx = 0f
                                         thumbVisible = true
                                         settling = false
@@ -366,17 +418,27 @@ fun DragScrollThumb(
                                     },
                                     onDrag = { change, dragAmount ->
                                         change.consume()
+                                        // 用户继续移动：退出可能进行中的自动收尾锁存，恢复跟手
+                                        settling = false
                                         // 整段手指行程 ≈ 整段轨道滚动
                                         accumulatedFraction += dragAmount.y / travel
+                                        maxTravelFraction = maxOf(
+                                            maxTravelFraction,
+                                            abs(accumulatedFraction)
+                                        )
                                         val rawFraction = startFraction + accumulatedFraction
                                         // 拇指跟手（可越出端点一小段，视觉过冲由 overshoot 绘制）
                                         thumbPixel = fractionToPixel(rawFraction)
                                         overshootPx = overshootAmountFor(rawFraction)
                                         // 内容：像素级逐帧追向拇指目标比例（端点由 Lazy 自行截断）
                                         requestFollow(rawFraction.coerceIn(0f, 1f))
+                                        // 手指每动一次重置静止计时（停在原地仍按住 → 触发自动收尾）
+                                        resetStationaryTimer()
                                     },
                                     onDragEnd = {
                                         dragging = false
+                                        stationaryJob.value?.cancel()
+                                        stationaryJob.value = null
                                         // 松手：停自驱追赶并把残余距离收尾（settle 动画可被用户新触摸打断）。
                                         // 仅"动画式收尾"需要锁存拇指（内容尚在追赶）；即时定位立刻到位无需锁
                                         followJob.value?.cancel()
@@ -405,6 +467,8 @@ fun DragScrollThumb(
                                         pendingFraction = Float.NaN
                                     },
                                     onDragCancel = {
+                                        stationaryJob.value?.cancel()
+                                        stationaryJob.value = null
                                         overshootPx = 0f
                                         dragging = false
                                         settling = false
