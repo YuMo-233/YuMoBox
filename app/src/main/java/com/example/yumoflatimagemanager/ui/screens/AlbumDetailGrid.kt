@@ -37,11 +37,17 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.ExperimentalFoundationApi
 import android.app.Activity
+import android.content.Context
+import coil.imageLoader
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import androidx.compose.runtime.snapshotFlow
+import com.example.yumoflatimagemanager.media.SimpleImageEngine
+import com.example.yumoflatimagemanager.ui.performance.ScrollLoadMode
 import com.example.yumoflatimagemanager.ui.performance.ScrollPerformanceManager
 import kotlinx.coroutines.delay
 
@@ -103,6 +109,16 @@ fun AlbumDetailGrid(
     val scrollLoadMode by ScrollPerformanceManager.rememberScrollLoadMode(
         lazyGridState = lazyGridState,
         spanCount = gridColumnCount
+    )
+
+    // 静止/慢速时预取可视区上下各 2 屏清晰图到 Coil 缓存：滚到/滚回的地方提前就绪，减少等待与回滚重解码。
+    // 只写缓存不回调 UI，与格子自身加载共用缓存 key（同 uri+size），不产生双份解码。
+    AlbumGridClearImagePreloader(
+        gridState = lazyGridState,
+        images = images,
+        columnCount = gridColumnCount,
+        loadMode = scrollLoadMode,
+        context = context
     )
     
     // 滑动性能优化：使用稳定的key避免重组
@@ -527,6 +543,61 @@ private fun findNearestColumn(
         val centerX = itemInfo.offset.x + itemInfo.size.width / 2f
         kotlin.math.abs(x - centerX)
     }?.index ?: 0
+}
+
+/**
+ * 静止/慢速清晰图预取器
+ *
+ * 为什么存在：详情网格靠 [ScrollPerformanceManager] 的档位门控格子加载——静止(LOAD)时才发起，
+ * 快速甩动(HOLD)不发请求只显示已加载图。这样快滚穿越到新区时，格子要等档位回落后才逐格解码，
+ * 停下来瞬间会有"大片区域慢慢出图"的等待感。
+ *
+ * 这里补一层预取：档位回落到 [ScrollLoadMode.LOAD]（停稳/慢速，由档位检测器保证）时，把可视区
+ * 上下各 2 屏的图片用 Coil WRITE_ONLY 预取进缓存——只写缓存、不触发任何 UI 回调，滚到那里时
+ * 内存/磁盘直接命中，出图几乎无感；滚回来也命中缓存不重新解码。
+ *
+ * 与格子加载的关系：请求参数（uri + size + Precision.INEXACT）与 PixelArtAsyncImage 完全一致，
+ * 缓存 key 相同 → 预取结果就是格子后续要用的同一份，不产生双份解码。
+ *
+ * 边界：仅 [ScrollLoadMode.LOAD] 触发（档位去抖已由 [ScrollPerformanceManager] 处理，不会在滚动中
+ * 反复触发）；视频 decode 重且走视频独立路径，不预取；列表尾部越界由 coerce 收口。
+ */
+@Composable
+private fun AlbumGridClearImagePreloader(
+    gridState: LazyGridState,
+    images: List<ImageItem>,
+    columnCount: Int,
+    loadMode: ScrollLoadMode,
+    context: Context
+) {
+    LaunchedEffect(loadMode) {
+        // 只在停稳/慢速档预取；DEFERRED/HOLD（滚动中）不抢，避免与格子加载争抢解码队列
+        if (loadMode != ScrollLoadMode.LOAD) return@LaunchedEffect
+
+        val visible = gridState.layoutInfo.visibleItemsInfo
+        val firstIndex = visible.firstOrNull()?.index ?: return@LaunchedEffect
+        val lastIndex = visible.lastOrNull()?.index ?: firstIndex
+        // 可视 item 数（至少按一屏估算），上下各扩展 2 屏
+        val visibleCount = (lastIndex - firstIndex + 1).coerceAtLeast(columnCount * 4)
+        val start = (firstIndex - visibleCount * 2).coerceAtLeast(0)
+        val end = (lastIndex + visibleCount * 2).coerceAtMost(images.size)
+        val size = SimpleImageEngine.getGridImageSize(columnCount)
+
+        for (idx in start until end) {
+            val image = images.getOrNull(idx) ?: continue
+            if (image.isVideo) continue // 视频缩略图解码独立且较重，不在此预取
+            val request = ImageRequest.Builder(context)
+                .data(image.uri)
+                .size(size)
+                // 与格子加载一致的采样方式，保证缓存 key 命中同一份
+                .precision(coil.size.Precision.INEXACT)
+                // 只写缓存不回调 UI：预取不干扰可见格子的加载/显示
+                .memoryCachePolicy(CachePolicy.WRITE_ONLY)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .build()
+            context.imageLoader.enqueue(request)
+        }
+    }
 }
 
 /**
