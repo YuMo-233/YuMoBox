@@ -564,18 +564,18 @@ private fun AlbumGridPreloader(
     loadMode: ScrollLoadMode,
     context: Context
 ) {
-    // ---- 1) 缩略图批量 ensure：可视区变化时，把可视 + 上下各 2 屏的小图补进缓存 ----
+    // ---- 1) 缩略图 ensure：只覆盖可视区（ADR 0001 修正——低清是降级垫底，不再批量预生成扩 2 屏，
+    //      否则为所有图做"低清+高清"双份解码反而舍本逐末）。可视区低清主要让首屏有现成垫底；
+    //      快滚时由 PixelArtImage 在 HOLD 档按需生成，与我联动。----
     LaunchedEffect(gridState, images, columnCount) {
         snapshotFlow {
             gridState.layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: 0
         }.collect { firstIndex ->
             val visible = gridState.layoutInfo.visibleItemsInfo
             val lastIndex = visible.lastOrNull()?.index ?: firstIndex
-            val visibleCount = (lastIndex - firstIndex + 1).coerceAtLeast(columnCount * 4)
-            val start = (firstIndex - visibleCount * 2).coerceAtLeast(0)
-            val end = (lastIndex + visibleCount * 2).coerceAtMost(images.size)
-            if (end > start) {
-                val items = (start until end).mapNotNull { idx ->
+            val end = (lastIndex + 1).coerceAtMost(images.size)
+            if (end > firstIndex) {
+                val items = (firstIndex until end).mapNotNull { idx ->
                     images.getOrNull(idx)?.let { it.uri.toString() to it.isVideo }
                 }
                 ThumbnailCache.ensure(context, items)

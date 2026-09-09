@@ -236,15 +236,16 @@ fun PixelArtAsyncImage(
             return@LaunchedEffect
         }
 
-        // 2. 缩略图层：内存/磁盘已生成 → 秒出；miss 才兜底异步生成一张（受限并发 + 防重入，
-        //    见 ThumbnailCache）。普通照片的格子永远先有一层"能看的"，这是消灭滚动空白的核心。
+        // 2. 缩略图层（ADR 0001 修正——低清只是"加载过载/快滚时的降级垫底"，不是默认路径）：
+        //    - loadClearImage=true（静止/慢速，能直载高清）：低清仅在内存/磁盘已有时垫底，miss 不额外
+        //      生成——不为每个格子重复"低清+高清"双倍解码（舍本逐末）。
+        //    - loadClearImage=false（快滚 HOLD/未起动档）：低清与快滚联动，miss 也补一张，让掠过的
+        //      格子也有图顶着；72px decode 廉价且 ThumbnailCache 内部受限并发，不会风暴。
         val modelKey = model?.toString() ?: ""
         val thumb = withContext(Dispatchers.IO) { ThumbnailCache.peek(modelKey) }
         if (thumb != null && !thumb.isRecycled) {
             thumbBmp = thumb.asImageBitmap()
-        } else if (loadClearImage) {
-            // 允许加载清晰图的格子才兜底生成：未起动(HOLD/DEFERRED 驻留前)的格子只 peek，
-            // 避免快滚时风暴式排队 decode
+        } else if (!loadClearImage) {
             ThumbnailCache.request(context, modelKey, isVideo = false) { bmp ->
                 if (bmp != null && !bmp.isRecycled) thumbBmp = bmp.asImageBitmap()
             }

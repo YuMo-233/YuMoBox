@@ -23,6 +23,7 @@ import androidx.viewpager2.widget.ViewPager2
 import coil.load
 import com.example.yumoflatimagemanager.R
 import com.example.yumoflatimagemanager.media.SimplifiedImageLoaderHelper
+import com.example.yumoflatimagemanager.media.ThumbnailCache
 import com.github.chrisbanes.photoview.PhotoView
 import com.github.chrisbanes.photoview.PhotoViewAttacher
 import java.util.ArrayList
@@ -1362,6 +1363,14 @@ class PhotoViewerActivity : AppCompatActivity() {
          * 高分辨率图片加载方法，支持渐进式加载和内存优化
          */
         private fun loadImageWithDynamicResolution(photoView: PhotoView, uri: Uri, holder: PhotoViewHolder) {
+            // 先用 ThumbnailCache 里已有的低清秒显垫底：高分辨率预览(1024)要从源图全量采样，
+            // 期间若空白/置 launcher 图标会有明显"进入等待"感；低清内存/磁盘命中几乎零成本，
+            // 让进入大图立即"有东西可看"（ADR 0001 大图分支：低清用于加载过渡占位）
+            val thumb = ThumbnailCache.peek(uri.toString())
+            if (thumb != null && !thumb.isRecycled) {
+                photoView.setImageBitmap(thumb)
+            }
+
             // 首先获取图片信息，判断是否为高分辨率图片
             getImageInfo(uri) { imageInfo ->
                 val isHighResolution = imageInfo.width > 2048 || imageInfo.height > 2048
