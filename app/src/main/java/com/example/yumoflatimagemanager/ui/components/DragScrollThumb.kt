@@ -55,6 +55,11 @@ private const val SETTLE_LOCK_MS = 420L
 private const val STATIONARY_JUMP_DELAY_MS = 300L
 // 触发静止自动收尾要求本次拖动累计行程至少占轨道 30%，避免小范围捏拖也频繁跳转
 private const val MIN_TRAVEL_FOR_STATIONARY_JUMP = 0.3f
+// 静止判定防抖死区：距最近一次"有效移动"锚点的累计净位移 < 该值一律视为"没动"。
+// 手抖绕着锚点振荡（净位移小）→ 不重设计时器，静止 300ms 才凑得齐，自动收尾才可能触发；
+// 慢速连续拖动净位移会快速越阈 → 正确重设计时，避免拖到半路被误判静止而误跳。
+// 5dp ≈ 屏上十几 px，介于"很轻手抖"与系统触滑阈值（8dp）之间；过大则正常拖动发粘
+private val STATIONARY_DEADBAND_DP = 5.dp
 
 /**
  * 相册网格的“拖拽快滚”浮空胶囊（右侧竖向胶囊，内含 ↑↓）。
@@ -118,6 +123,8 @@ fun DragScrollThumb(
     val bottomInsetPx = with(density) { bottomInsetDp.toPx() }
     val bottomContentPadPx = with(density) { bottomContentPadDp.toPx() }
     val capsuleHeightPx = with(density) { capsuleHeight.toPx() }
+    // 防抖死区换算成 px，供 onDrag 内"累计净位移"比较（与跟手同一坐标口径）
+    val stationaryDeadbandPx = with(density) { STATIONARY_DEADBAND_DP.toPx() }
     val scope = rememberCoroutineScope()
 
     var containerHeightPx by remember { mutableStateOf(0) }
@@ -269,10 +276,13 @@ fun DragScrollThumb(
      * 长按拖动中的"静止自动收尾"：用户把胶囊拖到目标位置后手指停住但仍按住，
      * 若内容还在慢速追赶（落后超过约一行）且本段拖动行程 ≥ 轨道 30%，则执行一次与松手
      * 完全一致的收尾跳转（settleToFraction / scrollToFraction / scrollByPx），免去漫长等待；
-     * 手指继续移动时会取消 [settling] 并恢复跟手。
+     * "停住"带防抖死区（[STATIONARY_DEADBAND_DP]）：轻微手抖不重设计时器、也不打断已触发的
+     * 收尾，只有移出死区的真实移动才会取消 [settling] 并恢复跟手。
      */
     fun maybeJumpWhileHolding() {
         if (!dragging) return
+        // 收尾动画飞行中不重复触发（上一次跳转还没落定又跳一次会互相打架）
+        if (settling) return
         if (maxTravelFraction < MIN_TRAVEL_FOR_STATIONARY_JUMP) return
         val f = pendingFraction
         if (f.isNaN() || travel <= 0f || maxScrollPx <= 0f) return
@@ -297,7 +307,8 @@ fun DragScrollThumb(
         }
     }
 
-    /** 重置手指静止计时：手指每移动一次重新计时，停住 [STATIONARY_JUMP_DELAY_MS] 后尝试自动收尾 */
+    /** 重置手指静止计时：仅"有效移动"（越过防抖死区）后调用；微抖不重置，
+     *  停住 [STATIONARY_JUMP_DELAY_MS] 后尝试自动收尾 */
     fun resetStationaryTimer() {
         stationaryJob.value?.cancel()
         stationaryJob.value = scope.launch {
@@ -400,12 +411,17 @@ fun DragScrollThumb(
                                 // 与坐标系/胶囊移动无关，天然不漂移）。端点由 fractionToPixel 的 clamp + overshoot 兜住。
                                 var startFraction = 0f
                                 var accumulatedFraction = 0f
+                                // 防抖锚点：最近一次"有效移动"时的累计行程。净位移相对它累计而非看单帧幅度；
+                                // 锚点沿用 fraction 口径（与跟手同一数据源），避免用胶囊节点坐标——
+                                // 节点随手指位移，其局部坐标会被位移抵消，导致判抖失真
+                                var stillnessAnchorFraction = 0f
                                 detectDragGestures(
                                     onDragStart = {
                                         dragging = true
                                         if (thumbPixel.isNaN()) thumbPixel = currentPixel()
                                         startFraction = pixelToFraction(thumbPixel)
                                         accumulatedFraction = 0f
+                                        stillnessAnchorFraction = 0f
                                         maxTravelFraction = 0f
                                         stationaryJob.value?.cancel()
                                         stationaryJob.value = null
@@ -416,12 +432,24 @@ fun DragScrollThumb(
                                         followJob.value?.cancel()
                                         followJob.value = null
                                     },
-                                    onDrag = { change, dragAmount ->
+                                    onDrag = moving@{ change, dragAmount ->
                                         change.consume()
-                                        // 用户继续移动：退出可能进行中的自动收尾锁存，恢复跟手
-                                        settling = false
-                                        // 整段手指行程 ≈ 整段轨道滚动
+                                        // 整段手指行程 ≈ 整段轨道滚动（防抖判定复用这份累计，口径与跟手一致）
                                         accumulatedFraction += dragAmount.y / travel
+                                        // 防抖：自最近一次"有效移动"锚点起的累计净位移越过死区才算真的移动。
+                                        // 手抖绕锚点振荡 → 净位移 < 死区 → 视为没动；慢速连续拖动净位移快速越阈 → 算移动
+                                        val movedBeyondDeadband = abs(
+                                            accumulatedFraction - stillnessAnchorFraction
+                                        ) * travel >= stationaryDeadbandPx
+                                        if (movedBeyondDeadband) {
+                                            stillnessAnchorFraction = accumulatedFraction
+                                        } else if (settling) {
+                                            // 自动收尾已触发而手指仅是微抖：整段忽略——不取消 settling、
+                                            // 也不启动跟手协程。只有移出死区的真实拖动才会在下方接管并打断
+                                            return@moving
+                                        }
+                                        // 用户真实移动：退出可能进行中的自动收尾锁存，恢复跟手
+                                        settling = false
                                         maxTravelFraction = maxOf(
                                             maxTravelFraction,
                                             abs(accumulatedFraction)
@@ -432,8 +460,8 @@ fun DragScrollThumb(
                                         overshootPx = overshootAmountFor(rawFraction)
                                         // 内容：像素级逐帧追向拇指目标比例（端点由 Lazy 自行截断）
                                         requestFollow(rawFraction.coerceIn(0f, 1f))
-                                        // 手指每动一次重置静止计时（停在原地仍按住 → 触发自动收尾）
-                                        resetStationaryTimer()
+                                        // 仅"有效移动"重置静止计时：微抖不重置 → 停稳 300ms 即可触发自动收尾
+                                        if (movedBeyondDeadband) resetStationaryTimer()
                                     },
                                     onDragEnd = {
                                         dragging = false
