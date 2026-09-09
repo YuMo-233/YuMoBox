@@ -28,10 +28,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import coil.imageLoader
+import com.example.yumoflatimagemanager.DebugEnv
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
 import com.example.yumoflatimagemanager.data.ConfigManager
@@ -41,6 +45,7 @@ import com.example.yumoflatimagemanager.data.RandomMode
 import com.example.yumoflatimagemanager.data.ThemePresets
 import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.DriveQuotaInfo
+import com.example.yumoflatimagemanager.media.ThumbnailCache
 import com.microsoft.identity.client.IAccount
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -91,7 +96,59 @@ fun SettingsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
 
                 PixelArtConfigSection()
 
+                // debug 专用：图片缓存命中统计（release 构建不显示）
+                CacheStatsSection()
+
                 Spacer(modifier = Modifier.height(32.dp))
+            }
+        }
+    }
+}
+
+/**
+ * debug 专用：图片缓存命中统计（ADR 0001 验收面板）。
+ * 静态快照：进入设置页时读一次，供量化"缩略图层级 + Coil 缓存预算"的生效情况；
+ * 用稳定的静态文本而非实时刷新，便于截图核对（调试工具集规范）。release 经 [DebugEnv] 关闭。
+ */
+@Composable
+private fun CacheStatsSection() {
+    if (!DebugEnv.isDebug) return
+    val context = LocalContext.current
+    val snap = remember { ThumbnailCache.stats() }
+    // Coil 2.5 的 memoryCache.size 是跨平台 Number 类型，需显式 toLong()
+    val memBytes: Long = remember { context.imageLoader.memoryCache?.size?.toLong() ?: 0L }
+    val coilMemMb: Long = remember { memBytes / (1024L * 1024L) }
+
+    Column(modifier = Modifier.padding(16.dp)) {
+        Text(
+            text = "图片缓存统计 · debug",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.semantics { contentDescription = "图片缓存统计" }
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        val rows = listOf(
+            "缩略图内存命中" to "${snap.memHits}",
+            "缩略图内存未命中" to "${snap.memMisses}",
+            "缩略图磁盘命中" to "${snap.diskHits}",
+            "缩略图生成数" to "${snap.generated}",
+            "缩略图磁盘占用" to "${snap.diskBytes / 1024} KB",
+            "Coil 内存缓存" to "$coilMemMb MB",
+            "缩略图内存上限" to "32 MB（常驻）"
+        )
+        rows.forEach { (label, value) ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { contentDescription = "缓存统计 $label $value" }
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(text = value, style = MaterialTheme.typography.bodyMedium)
             }
         }
     }

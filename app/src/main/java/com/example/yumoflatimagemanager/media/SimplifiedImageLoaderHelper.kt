@@ -36,7 +36,10 @@ object SimplifiedImageLoaderHelper {
     private const val TAG = "SimplifiedImageLoaderHelper"
     
     // 简化的缓存配置
-    private const val MEMORY_CACHE_SIZE_PERCENT = 0.3f
+    // 内存占比刻意压低（0.3f → 0.05f，ADR 0001）：本类维护的 LruCache 是"孤儿缓存"——
+    // 网格/封面渲染路径走 Coil 的缓存，从不读这里的位图；holding 30% 堆纯属白占内存。
+    // 降到 5% 仅保留给封面预览等少量直读场景，把省下的内存让给缩略图体系/Coil 清晰图。
+    private const val MEMORY_CACHE_SIZE_PERCENT = 0.05f
     private const val DISK_CACHE_SIZE = 200 * 1024 * 1024L // 200MB磁盘缓存
     private const val MAX_CONCURRENT_LOADS = 8 // 适中的并发数
     
