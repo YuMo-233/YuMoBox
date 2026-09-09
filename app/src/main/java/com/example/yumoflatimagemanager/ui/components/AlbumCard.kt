@@ -20,7 +20,6 @@ import com.example.yumoflatimagemanager.R
 import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.data.AlbumType
 import com.example.yumoflatimagemanager.data.ImageItem
-import com.example.yumoflatimagemanager.media.SimpleImageEngine
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -96,9 +95,6 @@ fun AlbumCard(
                 } else if (album.id == "all") {
                     val images = allAlbumCoverImages
                     if (images != null && images.isNotEmpty()) {
-                        // 封面补 targetSize（ADR 0001）：此前无 size 会整图解码（封面色开内存大头）；
-                        // 用小格 270、普通封面 338，与详情网格同尺寸 → 共享 Coil 磁盘/内存缓存
-                        val smallCoverSize = SimpleImageEngine.getGridImageSize(5) // 270
                         Column(modifier = Modifier.fillMaxSize()) {
                             Row(modifier = Modifier.weight(1f)) {
                                 if (images.isNotEmpty()) {
@@ -107,7 +103,6 @@ fun AlbumCard(
                                             model = images[0].uri,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
-                                            targetSize = smallCoverSize,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     }
@@ -120,7 +115,6 @@ fun AlbumCard(
                                             model = images[1].uri,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
-                                            targetSize = smallCoverSize,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     }
@@ -135,7 +129,6 @@ fun AlbumCard(
                                             model = images[2].uri,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
-                                            targetSize = smallCoverSize,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     }
@@ -148,7 +141,6 @@ fun AlbumCard(
                                             model = images[3].uri,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
-                                            targetSize = smallCoverSize,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     }
@@ -166,12 +158,10 @@ fun AlbumCard(
                         )
                     }
                 } else {
-                    val coverSize = SimpleImageEngine.getGridImageSize(4) // 338，与 4 列详情网格共享缓存
                     PixelArtAsyncImage(
                         model = album.coverUri,
                         contentDescription = album.name,
                         contentScale = ContentScale.Crop,
-                        targetSize = coverSize,
                         modifier = Modifier.fillMaxSize()
                     )
                 }

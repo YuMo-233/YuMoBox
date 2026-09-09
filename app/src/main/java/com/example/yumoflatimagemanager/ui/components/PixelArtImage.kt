@@ -18,8 +18,6 @@ import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import androidx.collection.LruCache
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,7 +32,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -44,7 +41,6 @@ import androidx.compose.ui.unit.IntSize
 import coil.imageLoader
 import coil.request.ImageRequest
 import com.example.yumoflatimagemanager.data.ConfigManager
-import com.example.yumoflatimagemanager.media.ThumbnailCache
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -54,9 +50,6 @@ import java.io.File
 // 判断长宽比"值得特判"的阈值：达到该比例后 Coil FIT 正方形解码会把短边压到显糊。
 // 取 2.0：16:9/4:3 等常规照片(≤1.78)不会命中，常见整屏截图(≈2.1~2.2)会命中。
 private const val STRIP_ASPECT_RATIO = 2f
-
-// 清晰图覆盖缩略图的淡入时长：太短突兀、太长滚动时拖沓。取 180ms，快滚时缩略图层垫底无感。
-private const val CLEAR_FADE_IN_MS = 180
 
 // 长条图中心区域解码的小型复用缓存（Coil 只缓存 FIT 整图结果，区域解码结果需自行缓存，
 // 否则反复进出屏时每格都重新 region-decode，快滚会卡）。按字节计容量，避免撑爆内存。
@@ -199,93 +192,73 @@ fun PixelArtAsyncImage(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
     targetSize: Int? = null,
-    loadClearImage: Boolean = true, // false 时只显示缩略图层（HOLD/未起动格子顶着掠滚），不请求清晰图
     onLoaded: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
-    // 缩略图与清晰图分两个 state：谁先到谁渲染，互不覆盖闪动；清晰图在缩略图上淡入
-    var thumbBmp by remember(model, targetSize) { mutableStateOf<ImageBitmap?>(null) }
-    var clearBmp by remember(model, targetSize) { mutableStateOf<ImageBitmap?>(null) }
+    var bitmap by remember(model, targetSize) { mutableStateOf<ImageBitmap?>(null) }
     // 源图最短边：像素画判定基准。解码前后都可能触发重组，须作为 state 参与判定的正确性
     var sourceShortSide by remember(model, targetSize) { mutableStateOf<Int?>(null) }
     var loaded by remember(model, targetSize) { mutableStateOf(false) }
-    // 清晰图覆盖缩略图的淡入进度；无垫底时保持 1（直接硬切，无闪动）
-    val fadeAlpha = remember(model, targetSize) { Animatable(1f) }
 
-    LaunchedEffect(model, targetSize, loadClearImage) {
-        // 清晰图已在手：HOLD→LOAD 档位切换重启本协程时直接跳过，不重复解码
-        if (clearBmp != null) return@LaunchedEffect
-
-        // 1. 先读源图真实短边：若 16×16 像素画被放大解码到格尺寸(338)，解码短边越过阈值会被
-        //    误判成普通照片；以源图尺寸判定则无论解码目标多大都能正确识别像素画。
+    LaunchedEffect(model, targetSize) {
+        // 先读源图真实短边：若 16×16 像素画被放大解码到格尺寸(338)，解码短边越过阈值会被
+        // 误判成普通照片；以源图尺寸判定则无论解码目标多大都能正确识别像素画。
         val sourceShort = withContext(Dispatchers.IO) {
             querySourceShortSide(context, model)
         }
         sourceShortSide = sourceShort
 
-        if (sourceShort != null && isPixelArt(sourceShort)) {
-            // 像素画：源图本身就小，采样缩略图只会破坏像素感 → 跳过缩略图层级，原图即清晰图
-            val pixelBmp = loadClearBitmap(context, model, targetSize, contentScale)
-            if (pixelBmp != null) {
-                clearBmp = pixelBmp
-                if (!loaded) {
-                    loaded = true
-                    onLoaded?.invoke()
+        // Coil execute 走其自身调度器，不占主线程；Compose 随格子销毁自动取消在途请求
+        val coilBitmap = withContext(Dispatchers.IO) {
+            val request = ImageRequest.Builder(context).apply {
+                data(model)
+                if (targetSize != null) {
+                    size(targetSize)
+                    // 关键：不允许 Coil 把"小于目标的源图"放大到目标尺寸。
+                    // 像素画源图(如16×16)若被放大解码到338，短边会越过阈值 256 被当普通照片平滑；
+                    // INEXACT 让解码保持源图原尺寸，普通大图仍正常缩放到 targetSize。
+                    precision(coil.size.Precision.INEXACT)
                 }
-            }
-            return@LaunchedEffect
+                // 硬件位图：纹理由 GPU 常驻，Canvas 每帧 draw 不再逐帧上传软件位图（快滚卡顿的关键缓解）
+                allowHardware(true)
+                crossfade(false)
+            }.build()
+            val d = runCatching { context.imageLoader.execute(request).drawable }
+                .getOrNull() as? BitmapDrawable
+            d?.bitmap?.takeIf { !it.isRecycled }
         }
 
-        // 2. 缩略图层（ADR 0001 修正——低清只是"加载过载/快滚时的降级垫底"，不是默认路径）：
-        //    - loadClearImage=true（静止/慢速，能直载高清）：低清仅在内存/磁盘已有时垫底，miss 不额外
-        //      生成——不为每个格子重复"低清+高清"双倍解码（舍本逐末）。
-        //    - loadClearImage=false（快滚 HOLD/未起动档）：低清与快滚联动，miss 也补一张，让掠过的
-        //      格子也有图顶着；72px decode 廉价且 ThumbnailCache 内部受限并发，不会风暴。
-        val modelKey = model?.toString() ?: ""
-        val thumb = withContext(Dispatchers.IO) { ThumbnailCache.peek(modelKey) }
-        if (thumb != null && !thumb.isRecycled) {
-            thumbBmp = thumb.asImageBitmap()
-        } else if (!loadClearImage) {
-            ThumbnailCache.request(context, modelKey, isVideo = false) { bmp ->
-                if (bmp != null && !bmp.isRecycled) thumbBmp = bmp.asImageBitmap()
+        // 网格/封面用 Crop 显示正方形区域时，Coil 的 `.size(正方形)` 默认按 FIT 采样：
+        // 长条图被整体压缩进正方形框，短边只剩几像素，再放大铺满格 → 越长条越糊。
+        // 这里在解码结果确实极端细长时才补一次中心方形区域解码，短边分辨率≈目标格，
+        // 内存也不随条长增长（普通图仍走上方 Coil 快速路径，不受影响）。
+        val longStripBitmap = if (contentScale == ContentScale.Crop && targetSize != null &&
+            coilBitmap != null && isExtremeStrip(coilBitmap)
+        ) {
+            withContext(Dispatchers.IO) {
+                decodeStripCenterSquare(context, model, targetSize)
             }
-        }
+        } else null
 
-        // 3. 清晰图（仅 loadClearImage=true 时加载；false 的格子等档位切上来重启本协程）
-        if (!loadClearImage) return@LaunchedEffect
-
-        val clearBitmap = loadClearBitmap(context, model, targetSize, contentScale)
-        if (clearBitmap != null) {
-            clearBmp = clearBitmap
+        val bmp = (longStripBitmap ?: coilBitmap)
+        if (bmp != null && !bmp.isRecycled) {
+            bitmap = bmp.asImageBitmap()
             if (!loaded) {
                 loaded = true
-                onLoaded?.invoke() // "清晰图已就绪"语义（everLoadedImageUris 判断依据），缩略图不算
+                onLoaded?.invoke()
             }
         }
     }
 
-    // 清晰图到位且已有缩略图垫底 → 淡入覆盖（约 180ms，即"逐渐变清晰"观感）；
-    // 无垫底时保持 1 直接显示清晰图；缩略图晚到（兜底生成慢于清晰图）时也直接盖住，不重淡入
-    LaunchedEffect(clearBmp != null) {
-        if (clearBmp != null && thumbBmp != null) {
-            fadeAlpha.snapTo(0f)
-            fadeAlpha.animateTo(1f, animationSpec = tween(CLEAR_FADE_IN_MS))
-        } else {
-            fadeAlpha.snapTo(1f)
-        }
-    }
-
-    val displayBmp = clearBmp ?: thumbBmp
-    if (displayBmp == null) {
+    val bmp = bitmap
+    if (bmp == null) {
         // 加载中 / 出错：留空占位（尺寸由调用方 modifier 保证）
         Box(modifier = modifier.fillMaxSize())
         return
     }
 
-    // 像素画判定优先用源图真实短边；读不到源尺寸时退回解码后短边兜底。
-    // 缩略图层只可能是普通照片（像素画已在上方跳过），故该分支只对清晰图生效。
-    val isPixel = clearBmp != null &&
-        isPixelArt(sourceShortSide ?: min(displayBmp.width, displayBmp.height))
+    // 像素画判定优先用源图真实短边；读不到源尺寸时退回解码后短边兜底
+    val isPixel = isPixelArt(sourceShortSide ?: min(bmp.width, bmp.height))
     Canvas(
         modifier = modifier
             .fillMaxSize()
@@ -298,88 +271,19 @@ fun PixelArtAsyncImage(
                 } else Modifier
             )
     ) {
-        // 底层缩略图：清晰图淡入前垫着，避免过渡期闪白
-        thumbBmp?.let { thumb ->
-            drawScaledBitmap(thumb, contentScale, alpha = 1f, filterQuality = FilterQuality.Low)
+        val scale = when (contentScale) {
+            ContentScale.Fit -> minOf(size.width / bmp.width, size.height / bmp.height)
+            else -> maxOf(size.width / bmp.width, size.height / bmp.height)
         }
-        // 顶层显示位图：清晰图到位后按 fadeAlpha 淡入覆盖缩略图
-        drawScaledBitmap(
-            bmp = displayBmp,
-            contentScale = contentScale,
-            alpha = if (clearBmp != null && thumbBmp != null) fadeAlpha.value else 1f,
+        val dstW = (bmp.width * scale).roundToInt()
+        val dstH = (bmp.height * scale).roundToInt()
+        val ox = ((size.width - dstW) / 2f).roundToInt()
+        val oy = ((size.height - dstH) / 2f).roundToInt()
+        drawImage(
+            image = bmp,
+            dstOffset = IntOffset(ox, oy),
+            dstSize = IntSize(dstW, dstH),
             filterQuality = if (isPixel) FilterQuality.None else FilterQuality.Low
         )
     }
-}
-
-/**
- * 按 [ContentScale] 缩放到画布并居中绘制（Crop/Fit 与原实现几何一致）。
- * 抽出来供"缩略图垫底 + 清晰图覆盖"两层绘制复用。
- */
-private fun DrawScope.drawScaledBitmap(
-    bmp: ImageBitmap,
-    contentScale: ContentScale,
-    alpha: Float,
-    filterQuality: FilterQuality
-) {
-    val scale = when (contentScale) {
-        ContentScale.Fit -> minOf(size.width / bmp.width, size.height / bmp.height)
-        else -> maxOf(size.width / bmp.width, size.height / bmp.height)
-    }
-    val dstW = (bmp.width * scale).roundToInt()
-    val dstH = (bmp.height * scale).roundToInt()
-    val ox = ((size.width - dstW) / 2f).roundToInt()
-    val oy = ((size.height - dstH) / 2f).roundToInt()
-    drawImage(
-        image = bmp,
-        dstOffset = IntOffset(ox, oy),
-        dstSize = IntSize(dstW, dstH),
-        alpha = alpha,
-        filterQuality = filterQuality
-    )
-}
-
-/**
- * 清晰图（或像素画原图）Coil 解码 + 极端长条中心方形兜底，返回 [ImageBitmap]。
- */
-private suspend fun loadClearBitmap(
-    context: Context,
-    model: Any?,
-    targetSize: Int?,
-    contentScale: ContentScale
-): ImageBitmap? {
-    // Coil execute 走其自身调度器，不占主线程；Compose 随格子销毁自动取消在途请求
-    val coilBitmap = withContext(Dispatchers.IO) {
-        val request = ImageRequest.Builder(context).apply {
-            data(model)
-            if (targetSize != null) {
-                size(targetSize)
-                // 关键：不允许 Coil 把"小于目标的源图"放大到目标尺寸。
-                // 像素画源图(如16×16)若被放大解码到338，短边会越过阈值 256 被当普通照片平滑；
-                // INEXACT 让解码保持源图原尺寸，普通大图仍正常缩放到 targetSize。
-                precision(coil.size.Precision.INEXACT)
-            }
-            // 硬件位图：纹理由 GPU 常驻，Canvas 每帧 draw 不再逐帧上传软件位图（快滚卡顿的关键缓解）
-            allowHardware(true)
-            crossfade(false)
-        }.build()
-        val d = runCatching { context.imageLoader.execute(request).drawable }
-            .getOrNull() as? BitmapDrawable
-        d?.bitmap?.takeIf { !it.isRecycled }
-    }
-
-    // 网格/封面用 Crop 显示正方形区域时，Coil 的 `.size(正方形)` 默认按 FIT 采样：
-    // 长条图被整体压缩进正方形框，短边只剩几像素，再放大铺满格 → 越长条越糊。
-    // 这里在解码结果确实极端细长时才补一次中心方形区域解码，短边分辨率≈目标格，
-    // 内存也不随条长增长（普通图仍走上方 Coil 快速路径，不受影响）。
-    val longStripBitmap = if (contentScale == ContentScale.Crop && targetSize != null &&
-        coilBitmap != null && isExtremeStrip(coilBitmap)
-    ) {
-        withContext(Dispatchers.IO) {
-            decodeStripCenterSquare(context, model, targetSize)
-        }
-    } else null
-
-    val bmp = longStripBitmap ?: coilBitmap
-    return bmp?.takeIf { !it.isRecycled }?.asImageBitmap()
 }

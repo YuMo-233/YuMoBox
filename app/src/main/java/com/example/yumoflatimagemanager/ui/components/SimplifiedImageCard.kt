@@ -42,7 +42,6 @@ import com.example.yumoflatimagemanager.data.ImageItem
 import android.net.Uri
 import com.example.yumoflatimagemanager.media.SimpleImageEngine
 import com.example.yumoflatimagemanager.media.TemporaryUriIndex
-import com.example.yumoflatimagemanager.media.ThumbnailCache
 import com.example.yumoflatimagemanager.media.VideoThumbnailHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -420,8 +419,7 @@ fun SimplifiedImageCard(
 
 /**
  * 图片内容组件
- * 使用统一的 PixelArtAsyncImage 渐进加载：缩略图层永远在（HOLD/未起动时只露缩略图，防掠滚空白），
- * 清晰图由 loadClearImage 按滚动档位门控——未到时机时不请求清晰图（不抢带宽），到了才解码+淡入。
+ * 使用简化的加载逻辑
  */
 @Composable
 private fun ImageContent(
@@ -433,7 +431,7 @@ private fun ImageContent(
 ) {
     val uriKey = image.uri.toString()
 
-    // 曾成功加载过清晰图的图：直接渲染完整图、滚回秒显，不再受滚动档位影响
+    // 曾成功加载过的图：直接显示、滚回秒显，不再受滚动档位影响
     if (isImageEverLoaded(uriKey)) {
         val imageSize = remember(columnCount) {
             SimpleImageEngine.getGridImageSize(columnCount)
@@ -444,46 +442,48 @@ private fun ImageContent(
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop,
             targetSize = imageSize,
-            loadClearImage = true,
             onLoaded = { markImageLoaded(uriKey) }
         )
         return
     }
 
-    // 未加载过清晰图：按档位决定何时真正发起清晰图加载（started 一旦置位即不再受档位影响，
-    // 已在途的请求不中断）。缩略图不受此门控——它常驻内存/磁盘，几乎零成本。
+    // 未加载过：按档位决定何时真正发起首次加载（started 一旦置位即不再受档位影响，已在途的不中断）
     var started by remember(uriKey) { mutableStateOf(false) }
     var sawHold by remember(uriKey) { mutableStateOf(false) }
 
     LaunchedEffect(uriKey, loadMode) {
         if (started) return@LaunchedEffect
         when (loadMode) {
-            ScrollLoadMode.HOLD -> sawHold = true // 极快滚动：暂不加载清晰图，等档位降下来
+            ScrollLoadMode.HOLD -> sawHold = true // 极快滚动：暂不加载，等档位降下来
             ScrollLoadMode.DEFERRED -> {
-                // 中速：驻留一小段才加载清晰图（掠过的格子不发请求，稍作停留的缓缓变清晰）
+                // 中速：驻留一小段才加载（掠过的不发请求，稍作停留的缓缓出图）
                 delay(DEFERRED_START_DELAY_MS)
                 started = true
             }
             ScrollLoadMode.LOAD -> {
-                // 停稳/慢速：立即加载；若刚从 HOLD 退出，先按交错延迟错开，铺满时渐次淡入
+                // 停稳/慢速：立即加载；若刚从 HOLD 退出，先按交错延迟错开，铺满时渐次出现
                 if (sawHold && releaseStaggerMs > 0) delay(releaseStaggerMs.toLong())
                 started = true
             }
         }
     }
 
-    val imageSize = remember(columnCount) {
-        SimpleImageEngine.getGridImageSize(columnCount)
+    if (started || isImageEverLoaded(uriKey)) {
+        val imageSize = remember(columnCount) {
+            SimpleImageEngine.getGridImageSize(columnCount)
+        }
+        PixelArtAsyncImage(
+            model = image.uri,
+            contentDescription = image.name ?: "图片",
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop,
+            targetSize = imageSize,
+            onLoaded = { markImageLoaded(uriKey) }
+        )
+    } else {
+        // 未到加载时机：完全空白，不发起请求
+        Box(modifier = Modifier.fillMaxSize())
     }
-    PixelArtAsyncImage(
-        model = image.uri,
-        contentDescription = image.name ?: "图片",
-        modifier = Modifier.fillMaxSize(),
-        contentScale = ContentScale.Crop,
-        targetSize = imageSize,
-        loadClearImage = started,
-        onLoaded = { markImageLoaded(uriKey) }
-    )
 }
 
 /**
@@ -505,8 +505,7 @@ private fun VideoContent(
     val decodeAllowed = loadMode == ScrollLoadMode.LOAD
     var isLoading by remember(image.uri) { mutableStateOf(decodeAllowed) }
 
-    // 视频缩略图加载：优先走统一缩略图缓存（进页预生成/静止预生成已铺好的小图直接秒出），
-    // miss 才真解码；时长同样走 ThumbnailCache，避免滚动中每格重复 MediaStore query。
+    // 视频缩略图加载
     LaunchedEffect(image.uri, decodeAllowed) {
         if (!decodeAllowed) {
             isLoading = false
@@ -519,50 +518,25 @@ private fun VideoContent(
         }
         isLoading = true
 
-        val uriKey = image.uri.toString()
-
-        // 时长：缓存命中直接上屏（避免一次 IO）；miss 后台补读并落缓存
-        val cachedMs = ThumbnailCache.getDurationMs(uriKey)
-        if (cachedMs != null) {
-            onDurationUpdate(VideoThumbnailHelper.formatDuration(cachedMs))
-        }
         coroutineScope.launch(Dispatchers.IO) {
-            if (cachedMs == null) {
-                val ms = VideoThumbnailHelper.getVideoDuration(context, image.uri)
-                if (ms > 0) {
-                    ThumbnailCache.putDurationMs(uriKey, ms)
-                    withContext(Dispatchers.Main) {
-                        onDurationUpdate(VideoThumbnailHelper.formatDuration(ms))
+            try {
+                val durationMs = VideoThumbnailHelper.getVideoDuration(context, image.uri)
+                val bitmap = VideoThumbnailHelper.getVideoThumbnail(context, image.uri)
+
+                withContext(Dispatchers.Main) {
+                    onDurationUpdate(VideoThumbnailHelper.formatDuration(durationMs))
+                    if (bitmap != null && !bitmap.isRecycled) {
+                        fallbackThumbnail = bitmap
+                        isLoading = false
+                    } else {
+                        onError()
+                        isLoading = false
                     }
                 }
-            }
-        }
-
-        // 缩略图：统一缓存（内存秒出 → 磁盘 → 生成）。回调在主线程设置 state。
-        ThumbnailCache.request(context, uriKey, isVideo = true) { bmp ->
-            if (bmp != null && !bmp.isRecycled) {
-                fallbackThumbnail = bmp
-                isLoading = false
-            } else {
-                // 统一链路失败（如视频 thumb 不可用）：兜底直读系统缩略图，保持原行为
-                coroutineScope.launch(Dispatchers.IO) {
-                    try {
-                        val thumb = VideoThumbnailHelper.getVideoThumbnail(context, image.uri)
-                        withContext(Dispatchers.Main) {
-                            if (thumb != null && !thumb.isRecycled) {
-                                fallbackThumbnail = thumb
-                                isLoading = false
-                            } else {
-                                onError()
-                                isLoading = false
-                            }
-                        }
-                    } catch (e: Exception) {
-                        withContext(Dispatchers.Main) {
-                            onError()
-                            isLoading = false
-                        }
-                    }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    onError()
+                    isLoading = false
                 }
             }
         }

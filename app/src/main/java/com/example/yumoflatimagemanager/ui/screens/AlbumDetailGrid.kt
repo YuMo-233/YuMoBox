@@ -37,18 +37,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.ExperimentalFoundationApi
 import android.app.Activity
-import android.content.Context
-import coil.imageLoader
-import coil.request.CachePolicy
-import coil.request.ImageRequest
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import androidx.compose.runtime.snapshotFlow
-import com.example.yumoflatimagemanager.media.SimpleImageEngine
-import com.example.yumoflatimagemanager.media.ThumbnailCache
-import com.example.yumoflatimagemanager.ui.performance.ScrollLoadMode
 import com.example.yumoflatimagemanager.ui.performance.ScrollPerformanceManager
 import kotlinx.coroutines.delay
 
@@ -110,16 +103,6 @@ fun AlbumDetailGrid(
     val scrollLoadMode by ScrollPerformanceManager.rememberScrollLoadMode(
         lazyGridState = lazyGridState,
         spanCount = gridColumnCount
-    )
-
-    // 进页/静止预加载（ADR 0001）：可视区上下各 2 屏小图批量生成 + 静止时预取清晰图，
-    // 让"正在滚向/滚回的地方"提前就绪——进页首屏秒出、回滚不闪白、快速甩动即时可用
-    AlbumGridPreloader(
-        gridState = lazyGridState,
-        images = images,
-        columnCount = gridColumnCount,
-        loadMode = scrollLoadMode,
-        context = context
     )
     
     // 滑动性能优化：使用稳定的key避免重组
@@ -544,70 +527,6 @@ private fun findNearestColumn(
         val centerX = itemInfo.offset.x + itemInfo.size.width / 2f
         kotlin.math.abs(x - centerX)
     }?.index ?: 0
-}
-
-/**
- * 网格预加载器（ADR 0001）：两层预加载，进页 + 滚动期间持续生效。
- *
- * 1) 缩略图 ensure：可视 index 向上下各扩展 2 屏批量生成小图（受限并发+防重入），
- *    首屏进入时当前屏秒出；滚动到新区域时新的可视范围会继续补。已存在的直接跳过。
- * 2) 清晰图预取：滚动档位回落到 [ScrollLoadMode.LOAD]（停稳/静止，复用 ScrollPerformanceManager
- *    的顶门）时，把可视区上下各 2 屏的清晰图用 Coil WRITE_ONLY 预取进缓存——只写缓存不触发
- *    UI 回调，滚到那里时内存命中直接出图，滚回来不闪白。预取本身不丢滚动，因为 Coil 并发
- *    受限且 preload 请求与格子加载共用同一套缓存 key（同 uri+size）。
- */
-@Composable
-private fun AlbumGridPreloader(
-    gridState: LazyGridState,
-    images: List<ImageItem>,
-    columnCount: Int,
-    loadMode: ScrollLoadMode,
-    context: Context
-) {
-    // ---- 1) 缩略图 ensure：只覆盖可视区（ADR 0001 修正——低清是降级垫底，不再批量预生成扩 2 屏，
-    //      否则为所有图做"低清+高清"双份解码反而舍本逐末）。可视区低清主要让首屏有现成垫底；
-    //      快滚时由 PixelArtImage 在 HOLD 档按需生成，与我联动。----
-    LaunchedEffect(gridState, images, columnCount) {
-        snapshotFlow {
-            gridState.layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: 0
-        }.collect { firstIndex ->
-            val visible = gridState.layoutInfo.visibleItemsInfo
-            val lastIndex = visible.lastOrNull()?.index ?: firstIndex
-            val end = (lastIndex + 1).coerceAtMost(images.size)
-            if (end > firstIndex) {
-                val items = (firstIndex until end).mapNotNull { idx ->
-                    images.getOrNull(idx)?.let { it.uri.toString() to it.isVideo }
-                }
-                ThumbnailCache.ensure(context, items)
-            }
-        }
-    }
-
-    // ---- 2) 清晰图预取：档位回落到 LOAD（停稳/慢速）时取上下 2 屏，WRITE_ONLY 写缓存 ----
-    LaunchedEffect(loadMode) {
-        if (loadMode != ScrollLoadMode.LOAD) return@LaunchedEffect
-        val visible = gridState.layoutInfo.visibleItemsInfo
-        val firstIndex = visible.firstOrNull()?.index ?: 0
-        val lastIndex = visible.lastOrNull()?.index ?: firstIndex
-        val visibleCount = (lastIndex - firstIndex + 1).coerceAtLeast(columnCount * 4)
-        val start = (firstIndex - visibleCount * 2).coerceAtLeast(0)
-        val end = (lastIndex + visibleCount * 2).coerceAtMost(images.size)
-        val size = SimpleImageEngine.getGridImageSize(columnCount)
-        for (idx in start until end) {
-            val image = images.getOrNull(idx) ?: continue
-            if (image.isVideo) continue // 视频清晰图 decode 重，不预取（缩略图已由 ThumbnailCache 覆盖）
-            val request = ImageRequest.Builder(context)
-                .data(image.uri)
-                .size(size)
-                // 与格子加载一致的采样方式，保证缓存 key 命中同一份
-                .precision(coil.size.Precision.INEXACT)
-                // 只写缓存不回调 UI：预取不干扰可见格子的加载/显示
-                .memoryCachePolicy(CachePolicy.WRITE_ONLY)
-                .diskCachePolicy(CachePolicy.ENABLED)
-                .build()
-            context.imageLoader.enqueue(request)
-        }
-    }
 }
 
 /**
