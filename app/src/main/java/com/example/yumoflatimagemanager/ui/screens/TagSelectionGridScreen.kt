@@ -67,25 +67,11 @@ fun TagSelectionGridScreen(
         onBack()
     }
 
-    // 加载该父标签的所有子标签（直接子标签 + 引用标签合并去重，与子标签相册一致）
+    // 加载该父标签的所有子标签（直接子标签 + 引用标签合并去重）
+    // 由 ViewModel.getTagGridChildren 完成并行 + 内存缓存，避免每次打开都串行 N 次 DB 查询
     LaunchedEffect(parentTagId) {
         isLoading = true
-        val parentData = viewModel.getTagWithChildrenForUi(parentTagId)
-        if (parentData == null) {
-            childTags = emptyList()
-        } else {
-            val refChildTags = parentData.referencedTags.mapNotNull { ref ->
-                viewModel.getTagWithChildrenForUi(ref.childTagId)?.tag
-            }
-            val allChildren = (parentData.children + refChildTags).distinctBy { it.id }
-            childTags = allChildren.map { child ->
-                viewModel.getTagWithChildrenForUi(child.id) ?: TagWithChildren(
-                    tag = child,
-                    children = emptyList(),
-                    referencedTags = emptyList()
-                )
-            }
-        }
+        childTags = viewModel.getTagGridChildren(parentTagId)
         isLoading = false
     }
 
@@ -262,6 +248,13 @@ private fun TagSelectionGridCard(
     LaunchedEffect(vmCoverUri) {
         if (vmCoverUri != null) {
             coverUri = vmCoverUri
+        }
+    }
+
+    // 封面一旦确定即写回持久化缓存（ViewModel 内做去抖合并落盘），下次打开直接命中，免重复现算
+    LaunchedEffect(tagId, coverUri) {
+        if (coverUri != null) {
+            viewModel.queueTagCoverPersist(tagId, coverUri)
         }
     }
 

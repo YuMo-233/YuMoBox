@@ -45,12 +45,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import com.example.yumoflatimagemanager.data.local.AppDatabase
 import com.example.yumoflatimagemanager.data.repo.FileTagRepositoryImpl
 import com.example.yumoflatimagemanager.domain.usecase.ObserveTagsUseCase
 import com.example.yumoflatimagemanager.sync.OneDriveSyncWorker
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.drop
 import com.example.yumoflatimagemanager.media.TimeMetadataUpdater
 import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.data.local.TagReferenceEntity
@@ -810,6 +814,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             }
             viewModelScope.launch {
                 tagRepo.deleteTag(tag.id)
+                removeTagCoverPersistence(tag.id)
                 updateTagStatistics(tag.id)
                 if (tag.parentId != null) updateTagStatistics(tag.parentId)
             }
@@ -823,6 +828,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             _tagViewModel.toggleTagFilter(tag.id)
             clearFilterCache()
         }
+        removeTagCoverPersistence(tag.id)
         _tagViewModel.deleteTagWithUndo(tag)
         viewModelScope.launch {
             updateTagStatistics(tag.id)
@@ -1054,16 +1060,129 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         _tagViewModel.createTagAndReferenceImmediate(parentTagId, tagName, onDismiss)
     }
 
+    // ============ 标签结构缓存（聚焦优化：秒开标签网格） ============
+    // 内存态结构缓存：key=tagId -> TagWithChildren。量级=标签数，有界且不随图片数增长。
+    // 失效由 tagsFlow(Drop后)流驱动：任何标签增删改/引用/移动/refresh 都会让 DB 发新数据 → 自动失效，避免脏读。
+    private val tagStructureCache =
+        mutableMapOf<Long, com.example.yumoflatimagemanager.data.local.TagWithChildren?>()
+
+    // 封面回写去抖：网格首开批量算出缺省封面后统一落盘，避免逐卡片整份写 album.json
+    private val pendingTagCovers = mutableMapOf<Long, Uri?>()
+    private var tagCoverFlushJob: Job? = null
+
+    // 失效结构缓存（结构变化时整体失效，保持简单）
+    private fun invalidateTagStructureCache() {
+        tagStructureCache.clear()
+    }
+
     // 为 UI 加载任意标签的 TagWithChildren（含直接引用标签与直接引用）
+    // 已做内存缓存 + 内部并行：避免每次打开网格都串行 N 次 DB 查询
     suspend fun getTagWithChildrenForUi(tagId: Long): com.example.yumoflatimagemanager.data.local.TagWithChildren? {
-        // 使用 tagRepo 获取标签数据，支持数据库和文件系统
-        val tag = tagRepo.getTagById(tagId) ?: return null
-        val children = tagRepo.getTagsByParentId(tagId)
-        val tagReferences = tagRepo.getTagReferences(tagId)
-        val tagReferenceEntities = tagReferences.map { ref -> 
-            com.example.yumoflatimagemanager.data.local.TagReferenceEntity(parentTagId = tagId, childTagId = ref.tag.id, sortOrder = ref.referenceSortOrder)
+        if (tagStructureCache.containsKey(tagId)) {
+            return tagStructureCache[tagId]
         }
-        return com.example.yumoflatimagemanager.data.local.TagWithChildren(tag, children, tagReferenceEntities)
+        val result = withContext(Dispatchers.IO) {
+            coroutineScope {
+                // 三个数据源并行取，显著降低单个标签的串行延迟
+                val tagDeferred = async { tagRepo.getTagById(tagId) }
+                val childrenDeferred = async { tagRepo.getTagsByParentId(tagId) }
+                val refsDeferred = async { tagRepo.getTagReferences(tagId) }
+                val tag = tagDeferred.await() ?: return@coroutineScope null
+                com.example.yumoflatimagemanager.data.local.TagWithChildren(
+                    tag,
+                    childrenDeferred.await(),
+                    refsDeferred.await().map { ref ->
+                        com.example.yumoflatimagemanager.data.local.TagReferenceEntity(
+                            parentTagId = tagId,
+                            childTagId = ref.tag.id,
+                            sortOrder = ref.referenceSortOrder
+                        )
+                    }
+                )
+            }
+        }
+        tagStructureCache[tagId] = result
+        return result
+    }
+
+    // 获取某父标签下「子标签网格」需要的全部卡片数据（直接子标签 + 引用标签合并去重，并补齐每个子标签的完整结构）
+    // 逐卡片交由 getTagWithChildrenForUi 的内存缓存兜底，整体用 coroutineScope 并行，标签再多也不再串行等待
+    suspend fun getTagGridChildren(parentTagId: Long): List<com.example.yumoflatimagemanager.data.local.TagWithChildren> =
+        withContext(Dispatchers.IO) {
+            val parent = getTagWithChildrenForUi(parentTagId) ?: return@withContext emptyList()
+            val refChildren = parent.referencedTags.mapNotNull { ref ->
+                getTagWithChildrenForUi(ref.childTagId)?.tag
+            }
+            val allChildren = (parent.children + refChildren).distinctBy { it.id }
+            coroutineScope {
+                allChildren.map { child ->
+                    async {
+                        getTagWithChildrenForUi(child.id) ?: com.example.yumoflatimagemanager.data.local.TagWithChildren(
+                            tag = child,
+                            children = emptyList(),
+                            referencedTags = emptyList()
+                        )
+                    }
+                }.map { it.await() }
+            }
+        }
+
+    // 封面回写入队：卡片算出缺省封面后调用，去抖合并为一次 album.json 全量写
+    fun queueTagCoverPersist(tagId: Long, uri: Uri?) {
+        if (uri == null) return
+        pendingTagCovers[tagId] = uri
+        tagCoverFlushJob?.cancel()
+        tagCoverFlushJob = viewModelScope.launch {
+            delay(400) // 去抖窗口：合并首开的多张缺省封面为单次落盘
+            flushPendingTagCovers()
+        }
+    }
+
+    // 一次性把待持久化封面写入 tagCoverUris（内存态 + album.json）
+    private fun flushPendingTagCovers() {
+        if (pendingTagCovers.isEmpty()) return
+        val cfg = ConfigManager.readAlbumConfig()
+        var dirty = false
+        pendingTagCovers.forEach { (tagId, uri) ->
+            val key = "tag_$tagId"
+            val value = uri.toString()
+            if (cfg.tagCoverUris[key] != value) {
+                cfg.tagCoverUris[key] = value
+                dirty = true
+            }
+            // 同步内存响应式封面，驱动 UI 立即更新
+            tagCoverUris = tagCoverUris + (tagId to uri)
+        }
+        pendingTagCovers.clear()
+        if (dirty) ConfigManager.writeAlbumConfig(cfg)
+    }
+
+    // 清理残留封面 key：删除/合并标签时联动移除，启动时扫一次兜底，防止 tagCoverUris 无界堆积
+    private fun removeTagCoverPersistence(tagId: Long) {
+        val cfg = ConfigManager.readAlbumConfig()
+        val key = "tag_$tagId"
+        if (cfg.tagCoverUris.remove(key) != null) {
+            ConfigManager.writeAlbumConfig(cfg)
+        }
+    }
+
+    private suspend fun pruneStaleTagCovers() {
+        try {
+            val cfg = ConfigManager.readAlbumConfig()
+            if (cfg.tagCoverUris.isEmpty()) return
+            // 标签表可能尚未迁移完成，为空时跳过清理，避免误删
+            val tags = tagRepo.getAllTagsList().map { it.id }.toSet()
+            if (tags.isEmpty()) return
+            val toRemove = cfg.tagCoverUris.keys.filter { key ->
+                key.removePrefix("tag_").toLongOrNull()?.let { it !in tags } ?: true
+            }
+            if (toRemove.isNotEmpty()) {
+                toRemove.forEach { cfg.tagCoverUris.remove(it) }
+                ConfigManager.writeAlbumConfig(cfg)
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("MainViewModel", "清理过期标签封面失败: ${e.message}")
+        }
     }
 
     // 获取标签的第一张图片路径（用于标签相册封面）
@@ -1578,6 +1697,25 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             }
         })
         
+        // 标签结构变化即失效结构缓存（DB 层 flow：任何增删改/引用/移动/refresh 自动触发，保证不脏读）
+        viewModelScope.launch {
+            try {
+                tagsFlow.drop(1).collect { invalidateTagStructureCache() }
+            } catch (e: Exception) {
+                android.util.Log.e("MainViewModel", "标签结构监听失效异常: ${e.message}")
+            }
+        }
+
+        // 启动后稍等标签就绪，扫一次清理残留封面 key（防 tagCoverUris 堆积）
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                delay(3000)
+                pruneStaleTagCovers()
+            } catch (e: Exception) {
+                android.util.Log.e("MainViewModel", "启动清理过期标签封面异常: ${e.message}")
+            }
+        }
+
         // 异步初始化：串行执行 加载缓存 → 初始化媒体 → 更新UI
         // 消除原来 loadCacheDataSync 和 initialize 并行导致的竞态条件
         viewModelScope.launch(Dispatchers.IO) {
