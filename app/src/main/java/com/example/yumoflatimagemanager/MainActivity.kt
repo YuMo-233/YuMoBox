@@ -1045,7 +1045,8 @@ private fun ReferenceSnackbar(
                 onRemove = { viewModel.removeSelectedTagsFromImages() },
                 onCancel = { viewModel.hideTagSelectionDialog() },
                 onCreateTag = {}, // 不再使用，直接在组件内处理
-                viewModel = viewModel
+                viewModel = viewModel,
+                drawerController = drawerController
             )
         }
 

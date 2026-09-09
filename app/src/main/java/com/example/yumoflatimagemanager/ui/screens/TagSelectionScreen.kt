@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
+import com.example.yumoflatimagemanager.ui.drawer.DrawerController
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import com.example.yumoflatimagemanager.utils.PinyinUtils
@@ -56,6 +57,8 @@ fun TagSelectionScreen(
     onCancel: () -> Unit,
     onCreateTag: () -> Unit,
     viewModel: MainViewModel?,
+    // 进入虚拟相册详情需要 DrawerController（在选择页内部渲染覆盖层，避免 zIndex 层级冲突）
+    drawerController: DrawerController? = null,
     modifier: Modifier = Modifier
 ) {
     var tags by remember { mutableStateOf<List<TagWithChildren>>(emptyList()) }
@@ -64,6 +67,27 @@ fun TagSelectionScreen(
     val selectedTagGroupId by remember { derivedStateOf { tagViewModel?.selectedTagGroupId } }
     var currentGroupTagIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     val keyboardController = LocalSoftwareKeyboardController.current
+    
+    // 子标签网格页覆盖层状态：进入后先显示网格，网格内可再进虚拟相册详情
+    var gridParentTagId by remember { mutableStateOf<Long?>(null) }
+    var gridParentTagName by remember { mutableStateOf("") }
+    var detailTagId by remember { mutableStateOf<Long?>(null) }
+    var detailTagName by remember { mutableStateOf("") }
+    // 覆盖层可见状态：驱动出入场动画与系统返回键（动画播放期间保持 true，避免返回误关整个页面）
+    var showGrid by remember { mutableStateOf(false) }
+    var showDetail by remember { mutableStateOf(false) }
+
+    // 与 MainActivity 页面切换一致的出入场动画：右滑入/右滑出 + 淡入淡出
+    val slideMillis = if (com.example.yumoflatimagemanager.DebugEnv.isDebug) 0 else 300
+    val fadeMillis = if (com.example.yumoflatimagemanager.DebugEnv.isDebug) 0 else 200
+    val pageEnter = slideInHorizontally(
+        initialOffsetX = { it },
+        animationSpec = tween(durationMillis = slideMillis, easing = FastOutSlowInEasing)
+    ) + fadeIn(animationSpec = tween(durationMillis = fadeMillis))
+    val pageExit = slideOutHorizontally(
+        targetOffsetX = { it },
+        animationSpec = tween(durationMillis = slideMillis, easing = FastOutSlowInEasing)
+    ) + fadeOut(animationSpec = tween(durationMillis = fadeMillis))
     
     // 关闭页面时同时关闭输入法
     val dismissWithKeyboard: () -> Unit = {
@@ -81,11 +105,27 @@ fun TagSelectionScreen(
         onRemove()
     }
     
-    // 处理系统返回键
-    BackHandler {
+    // 处理系统返回键：先逐层关闭覆盖层（虚拟相册详情 → 子标签网格），最后关闭整个选择页
+    BackHandler(enabled = showDetail || showGrid) {
+        if (showDetail) {
+            showDetail = false
+        } else if (showGrid) {
+            showGrid = false
+        } else {
+            dismissWithKeyboard()
+        }
+    }
+    BackHandler(enabled = !showDetail && !showGrid) {
         dismissWithKeyboard()
     }
     
+    // 处理网格入口按钮点击：记录父标签信息，随后在最外层覆盖层渲染子标签网格页
+    val openGrid: (Long, String) -> Unit = { tagId, tagName ->
+        gridParentTagId = tagId
+        gridParentTagName = tagName
+        showGrid = true
+    }
+
     // 收集标签数据
     LaunchedEffect(tagsFlow) {
         try {
@@ -307,7 +347,8 @@ fun TagSelectionScreen(
                                 },
                                 level = 0,
                                 viewModel = viewModel,
-                                selectedTagIds = selectedTagIds
+                                selectedTagIds = selectedTagIds,
+                                onOpenGrid = openGrid
                             )
                         }
                     }
@@ -348,7 +389,8 @@ fun TagSelectionScreen(
                                 },
                                 level = 0,
                                 viewModel = viewModel,
-                                selectedTagIds = selectedTagIds
+                                selectedTagIds = selectedTagIds,
+                                onOpenGrid = openGrid
                             )
                         }
                     }
@@ -435,6 +477,59 @@ fun TagSelectionScreen(
                 }
             )
         }
+
+        // 子标签网格选择页覆盖层：全屏覆盖，返回后回到树形列表。
+        // 渲染在 TagSelectionScreen 内部而非 MainActivity 层，避免 zIndex(300) 盖住外部虚拟相册
+        AnimatedVisibility(
+            visible = showGrid,
+            enter = pageEnter,
+            exit = pageExit,
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(30f)
+        ) {
+            val parentTagId = gridParentTagId
+            if (parentTagId != null && viewModel != null) {
+                TagSelectionGridScreen(
+                    viewModel = viewModel,
+                    parentTagId = parentTagId,
+                    parentTagName = gridParentTagName,
+                    selectedTagIds = selectedTagIds,
+                    onToggleTag = onToggleTag,
+                    onBack = { showGrid = false },
+                    onConfirm = confirmWithKeyboard,
+                    onRemove = removeWithKeyboard,
+                    onCancel = dismissWithKeyboard,
+                    onOpenVirtualAlbum = { tagId, tagName ->
+                        detailTagId = tagId
+                        detailTagName = tagName
+                        showDetail = true
+                    }
+                )
+            }
+        }
+
+        // 虚拟相册详情覆盖层：zIndex 必须高于子标签网格页(30f)，否则会被网格页盖住看不到
+        AnimatedVisibility(
+            visible = showDetail,
+            enter = pageEnter,
+            exit = pageExit,
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(40f)
+        ) {
+            if (detailTagId != null && viewModel != null && drawerController != null) {
+                // readOnly = true：编辑标签场景的临时预览，只保留普通浏览（看图/大图/排序/列数）
+                TagVirtualAlbumScreen(
+                    viewModel = viewModel,
+                    drawerController = drawerController,
+                    tagId = detailTagId!!,
+                    tagName = detailTagName,
+                    onDismiss = { showDetail = false },
+                    readOnly = true
+                )
+            }
+        }
     }
 }
 
@@ -450,7 +545,8 @@ private fun TagSelectionTreeItem(
     onToggleExpand: (Long) -> Unit,
     level: Int,
     viewModel: MainViewModel?,
-    selectedTagIds: Set<Long>
+    selectedTagIds: Set<Long>,
+    onOpenGrid: ((Long, String) -> Unit)? = null
 ) {
     val tag = tagWithChildren.tag
     val hasChildren = tagWithChildren.children.isNotEmpty() || tagWithChildren.referencedTags.isNotEmpty()
@@ -493,6 +589,19 @@ private fun TagSelectionTreeItem(
                 ) {
                 // 展开/折叠（带动画）
                 if (hasChildren) {
+                    // 子标签网格入口：位置在展开箭头左侧，与标签抽屉的 GridView 按钮一致
+                    if (onOpenGrid != null) {
+                        IconButton(onClick = { onOpenGrid(tag.id, tag.name) }, modifier = Modifier.size(20.dp)) {
+                            Icon(
+                                imageVector = Icons.Default.GridView,
+                                contentDescription = "子标签网格选择",
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.width(20.dp))
+                    }
                     IconButton(onClick = { onToggleExpand(tag.id) }, modifier = Modifier.size(20.dp)) {
                         val rotation by animateFloatAsState(
                             targetValue = if (isExpanded) 90f else 0f,
@@ -627,7 +736,8 @@ private fun TagSelectionTreeItem(
                             onToggleExpand = { tagId -> viewModel?.toggleReferencedTagExpanded(tagId) ?: Unit },
                             level = 0, // 在白色背景内，不需要额外缩进
                             viewModel = viewModel,
-                            selectedTagIds = selectedTagIds
+                            selectedTagIds = selectedTagIds,
+                            onOpenGrid = onOpenGrid
                         )
                     } else {
                         // 如果无法获取完整信息，显示为叶子项
@@ -747,7 +857,8 @@ private fun TagSelectionTreeItemWithGrayText(
     onToggleExpand: (Long) -> Unit,
     level: Int,
     viewModel: MainViewModel?,
-    selectedTagIds: Set<Long>
+    selectedTagIds: Set<Long>,
+    onOpenGrid: ((Long, String) -> Unit)? = null
 ) {
     val tag = tagWithChildren.tag
     val hasChildren = tagWithChildren.children.isNotEmpty() || tagWithChildren.referencedTags.isNotEmpty()
@@ -788,6 +899,19 @@ private fun TagSelectionTreeItemWithGrayText(
             ) {
                 // 展开/折叠（带动画）
                 if (hasChildren) {
+                    // 子标签网格入口：位置在展开箭头左侧，与标签抽屉的 GridView 按钮一致
+                    if (onOpenGrid != null) {
+                        IconButton(onClick = { onOpenGrid(tag.id, tag.name) }, modifier = Modifier.size(20.dp)) {
+                            Icon(
+                                imageVector = Icons.Default.GridView,
+                                contentDescription = "子标签网格选择",
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.width(20.dp))
+                    }
                     IconButton(onClick = { onToggleExpand(tag.id) }, modifier = Modifier.size(20.dp)) {
                         val rotation by animateFloatAsState(
                             targetValue = if (isExpanded) 90f else 0f,
@@ -918,7 +1042,8 @@ private fun TagSelectionTreeItemWithGrayText(
                     onToggleExpand = { tagId -> viewModel?.toggleReferencedTagExpanded(tagId) ?: Unit },
                     level = level + 1,
                     viewModel = viewModel,
-                    selectedTagIds = selectedTagIds
+                    selectedTagIds = selectedTagIds,
+                    onOpenGrid = onOpenGrid
                 )
             } else {
                 var tagName by remember(ref.childTagId) { mutableStateOf("标签#${ref.childTagId}") }

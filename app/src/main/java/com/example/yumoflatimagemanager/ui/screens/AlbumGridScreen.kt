@@ -37,6 +37,7 @@ import com.example.yumoflatimagemanager.ui.selection.SelectionManagerFacade
 import com.example.yumoflatimagemanager.ui.selection.SlideSelectionHandler
 import com.example.yumoflatimagemanager.ui.selection.detectSlideSelection
 import com.example.yumoflatimagemanager.ui.performance.ScrollPerformanceManager
+import androidx.compose.ui.unit.Dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -55,7 +56,9 @@ fun AlbumGridScreen(
     floatingActionButton: @Composable () -> Unit = {},
     modifier: Modifier = Modifier,
     slideSelectionHandler: SlideSelectionHandler? = null,
-    dragThumbLabel: ((Int) -> String?)? = null
+    dragThumbLabel: ((Int) -> String?)? = null,
+    // 顶部占位：让首行图片不顶入透明标题栏（与普通相册详情页 120dp 一致）；默认 0 保持原行为
+    topContentPadding: Dp = 0.dp
 ) {
     val scrollProgress = remember { mutableFloatStateOf(0f) }
     val lazyGridState = rememberLazyGridState()
@@ -63,6 +66,8 @@ fun AlbumGridScreen(
     val density = LocalDensity.current.density
     val spacingPx = with(LocalDensity.current) { 3.dp.toPx() }
     val coroutineScope = rememberCoroutineScope()
+    // 顶部占位像素值：供滑动选择命中换算使用（需在组合上下文取 LocalDensity）
+    val topChromePx = with(LocalDensity.current) { topContentPadding.toPx() }
 
     // 胶囊滚动命令 job：瞬跳(scrollToItem) 与松手惯性(animateScrollToItem) 共用，
     // 新命令先取消上一个，避免"惯性动画未结束又拖胶囊"两路争抢 LazyState
@@ -170,13 +175,13 @@ fun AlbumGridScreen(
                                                 images = { images },
                                                 findItemAtPosition = { position: Offset ->
                                                     findItemAtPosition(
-                                                        position = position,
-                                                        spanCount = gridColumnCount,
-                                                        images = images,
-                                                        spacing = spacingPx,
-                                                        topBarHeight = 0f,
-                                                        gridState = lazyGridState
-                                                    )
+                                                    position = position,
+                                                    spanCount = gridColumnCount,
+                                                    images = images,
+                                                    spacing = spacingPx,
+                                                    topBarHeight = topChromePx,
+                                                    gridState = lazyGridState
+                                                )
                                                 },
                                                 density = density
                                             )
@@ -189,6 +194,7 @@ fun AlbumGridScreen(
                                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                                 verticalArrangement = Arrangement.spacedBy(3.dp),
                                 state = lazyGridState,
+                                contentPadding = PaddingValues(top = topContentPadding),
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .padding(start = 3.dp, end = 3.dp, bottom = 3.dp)
@@ -290,7 +296,9 @@ fun AlbumGridScreen(
                     },
                     labelForRow = dragThumbLabel,
                     modifier = Modifier.fillMaxSize(),
-                    rowHeightPx = rowH
+                    rowHeightPx = rowH,
+                    // 胶囊初始位置对齐网格首行（含顶部占位）
+                    topInsetDp = topContentPadding
                 )
             }
         }
