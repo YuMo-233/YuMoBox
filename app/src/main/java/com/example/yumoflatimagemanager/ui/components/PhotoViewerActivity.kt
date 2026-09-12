@@ -113,21 +113,38 @@ class PhotoViewerActivity : AppCompatActivity() {
     }
 
     companion object {
-        const val EXTRA_IMAGE_URIS = "extra_image_uris"
+        // 大图列表不再走 Intent extras：Binder 事务有 ~1MB 上限（系统各处共享），
+        // 大相册（数千张）会把 extras 撑到 215KB+ 并最终触发 TransactionTooLargeException 崩溃。
+        // 改为进程内持有同一份列表引用（调用方本来就持有，不复制），Intent 只传起始位置。
         const val EXTRA_CURRENT_POSITION = "extra_current_position"
         const val SWIPE_THRESHOLD_PERCENTAGE = 0.3f // 切换阈值为30%
+
+        // 当前待展示的图片列表（静态引用）。生命周期：
+        // - start() 每次覆盖为最新列表
+        // - 查看器 onDestroy 且非配置变更（真退出）时置空，避免常驻泄漏
+        // - 旋转屏幕（isChangingConfigurations=true）不置空，recreate 后仍能取到
+        @Volatile
+        private var pendingImageUris: List<Uri>? = null
 
         /**
          * 启动图片查看器
          * @param activity 当前Activity
-         * @param uris 图片URI列表
+         * @param uris 图片URI列表（进程内引用，不序列化进 Intent）
          * @param position 当前要显示的图片位置
          */
         fun start(activity: Activity, uris: List<Uri>, position: Int) {
+            pendingImageUris = uris
             val intent = Intent(activity, PhotoViewerActivity::class.java)
-            intent.putParcelableArrayListExtra(EXTRA_IMAGE_URIS, ArrayList(uris))
             intent.putExtra(EXTRA_CURRENT_POSITION, position)
             activity.startActivity(intent)
+        }
+
+        /** 查看器 onCreate 取列表；取不到时回退空列表（进程被杀后冷恢复场景，与旧 Intent 时代行为等价） */
+        private fun peekPendingImageUris(): List<Uri> = pendingImageUris ?: emptyList()
+
+        /** 查看器真退出时清空引用 */
+        private fun clearPendingImageUris() {
+            pendingImageUris = null
         }
     }
 
@@ -140,8 +157,8 @@ class PhotoViewerActivity : AppCompatActivity() {
             playbackPositions.putAll(it)
         }
 
-        // 获取传递的参数
-        imageUris = getImageUrisFromIntent()
+        // 获取传递的参数（列表走进程内引用，见 companion.pendingImageUris）
+        imageUris = peekPendingImageUris()
         currentPosition = intent.getIntExtra(EXTRA_CURRENT_POSITION, 0)
 
         // 初始化ViewPager2
@@ -842,18 +859,6 @@ class PhotoViewerActivity : AppCompatActivity() {
     }
 
     /**
-     * 获取图片URI列表，兼容API 33及以上版本
-     */
-    private fun getImageUrisFromIntent(): List<Uri> {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableArrayListExtra(EXTRA_IMAGE_URIS, Uri::class.java) ?: emptyList()
-        } else {
-            @Suppress("DEPRECATION")
-            intent.getParcelableArrayListExtra(EXTRA_IMAGE_URIS) ?: emptyList()
-        }
-    }
-
-    /**
      * 设置沉浸式全屏模式
      */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -881,6 +886,10 @@ class PhotoViewerActivity : AppCompatActivity() {
         releaseAllPlayers()
         // 清理高分辨率图片缓存
         clearHighResolutionCache()
+        // 真退出（非旋转等配置变更）时清空进程内列表引用，避免常驻泄漏
+        if (!isChangingConfigurations) {
+            clearPendingImageUris()
+        }
     }
     
     /**
