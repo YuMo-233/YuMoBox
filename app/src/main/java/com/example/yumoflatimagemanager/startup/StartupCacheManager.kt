@@ -7,7 +7,6 @@ import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.SortConfig
 import com.example.yumoflatimagemanager.data.SortType
 import com.example.yumoflatimagemanager.data.SortDirection
-import com.example.yumoflatimagemanager.media.SimplifiedImageLoaderHelper
 import kotlinx.coroutines.*
 import java.io.File
 import java.io.ObjectInputStream
@@ -161,27 +160,6 @@ object StartupCacheManager {
         } catch (e: Exception) {
             Log.e(TAG, "加载图片缓存失败: ${e.message}")
             return null
-        }
-    }
-    
-    /**
-     * 预加载关键数据 - 预加载首屏可见量缩略图
-     */
-    suspend fun preloadCriticalData(context: Context) {
-        if (!isInitialized) return
-        
-        try {
-            val cachedImages = loadImagesCache()
-            if (cachedImages != null) {
-                val criticalImages = cachedImages.take(16)
-                if (criticalImages.isNotEmpty()) {
-                    val uris = criticalImages.map { it.uri }
-                    SimplifiedImageLoaderHelper.preloadImages(context, uris, isFastScrolling = false)
-                    Log.d(TAG, "关键数据预加载完成，预加载了${uris.size}张图片")
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "预加载关键数据失败: ${e.message}")
         }
     }
     

@@ -477,8 +477,6 @@ class MediaContentManager(private val context: Context) {
     private fun onMediaContentChanged() {
         // 开关安全模式期间挂起重载，避免大量改名操作触发反复刷新
         if (suspendReload) return
-        // 清空"全部"相册封面缓存，确保下次显示时刷新
-        SimplifiedImageLoaderHelper.invalidateAllAlbumCoverCache()
         // 使用防抖机制避免频繁刷新
         debounceMediaUpdate()
     }

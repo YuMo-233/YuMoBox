@@ -32,7 +32,6 @@ import androidx.compose.ui.layout.ContentScale
 import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.data.AlbumType
 import com.example.yumoflatimagemanager.ui.components.PixelArtAsyncImage
-import com.example.yumoflatimagemanager.media.SimplifiedImageLoaderHelper
 import kotlinx.coroutines.delay
 
 /**

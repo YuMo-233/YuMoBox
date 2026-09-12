@@ -27,7 +27,6 @@ import com.example.yumoflatimagemanager.data.SortType
 import com.example.yumoflatimagemanager.data.SortDirection
 import com.example.yumoflatimagemanager.media.AlbumPathManager
 import com.example.yumoflatimagemanager.media.FileRenameManager
-import com.example.yumoflatimagemanager.media.SimplifiedImageLoaderHelper
 import com.example.yumoflatimagemanager.media.MediaContentManager
 import com.example.yumoflatimagemanager.permissions.PermissionsManager
 import com.example.yumoflatimagemanager.ui.screens.Screen
@@ -1612,7 +1611,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             val allVideos = mediaContentManager.allVideos
             com.example.yumoflatimagemanager.startup.StartupCacheManager.saveAlbumsCache(allAlbums)
             com.example.yumoflatimagemanager.startup.StartupCacheManager.saveImagesCache(allImages + allVideos)
-            startWarmupRendering()
             updateAllTagStatistics()
         } catch (e: Exception) {
             android.util.Log.e("MainViewModel", "保存缓存失败: ${e.message}")
@@ -1674,9 +1672,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             com.example.yumoflatimagemanager.startup.StartupCacheManager.saveAlbumsCache(sortedAlbums)
             com.example.yumoflatimagemanager.startup.StartupCacheManager.saveImagesCache(allImages + allVideos)
             
-            // 启动预热渲染
-            startWarmupRendering()
-            
             // 更新标签统计
             updateAllTagStatistics()
             
@@ -1721,9 +1716,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             com.example.yumoflatimagemanager.startup.StartupCacheManager.saveAlbumsCache(sortedAlbums)
             com.example.yumoflatimagemanager.startup.StartupCacheManager.saveImagesCache(allImages + allVideos)
             
-            // 启动预热渲染
-            startWarmupRendering()
-            
             // 更新标签统计
             updateAllTagStatistics()
             
@@ -1766,27 +1758,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         })
     }
 
-    /**
-     * 启动预热渲染 - 异步加载首屏可见量缩略图
-     */
-    private fun startWarmupRendering() {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val allImages = mediaContentManager.allImages
-                val allVideos = mediaContentManager.allVideos
-                val allMedia = (allImages + allVideos).take(16)
-                
-                if (allMedia.isNotEmpty()) {
-                    val uris = allMedia.map { it.uri }
-                    SimplifiedImageLoaderHelper.preloadImages(context, uris, isFastScrolling = false)
-                    android.util.Log.d("MainViewModel", "预热渲染完成，已缓存${uris.size}张缩略图")
-                }
-            } catch (e: Exception) {
-                android.util.Log.e("MainViewModel", "预热渲染失败: ${e.message}")
-            }
-        }
-    }
-    
     /**
      * 加载相册数据
      */
@@ -1858,12 +1829,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         
         android.util.Log.d("MainViewModel", "loadAlbumData完成 - mainAlbums: ${mainAlbums.size}, customAlbums: ${customAlbums.size}")
         android.util.Log.d("MainViewModel", "主要相册保持默认排序，自定义相册应用用户排序配置")
-
-        // 只在首次加载或媒体内容变化时更新全部相册封面缓存
-        // 避免每次返回主页面都刷新封面
-        if (!SimplifiedImageLoaderHelper.hasAllAlbumCoverCache()) {
-            SimplifiedImageLoaderHelper.forceUpdateAllAlbumCoverCache(context)
-        }
 
         // 如果当前有选中的相册，重新加载该相册的图片
         selectedAlbum?.let {
@@ -2080,9 +2045,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
 
         // 只刷新选择模式状态，不刷新所有UI状态
         refreshManager.refreshSelectionMode()
-        
-        // 清理图片加载缓存，避免相册切换时的加载错误
-        SimplifiedImageLoaderHelper.clearAllCacheAndState()
         
         // 切换到相册详情屏幕
         screenManager.navigateToAlbumDetail()

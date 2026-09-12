@@ -529,30 +529,6 @@ private fun ReferenceSnackbar(
         snapshotBitmap?.asImageBitmap()
     }
     
-    // 快照显示时预加载首屏可见量缩略图（约16张），让快照消失后缩略图已就绪
-    var thumbnailPreloadTriggered by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-    LaunchedEffect(snapshotVisible) {
-        if (snapshotVisible && !thumbnailPreloadTriggered) {
-            thumbnailPreloadTriggered = true
-            android.util.Log.d("HomeScreenSnapshot", "快照显示，开始预加载首屏缩略图")
-            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                val allImages = viewModel.mediaContentManager.allImages
-                val allVideos = viewModel.mediaContentManager.allVideos
-                val firstScreenImages = (allImages + allVideos).take(16)
-                if (firstScreenImages.isNotEmpty()) {
-                    val uris = firstScreenImages.map { it.uri }
-                    com.example.yumoflatimagemanager.media.SimplifiedImageLoaderHelper.preloadImages(
-                        context = context,
-                        uris = uris,
-                        isFastScrolling = false
-                    )
-                    android.util.Log.d("HomeScreenSnapshot", "预加载${uris.size}张首屏缩略图")
-                }
-            }
-        }
-    }
-    
     // 构建应用UI
     Box(
         modifier = Modifier
