@@ -1,7 +1,9 @@
 package com.example.yumoflatimagemanager.ui.components
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -746,8 +748,8 @@ class PhotoViewerActivity : AppCompatActivity() {
         // 设置适当的预加载页数，ViewPager2要求必须大于0
         viewPager.offscreenPageLimit = 1
         
-        // 创建并设置适配器
-        adapter = PhotoPagerAdapter(imageUris)
+        // 创建并设置适配器（入场页位置用于"仅入场页自动播放"判定）
+        adapter = PhotoPagerAdapter(imageUris, currentPosition)
         viewPager.adapter = adapter
         
         // 设置页面切换动画 - 参考PictureSelector的优化策略
@@ -763,6 +765,9 @@ class PhotoViewerActivity : AppCompatActivity() {
                 super.onPageSelected(position)
                 currentPosition = position
                 updateImageCounter()
+
+                // 记录是否已滑离入场页（离开后视频不再自动播放）
+                adapter.onPageSelected(position)
                 
                 // 当页面切换完成时，重置上一个页面的缩放状态
                 adapter.resetPreviousPhotoViewZoom()
@@ -821,10 +826,11 @@ class PhotoViewerActivity : AppCompatActivity() {
         }
         
         // 确保当前页面的视频或 GIF 在页面切换后可以正常播放
+        //（仅入场页且从未滑离过才自动播放，滑动到达的视频保持暂停等手动播放）
         val currentViewHolder = findViewHolderForPosition(position)
         when (currentViewHolder) {
             is PhotoPagerAdapter.VideoViewHolder -> {
-                currentViewHolder.player?.playWhenReady = true
+                currentViewHolder.player?.playWhenReady = adapter.shouldAutoPlay(position)
                 currentViewHolder.setVideoContainerVisible(true)
             }
             is GifViewHolder -> {
@@ -961,6 +967,10 @@ class PhotoViewerActivity : AppCompatActivity() {
      * @param isFullscreen 是否进入全屏模式
      */
     fun onFullscreenChanged(isFullscreen: Boolean) {
+        // 全屏（横屏）时隐藏底部计数器 "1/8"，退出全屏恢复
+        findViewById<TextView>(R.id.image_counter).visibility =
+            if (isFullscreen) View.GONE else View.VISIBLE
+
         if (isFullscreen) {
             // 进入全屏时，设置为横屏
             requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
@@ -994,10 +1004,24 @@ class PhotoViewerActivity : AppCompatActivity() {
     /**
      * 图片查看器的适配器
      */
-    inner class PhotoPagerAdapter(private val imageUris: List<Uri>) : 
-        RecyclerView.Adapter<RecyclerView.ViewHolder>() {
-        
+    inner class PhotoPagerAdapter(
+        private val imageUris: List<Uri>,
+        private val entryPageIndex: Int
+    ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+
         private var lastPosition = -1
+
+        // 是否已滑离过入场页。初始 false＝允许入场页自动播放；
+        // 一旦滑到其它页（onPageSelected 非入场页）置 true，此后任何视频页（含滑回入场页）都不再自动播放。
+        private var hasLeftEntryPage = false
+
+        /** 页面切换回调：离开入场页即锁定"不再自动播放" */
+        fun onPageSelected(position: Int) {
+            if (position != entryPageIndex) hasLeftEntryPage = true
+        }
+
+        /** 自动播放判定：仅入场页且从未滑离过时才自动播放（严格一次） */
+        fun shouldAutoPlay(position: Int): Boolean = position == entryPageIndex && !hasLeftEntryPage
 
         private val VIEW_TYPE_PHOTO = 1
         private val VIEW_TYPE_VIDEO = 2
@@ -1065,8 +1089,8 @@ class PhotoViewerActivity : AppCompatActivity() {
                     val player = SimpleExoPlayer.Builder(this@PhotoViewerActivity).build().apply {
                         setMediaItem(MediaItem.Builder().setUri(uri).build())
                         prepare()
-                        // 只有当前显示的页面才自动播放
-                        playWhenReady = adapterPosition == viewPager.currentItem
+                        // 仅入场页且从未滑离过才自动播放（滑动到达的视频保持暂停）
+                        playWhenReady = shouldAutoPlay(adapterPosition)
                         val key = uri.toString()
                         val last = playbackPositions[key] ?: 0L
                         if (last > 0L) seekTo(last)
@@ -1865,15 +1889,8 @@ class PhotoViewerActivity : AppCompatActivity() {
             var player: SimpleExoPlayer? = null
             private var _isFullscreen = false
 
-            // === Seek 浮层控件 ===
-            private val seekOverlay: View = itemView.findViewById(R.id.seek_overlay)
-            private val seekTimeText: TextView = itemView.findViewById(R.id.seek_time_text)
-            private val seekDirectionText: TextView = itemView.findViewById(R.id.seek_direction_text)
-            private val seekProgressFill: View = itemView.findViewById(R.id.seek_progress_fill)
-            private val seekTrack: View = itemView.findViewById(R.id.seek_track)
+            // === 滑动手势状态 ===
             private val cancelIndicator: View = itemView.findViewById(R.id.cancel_indicator)
-
-            // === 滑动 seek 状态 ===
             private var seekStartX = 0f
             private var seekStartY = 0f
             private var seekStartPositionMs = 0L
@@ -1884,6 +1901,18 @@ class PhotoViewerActivity : AppCompatActivity() {
             private val cancelThresholdPx by lazy {
                 (100f * itemView.resources.displayMetrics.density).toInt()
             }
+
+            // === 音量手势状态（视频全屏，右侧 1/3 垂直滑动） ===
+            private var isVolumeAdjusting = false
+            private var volumeStartY = 0f
+            private var volumeStartVolume = 0
+            private val audioManager by lazy {
+                itemView.context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            }
+            private val volumeIndicator: View = itemView.findViewById(R.id.volume_indicator)
+            private val volumePercentText: TextView = itemView.findViewById(R.id.volume_percent_text)
+            private val volumeTrack: View = itemView.findViewById(R.id.volume_track)
+            private val volumeFill: View = itemView.findViewById(R.id.volume_fill)
 
             // 双击手势检测器
             private val gestureDetector: GestureDetector by lazy {
@@ -1901,7 +1930,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                     toggleFullscreen()
                 }
 
-                // 触摸处理：双击 + 全屏滑动 seek
+                // 触摸处理：双击 + 全屏手势（水平 seek / 右侧垂直音量）
                 playerView.setOnTouchListener { _, event ->
                     gestureDetector.onTouchEvent(event)
 
@@ -1913,33 +1942,53 @@ class PhotoViewerActivity : AppCompatActivity() {
                             seekStartY = event.y
                             seekStartPositionMs = player?.currentPosition ?: 0L
                             isSeeking = false
+                            isVolumeAdjusting = false
                             // 全屏时阻止父容器（ViewPager2）拦截触摸，防止滑动切图干扰
                             playerView.parent?.requestDisallowInterceptTouchEvent(true)
                             return@setOnTouchListener false
                         }
                         MotionEvent.ACTION_MOVE -> {
-                            if (!isSeeking) {
+                            if (!isSeeking && !isVolumeAdjusting) {
                                 val dx = abs(event.x - seekStartX)
                                 val dy = abs(event.y - seekStartY)
-                                // 水平移动 > 触摸阈值 且 水平远大于垂直 → 判定为 seek 手势
-                                if (dx > touchSlop && dx > dy * 1.5f) {
-                                    isSeeking = true
-                                    showSeekOverlay()
+                                // 右侧 1/3 屏 + 垂直位移主导 → 音量手势
+                                val isRightZone = seekStartX > itemView.width * 2f / 3f
+                                if (isRightZone && dy > touchSlop && dy > dx * 1.5f) {
+                                    isVolumeAdjusting = true
+                                    volumeStartY = seekStartY
+                                    volumeStartVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                    showVolumeIndicator()
                                     return@setOnTouchListener true
                                 }
+                                // 水平位移主导 → seek 手势（跟手跳转，不再弹独立浮层进度条，改为驱动底部控制器进度条）
+                                if (dx > touchSlop && dx > dy * 1.5f) {
+                                    isSeeking = true
+                                    playerView.showController()
+                                    return@setOnTouchListener true
+                                }
+                                return@setOnTouchListener false
+                            }
+                            if (isVolumeAdjusting) {
+                                updateVolume(event.y)
+                                return@setOnTouchListener true
                             }
                             if (isSeeking) {
-                                updateSeekOverlay(event.x, event.y)
+                                updateSeekLive(event.x, event.y)
                                 return@setOnTouchListener true
                             }
                             return@setOnTouchListener false
                         }
                         MotionEvent.ACTION_UP -> {
+                            if (isVolumeAdjusting) {
+                                hideVolumeIndicator()
+                                isVolumeAdjusting = false
+                                return@setOnTouchListener true
+                            }
                             if (isSeeking) {
-                                if (!isInCancelZone) {
-                                    performSeek(event.x)
-                                } // 取消区域松手 → 不跳转，保持当前播放
-                                hideSeekOverlay()
+                                // 取消区松手 → 回跳本次拖动起始位置（撤销本次调整），否则保持已跟手跳转的位置
+                                if (isInCancelZone) {
+                                    seekToStartPosition()
+                                }
                                 hideCancelIndicator()
                                 isSeeking = false
                                 isInCancelZone = false
@@ -1948,8 +1997,12 @@ class PhotoViewerActivity : AppCompatActivity() {
                             return@setOnTouchListener false
                         }
                         MotionEvent.ACTION_CANCEL -> {
+                            if (isVolumeAdjusting) {
+                                hideVolumeIndicator()
+                                isVolumeAdjusting = false
+                                return@setOnTouchListener true
+                            }
                             if (isSeeking) {
-                                hideSeekOverlay()
                                 hideCancelIndicator()
                                 isSeeking = false
                                 isInCancelZone = false
@@ -1962,21 +2015,69 @@ class PhotoViewerActivity : AppCompatActivity() {
                 }
             }
 
-            // ==================== Seek 浮层控制 ====================
+            // ==================== 音量手势控制 ====================
 
-            /**
-             * 显示 seek 浮层
-             */
-            private fun showSeekOverlay() {
-                seekOverlay.visibility = View.VISIBLE
+            private fun showVolumeIndicator() {
+                volumeIndicator.visibility = View.VISIBLE
+            }
+
+            private fun hideVolumeIndicator() {
+                volumeIndicator.visibility = View.GONE
             }
 
             /**
-             * 隐藏 seek 浮层
+             * 垂直滑动调音量：上滑增大、下滑减小，跟手实时生效
              */
-            private fun hideSeekOverlay() {
-                seekOverlay.visibility = View.GONE
+            private fun updateVolume(currentY: Float) {
+                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                val screenHeight = itemView.height.toFloat().coerceAtLeast(1f)
+                val deltaFraction = (volumeStartY - currentY) / screenHeight
+                val target = (volumeStartVolume + deltaFraction * maxVol).toInt().coerceIn(0, maxVol)
+                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+
+                volumePercentText.text = "${target * 100 / maxVol}%"
+                val trackWidth = volumeTrack.width.coerceAtLeast(1)
+                volumeFill.layoutParams = volumeFill.layoutParams.apply {
+                    width = (trackWidth * target / maxVol)
+                }
+                volumeFill.requestLayout()
             }
+
+            // ==================== Seek 跟手控制 ====================
+
+            /**
+             * 更新 seek：跟手实时跳转 + 左上角取消区检测
+             * 不再弹独立的迷你进度条浮层——直接驱动 player seekTo，ExoPlayer 底部控制器进度条随即实时变化
+             */
+            private fun updateSeekLive(currentX: Float, currentY: Float) {
+                val p = player ?: return
+                val duration = p.duration
+                if (duration <= 0L) return
+
+                val screenWidth = itemView.width.toFloat().coerceAtLeast(1f)
+                val deltaX = currentX - seekStartX
+                // 偏移量 ÷ 屏幕宽 × 总时长 = 跳转偏移（线性映射）
+                val seekDelta = ((deltaX / screenWidth) * duration).toLong()
+                val targetPos = (seekStartPositionMs + seekDelta).coerceIn(0L, duration)
+                p.seekTo(targetPos)
+
+                // 检测是否进入左上角取消区域
+                val inCancel = currentX < cancelThresholdPx && currentY < cancelThresholdPx
+                if (inCancel && !isInCancelZone) {
+                    isInCancelZone = true
+                    showCancelIndicator()
+                } else if (!inCancel && isInCancelZone) {
+                    isInCancelZone = false
+                    hideCancelIndicator()
+                }
+            }
+
+            /** 取消区松手：回跳本次拖动起始位置 */
+            private fun seekToStartPosition() {
+                player?.seekTo(seekStartPositionMs)
+            }
+
+            // ==================== 手势指示器控制 ====================
 
             /**
              * 显示取消指示器
@@ -1990,81 +2091,6 @@ class PhotoViewerActivity : AppCompatActivity() {
              */
             private fun hideCancelIndicator() {
                 cancelIndicator.visibility = View.GONE
-            }
-
-            /**
-             * 更新 seek 浮层内容
-             * @param currentX 当前手指的 X 坐标
-             * @param currentY 当前手指的 Y 坐标
-             */
-            private fun updateSeekOverlay(currentX: Float, currentY: Float) {
-                val p = player ?: return
-                val duration = p.duration
-                if (duration <= 0L) return
-
-                val screenWidth = itemView.width.toFloat().coerceAtLeast(1f)
-                val deltaX = currentX - seekStartX
-                // 偏移量 ÷ 屏幕宽 × 总时长 = 跳转偏移（线性映射）
-                val seekDelta = ((deltaX / screenWidth) * duration).toLong()
-                val targetPos = (seekStartPositionMs + seekDelta).coerceIn(0L, duration)
-                val progress = targetPos.toFloat() / duration.toFloat()
-
-                // 更新时间文本
-                seekTimeText.text = "${formatTime(targetPos)} / ${formatTime(duration)}"
-
-                // 更新方向指示
-                seekDirectionText.text = when {
-                    deltaX > 20f -> ">> ${
-                        formatTime(abs(seekDelta))
-                    }"
-                    deltaX < -20f -> "<< ${
-                        formatTime(abs(seekDelta))
-                    }"
-                    else -> ""
-                }
-
-                // 检测是否进入左上角取消区域
-                val inCancel = currentX < cancelThresholdPx && currentY < cancelThresholdPx
-                if (inCancel && !isInCancelZone) {
-                    isInCancelZone = true
-                    showCancelIndicator()
-                } else if (!inCancel && isInCancelZone) {
-                    isInCancelZone = false
-                    hideCancelIndicator()
-                }
-
-                // 更新进度条
-                val trackWidth = seekTrack.width.coerceAtLeast(1)
-                seekProgressFill.layoutParams = seekProgressFill.layoutParams.apply {
-                    width = (trackWidth * progress).toInt()
-                }
-                seekProgressFill.requestLayout()
-            }
-
-            /**
-             * 执行进度跳转
-             */
-            private fun performSeek(endX: Float) {
-                val p = player ?: return
-                val duration = p.duration
-                if (duration <= 0L) return
-
-                val screenWidth = itemView.width.toFloat().coerceAtLeast(1f)
-                val deltaX = endX - seekStartX
-                val seekDelta = ((deltaX / screenWidth) * duration).toLong()
-                val targetPos = (seekStartPositionMs + seekDelta).coerceIn(0L, duration)
-
-                p.seekTo(targetPos)
-            }
-
-            /**
-             * 格式化时间为 mm:ss
-             */
-            private fun formatTime(ms: Long): String {
-                val totalSec = ms / 1000
-                val min = totalSec / 60
-                val sec = totalSec % 60
-                return "%02d:%02d".format(min, sec)
             }
 
             /**
@@ -2119,6 +2145,8 @@ class PhotoViewerActivity : AppCompatActivity() {
                         this@PhotoViewerActivity.window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
                     }
                     fullscreenButton.setImageResource(R.drawable.ic_fullscreen_enter)
+                    // 页面切换强制退出全屏时同步恢复计数器显示
+                    this@PhotoViewerActivity.onFullscreenChanged(false)
                 }
             }
 
@@ -2130,6 +2158,8 @@ class PhotoViewerActivity : AppCompatActivity() {
                         @Suppress("DEPRECATION")
                         this@PhotoViewerActivity.window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
                     }
+                    // 全屏中释放（滑动回收/销毁）时同步恢复计数器显示
+                    this@PhotoViewerActivity.onFullscreenChanged(false)
                 }
                 playerView.player = null
                 player?.release()
