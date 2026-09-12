@@ -20,48 +20,42 @@
 
     </FrameLayout>
 
-    <!-- 音量调节指示浮层（右侧垂直滑动手势调节时显示，跟手实时更新） -->
+    <!-- 音量调节指示浮层（右侧垂直滑动手势调节时显示，量筒式竖直音量条，跟手实时更新） -->
     <LinearLayout
         android:id="@+id/volume_indicator"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="center"
+        android:layout_gravity="right|center_vertical"
+        android:layout_marginEnd="24dp"
         android:orientation="vertical"
         android:gravity="center"
         android:background="#CC000000"
-        android:paddingHorizontal="28dp"
-        android:paddingVertical="18dp"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="10dp"
         android:visibility="gone">
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="音量"
-            android:textColor="#FFFFFF"
-            android:textSize="14sp" />
 
         <TextView
             android:id="@+id/volume_percent_text"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
             android:fontFamily="monospace"
             android:textColor="#FFFFFF"
-            android:textSize="22sp" />
+            android:textSize="13sp" />
 
+        <!-- 竖直音量轨道（量筒），填充从底部向上 -->
         <FrameLayout
             android:id="@+id/volume_track"
-            android:layout_width="120dp"
-            android:layout_height="4dp"
-            android:layout_marginTop="10dp"
+            android:layout_width="6dp"
+            android:layout_height="110dp"
+            android:layout_marginTop="8dp"
             android:background="#33FFFFFF">
 
-            <!-- 音量填充 -->
             <View
                 android:id="@+id/volume_fill"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:background="#FFFFFFFF" />
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_gravity="bottom"
+                android:background="#FFFFFF" />
         </FrameLayout>
     </LinearLayout>
 

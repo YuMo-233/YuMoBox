@@ -2036,9 +2036,10 @@ class PhotoViewerActivity : AppCompatActivity() {
                 audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
 
                 volumePercentText.text = "${target * 100 / maxVol}%"
-                val trackWidth = volumeTrack.width.coerceAtLeast(1)
+                // 量筒式竖直填充：高度按音量比例从底部向上
+                val trackHeight = volumeTrack.height.coerceAtLeast(1)
                 volumeFill.layoutParams = volumeFill.layoutParams.apply {
-                    width = (trackWidth * target / maxVol)
+                    height = trackHeight * target / maxVol
                 }
                 volumeFill.requestLayout()
             }
