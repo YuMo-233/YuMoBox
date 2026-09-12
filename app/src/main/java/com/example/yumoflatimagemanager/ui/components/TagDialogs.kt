@@ -131,7 +131,7 @@ fun DeleteTagDialog(
                 val imageCount = if (viewModel != null) {
                     val tagStats = remember(tag.id) {
                         derivedStateOf {
-                            viewModel.tagStatistics[tag.id]
+                            viewModel.tagViewModel.tagStatistics[tag.id]
                         }
                     }
                     tagStats.value?.totalImageCount ?: 0

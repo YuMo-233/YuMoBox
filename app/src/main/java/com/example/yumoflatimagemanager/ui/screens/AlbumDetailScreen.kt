@@ -96,7 +96,7 @@ fun AlbumDetailScreen(
     LaunchedEffect(Unit) {
         // 不再恢复滚动位置，每次都从顶部开始
         // 恢复已激活标签
-        viewModel.restoreTagFilters()
+        viewModel.tagViewModel.restoreTagFilters()
     }
     
     // 监听屏幕方向变化，更新相册网格列数
@@ -198,7 +198,7 @@ fun AlbumDetailScreen(
                     onShare = { viewModel.shareSelectedImages() },
                     onAddTo = { viewModel.showAlbumSelection() },
                     onDelete = { viewModel.deleteSelectedImages() },
-                    onTag = { viewModel.showTagSelectionDialog() },
+                    onTag = { viewModel.tagViewModel.showTagSelectionDialog() },
                     onMore = { /* 更多功能 */ },
                     privacyButtonState = privacyButtonState.value,
                     pageType = SelectionPageType.ALBUM_DETAIL,
@@ -242,7 +242,7 @@ fun AlbumDetailScreen(
                             onClearTagFilters = onClearTagFilters,
                             onShowResetConfirmation = {
                                 drawerController.openTagManager()
-                                viewModel.showResetConfirmationDialog()
+                                viewModel.tagViewModel.showResetConfirmationDialog()
                             },
                             movedImageNames = viewModel.movedImageNames,
                             tagFlashGreen = viewModel.tagFlashGreen,

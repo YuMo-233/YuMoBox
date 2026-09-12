@@ -65,7 +65,7 @@ fun ReferenceTagSortDialog(
     val currentLayer = layerStack.last()
     
     // 监听刷新触发器，当引用标签排序发生变化时重新加载
-    LaunchedEffect(viewModel.tagReferenceRefreshTrigger) {
+    LaunchedEffect(viewModel.tagViewModel.tagReferenceRefreshTrigger) {
         // 从数据库重新获取当前父标签的最新数据
         val refreshedParentTag = viewModel.getTagWithChildrenForUi(currentLayer.parentTag.tag.id)
         

@@ -60,7 +60,7 @@ fun TagSelectionGridScreen(
 ) {
     var childTags by remember(parentTagId) { mutableStateOf<List<TagWithChildren>>(emptyList()) }
     var isLoading by remember(parentTagId) { mutableStateOf(true) }
-    val parentStats = viewModel.tagStatistics[parentTagId]
+    val parentStats = viewModel.tagViewModel.tagStatistics[parentTagId]
 
     // 系统返回键：回到树形列表（覆盖层已由外层 TabSelectionScreen 整体管理，这里只负责回退）
     BackHandler {
@@ -259,7 +259,7 @@ private fun TagSelectionGridCard(
     }
 
     // 统计：金黄=直接图片数，灰=总图片数（与树形列表一致）
-    val stats = viewModel.tagStatistics[tagId]
+    val stats = viewModel.tagViewModel.tagStatistics[tagId]
     val directCount = stats?.directImageCount ?: 0
     val totalCount = stats?.totalImageCount ?: 0
 

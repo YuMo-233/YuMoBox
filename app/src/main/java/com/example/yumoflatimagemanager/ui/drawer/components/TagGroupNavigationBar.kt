@@ -71,7 +71,7 @@ fun TagGroupNavigationBar(
     viewModel: MainViewModel,
     modifier: Modifier = Modifier
 ) {
-    val tagGroups by viewModel.tagGroupsFlow.collectAsState(initial = emptyList())
+    val tagGroups by viewModel.tagViewModel.tagGroupsFlow.collectAsState(initial = emptyList())
     val tagViewModel = viewModel.tagViewModel
 
     val selectedTagGroupId by remember {

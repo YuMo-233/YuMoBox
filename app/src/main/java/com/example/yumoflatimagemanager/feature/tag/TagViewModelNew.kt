@@ -119,6 +119,7 @@ class TagViewModelNew(
     val tagDrawerScrollIndex: Int get() = tagState.tagDrawerScrollIndex
     val tagStatistics: Map<Long, TagStatistics> get() = tagState.tagStatistics
     val tagReferenceRefreshTrigger: Long get() = tagState.tagReferenceRefreshTrigger
+    val pendingTagReferences: Map<Long, List<TagEntity>> get() = tagState.pendingTagReferences
     
     // ==================== 对话框状态访问器（代理到 dialogState） ====================
     

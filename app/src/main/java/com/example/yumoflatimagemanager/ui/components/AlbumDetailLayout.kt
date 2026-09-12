@@ -40,7 +40,7 @@ fun AlbumDetailLayout(
     val isFiltering by viewModel.isFiltering.collectAsState()
     
     // 判断是否有激活的过滤器
-    val hasActiveFilters = viewModel.activeTagFilterIds.isNotEmpty() || viewModel.excludedTagIds.isNotEmpty()
+    val hasActiveFilters = viewModel.tagViewModel.activeTagFilterIds.isNotEmpty() || viewModel.tagViewModel.excludedTagIds.isNotEmpty()
     
     // 判断相册是否为空
     val isAlbumEmpty = viewModel.images.isEmpty()
@@ -70,11 +70,11 @@ fun AlbumDetailLayout(
                 showFilterEmptyHint = showFilterEmptyHint,
                 onClearTagFilters = {
                     // 触发标签抽屉的清除逻辑
-                    val hasSelectedTags = viewModel.currentActiveTagFilters.isNotEmpty() || viewModel.currentExcludedTags.isNotEmpty()
+                    val hasSelectedTags = viewModel.tagViewModel.activeTagFilterIds.isNotEmpty() || viewModel.tagViewModel.excludedTagIds.isNotEmpty()
                     if (hasSelectedTags) {
                         viewModel.clearTagFilters()
                     } else {
-                        viewModel.clearAllTagFilters()
+                        viewModel.tagViewModel.clearAllTagFilters()
                     }
                 },
                 onImageClick = { image -> 

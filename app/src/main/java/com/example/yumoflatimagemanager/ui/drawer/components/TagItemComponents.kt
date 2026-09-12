@@ -56,9 +56,9 @@ fun TagItem(
     
     val tag = tagWithChildren.tag
     val isExpanded = if (useReferencedTagExpansion) {
-        viewModel.expandedReferencedTagIds.contains(tag.id)
+        viewModel.tagViewModel.expandedReferencedTagIds.contains(tag.id)
     } else {
-        viewModel.expandedTagIds.contains(tag.id)
+        viewModel.tagViewModel.expandedTagIds.contains(tag.id)
     }
     val hasChildren = tagWithChildren.children.isNotEmpty() || tagWithChildren.referencedTags.isNotEmpty()
     
@@ -69,7 +69,7 @@ fun TagItem(
     // 获取标签统计信息
     val tagStats = remember(tag.id) {
         derivedStateOf {
-            viewModel.tagStatistics[tag.id]
+            viewModel.tagViewModel.tagStatistics[tag.id]
         }
     }
     
@@ -86,8 +86,8 @@ fun TagItem(
                     val isDoubleClick = currentTime - lastClickTime < 300 // 300ms内为双击
                     lastClickTime = currentTime
                     
-                    val isExcluded = viewModel.excludedTagIds.contains(tag.id)
-                    val isActive = viewModel.activeTagFilterIds.contains(tag.id)
+                    val isExcluded = viewModel.tagViewModel.excludedTagIds.contains(tag.id)
+                    val isActive = viewModel.tagViewModel.activeTagFilterIds.contains(tag.id)
                     
                     if (isDoubleClick) {
                         // 双击：切换排除模式
@@ -133,9 +133,9 @@ fun TagItem(
                         onClick = { 
                             // 阻止点击事件冒泡到父容器
                             if (useReferencedTagExpansion) {
-                                viewModel.toggleReferencedTagExpanded(tag.id)
+                                viewModel.tagViewModel.toggleReferencedTagExpanded(tag.id)
                             } else {
-                                viewModel.toggleTagExpanded(tag.id)
+                                viewModel.tagViewModel.toggleTagExpanded(tag.id)
                             }
                         },
                         modifier = Modifier.size(20.dp)
@@ -228,7 +228,7 @@ fun TagItem(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // 重命名按钮
                 IconButton(
-                        onClick = { viewModel.showRenameTagDialog(tag.id) },
+                        onClick = { viewModel.tagViewModel.showRenameTagDialog(tag.id) },
                         modifier = Modifier.size(20.dp)
                     ) {
                         Icon(
@@ -241,7 +241,7 @@ fun TagItem(
                 
                 // 添加引用按钮（+号）
                 IconButton(
-                        onClick = { viewModel.showAddTagReferenceDialog(tag.id) },
+                        onClick = { viewModel.tagViewModel.showAddTagReferenceDialog(tag.id) },
                         modifier = Modifier.size(20.dp)
                     ) {
                         Icon(
@@ -253,8 +253,8 @@ fun TagItem(
                     }
                 
                 // 激活状态图标
-                val isActive = viewModel.activeTagFilterIds.contains(tag.id)
-                val isExcluded = viewModel.excludedTagIds.contains(tag.id)
+                val isActive = viewModel.tagViewModel.activeTagFilterIds.contains(tag.id)
+                val isExcluded = viewModel.tagViewModel.excludedTagIds.contains(tag.id)
                 
                 if (isExcluded) {
                     Icon(
@@ -296,7 +296,7 @@ fun TagItem(
                 }
                 
                 // 合并pending引用（乐观更新）
-                val pendingRefs = viewModel.pendingTagReferences[tagWithChildren.tag.id] ?: emptyList()
+                val pendingRefs = viewModel.tagViewModel.tagState.pendingTagReferences[tagWithChildren.tag.id] ?: emptyList()
                 val combinedList = remember(referencedTagsList, pendingRefs) {
                     referencedTagsList + pendingRefs.map { pending ->
                         TagReferenceEntity(
@@ -378,7 +378,7 @@ fun ReferencedTagTreeItem(
 ) {
     var childWithChildren by remember(childTagId) { mutableStateOf<TagWithChildren?>(null) }
     // 监听标签引用刷新触发器，当添加或移除引用时重新加载数据
-    LaunchedEffect(childTagId, viewModel.tagReferenceRefreshTrigger) {
+    LaunchedEffect(childTagId, viewModel.tagViewModel.tagReferenceRefreshTrigger) {
         childWithChildren = viewModel.getTagWithChildrenForUi(childTagId)
     }
 

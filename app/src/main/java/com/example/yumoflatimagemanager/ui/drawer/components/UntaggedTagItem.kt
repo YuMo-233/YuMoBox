@@ -35,8 +35,8 @@ fun UntaggedTagItem(
     lastClickTime: Long,
     onClickTimeUpdate: (Long) -> Unit
 ) {
-    val isActive = viewModel.activeTagFilterIds.contains(-1L)
-    val isExcluded = viewModel.excludedTagIds.contains(-1L)
+    val isActive = viewModel.tagViewModel.activeTagFilterIds.contains(-1L)
+    val isExcluded = viewModel.tagViewModel.excludedTagIds.contains(-1L)
     
     Row(
         modifier = Modifier
@@ -46,8 +46,8 @@ fun UntaggedTagItem(
                 val isDoubleClick = currentTime - lastClickTime < 300
                 onClickTimeUpdate(currentTime)
                 
-                val isExcluded = viewModel.excludedTagIds.contains(-1L)
-                val isActive = viewModel.activeTagFilterIds.contains(-1L)
+                val isExcluded = viewModel.tagViewModel.excludedTagIds.contains(-1L)
+                val isActive = viewModel.tagViewModel.activeTagFilterIds.contains(-1L)
                 
                 if (isDoubleClick) {
                     viewModel.toggleTagExclusion(-1L)
@@ -81,7 +81,7 @@ fun UntaggedTagItem(
             // 未分类图片数量统计
             val untaggedStats = remember {
                 derivedStateOf {
-                    viewModel.tagStatistics[-1L]
+                    viewModel.tagViewModel.tagStatistics[-1L]
                 }
             }
             val untaggedCount = untaggedStats.value?.totalImageCount ?: 0
