@@ -254,11 +254,11 @@ class MediaContentManager(private val context: Context) {
         
         // 分离截图和录屏文件
         val screenshotItems = allMediaItems.filter { item ->
-            !item.isVideo && isScreenshotFolder(item.albumId ?: "")
+            AlbumProjection.isScreenshotItem(item)
         }
         
         val screenRecordingItems = allMediaItems.filter { item ->
-            item.isVideo && (isScreenRecordingFolder(item.albumId ?: "") || isScreenRecordingFile(item.name ?: ""))
+            AlbumProjection.isScreenRecordingItem(item)
         }
         
         // 创建截图相册 - 使用 MediaCoverHelper 获取最佳封面
@@ -312,71 +312,6 @@ class MediaContentManager(private val context: Context) {
     }
     
     /**
-     * 检查是否为截图文件夹
-     */
-    private fun isScreenshotFolder(folderPath: String): Boolean {
-        val lowercasePath = folderPath.lowercase()
-        return lowercasePath.contains("截图") ||
-               lowercasePath.contains("screenshot") ||
-               lowercasePath.contains("screen_shot") ||
-               lowercasePath.contains("screen-shot") ||
-               lowercasePath.contains("screenshots") ||
-               lowercasePath.contains("截屏") ||
-               lowercasePath.contains("capture")
-    }
-    
-    /**
-     * 检查是否为录屏文件夹
-     */
-    private fun isScreenRecordingFolder(folderPath: String): Boolean {
-        val lowercasePath = folderPath.lowercase()
-        return lowercasePath.contains("录屏") ||
-               lowercasePath.contains("屏幕录制") ||
-               lowercasePath.contains("screenrecording") ||
-               lowercasePath.contains("screenrecord") ||
-               lowercasePath.contains("screen recording") ||
-               lowercasePath.contains("screen record") ||
-               lowercasePath.contains("screen-recording") ||
-               lowercasePath.contains("screen-record") ||
-               lowercasePath.contains("recording") && lowercasePath.contains("screen") ||
-               lowercasePath.contains("record") && lowercasePath.contains("screen") ||
-               lowercasePath.contains("screen_video") ||
-               lowercasePath.contains("screen video")
-    }
-    
-    /**
-     * 检查是否为截图文件
-     */
-    private fun isScreenshotFile(fileName: String): Boolean {
-        val lowercaseName = fileName.lowercase()
-        return lowercaseName.contains("截图") ||
-               lowercaseName.contains("screenshot") ||
-               lowercaseName.contains("screen_shot") ||
-               lowercaseName.contains("screen-shot") ||
-               lowercaseName.contains("截屏") ||
-               lowercaseName.contains("capture")
-    }
-    
-    /**
-     * 检查是否为录屏文件
-     */
-    private fun isScreenRecordingFile(fileName: String): Boolean {
-        val lowercaseName = fileName.lowercase()
-        return lowercaseName.contains("录屏") ||
-               lowercaseName.contains("屏幕录制") ||
-               lowercaseName.contains("screenrecording") ||
-               lowercaseName.contains("screenrecord") ||
-               lowercaseName.contains("screen recording") ||
-               lowercaseName.contains("screen record") ||
-               lowercaseName.contains("screen-recording") ||
-               lowercaseName.contains("screen-record") ||
-               lowercaseName.contains("recording") && lowercaseName.contains("screen") ||
-               lowercaseName.contains("record") && lowercaseName.contains("screen") ||
-               lowercaseName.contains("screen_video") ||
-               lowercaseName.contains("screen video")
-    }
-    
-    /**
      * 根据多个相册ID获取合并后的图片（去重）
      */
     fun getImagesByAlbumIds(albumIds: List<String>, sortConfig: SortConfig): List<ImageItem> {
@@ -408,19 +343,19 @@ class MediaContentManager(private val context: Context) {
             "video" -> allVideos + allPrivateImages.filter { it.isVideo }
             "screenshots" -> {
                 val normal = allMediaItems.filter { item ->
-                    !item.isVideo && isScreenshotFolder(item.albumId ?: "")
+                    AlbumProjection.isScreenshotItem(item)
                 }
                 val private = allPrivateImages.filter { item ->
-                    !item.isVideo && isScreenshotFolder(item.albumId ?: "")
+                    AlbumProjection.isScreenshotItem(item)
                 }
                 normal + private
             }
             "screen_recordings" -> {
                 val normal = allMediaItems.filter { item ->
-                    item.isVideo && (isScreenRecordingFolder(item.albumId ?: "") || isScreenRecordingFile(item.name ?: ""))
+                    AlbumProjection.isScreenRecordingItem(item)
                 }
                 val private = allPrivateImages.filter { item ->
-                    item.isVideo && (isScreenRecordingFolder(item.albumId ?: "") || isScreenRecordingFile(item.name ?: ""))
+                    AlbumProjection.isScreenRecordingItem(item)
                 }
                 normal + private
             }
@@ -506,10 +441,10 @@ class MediaContentManager(private val context: Context) {
         if (allPrivateImages.isEmpty()) return
         val privateVideos = allPrivateImages.filter { it.isVideo }
         val privateScreenshots = allPrivateImages.filter {
-            !it.isVideo && isScreenshotFolder(it.albumId ?: "")
+            AlbumProjection.isScreenshotItem(it)
         }
         val privateRecordings = allPrivateImages.filter {
-            it.isVideo && (isScreenRecordingFolder(it.albumId ?: "") || isScreenRecordingFile(it.name ?: ""))
+            AlbumProjection.isScreenRecordingItem(it)
         }
         albums = albums.map { album ->
             when (album.id) {

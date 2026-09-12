@@ -215,16 +215,16 @@ object MediaManager {
             // 检查是否为特殊文件夹（相机、截图、录屏等）
             val albumType = when {
                 isCameraFolder(folderName, folderPath) -> AlbumType.MAIN
-                isScreenshotFolder(folderName, folderPath) -> AlbumType.MAIN
-                isScreenRecordingFolder(folderName, folderPath) -> AlbumType.MAIN
+                AlbumProjection.isScreenshotFolder(folderPath) -> AlbumType.MAIN
+                AlbumProjection.isScreenRecordingFolder(folderPath) -> AlbumType.MAIN
                 else -> AlbumType.CUSTOM
             }
             
             // 为特殊相册使用更明确的名称
             val displayName = when {
                 albumType == AlbumType.MAIN && isCameraFolder(folderName, folderPath) -> "相机"
-                albumType == AlbumType.MAIN && isScreenshotFolder(folderName, folderPath) -> "截图"
-                albumType == AlbumType.MAIN && isScreenRecordingFolder(folderName, folderPath) -> "录屏"
+                albumType == AlbumType.MAIN && AlbumProjection.isScreenshotFolder(folderPath) -> "截图"
+                albumType == AlbumType.MAIN && AlbumProjection.isScreenRecordingFolder(folderPath) -> "录屏"
                 else -> folderName
             }
             
@@ -458,50 +458,6 @@ object MediaManager {
                lowercasePath.contains("照相机")
     }
     
-    /**
-     * 检查是否为截图文件夹，适配不同机型的截图路径
-     */
-    private fun isScreenshotFolder(folderName: String, folderPath: String): Boolean {
-        val lowercaseName = folderName.lowercase()
-        val lowercasePath = folderPath.lowercase()
-        
-        // 常见截图文件夹模式
-        return lowercaseName.contains("截图") ||
-               lowercaseName.contains("screenshot") ||
-               lowercasePath.contains("screenshot") ||
-               lowercasePath.contains("screen_shot") ||
-               lowercasePath.contains("screen-shot") ||
-               lowercasePath.contains("screenshots") ||
-               lowercasePath.contains("截屏") ||
-               lowercasePath.contains("capture")
-    }
-    
-    /**
-     * 检查是否为录屏文件夹，适配不同机型的录屏路径
-     */
-    private fun isScreenRecordingFolder(folderName: String, folderPath: String): Boolean {
-        val lowercaseName = folderName.lowercase()
-        val lowercasePath = folderPath.lowercase()
-        
-        // 常见录屏文件夹模式
-        return lowercaseName.contains("录屏") ||
-               lowercaseName.contains("屏幕录制") ||
-               lowercaseName.contains("screenrecording") ||
-               lowercaseName.contains("screenrecord") ||
-               lowercaseName.contains("screen recording") ||
-               lowercaseName.contains("screen record") ||
-               lowercasePath.contains("screenrecording") ||
-               lowercasePath.contains("screenrecord") ||
-               lowercasePath.contains("screen recording") ||
-               lowercasePath.contains("screen record") ||
-               lowercasePath.contains("screen-recording") ||
-               lowercasePath.contains("screen-record") ||
-               lowercasePath.contains("recording") && lowercasePath.contains("screen") ||
-               lowercasePath.contains("record") && lowercasePath.contains("screen") ||
-               lowercasePath.contains("screen_video") ||
-               lowercasePath.contains("screen video")
-    }
-
     /**
      * 从私密文件夹加载图片（绕过 MediaStore，直接使用 File API）
      * 私密文件夹已被重命名为 .xxx，MediaStore 不会索引，需要手动扫描
