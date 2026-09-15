@@ -246,7 +246,7 @@ fun TagVirtualAlbumScreen(
                             Text(
                                 text = "已选择 ${selectionManager.selectedImages.size} 项",
                                 color = contentColor,
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -257,7 +257,7 @@ fun TagVirtualAlbumScreen(
                             Text(
                                 text = tagName,
                                 color = contentColor,
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis

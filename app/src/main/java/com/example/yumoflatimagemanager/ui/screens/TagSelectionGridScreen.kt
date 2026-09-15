@@ -2,6 +2,8 @@ package com.example.yumoflatimagemanager.ui.screens
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,13 +16,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Tag
-import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -33,6 +35,7 @@ import com.example.yumoflatimagemanager.data.SortConfig
 import com.example.yumoflatimagemanager.data.SortDirection
 import com.example.yumoflatimagemanager.data.SortType
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
+import com.example.yumoflatimagemanager.ui.components.CustomIcons
 import com.example.yumoflatimagemanager.ui.components.PixelArtAsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -262,25 +265,44 @@ private fun TagSelectionGridCard(
         }
     }
 
-    // 统计：金黄=直接图片数，灰=总图片数（与树形列表一致）
+    // 统计：总数（与抽屉子标签相册卡片一致显示"N 个项目"）
     val stats = viewModel.tagViewModel.tagStatistics[tagId]
-    val directCount = stats?.directImageCount ?: 0
     val totalCount = stats?.totalImageCount ?: 0
+
+    // 与抽屉子标签相册卡片一致的入场动画：淡入 + 轻微放大
+    var cardVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        cardVisible = true
+    }
+    val cardAlpha by animateFloatAsState(
+        targetValue = if (cardVisible) 1f else 0f,
+        animationSpec = tween(300)
+    )
+    val cardScale by animateFloatAsState(
+        targetValue = if (cardVisible) 1f else 0.95f,
+        animationSpec = tween(300)
+    )
 
     Card(
         modifier = modifier
             .fillMaxWidth()
+            .height(160.dp)
+            .graphicsLayer(
+                alpha = cardAlpha,
+                scaleX = cardScale,
+                scaleY = cardScale
+            )
             .clickable(onClick = onSelect),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // 封面区域（约 80% 高度）
+        Column(modifier = Modifier.fillMaxSize()) {
+            // 封面区域（与抽屉卡片一致：上 65% 高）
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(1f / 0.85f)
+                    .weight(0.65f)
             ) {
                 if (coverUri != null) {
                     PixelArtAsyncImage(
@@ -290,15 +312,18 @@ private fun TagSelectionGridCard(
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    // 无封面：用主题色占位 + 标签图标
+                    // 无封面：用主题色占位 + 仪表图标（与抽屉卡片一致）
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                            .background(
+                                MaterialTheme.colorScheme.surfaceVariant,
+                                RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Tag,
+                            imageVector = Icons.Default.Dashboard,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
                             modifier = Modifier.size(32.dp)
@@ -330,11 +355,12 @@ private fun TagSelectionGridCard(
                     }
                 }
 
-                // 左下角「查看详情」按钮：放在选中覆盖层之后，选中时也保持清晰可见；阻止冒泡，进入该标签的虚拟相册（只读预览）
+                // 右下角「进入虚拟相册」按钮：与多选网格的预览按钮同图标（对角展开箭头），
+                // 放在选中覆盖层之后保证清晰可见；阻止冒泡，进入该标签的虚拟相册（只读预览）
                 IconButton(
                     onClick = onOpenDetail,
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
+                        .align(Alignment.BottomEnd)
                         .padding(4.dp)
                         .size(28.dp)
                         .background(
@@ -343,7 +369,7 @@ private fun TagSelectionGridCard(
                         )
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Visibility,
+                        imageVector = CustomIcons.Preview,
                         contentDescription = "进入虚拟相册",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(16.dp)
@@ -351,32 +377,28 @@ private fun TagSelectionGridCard(
                 }
             }
 
-            // 名称 + 统计
-            Row(
+            // 底部：名称 + 统计（居中，与抽屉子标签相册卡片一致）
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .weight(0.35f),
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = tagWithChildren.tag.name,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                if (directCount > 0) {
-                    Spacer(modifier = Modifier.width(4.dp))
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
                     Text(
-                        text = "($directCount)",
-                        fontSize = 11.sp,
-                        color = Color(0xFFFFC107)
+                        text = tagWithChildren.tag.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                }
-                if (totalCount > 0) {
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "($totalCount)",
-                        fontSize = 11.sp,
+                        text = "${totalCount} 个项目",
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
