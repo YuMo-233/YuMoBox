@@ -332,7 +332,8 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
      * 超时由惰性回收检查确认图片不存在后自动解绑。TTL 设为 0 时跳过档案、立即解绑。
      */
     private suspend fun cacheDeletedImages(imagesToDelete: List<com.example.yumoflatimagemanager.data.ImageItem>) {
-        val ttlDays = ConfigManager.readTagConfig().deletionRecordTtlDays
+        // 当前生效的失效时间（毫秒）：debug 分钟档优先于天档，0 表示立即解绑
+        val ttlMillis = com.example.yumoflatimagemanager.data.model.TagRecycleManager.currentTtlMillis()
         val tagFileManager = com.example.yumoflatimagemanager.data.model.TagFileManager
         
         for (image in imagesToDelete) {
@@ -340,7 +341,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 val hash = com.example.yumoflatimagemanager.utils.ImageHashCalculator.calculateImageHash(context, image.uri)
                     ?: continue
                 
-                if (ttlDays <= 0) {
+                if (ttlMillis <= 0) {
                     // TTL=0：删除后立即解绑，跳过档案直接按哈希从所有标签移除
                     tagRepo.removeHashFromAllTags(hash)
                 } else {

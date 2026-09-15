@@ -228,8 +228,13 @@ private fun RandomSortConfigSection(viewModel: MainViewModel) {
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun DeletionTtlSection() {
-    var ttlDays by remember { mutableStateOf(ConfigManager.readTagConfig().deletionRecordTtlDays) }
-    val options = listOf(0 to "立即", 1 to "1天", 3 to "3天", 7 to "7天", 30 to "30天")
+    var config by remember {
+        mutableStateOf(ConfigManager.readTagConfig())
+    }
+    val ttlDays = config.deletionRecordTtlDays
+    val debugMinutes = config.deletionRecordTtlDebugMinutes
+    val dayOptions = listOf(0 to "立即", 1 to "1天", 3 to "3天", 7 to "7天", 30 to "30天")
+    val minuteOptions = listOf(1 to "1分", 5 to "5分", 10 to "10分", 30 to "30分")
 
     Column(modifier = Modifier.padding(16.dp)) {
         Text(
@@ -252,17 +257,39 @@ private fun DeletionTtlSection() {
         )
         Spacer(modifier = Modifier.height(8.dp))
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            options.forEach { (days, label) ->
+            dayOptions.forEach { (days, label) ->
                 FilterChip(
-                    selected = ttlDays == days,
+                    // 天级选中：未启用分钟调试档且天数匹配
+                    selected = debugMinutes == 0 && ttlDays == days,
                     onClick = {
-                        ttlDays = days
-                        val config = ConfigManager.readTagConfig()
-                        config.deletionRecordTtlDays = days
+                        config = config.copy(deletionRecordTtlDays = days, deletionRecordTtlDebugMinutes = 0)
                         ConfigManager.writeTagConfig(config)
                     },
                     label = { Text(label) }
                 )
+            }
+        }
+
+        // debug 调试：分钟级档位，用于快速验证时间窗口逻辑（分钟档优先于天档）
+        if (com.example.yumoflatimagemanager.DebugEnv.isDebug) {
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = "调试：失效时间（分钟，优先于天）",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                minuteOptions.forEach { (minutes, label) ->
+                    FilterChip(
+                        selected = debugMinutes == minutes,
+                        onClick = {
+                            config = config.copy(deletionRecordTtlDebugMinutes = minutes)
+                            ConfigManager.writeTagConfig(config)
+                        },
+                        label = { Text(label) }
+                    )
+                }
             }
         }
     }

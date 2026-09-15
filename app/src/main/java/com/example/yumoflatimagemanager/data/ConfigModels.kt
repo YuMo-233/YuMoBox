@@ -75,7 +75,9 @@ data class TagConfig(
     // 当前选中的标签组ID，0 表示未选中
     var selectedTagGroupId: Long? = 1L,
     // 图片哈希失效时间（天）：删除图片后删除档案保留多久，0=删除后立即解绑
-    var deletionRecordTtlDays: Int = 1
+    var deletionRecordTtlDays: Int = 1,
+    // debug 调试：图片哈希失效时间（分钟），>0 时优先于 deletionRecordTtlDays，用于快速验证时间窗口逻辑
+    var deletionRecordTtlDebugMinutes: Int = 0
 )
 
 /**

@@ -158,6 +158,21 @@ object TagRecycleManager {
     }
 
     /**
+     * 当前生效的失效时间（毫秒）
+     *
+     * debug 分钟档（deletionRecordTtlDebugMinutes > 0）优先于天档，用于调试时快速验证
+     * "复活恢复/超时解绑"时间窗口逻辑，不必真等 1 天。
+     */
+    fun currentTtlMillis(): Long {
+        val config = com.example.yumoflatimagemanager.data.ConfigManager.readTagConfig()
+        return if (config.deletionRecordTtlDebugMinutes > 0) {
+            config.deletionRecordTtlDebugMinutes * 60_000L
+        } else {
+            config.deletionRecordTtlDays * 24 * 60 * 60 * 1000L
+        }
+    }
+
+    /**
      * 惰性回收检查：访问标签/刷新标签统计时顺带执行，不做定时后台任务
      *
      * 对超过失效时间（TTL）的删除档案判定图片是否仍存活：
@@ -175,8 +190,7 @@ object TagRecycleManager {
         tagRepo: com.example.yumoflatimagemanager.data.repo.TagRepository,
         liveMediaUris: List<String>
     ): Int {
-        val ttlDays = com.example.yumoflatimagemanager.data.ConfigManager.readTagConfig().deletionRecordTtlDays
-        val ttlMillis = ttlDays * 24 * 60 * 60 * 1000L
+        val ttlMillis = currentTtlMillis()
 
         // 收集所有超过失效时间的档案（tagId to entry）
         val expiredPairs = getAllEntries().flatMap { (tagId, entries) ->
