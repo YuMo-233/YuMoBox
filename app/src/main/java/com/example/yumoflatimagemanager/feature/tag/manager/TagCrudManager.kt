@@ -338,14 +338,15 @@ class TagCrudManager(
                     }
                 }
                 
-                // 恢复该标签的回收站档案（随标签撤回一并还原）
+                // 恢复该标签的回收站档案（随标签撤回一并还原；deletedAt 为人类可读字符串，原样还原）
                 cache.recycleEntries.forEach { entry ->
                     try {
                         com.example.yumoflatimagemanager.data.model.TagRecycleManager.addEntry(
                             tagId = newTagId,
                             hash = entry.hash,
                             mediaPath = entry.mediaPath,
-                            deletedAtMillis = entry.deletedAtMillis
+                            deletedAt = entry.deletedAt
+                                ?: com.example.yumoflatimagemanager.data.model.TagRecycleManager.formatMillisToHuman(System.currentTimeMillis())
                         )
                     } catch (e: Exception) {
                         e.printStackTrace()

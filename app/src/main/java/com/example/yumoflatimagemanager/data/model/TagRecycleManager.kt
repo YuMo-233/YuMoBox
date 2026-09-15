@@ -11,6 +11,9 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * 标签回收站（tags_recycle）文件管理核心类
@@ -29,9 +32,45 @@ object TagRecycleManager {
     private const val FILE_PREFIX = "tag_"
     private const val FILE_SUFFIX = "_recycle.json"
 
+    // 人类可读时间格式：精确到小时，无分秒（方便人工直接读/改 JSON）
+    private const val HUMAN_DATETIME_PATTERN = "yyyy年M月d日H时"
+
     private val moshi: Moshi = Moshi.Builder()
         .add(KotlinJsonAdapterFactory())
         .build()
+
+    /** 旧数据模型：v1 档案用毫秒时间戳 deletedAtMillis，现仅用于读取迁移 */
+    private data class LegacyRecycleEntry(
+        val hash: String? = null,
+        val mediaPath: String? = null,
+        val deletedAtMillis: Long? = null
+    )
+
+    private data class LegacyTagRecycleData(
+        val tagId: Long = 0,
+        val entries: List<LegacyRecycleEntry> = emptyList()
+    )
+
+    /**
+     * 毫秒时间戳 → 人类可读字符串 ""2026年9月15日8时""
+     */
+    fun formatMillisToHuman(millis: Long): String {
+        return SimpleDateFormat(HUMAN_DATETIME_PATTERN, Locale.getDefault()).format(Date(millis))
+    }
+
+    /**
+     * 人类可读字符串 → 毫秒时间戳。
+     * 返回 null 表示格式损坏（人工误改/旧数据缺时间），调用方应保守跳过、不判活不判死。
+     */
+    fun parseHumanToMillis(deletedAt: String?): Long? {
+        if (deletedAt.isNullOrBlank()) return null
+        return try {
+            SimpleDateFormat(HUMAN_DATETIME_PATTERN, Locale.getDefault()).parse(deletedAt)?.time
+        } catch (e: Exception) {
+            Log.w(TAG, "解析删除档案时间失败（保留原样，保守跳过）：deletedAt=$deletedAt")
+            null
+        }
+    }
 
     /**
      * 标签回收站根目录（公开存储）
@@ -51,15 +90,40 @@ object TagRecycleManager {
     }
 
     /**
-     * 读取某标签的删除档案；文件不存在或损坏时返回空列表
+     * 读取某标签的删除档案；文件不存在或损坏时返回空列表。
+     *
+     * 惰性迁移：读到存在 deletedAt 为空的条目（旧数据、毫秒时间戳）时，
+     * 用旧模型取出毫秒并转为人类可读字符串，随后按新格式写回磁盘——首次访问即完成迁移，
+     * 幂等且覆盖所有目录内文件；写回时若条目已清空则直接删除空文件。
      */
     fun readEntries(tagId: Long): List<RecycleEntry> {
         val file = getRecycleFile(tagId)
         if (!file.exists()) return emptyList()
         return try {
             val jsonString = FileInputStream(file).bufferedReader().use { it.readText() }
-            val adapter: JsonAdapter<TagRecycleData> = moshi.adapter(TagRecycleData::class.java)
-            adapter.fromJson(jsonString)?.entries ?: emptyList()
+
+            // 1. 先按新模型读；全部条目都有可读时间则直接返回
+            val newData = moshi.adapter(TagRecycleData::class.java).fromJson(jsonString)
+            if (newData != null && newData.entries.all { it.deletedAt != null }) {
+                return newData.entries
+            }
+
+            // 2. 存在旧条目（deletedAt 缺失）→ 按旧模型解析毫秒并迁移
+            val legacy = moshi.adapter(LegacyTagRecycleData::class.java).fromJson(jsonString)
+            val migrated = legacy?.entries?.mapNotNull { old ->
+                val millis = old.deletedAtMillis
+                if (old.hash == null || millis == null) {
+                    // 迁移源不完整：无哈希或无时间，无法再造有效条目，丢弃
+                    Log.w(TAG, "旧删除档案条目不完整，丢弃：hash=${old.hash}, millis=$millis")
+                    null
+                } else {
+                    RecycleEntry(hash = old.hash, mediaPath = old.mediaPath ?: "", deletedAt = formatMillisToHuman(millis))
+                }
+            } ?: emptyList()
+
+            // 写回新格式（迁移落盘）；无有效条目时不留空文件
+            writeEntries(tagId, migrated)
+            migrated
         } catch (e: IOException) {
             Log.e(TAG, "IO error reading recycle file for tag $tagId: ${e.message}")
             emptyList()
@@ -76,6 +140,11 @@ object TagRecycleManager {
      * 写入某标签的删除档案（覆盖整份）
      */
     private fun writeEntries(tagId: Long, entries: List<RecycleEntry>): Boolean {
+        // 空档案不留文件：目录保持干净，也避免 getAllTagIdsWithEntries 读到空档案
+        if (entries.isEmpty()) {
+            deleteTagRecycle(tagId)
+            return true
+        }
         val dir = getTagsRecycleDirectory()
         if (!dir.exists() && !dir.mkdirs()) {
             Log.e(TAG, "创建标签回收站目录失败：${dir.absolutePath}")
@@ -98,27 +167,28 @@ object TagRecycleManager {
 
     /**
      * 归档一条删除档案。
-     * 同哈希重复归档时更新时间戳（图片再次被删除时复活窗口重新起算）。
+     * 同哈希重复归档时更新归档时间（图片再次被删除时复活窗口重新起算）。
      *
      * @param tagId 所属标签
      * @param hash 图片 SHA-256 内容哈希
      * @param mediaPath 归档时该图片的 URI/路径
-     * @param deletedAtMillis 归档时间戳
+     * @param deletedAt 人类可读归档时间（默认当前时刻转换），见 [formatMillisToHuman]
      */
-    fun addEntry(tagId: Long, hash: String, mediaPath: String, deletedAtMillis: Long = System.currentTimeMillis()) {
+    fun addEntry(tagId: Long, hash: String, mediaPath: String, deletedAt: String = formatMillisToHuman(System.currentTimeMillis())) {
         val entries = readEntries(tagId).toMutableList()
         val existing = entries.find { it.hash == hash }
         if (existing != null) {
             existing.mediaPath = mediaPath
-            existing.deletedAtMillis = deletedAtMillis
+            existing.deletedAt = deletedAt
         } else {
-            entries.add(RecycleEntry(hash = hash, mediaPath = mediaPath, deletedAtMillis = deletedAtMillis))
+            entries.add(RecycleEntry(hash = hash, mediaPath = mediaPath, deletedAt = deletedAt))
         }
         writeEntries(tagId, entries)
     }
 
     /**
-     * 移除某标签下的一条档案（存活判定完成或解绑后调用）
+     * 移除某标签下的一条档案（存活判定完成或解绑后调用）。
+     * 移除后若无剩余条目则顺手删除该档案文件，保持目录干净。
      */
     fun removeEntry(tagId: Long, hash: String) {
         val entries = readEntries(tagId).filter { it.hash != hash }
@@ -193,10 +263,12 @@ object TagRecycleManager {
         val ttlMillis = currentTtlMillis()
 
         // 收集所有超过失效时间的档案（tagId to entry）
+        // 时间解析失败的条目（人工误改/旧数据缺时间）保守跳过：不判活、不判死，避免误清标签关联
         val expiredPairs = getAllEntries().flatMap { (tagId, entries) ->
-            entries.filter { entry ->
-                System.currentTimeMillis() - entry.deletedAtMillis >= ttlMillis
-            }.map { tagId to it }
+            entries.mapNotNull { entry ->
+                val millis = parseHumanToMillis(entry.deletedAt) ?: return@mapNotNull null
+                if (System.currentTimeMillis() - millis >= ttlMillis) tagId to entry else null
+            }
         }
         if (expiredPairs.isEmpty()) return 0
 

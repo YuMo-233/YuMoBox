@@ -18,10 +18,12 @@ data class TagRecycleData(
  *
  * @param hash 图片 SHA-256 内容哈希（标签按内容哈希绑定，同内容复制品共享哈希）
  * @param mediaPath 归档时该图片的 URI/路径，用于诊断与兜底检查
- * @param deletedAtMillis 归档时间戳，过期判定 = now - deletedAtMillis >= TTL
+ * @param deletedAt 人类可读归档时间，格式 "2026年9月15日8时"（到小时，无分秒）。
+ *        存人类可读字符串而非毫秒时间戳：打开 JSON 即可读、可直接改，方便人工调试。
+ *        过期判定 = now - 解析(deletedAt) >= TTL。旧数据（毫秒时间戳）读取时惰性迁移。
  */
 data class RecycleEntry(
     var hash: String = "",
     var mediaPath: String = "",
-    var deletedAtMillis: Long = 0
+    var deletedAt: String? = null
 )
