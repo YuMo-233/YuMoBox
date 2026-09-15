@@ -21,6 +21,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -155,13 +156,16 @@ fun TagSelectionGridScreen(
                 }
             }
             else -> {
+                // 与抽屉子标签相册一致：列数跟随相册设置、横纵 12dp 间距、边距 16/12，
+                // 保持两处列表排版完全一致（此前固定 3 列且无水平间距导致卡片紧密挨着）
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(3), // 需求指定 3 列平铺
+                    columns = GridCells.Fixed(viewModel.albumsGridColumnCount),
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     state = rememberLazyGridState()
                 ) {
                     items(childTags, key = { it.tag.id }) { tagWithChildren ->
@@ -355,18 +359,18 @@ private fun TagSelectionGridCard(
                     }
                 }
 
-                // 右下角「进入虚拟相册」按钮：与多选网格的预览按钮同图标（对角展开箭头），
-                // 放在选中覆盖层之后保证清晰可见；阻止冒泡，进入该标签的虚拟相册（只读预览）
-                IconButton(
-                    onClick = onOpenDetail,
+                // 右下角「进入虚拟相册」按钮：圆角正方形白底 + 匹配的 16dp 图标（对角展开箭头）。
+                // 用 Box 而非 IconButton：IconButton 强制 48dp 最小触摸圈，会让小白底与图标比例失衡且出边界被裁。
+                // clickable 消费点击事件，阻止冒泡到卡片选中；放在选中覆盖层之后保证清晰可见。
+                Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(4.dp)
-                        .size(28.dp)
-                        .background(
-                            MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                            RoundedCornerShape(50)
-                        )
+                        .size(24.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.9f))
+                        .clickable(onClick = onOpenDetail),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = CustomIcons.Preview,
