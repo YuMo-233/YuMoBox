@@ -16,7 +16,9 @@ data class DeletedTagCache(
     val associatedMediaPaths: List<String>,
     val childReferences: List<TagReferenceEntity>,
     val parentReferences: List<TagReferenceEntity>,
-    val childTags: List<TagEntity>
+    val childTags: List<TagEntity>,
+    // 该标签的标签回收站档案：删除标签时连带删除，撤回时一并恢复
+    val recycleEntries: List<com.example.yumoflatimagemanager.data.model.RecycleEntry> = emptyList()
 )
 
 /**

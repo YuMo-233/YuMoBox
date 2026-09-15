@@ -38,6 +38,12 @@ interface TagRepository {
 	suspend fun addTagToMedia(mediaPath: String, tagId: Long): Boolean
 	suspend fun removeTagFromMedia(mediaPath: String, tagId: Long)
 	suspend fun removeAllTagsFromMedia(mediaPath: String)
+	
+	/**
+	 * 从所有标签中移除指定内容哈希（已知哈希的直接解绑，不重新计算）
+	 * 用于标签回收站：删除档案超时且图片确认不存在时，按哈希将图片从各标签解绑
+	 */
+	suspend fun removeHashFromAllTags(hash: String)
 	suspend fun updateMediaPath(oldPath: String, newPath: String)
 	suspend fun isMediaTagged(mediaPath: String, tagId: Long): Boolean
 	suspend fun areAllMediaTagged(mediaPaths: List<String>, tagId: Long): Boolean
@@ -147,6 +153,10 @@ class TagRepositoryImpl(private val dao: TagDao) : TagRepository {
 		dao.removeMediaTag(mediaPath, tagId)
 	override suspend fun removeAllTagsFromMedia(mediaPath: String) =
 		dao.deleteAllTagsFromMedia(mediaPath)
+	override suspend fun removeHashFromAllTags(hash: String) {
+		// DB 版标签关联以路径为维度，无内容哈希概念；标签实体的权威数据在文件版，
+		// 该实现为空操作（MainViewModel 实际使用 FileTagRepositoryImpl）
+	}
 	override suspend fun updateMediaPath(oldPath: String, newPath: String) =
 		dao.updateMediaPath(oldPath, newPath)
 	override suspend fun isMediaTagged(mediaPath: String, tagId: Long): Boolean =
@@ -706,6 +716,19 @@ class FileTagRepositoryImpl(
             
             // 重新计算 directImageCount
             if (isModified) {
+                @Suppress("DEPRECATION", "kotlin:S1874")
+                tagData.directImageCount = tagData.mediaPaths.size + tagData.imageHashes.size
+                TagFileManager.writeTag(tagData)
+            }
+        }
+    }
+    
+    override suspend fun removeHashFromAllTags(hash: String) = withContext(Dispatchers.IO) {
+        val allTags = TagFileManager.getAllTags()
+        
+        for (tagData in allTags) {
+            if (tagData.imageHashes.contains(hash)) {
+                tagData.removeImageHash(hash)
                 @Suppress("DEPRECATION", "kotlin:S1874")
                 tagData.directImageCount = tagData.mediaPaths.size + tagData.imageHashes.size
                 TagFileManager.writeTag(tagData)

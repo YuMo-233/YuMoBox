@@ -182,6 +182,9 @@ class TagCrudManager(
                 // 删除标签（包含清理所有关联数据）
                 tagRepo.deleteTag(tag.id)
                 
+                // 连带删除该标签的回收站档案
+                com.example.yumoflatimagemanager.data.model.TagRecycleManager.deleteTagRecycle(tag.id)
+                
                 // 更新相关标签的统计信息
                 onStatisticsUpdate(tag.id)
                 if (tag.parentId != null) {
@@ -229,6 +232,9 @@ class TagCrudManager(
                 // 获取引用标签
                 val childTags = tagRepo.getTagsByParentId(tag.id)
                 
+                // 缓存该标签的回收站档案：删除标签时连带删除，撤回时一并恢复
+                val recycleEntries = com.example.yumoflatimagemanager.data.model.TagRecycleManager.readEntries(tag.id)
+                
                 // 创建缓存对象
                 val deletedTagCache = DeletedTagCache(
                     tag = TagEntity(
@@ -242,7 +248,8 @@ class TagCrudManager(
                     associatedMediaPaths = mediaPaths,
                     childReferences = childReferences,
                     parentReferences = parentReferences,
-                    childTags = childTags
+                    childTags = childTags,
+                    recycleEntries = recycleEntries
                 )
                 
                 // 从所有标签组中移除该标签引用
@@ -250,6 +257,9 @@ class TagCrudManager(
                 
                 // 立即删除标签
                 tagRepo.deleteTag(tag.id)
+                
+                // 连带删除该标签的回收站档案
+                com.example.yumoflatimagemanager.data.model.TagRecycleManager.deleteTagRecycle(tag.id)
                 
                 // 更新相关标签的统计信息
                 onStatisticsUpdate(tag.id)
@@ -268,6 +278,8 @@ class TagCrudManager(
                 // 从所有标签组中移除该标签引用
                 TagGroupFileManager.removeTagFromAllTagGroups(tag.id)
                 tagRepo.deleteTag(tag.id)
+                // 连带删除该标签的回收站档案
+                com.example.yumoflatimagemanager.data.model.TagRecycleManager.deleteTagRecycle(tag.id)
                 onStatisticsUpdate(tag.id)
                 if (tag.parentId != null) {
                     onStatisticsUpdate(tag.parentId)
@@ -321,6 +333,20 @@ class TagCrudManager(
                 cache.parentReferences.forEach { ref ->
                     try {
                         tagRepo.addTagReference(ref.parentTagId, newTagId)
+                    } catch (e: Exception) {
+                        e.printStackTrace()
+                    }
+                }
+                
+                // 恢复该标签的回收站档案（随标签撤回一并还原）
+                cache.recycleEntries.forEach { entry ->
+                    try {
+                        com.example.yumoflatimagemanager.data.model.TagRecycleManager.addEntry(
+                            tagId = newTagId,
+                            hash = entry.hash,
+                            mediaPath = entry.mediaPath,
+                            deletedAtMillis = entry.deletedAtMillis
+                        )
                     } catch (e: Exception) {
                         e.printStackTrace()
                     }

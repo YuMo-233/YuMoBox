@@ -73,7 +73,9 @@ data class TagConfig(
     // 标签抽屉滚动索引
     var tagDrawerScrollIndex: Int = 0,
     // 当前选中的标签组ID，0 表示未选中
-    var selectedTagGroupId: Long? = 1L
+    var selectedTagGroupId: Long? = 1L,
+    // 图片哈希失效时间（天）：删除图片后删除档案保留多久，0=删除后立即解绑
+    var deletionRecordTtlDays: Int = 1
 )
 
 /**

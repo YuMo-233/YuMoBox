@@ -10,14 +10,13 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import java.io.File
 
 @Database(
-    entities = [TagEntity::class, MediaTagCrossRef::class, TagReferenceEntity::class, com.example.yumoflatimagemanager.data.WatermarkPreset::class, DeletedImageEntity::class],
-    version = 11,  // 版本 11：移除 Room 标签组（已迁移到 JSON 文件存储）
+    entities = [TagEntity::class, MediaTagCrossRef::class, TagReferenceEntity::class, com.example.yumoflatimagemanager.data.WatermarkPreset::class],
+    version = 12,  // 版本 12：移除 deleted_images 表（标签回收站改为 tags_recycle 文件档案）
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
 	abstract fun tagDao(): TagDao
 	abstract fun watermarkDao(): WatermarkDao
-	abstract fun deletedImageDao(): DeletedImageDao
 
 	companion object {
 		@Volatile private var INSTANCE: AppDatabase? = null
@@ -30,7 +29,7 @@ abstract class AppDatabase : RoomDatabase() {
 					AppDatabase::class.java,
 					"yumo_box.db"
                 )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
                 .fallbackToDestructiveMigration() // 添加这行以防止迁移失败
                 .build().also { INSTANCE = it }
 			}
@@ -240,6 +239,13 @@ abstract class AppDatabase : RoomDatabase() {
                 // 标签组已迁移到 JSON 文件存储，删除 Room 中的表
                 database.execSQL("DROP TABLE IF EXISTS tag_group_tag_cross_ref")
                 database.execSQL("DROP TABLE IF EXISTS tag_groups")
+            }
+        }
+        
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                // 标签回收站改为 tags_recycle 文件档案（公开目录），删除旧 deleted_images 表
+                database.execSQL("DROP TABLE IF EXISTS deleted_images")
             }
         }
 	}

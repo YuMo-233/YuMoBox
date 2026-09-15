@@ -160,6 +160,18 @@ object ImageHashCache {
     }
     
     /**
+     * 只查询不计算：从缓存中查找图片哈希，未缓存时返回 null（不做代价高昂的现场计算）
+     *
+     * 为什么需要"只查不算"：标签回收站做存活判定时，需要把档案里的哈希与当前存活图片
+     * 逐一比对——若此处触发全量哈希计算，惰性检查会把整库图片都重算一遍。缓存命中率
+     * 足够高（打标签/删除时都算过哈希），未命中的图片保守跳过，不做"判死"。
+     */
+    fun peekHash(uriOrPath: String): String? {
+        memoryCache[uriOrPath]?.let { return it }
+        return getCachedHash(uriOrPath)?.hash
+    }
+
+    /**
      * 缓存哈希值
      */
     fun cacheHash(path: String, hash: String, timestamp: Long = System.currentTimeMillis(), fileSize: Long) {

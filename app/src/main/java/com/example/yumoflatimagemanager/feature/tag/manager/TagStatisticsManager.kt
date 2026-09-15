@@ -138,6 +138,14 @@ class TagStatisticsManager(
     fun updateAllTagStatistics() {
         scope.launch(Dispatchers.IO) {
             try {
+                // 惰性回收检查：顺带处理过期删除档案（图片复活则保留标签，确认消失则解绑）
+                runCatching {
+                    com.example.yumoflatimagemanager.data.model.TagRecycleManager.performLazyRecycleCheck(
+                        tagRepo = tagRepo,
+                        liveMediaUris = (mediaContentManager.allImages + mediaContentManager.allVideos).map { it.uri.toString() }
+                    )
+                }
+
                 // 获取所有标签ID
                 val allTags = tagRepo.getAllTags().first()
                 val allTagIds = allTags.map { it.id } + listOf(-1L) // 包括未分类标签

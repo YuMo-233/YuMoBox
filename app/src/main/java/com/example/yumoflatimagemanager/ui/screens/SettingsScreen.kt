@@ -91,6 +91,8 @@ fun SettingsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
 
                 PixelArtConfigSection()
 
+                DeletionTtlSection()
+
                 Spacer(modifier = Modifier.height(32.dp))
             }
         }
@@ -218,6 +220,49 @@ private fun RandomSortConfigSection(viewModel: MainViewModel) {
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("重新随机排序")
+            }
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun DeletionTtlSection() {
+    var ttlDays by remember { mutableStateOf(ConfigManager.readTagConfig().deletionRecordTtlDays) }
+    val options = listOf(0 to "立即", 1 to "1天", 3 to "3天", 7 to "7天", 30 to "30天")
+
+    Column(modifier = Modifier.padding(16.dp)) {
+        Text(
+            text = "标签回收站",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "删除图片后，其标签关联会保留一段时间：期间图片重新出现（重新导入/复制品/云同步恢复）标签自动恢复，超过时间仍不存在则自动从标签移除。设为\"立即\"则删除图片时直接解绑标签。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Text(
+            text = "图片哈希失效时间",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { (days, label) ->
+                FilterChip(
+                    selected = ttlDays == days,
+                    onClick = {
+                        ttlDays = days
+                        val config = ConfigManager.readTagConfig()
+                        config.deletionRecordTtlDays = days
+                        ConfigManager.writeTagConfig(config)
+                    },
+                    label = { Text(label) }
+                )
             }
         }
     }

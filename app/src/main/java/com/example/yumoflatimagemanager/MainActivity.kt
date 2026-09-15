@@ -315,12 +315,6 @@ class MainActivity : ComponentActivity() {
                     return
                 }
                 
-                // 优先检查删除归档覆盖层是否打开，如果打开则先关闭覆盖层
-                if (drawerController.isDeletedImagesOverlayOpen) {
-                    drawerController.closeDeletedImagesOverlay()
-                    return
-                }
-                
                 // 优先检查标签抽屉是否打开，如果打开则先关闭抽屉
                 if (drawerController.isTagManagerOpen) {
                     drawerController.closeTagManager()
@@ -874,32 +868,6 @@ private fun ReferenceSnackbar(
             onClose = { drawerController.closeTagManager() }
         )
         
-        // 删除归档覆盖层 - 全屏覆盖，层级高于标签抽屉，带动画
-        AnimatedVisibility(
-            visible = drawerController.isDeletedImagesOverlayOpen,
-            enter = slideInHorizontally(
-                initialOffsetX = { it },
-                animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-            ) + fadeIn(
-                animationSpec = tween(durationMillis = pageFadeMillis)
-            ),
-            exit = slideOutHorizontally(
-                targetOffsetX = { it },
-                animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-            ) + fadeOut(
-                animationSpec = tween(durationMillis = pageFadeMillis)
-            ),
-            modifier = Modifier
-                .fillMaxSize()
-                .zIndex(100f)
-        ) {
-            val deletedImagesVm = androidx.lifecycle.viewmodel.compose.viewModel<com.example.yumoflatimagemanager.ui.viewmodel.DeletedImagesViewModel>()
-            com.example.yumoflatimagemanager.ui.screens.DeletedImagesScreen(
-                onBack = { drawerController.closeDeletedImagesOverlay() },
-                viewModel = deletedImagesVm
-            )
-        }
-        
         // 子标签相册全屏页面 - 叠加层，从右侧滑入滑出
         AnimatedVisibility(
             visible = drawerController.isSubTagAlbumOpen,
@@ -1083,13 +1051,11 @@ private fun ReferenceSnackbar(
             Screen.AlbumDetail -> "相册详情"
             Screen.Settings -> "设置"
             Screen.About -> "关于"
-            Screen.DeletedImages -> "已删除"
             Screen.AlbumEdit -> "分类编辑"
             else -> currentScreen.toString()
         }
         val overlays = buildList {
             if (drawerController.isTagManagerOpen) add("标签抽屉")
-            if (drawerController.isDeletedImagesOverlayOpen) add("删除归档")
             if (drawerController.isSubTagAlbumOpen) add("子标签")
             if (drawerController.isVirtualAlbumOpen) add("虚拟相册")
         }.joinToString("+")

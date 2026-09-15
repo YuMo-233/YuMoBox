@@ -102,11 +102,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     // 公开的标签视图模型，供UI组件使用
     val tagViewModel get() = _tagViewModel
     
-    // 已删除图片缓存管理器
-    private val deletedImageCacheManager by lazy {
-        com.example.yumoflatimagemanager.data.cache.DeletedImageCacheManager(context)
-    }
-    
     // 安全模式管理器
     private val secureModeManager = SecureModeManager
     
@@ -330,10 +325,14 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     }
     
     /**
-     * 缓存已删除图片的信息（缩略图 + 哈希 + 标签关联）
+     * 删除图片时归档哈希到标签回收站（tags_recycle）
+     *
+     * 标签回收站时间窗口方案：删除图片（物理删除）后，把该图片的内容哈希按所属标签
+     * 写入档案；TTL 内图片复活（重新导入/复制品存活/云同步恢复）则标签关联保留，
+     * 超时由惰性回收检查确认图片不存在后自动解绑。TTL 设为 0 时跳过档案、立即解绑。
      */
     private suspend fun cacheDeletedImages(imagesToDelete: List<com.example.yumoflatimagemanager.data.ImageItem>) {
-        val dao = db.deletedImageDao()
+        val ttlDays = ConfigManager.readTagConfig().deletionRecordTtlDays
         val tagFileManager = com.example.yumoflatimagemanager.data.model.TagFileManager
         
         for (image in imagesToDelete) {
@@ -341,69 +340,24 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 val hash = com.example.yumoflatimagemanager.utils.ImageHashCalculator.calculateImageHash(context, image.uri)
                     ?: continue
                 
-                val existingByHash = dao.getByHash(hash)
-                
-                // 用 TagFileManager 查标签（标签实际存在文件系统，非 DB cross-ref）
-                fun findTagsByHash(h: String): Pair<String, String> {
-                    val matched = tagFileManager.getAllTags().filter { it.imageHashes.contains(h) }
-                    return matched.map { it.id.toString() }.joinToString(",") to
-                           matched.map { it.name }.joinToString(",")
-                }
-                
-                if (existingByHash != null) {
-                    val tagIdsForExisting = db.tagDao().getTagsByImageHash(hash).map { it.id }.joinToString(",")
-                    val tagNamesForExisting = db.tagDao().getTagsByImageHash(hash).map { it.name }.joinToString(",")
-                    
-                    dao.deleteByHash(hash)
-                    deletedImageCacheManager.deleteThumbnail(existingByHash.id)
-                    
-                    val (crossRefTagIds, crossRefTagNames) = findTagsByHash(hash)
-                    
-                    val mergedTagIds = listOf(tagIdsForExisting, crossRefTagIds).filter { it.isNotBlank() }.distinct().joinToString(",")
-                    val mergedTagNames = listOf(tagNamesForExisting, crossRefTagNames).filter { it.isNotBlank() }.distinct().joinToString(",")
-                    
-                    if (mergedTagNames.isEmpty() && mergedTagIds.isEmpty()) {
-                        continue
-                    }
-                    
-                    val entity = com.example.yumoflatimagemanager.data.local.DeletedImageEntity(
-                        originalPath = image.uri.toString(),
-                        thumbnailPath = "",
-                        sha256Hash = hash,
-                        associatedTagNames = mergedTagNames,
-                        associatedTagIds = mergedTagIds,
-                        deletedAtMillis = System.currentTimeMillis()
-                    )
-                    val insertedId = dao.insert(entity)
-                    val thumbnailPath = deletedImageCacheManager.saveThumbnail(insertedId, image.uri)
-                    dao.updateThumbnailPath(insertedId, thumbnailPath)
+                if (ttlDays <= 0) {
+                    // TTL=0：删除后立即解绑，跳过档案直接按哈希从所有标签移除
+                    tagRepo.removeHashFromAllTags(hash)
                 } else {
-                    val (tagIds, tagNames) = findTagsByHash(hash)
-                    
-                    if (tagNames.isEmpty() && tagIds.isEmpty()) {
-                        continue
+                    // 归档：按该图当前所属标签写入回收站档案（每标签一份）
+                    val matchedTags = tagFileManager.getAllTags().filter { it.imageHashes.contains(hash) }
+                    for (tagData in matchedTags) {
+                        com.example.yumoflatimagemanager.data.model.TagRecycleManager.addEntry(
+                            tagId = tagData.id,
+                            hash = hash,
+                            mediaPath = image.uri.toString()
+                        )
                     }
-                    
-                    val entity = com.example.yumoflatimagemanager.data.local.DeletedImageEntity(
-                        originalPath = image.uri.toString(),
-                        thumbnailPath = "",
-                        sha256Hash = hash,
-                        associatedTagNames = tagNames,
-                        associatedTagIds = tagIds,
-                        deletedAtMillis = System.currentTimeMillis()
-                    )
-                    val insertedId = dao.insert(entity)
-                    val thumbnailPath = deletedImageCacheManager.saveThumbnail(insertedId, image.uri)
-                    dao.updateThumbnailPath(insertedId, thumbnailPath)
                 }
-                
             } catch (e: Exception) {
                 e.printStackTrace()
             }
         }
-        
-        deletedImageCacheManager.purgeExpired()
-        deletedImageCacheManager.purgeOverLimit()
     }
     
     /**
@@ -873,6 +827,14 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     fun updateAllTagStatistics() {
         viewModelScope.launch(Dispatchers.IO) {
             try {
+                // 惰性回收检查：顺带处理过期删除档案（图片复活则保留标签，确认消失则解绑）
+                runCatching {
+                    com.example.yumoflatimagemanager.data.model.TagRecycleManager.performLazyRecycleCheck(
+                        tagRepo = tagRepo,
+                        liveMediaUris = (mediaContentManager.allImages + mediaContentManager.allVideos).map { it.uri.toString() }
+                    )
+                }
+
                 // 获取所有标签ID
                 val allTags = tagRepo.getAllTags().first()
                 val allTagIds = allTags.map { it.id } + listOf(-1L) // 包括未分类标签
@@ -1330,12 +1292,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         screenManager.navigateToAbout()
     }
     
-    // 导航到已删除图片管理页面
-    fun navigateToDeletedImages() {
-        refreshManager.refreshSelectionMode()
-        screenManager.navigateToDeletedImages()
-    }
-
     // 导航到分类相册编辑页面
     fun navigateToAlbumEdit() {
         refreshManager.refreshSelectionMode()

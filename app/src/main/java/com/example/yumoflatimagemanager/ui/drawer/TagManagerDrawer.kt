@@ -398,17 +398,6 @@ private fun TagManagerContent(
                         contentDescription = "创建标签"
                     )
                 }
-                
-                // 已删除图片管理入口
-                IconButton(
-                    onClick = { drawerController.openDeletedImagesOverlay() },
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Delete,
-                        contentDescription = "删除归档"
-                    )
-                }
             }
         }
         

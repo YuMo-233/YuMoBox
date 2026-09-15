@@ -10,9 +10,6 @@ class DrawerController {
     var isTagManagerOpen by mutableStateOf(false)
         private set
 
-    var isDeletedImagesOverlayOpen by mutableStateOf(false)
-        private set
-
     var isSubTagAlbumOpen by mutableStateOf(false)
         private set
 
@@ -56,14 +53,6 @@ class DrawerController {
     fun toggleTagManager() {
         isTagManagerOpen = !isTagManagerOpen
         if (isTagManagerOpen) setAdjustNothing() else restoreSoftInputMode()
-    }
-
-    fun openDeletedImagesOverlay() {
-        isDeletedImagesOverlayOpen = true
-    }
-
-    fun closeDeletedImagesOverlay() {
-        isDeletedImagesOverlayOpen = false
     }
 
     fun openSubTagAlbum(parentTagId: Long, parentTagName: String) {
