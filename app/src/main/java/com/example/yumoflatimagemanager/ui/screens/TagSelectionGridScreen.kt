@@ -56,14 +56,18 @@ fun TagSelectionGridScreen(
     onRemove: () -> Unit,
     onCancel: () -> Unit,
     onOpenVirtualAlbum: (Long, String) -> Unit,
+    // 详情（虚拟相册）是否已打开：打开时本层 BackHandler 让位，返回键先关闭详情再回网格，
+    // 避免"后注册优先"机制下本层恒启的 BackHandler 抢先关掉网格、导致返回跳层
+    detailOpen: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var childTags by remember(parentTagId) { mutableStateOf<List<TagWithChildren>>(emptyList()) }
     var isLoading by remember(parentTagId) { mutableStateOf(true) }
     val parentStats = viewModel.tagViewModel.tagStatistics[parentTagId]
 
-    // 系统返回键：回到树形列表（覆盖层已由外层 TabSelectionScreen 整体管理，这里只负责回退）
-    BackHandler {
+    // 系统返回键：回到树形列表（覆盖层已由外层 TabSelectionScreen 整体管理，这里只负责回退）。
+    // 详情打开时禁用——详情由外层 BackHandler 关闭，避免本层抢先关闭导致返回跳层
+    BackHandler(enabled = !detailOpen) {
         onBack()
     }
 

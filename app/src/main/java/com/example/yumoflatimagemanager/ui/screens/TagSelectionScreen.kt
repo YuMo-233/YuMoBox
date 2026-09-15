@@ -504,7 +504,9 @@ fun TagSelectionScreen(
                         detailTagId = tagId
                         detailTagName = tagName
                         showDetail = true
-                    }
+                    },
+                    // 详情打开时网格让出返回键：先关详情、再关网格，逐层返回不跳层
+                    detailOpen = showDetail
                 )
             }
         }
