@@ -2,15 +2,22 @@
 # You can control the set of applied configuration files using the
 # proguardFiles setting in build.gradle.
 #
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# 本文件配合 release buildType 的 isMinifyEnabled=true 使用。
+# 关键决策（ADR-0005）：
+# - 只做"死代码/资源收缩（shrinking）"，不做混淆（-dontobfuscate）。
+#   类名/字段名全保留 → 崩溃堆栈可读、Moshi/反射序列化不破坏。
+# - 不要添加 `-keep class androidx.compose.**` 这类宽泛 keep：
+#   Compose 自带 consumer rules 已覆盖运行时所需，宽 keep 会锁死
+#   material-icons-extended 的按引用裁剪（本项目最大体积来源）。
+
+# ---- 不混淆：仅收缩 ----
+-dontobfuscate
 
 # Keep line number information for debugging stack traces
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
 
-# Keep Compose related classes
--keep class androidx.compose.** { *; }
+# Keep Kotlin metadata for Moshi/Compose 反射
 -keep class kotlin.Metadata { *; }
 
 # Keep Room database classes
@@ -25,14 +32,13 @@
 # Keep ExoPlayer classes
 -keep class com.google.android.exoplayer2.** { *; }
 
-# Keep FileOperator classes
--keep class com.javakam.file.** { *; }
-
 # Keep PhotoView classes
 -keep class com.github.chrisbanes.photoview.** { *; }
 
-# Keep Retrofit and Moshi classes
--keep class retrofit2.** { *; }
+# Keep FileOperator core (ando.file.core 包，被 rename/copy/move/secure 等路径引用)
+-keep class ando.file.** { *; }
+
+# Keep Moshi classes（Retrofit 已移除，仅保留 Moshi 反射序列化所需）
 -keep class com.squareup.moshi.** { *; }
 
 # Keep enums used by Moshi (avoid missing enum constants after obfuscation)
@@ -79,13 +85,11 @@
     *;
 }
 
-# Keep TagStatistics data class - critical for tag display
+# Keep TagStatistics / TagWithChildren data classes - critical for tag display
 -keep class com.example.yumoflatimagemanager.data.local.TagStatistics { *; }
-
-# Keep TagWithChildren data class - critical for tag tree display
 -keep class com.example.yumoflatimagemanager.data.local.TagWithChildren { *; }
 
-# Keep TagState class and its members - critical for tag filter functionality
+# Keep TagState / TagDialogState - critical for tag filter functionality
 -keep class com.example.yumoflatimagemanager.feature.tag.state.TagState { *; }
 -keep class com.example.yumoflatimagemanager.feature.tag.state.TagDialogState { *; }
 
@@ -95,26 +99,10 @@
 # Keep TagViewModelNew
 -keep class com.example.yumoflatimagemanager.feature.tag.TagViewModelNew { *; }
 
-# Keep Compose runtime classes for mutableStateOf delegates
--keep class androidx.compose.runtime.** { *; }
-
-# Keep Kotlin delegation-related classes and methods
--keep class kotlin.jvm.functions.** { *; }
-
-# Keep Kotlin metadata for reflection
--keep class kotlin.Metadata { *; }
-
-# Keep mutableStateOf delegate getters and setters - CRITICAL for Compose state management
--keepclassmembers class * {
-    *** get***();
-    void set***(...);
-}
-
-# Keep all data class members to prevent field removal
--keepclassmembers class * {
-    *** component*();
-    *** copy(...);
-}
+# Keep HanLP 拼音引擎（词典经由类加载反射初始化，禁止裁剪其类）
+-keep class com.hankcs.hanlp.** { *; }
+# HanLP 内部 CLI（Args）引用 android 不存在的 java.beans.*，且本项目只用 convertToPinyinList，忽略即可
+-dontwarn java.beans.**
 
 # Remove logging in release builds
 -assumenosideeffects class android.util.Log {
@@ -126,8 +114,9 @@
     public static int e(...);
 }
 
-# Keep Microsoft Graph SDK classes
+# Keep Microsoft Graph SDK / MSAL / okhttp / okio（OneDrive 规划 + 运行时代码）
 -keep class com.microsoft.graph.** { *; }
+-keep class com.microsoft.identity.client.** { *; }
 -keep class okhttp3.** { *; }
 -keep class okio.** { *; }
 

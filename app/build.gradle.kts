@@ -54,8 +54,13 @@ android {
         }
         release {
             resValue("string", "app_name", "YuMoBox")
-            isMinifyEnabled = false
-            isShrinkResources = false
+            // R8 仅收缩、不混淆：删除未用代码/资源，保留类名（-dontobfuscate）保证崩溃堆栈可读
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             signingConfig = signingConfigs.getByName("release")
             // 使用不同的图标资源
             manifestPlaceholders["appIcon"] = "@mipmap/yumo"
@@ -128,12 +133,9 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     implementation(libs.coil.compose)
     implementation(libs.coil)
-    implementation("io.coil-kt:coil-gif:2.5.0")
     implementation("com.github.bumptech.glide:glide:4.16.0")
-    implementation("com.github.bumptech.glide:okhttp3-integration:4.16.0")
+    // FileOperator 核心（FileUtils/FileLogger/FileUri/FileOperator 被 rename/copy/move/secure 等路径引用）
     implementation("com.github.javakam:file.core:3.9.0@aar")
-    implementation("com.github.javakam:file.selector:3.9.0@aar")
-    implementation("com.github.javakam:file.compressor:3.9.0@aar")
     // 移除未使用的imageviewer库
     implementation(libs.photo.view)
     implementation(libs.androidx.paging.runtime)
@@ -146,8 +148,6 @@ dependencies {
     implementation(libs.exo.core)
     implementation(libs.exo.ui)
 
-    implementation(libs.retrofit)
-    implementation(libs.retrofit.moshi)
     implementation(libs.okhttp)
     implementation(libs.okhttp.logging)
     implementation(libs.moshi)
@@ -163,5 +163,7 @@ dependencies {
     // tiny-pinyin for pinyin search
     implementation("com.belerweb:pinyin4j:2.5.0")
     // HanLP portable：多音字上下文消歧（仅拼音转换，词典内嵌 jar 零配置）
-    implementation("com.hankcs:hanlp:portable-1.8.6")
+    // ADR-0005：使用本地瘦身 jar（裁剪人/地/机构/分词/停用词等闲置词典，
+    // 词典数据源自 HanLP portable-1.8.6，仅供非商业研究使用，见 docs/THIRD_PARTY_NOTICES.md）
+    implementation(files("libs/hanlp-portable-slim-1.8.6.jar"))
 }
