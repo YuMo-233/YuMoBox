@@ -8,7 +8,6 @@ import android.util.Log
 import com.example.yumoflatimagemanager.data.ImageItem
 import java.io.File
 import java.io.FileOutputStream
-import java.util.UUID
 
 /**
  * 媒体封面获取工具类
@@ -19,6 +18,10 @@ object MediaCoverHelper {
     private const val THUMBNAIL_SIZE = 256
     private const val MAX_RETRY_COUNT = 3 // 最大重试次数
     private const val COVER_CACHE_DIR = "cover_cache" // 视频封面缓存目录
+    // 封面缓存总量上限：超过任一指标即从最旧文件开始清理。
+    // 历史教训：早期用 cover_${UUID}.jpg 命名，每次封面临时文件只增不删，随媒体扫描反复累积（曾达 1254 个/25MB）。
+    private const val COVER_CACHE_MAX_FILES = 200 // 单视频最多生成一个缓存文件，200 覆盖绝大多数场景封面临时文件
+    private const val COVER_CACHE_MAX_BYTES = 20L * 1024 * 1024 // 20MB
     private val RETRY_DELAY_FALLBACK_MS = listOf(0L, 1000L, 3000L) // 无时长信息时尝试的时间点
     
     /**
@@ -61,7 +64,8 @@ object MediaCoverHelper {
                 try {
                     val thumbnail = getVideoCover(context, videoItem.uri)
                     if (thumbnail != null && !thumbnail.isRecycled) {
-                        val cacheUri = saveBitmapToCache(context, thumbnail)
+                        // key 用源视频 uri，避免同视频反复生成新 UUID 文件（历史曾累积数千个封面缓存文件）
+                        val cacheUri = saveBitmapToCache(context, videoItem.uri, thumbnail)
                         if (cacheUri != null) {
                             return Pair(cacheUri, null)
                         }
@@ -272,14 +276,19 @@ object MediaCoverHelper {
     /**
      * 将 Bitmap 保存到缓存文件并返回 file:// URI
      * 用于视频封面，使 Coil 可以直接加载缓存文件
+     *
+     * @param sourceUri 源视频 uri：用作缓存文件名 key（md5），同视频固定同名覆盖写，
+     *                  避免历史上 UUID 随机命名导致的"只增不删"累积
      */
-    private fun saveBitmapToCache(context: Context, bitmap: Bitmap): Uri? {
+    private fun saveBitmapToCache(context: Context, sourceUri: Uri, bitmap: Bitmap): Uri? {
         return try {
             val cacheDir = File(context.cacheDir, COVER_CACHE_DIR)
             if (!cacheDir.exists()) {
                 cacheDir.mkdirs()
             }
-            val cacheFile = File(cacheDir, "cover_${UUID.randomUUID()}.jpg")
+            // 先控制总量再写：历史遗留的 UUID 命名文件也会在此被逐步清掉
+            trimCoverCache(cacheDir)
+            val cacheFile = File(cacheDir, "cover_${sourceUri.toString().md5()}.jpg")
             FileOutputStream(cacheFile).use { out ->
                 bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
                 out.flush()
@@ -289,5 +298,41 @@ object MediaCoverHelper {
             Log.e(TAG, "保存视频封面缓存失败：${e.message}", e)
             null
         }
+    }
+
+    /**
+     * 封面缓存总量控制：文件数或总大小任一超限时，从最旧文件开始清理至达标。
+     * 历史 UUID 文件是"同名覆盖"改不掉的存量，靠此收敛到上限以内。
+     */
+    private fun trimCoverCache(cacheDir: File) {
+        val files = cacheDir.listFiles() ?: return
+        var remaining = files.size // 动态计数：每次删除后递减，判断用剩余数而非原始数组长度
+        var totalBytes = files.sumOf { it.length() }
+        if (remaining <= COVER_CACHE_MAX_FILES && totalBytes <= COVER_CACHE_MAX_BYTES) {
+            return
+        }
+        // 最旧优先删：按 lastModified 升序（旧文件在前），逐个删直到数量与大小都达标
+        val sorted = files.sortedBy { it.lastModified() }
+        for (file in sorted) {
+            if (remaining <= COVER_CACHE_MAX_FILES && totalBytes <= COVER_CACHE_MAX_BYTES) {
+                break
+            }
+            totalBytes -= file.length()
+            if (file.delete()) {
+                remaining--
+                Log.d(TAG, "封面缓存超限清理: ${file.name}")
+            }
+        }
+    }
+
+    /** uri 的 md5，用于生成稳定的缓存文件名（与 VideoThumbnailCache 保持一致实现） */
+    private fun String.md5(): String {
+        val messageDigest = java.security.MessageDigest.getInstance("MD5")
+        val digest = messageDigest.digest(this.toByteArray())
+        val hexString = StringBuilder()
+        for (b in digest) {
+            hexString.append(String.format("%02x", b))
+        }
+        return hexString.toString()
     }
 }
