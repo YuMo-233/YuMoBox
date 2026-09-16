@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import coil.imageLoader
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.example.yumoflatimagemanager.data.ConfigManager
 import kotlin.math.min
@@ -192,7 +193,10 @@ fun PixelArtAsyncImage(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
     targetSize: Int? = null,
-    onLoaded: (() -> Unit)? = null
+    onLoaded: (() -> Unit)? = null,
+    // 磁盘缓存策略：默认 ENABLED（保持全量读写，兼容老调用方）；
+    // 网格小图可传 READ_ONLY（不写磁盘，只读已有缓存），避免本地小图重复写盘放大 I/O
+    diskCachePolicy: CachePolicy = CachePolicy.ENABLED
 ) {
     val context = LocalContext.current
     var bitmap by remember(model, targetSize) { mutableStateOf<ImageBitmap?>(null) }
@@ -221,6 +225,7 @@ fun PixelArtAsyncImage(
                 }
                 // 硬件位图：纹理由 GPU 常驻，Canvas 每帧 draw 不再逐帧上传软件位图（快滚卡顿的关键缓解）
                 allowHardware(true)
+                diskCachePolicy(diskCachePolicy)
                 crossfade(false)
             }.build()
             val d = runCatching { context.imageLoader.execute(request).drawable }

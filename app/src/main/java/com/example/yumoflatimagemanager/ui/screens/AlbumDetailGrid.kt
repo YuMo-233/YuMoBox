@@ -602,6 +602,9 @@ private fun AlbumGridClearImagePreloader(
                 for (idx in start until end) {
                     val image = images.getOrNull(idx) ?: continue
                     if (image.isVideo) continue // 视频缩略图解码独立且较重，不在此预取
+                    // 只预取超大原图（≥5MB）：普通本地图 decode/IO 本来就快，预取写盘只会放大磁盘 I/O
+                    // 与缓存占用；超大图重读文件全量采样成本高，写缓存才有实际收益
+                    if (image.size < SimpleImageEngine.GRID_DISK_CACHE_LARGE_IMAGE_BYTES) continue
                     val request = ImageRequest.Builder(context)
                         .data(image.uri)
                         .size(size)

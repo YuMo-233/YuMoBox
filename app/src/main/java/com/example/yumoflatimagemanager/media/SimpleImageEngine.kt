@@ -37,6 +37,20 @@ import kotlinx.coroutines.withContext
 object SimpleImageEngine {
     
     private const val TAG = "SimpleImageEngine"
+
+    // 网格磁盘缓存策略分界：源码字节 ≥ 此值视为"超大原图"，值得写磁盘缓存（避免重复读大文件全量采样）；
+    // 更小的本地图走"只读不写"——decode/IO 本来就快，写盘只放大 I/O，内存缓存命中即可（ADR 2026-09-16 优化）。
+    const val GRID_DISK_CACHE_LARGE_IMAGE_BYTES = 5L * 1024 * 1024 // 5MB
+
+    /**
+     * 网格图片磁盘缓存策略：超大原图 ENABLED（读写缓存），普通图 READ_ONLY（只读已有缓存，不新增写盘）。
+     */
+    fun gridDiskCachePolicy(imageSizeBytes: Long): coil.request.CachePolicy =
+        if (imageSizeBytes >= GRID_DISK_CACHE_LARGE_IMAGE_BYTES) {
+            coil.request.CachePolicy.ENABLED
+        } else {
+            coil.request.CachePolicy.READ_ONLY
+        }
     
     // 根据网格列数动态计算图片尺寸
     // 大相册(数百张)快速滚动卡顿的主要压力在缩略图内存/CPU 光栅，解码尺寸不宜过大；
