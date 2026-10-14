@@ -351,8 +351,12 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 // 取舍：换机后地址失效的图片会被此处跳过、因而不建档，结果是标签里残留一个
                 // 不可达身份（不丢标签关联本身）；该类残留由"媒体地址校准"统一负责。见 ADR 0005。
                 val uriString = image.uri.toString()
+                // 两种地址形态都要看：hashToPathMap（当前形态）与 mediaPaths（旧形态，视频等仍只在这里）。
+                // 与 getMediaPathsByAnyTag / getAllTaggedMediaPaths 的取址方式保持一致。
+                @Suppress("DEPRECATION", "kotlin:S1874")
                 val hasRelatedTag = allTags.any { tagData ->
-                    tagData.hashToPathMap.values.any { it == uriString }
+                    tagData.hashToPathMap.values.any { it == uriString } ||
+                        tagData.mediaPaths.any { it == uriString }
                 }
                 if (!hasRelatedTag) {
                     Log.d("MainViewModel", "地址未命中任何标签，跳过删除建档：$uriString")
