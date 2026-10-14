@@ -62,33 +62,44 @@ object MediaManager {
                 val sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
 
                 while (cursor.moveToNext()) {
-                    val id = cursor.getLong(idColumn)
-                    val name = cursor.getString(nameColumn)
-                    val bucketId = cursor.getString(bucketIdColumn)
-                    val bucketDisplayName = cursor.getString(bucketDisplayNameColumn)
-                    val dateAdded = cursor.getLong(dateAddedColumn) * 1000L // 转换为毫秒
-                    val dateModified = cursor.getLong(dateModifiedColumn) * 1000L // 转换为毫秒
-                    val dateTaken = cursor.getLong(dateTakenColumn)
-                    val size = cursor.getLong(sizeColumn)
-                    val uri = Uri.withAppendedPath(
-                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                        id.toString()
-                    )
+                    // 铁律：单条坏数据绝不中断整批加载（曾因一条"无归属记录"导致 1448 张图只加载出 122 张）
+                    try {
+                        val id = cursor.getLong(idColumn)
+                        val name = cursor.getString(nameColumn)
+                        val bucketDisplayName = cursor.getString(bucketDisplayNameColumn)
 
-                    // 使用BUCKET_DISPLAY_NAME作为albumId，这样我们就能获取实际的文件夹名称
-                    images.add(
-                        ImageItem(
-                            id = id.toString(),
-                            uri = uri,
-                            isVideo = false,
-                            albumId = bucketDisplayName,
-                            name = name,
-                            captureTime = if (dateTaken > 0) dateTaken else dateAdded, // 优先使用拍摄时间
-                            modifyTime = dateModified,
-                            createTime = dateAdded,
-                            size = size
+                        // 无归属记录（bucket 为空：文件直接放在存储根目录、不属于任何文件夹）→ 跳过
+                        if (bucketDisplayName.isNullOrBlank()) {
+                            android.util.Log.d("MediaManager", "跳过无归属记录（bucket 为空）：id=$id name=$name")
+                            continue
+                        }
+
+                        val dateAdded = cursor.getLong(dateAddedColumn) * 1000L // 转换为毫秒
+                        val dateModified = cursor.getLong(dateModifiedColumn) * 1000L // 转换为毫秒
+                        val dateTaken = cursor.getLong(dateTakenColumn)
+                        val size = cursor.getLong(sizeColumn)
+                        val uri = Uri.withAppendedPath(
+                            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                            id.toString()
                         )
-                    )
+
+                        // 使用BUCKET_DISPLAY_NAME作为albumId，这样我们就能获取实际的文件夹名称
+                        images.add(
+                            ImageItem(
+                                id = id.toString(),
+                                uri = uri,
+                                isVideo = false,
+                                albumId = bucketDisplayName,
+                                name = name,
+                                captureTime = if (dateTaken > 0) dateTaken else dateAdded, // 优先使用拍摄时间
+                                modifyTime = dateModified,
+                                createTime = dateAdded,
+                                size = size
+                            )
+                        )
+                    } catch (e: Exception) {
+                        android.util.Log.w("MediaManager", "跳过异常图片记录：${e.message}")
+                    }
                 }
             }
         } catch (e: SecurityException) {
@@ -145,32 +156,44 @@ object MediaManager {
                 val sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
 
                 while (cursor.moveToNext()) {
-                    val id = cursor.getLong(idColumn)
-                    val name = cursor.getString(nameColumn)
-                    val bucketDisplayName = cursor.getString(bucketDisplayNameColumn)
-                    val dateAdded = cursor.getLong(dateAddedColumn) * 1000L // 转换为毫秒
-                    val dateModified = cursor.getLong(dateModifiedColumn) * 1000L // 转换为毫秒
-                    val dateTaken = cursor.getLong(dateTakenColumn)
-                    val size = cursor.getLong(sizeColumn)
-                    val uri = Uri.withAppendedPath(
-                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                        id.toString()
-                    )
+                    // 铁律：单条坏数据绝不中断整批加载（与图片加载器同规）
+                    try {
+                        val id = cursor.getLong(idColumn)
+                        val name = cursor.getString(nameColumn)
+                        val bucketDisplayName = cursor.getString(bucketDisplayNameColumn)
 
-                    // 使用BUCKET_DISPLAY_NAME作为albumId，这样我们就能获取实际的文件夹名称
-                    videos.add(
-                        ImageItem(
-                            id = id.toString(),
-                            uri = uri,
-                            isVideo = true,
-                            albumId = bucketDisplayName,
-                            name = name,
-                            captureTime = if (dateTaken > 0) dateTaken else dateAdded, // 优先使用拍摄时间
-                            modifyTime = dateModified,
-                            createTime = dateAdded,
-                            size = size
+                        // 无归属记录（bucket 为空）→ 跳过
+                        if (bucketDisplayName.isNullOrBlank()) {
+                            android.util.Log.d("MediaManager", "跳过无归属视频记录（bucket 为空）：id=$id name=$name")
+                            continue
+                        }
+
+                        val dateAdded = cursor.getLong(dateAddedColumn) * 1000L // 转换为毫秒
+                        val dateModified = cursor.getLong(dateModifiedColumn) * 1000L // 转换为毫秒
+                        val dateTaken = cursor.getLong(dateTakenColumn)
+                        val size = cursor.getLong(sizeColumn)
+                        val uri = Uri.withAppendedPath(
+                            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                            id.toString()
                         )
-                    )
+
+                        // 使用BUCKET_DISPLAY_NAME作为albumId，这样我们就能获取实际的文件夹名称
+                        videos.add(
+                            ImageItem(
+                                id = id.toString(),
+                                uri = uri,
+                                isVideo = true,
+                                albumId = bucketDisplayName,
+                                name = name,
+                                captureTime = if (dateTaken > 0) dateTaken else dateAdded, // 优先使用拍摄时间
+                                modifyTime = dateModified,
+                                createTime = dateAdded,
+                                size = size
+                            )
+                        )
+                    } catch (e: Exception) {
+                        android.util.Log.w("MediaManager", "跳过异常视频记录：${e.message}")
+                    }
                 }
             }
         } catch (e: SecurityException) {

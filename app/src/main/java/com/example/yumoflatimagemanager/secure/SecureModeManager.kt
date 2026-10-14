@@ -2,6 +2,7 @@ package com.example.yumoflatimagemanager.secure
 
 import android.content.Context
 import android.net.Uri
+import android.media.MediaScannerConnection
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
@@ -204,6 +205,13 @@ object SecureModeManager {
     private val processing = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /**
+     * 媒体库同步"代数号"：每次切换递增。后台分批扫描发现代数过期即提前收工，
+     * 快速反复拨开关时旧一轮未完成的扫描自动作废（防蠢机制的一部分）。
+     */
+    @Volatile
+    private var mediaSyncGeneration = 0
+
+    /**
      * 非阻塞的异步切换安全模式。调用方应在UI层禁用开关直到回调返回。
      * onComplete 在主线程调用，参数表示操作是否成功。
      */
@@ -213,6 +221,9 @@ object SecureModeManager {
             onComplete(false)
             return
         }
+
+        // 新一轮切换开始：递增媒体库同步代数（旧一轮未完成的扫描将自动作废）
+        mediaSyncGeneration++
 
         // 立即检查必要权限并警告，但不阻塞UI
         if (!PermissionsManager.hasRequiredPermissions(context)) {
@@ -467,6 +478,8 @@ object SecureModeManager {
                     val nomediaCreated = createNomediaFile(newFile.absolutePath)
                     if (!nomediaCreated) FileLogger.e("Failed to create .nomedia file for private album after merge")
                     FileLogger.i("Album merged and made private: $albumPath -> ${newFile.absolutePath}")
+                    // 媒体库同步（私密化方向）：清理旧公开路径的系统记录
+                    purgeMediaStoreRecords(context, albumPath)
                     return@withContext true
                 } else {
                     var renamed = false
@@ -497,6 +510,8 @@ object SecureModeManager {
                         FileLogger.i("Album made private: $albumPath -> ${newFile.absolutePath}")
                         val nomediaCreated = createNomediaFile(newFile.absolutePath)
                         if (!nomediaCreated) FileLogger.e("Failed to create .nomedia file for private album")
+                        // 媒体库同步（私密化方向）：清理旧公开路径的系统记录
+                        purgeMediaStoreRecords(context, albumPath)
                         return@withContext true
                     } else {
                         FileLogger.e("Failed to rename album directory after $maxRetries attempts: $albumPath")
@@ -555,6 +570,8 @@ object SecureModeManager {
                     // 清理时间戳缓存（公开后 MediaStore 会重新索引）
                     clearAlbumTimestampsCache(newFile.absolutePath)
                     ando.file.core.FileLogger.i("Album merged and made public: $albumPath -> ${newFile.absolutePath}")
+                    // 媒体库同步（公开化方向）：把文件重新交给系统媒体库收录
+                    scheduleMediaStoreScan(context, newFile.absolutePath)
                     return@withContext true
                 } else {
                     // 执行重命名操作
@@ -595,6 +612,8 @@ object SecureModeManager {
                         ando.file.core.FileLogger.i("Album made public: $albumPath -> ${newFile.absolutePath}")
                         // 清理时间戳缓存（公开后 MediaStore 会重新索引）
                         clearAlbumTimestampsCache(newFile.absolutePath)
+                        // 媒体库同步（公开化方向）：把文件重新交给系统媒体库收录
+                        scheduleMediaStoreScan(context, newFile.absolutePath)
                     } else {
                         ando.file.core.FileLogger.e("Failed to rename private album directory after $maxRetries attempts: $albumPath")
                     }
@@ -1069,6 +1088,66 @@ object SecureModeManager {
      * 保存相册内文件的时间戳元数据（在重命名为私密目录前调用）
      * 查询 MediaStore 中该文件夹的原始拍摄/修改/创建时间并写入 .metadata_cache
      */
+    /**
+     * 媒体库同步（私密化方向）：清理系统媒体库里"旧公开路径"的记录。
+     * 私密期间系统相册不再挂着指向空气的破记录；纯删除、毫秒级，不依赖扫描服务。
+     * 失败不影响切换本身（记录只是缓存，下次重扫会重建）。
+     */
+    private fun purgeMediaStoreRecords(context: Context, publicFolderPath: String) {
+        try {
+            // 注意：albumPath 常带尾部斜杠（如 .../Pictures/45/），必须先规范化再拼模式，
+            // 否则会拼出 ".../45//%" 这种匹配不到任何记录的双斜杠模式（2026-10-15 实测踩过此坑）。
+            val normalized = publicFolderPath.trimEnd('/')
+            val escaped = normalized
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_")
+            val selection = "${MediaStore.MediaColumns.DATA} LIKE ? ESCAPE '\\'"
+            val args = arrayOf("$escaped/%")
+            val imagesDeleted = context.contentResolver.delete(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI, selection, args
+            )
+            val videosDeleted = context.contentResolver.delete(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI, selection, args
+            )
+            FileLogger.i("媒体库同步（私密化）：清理 $publicFolderPath 旧路径记录 images=$imagesDeleted videos=$videosDeleted")
+        } catch (e: Exception) {
+            FileLogger.w("媒体库同步（私密化）失败（忽略）：${e.message}")
+        }
+    }
+
+    /**
+     * 媒体库同步（公开化方向）：把文件夹里的文件重新交给系统媒体库收录。
+     * 分批提交给后台扫描服务，不阻塞界面；每批前检查"代数号"，快速反复拨开关时旧扫描自动作废。
+     */
+    private fun scheduleMediaStoreScan(context: Context, publicFolderPath: String) {
+        val generationAtStart = mediaSyncGeneration
+        val files = File(publicFolderPath).listFiles()
+            ?.filter { it.isFile }
+            ?.map { it.absolutePath }
+            ?: emptyList()
+        if (files.isEmpty()) return
+
+        CoroutineScope(Dispatchers.IO).launch {
+            FileLogger.i("媒体库同步（公开化）：开始分批收录 ${files.size} 个文件, path=$publicFolderPath")
+            var submitted = 0
+            for (batch in files.chunked(200)) {
+                if (mediaSyncGeneration != generationAtStart) {
+                    FileLogger.i("媒体库同步（公开化）：检测到新一轮切换，旧扫描提前收工（已提交 $submitted/${files.size}）")
+                    return@launch
+                }
+                try {
+                    MediaScannerConnection.scanFile(context, batch.toTypedArray(), null, null)
+                    submitted += batch.size
+                } catch (e: Exception) {
+                    FileLogger.w("媒体库同步（公开化）批次提交失败（忽略）：${e.message}")
+                }
+                delay(250)
+            }
+            FileLogger.i("媒体库同步（公开化）：提交完成 $submitted 个文件")
+        }
+    }
+
     fun saveAlbumTimestampsCache(context: Context, folderPath: String) {
         val folder = File(folderPath)
         if (!folder.exists() || !folder.isDirectory) return
