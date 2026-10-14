@@ -1,3 +1,4 @@
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 
@@ -37,7 +38,10 @@ android {
                 argument("room.schemaLocation", "$projectDir/schemas")
             }
         }
-        // 在构建时注入构建日期，格式为 YYYY-MM-DD HH:mm
+        // ⚠️ 兜底值，不是真正的构建时间：
+        // 这句在“配置阶段”求值，而配置缓存（org.gradle.configuration-cache=true）会复用整个配置阶段，
+        // 导致 Date() 被冻住，值永远停在首次配置的时刻（2026-10-15 实测：装了 3 次一直显示 03:02）。
+        // 真实构建时间由下方 generateBuildStamp 任务在执行阶段写入 assets/build_time.txt，运行时优先读它。
         val buildTime = SimpleDateFormat("yyyy-MM-dd HH:mm").format(Date())
         buildConfigField("String", "BUILD_TIME", "\"$buildTime\"")
     }
@@ -100,6 +104,31 @@ android {
     }
 
 }
+
+// ===== 真实构建时间（配置缓存友好）=====
+// 用一个“每次构建都执行”的脚本任务，在执行阶段把当前时间写进 assets/build_time.txt，
+// 再由 assets 打包进 APK；运行时读该文件即可拿到真实构建时间。
+val buildStampAssetsDir = layout.buildDirectory.dir("generated/buildstamp/assets")
+
+val generateBuildStamp = tasks.register("generateBuildStamp") {
+    group = "build"
+    description = "生成真实构建时间戳（assets/build_time.txt），每次构建都刷新"
+    val outputDir = buildStampAssetsDir
+    outputs.upToDateWhen { false }   // 每次都重新生成，不被 up-to-date 检查跳过
+    outputs.cacheIf { false }        // 不参与构建缓存，避免恢复旧时间戳
+    outputs.dir(outputDir)
+    doLast {
+        val dir = outputDir.get().asFile
+        dir.mkdirs()
+        File(dir, "build_time.txt").writeText(
+            SimpleDateFormat("yyyy-MM-dd HH:mm").format(Date())
+        )
+    }
+}
+
+// 把生成目录并入 assets，并保证在任何资源合并/打包之前先跑
+android.sourceSets.getByName("main").assets.srcDir(buildStampAssetsDir)
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(generateBuildStamp) }
 
 dependencies {
 

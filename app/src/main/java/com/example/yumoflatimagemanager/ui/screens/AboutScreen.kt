@@ -11,8 +11,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -31,6 +33,15 @@ fun AboutScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
     }
 
     val uriHandler = LocalUriHandler.current
+
+    // 真实构建时间：构建时由 generateBuildStamp 任务写入 assets/build_time.txt（见 app/build.gradle.kts）。
+    // 不能用 BuildConfig.BUILD_TIME——它在 Gradle 配置阶段求值，配置缓存会把它冻在首次配置的时刻。
+    val context = LocalContext.current
+    val buildTime = remember {
+        runCatching {
+            context.assets.open("build_time.txt").bufferedReader().use { it.readText().trim() }
+        }.getOrNull()?.takeIf { it.isNotEmpty() } ?: BuildConfig.BUILD_TIME
+    }
 
     Column(
         modifier = modifier
@@ -72,7 +83,7 @@ fun AboutScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "最后更新：${BuildConfig.BUILD_TIME}",
+                text = "最后更新：$buildTime",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
             )
