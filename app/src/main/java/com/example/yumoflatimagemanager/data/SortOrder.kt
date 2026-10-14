@@ -1,5 +1,6 @@
 package com.example.yumoflatimagemanager.data
 
+import com.squareup.moshi.JsonClass
 import java.io.Serializable
 
 /**
@@ -42,6 +43,7 @@ enum class NewImagePosition {
 /**
  * 随机排序子配置
  */
+@JsonClass(generateAdapter = true)
 data class RandomConfig(
     // 默认采用时间相关性随机：既随机又让相近时间拍摄的照片聚类，浏览体验比纯随机更连贯
     val mode: RandomMode = RandomMode.RELEVANCE_RANDOM,
@@ -53,6 +55,7 @@ data class RandomConfig(
 /**
  * 排序配置数据类，包含排序类型和方向
  */
+@JsonClass(generateAdapter = true)
 data class SortConfig(
     val type: SortType = SortType.CAPTURE_TIME,
     val direction: SortDirection = SortDirection.DESCENDING,

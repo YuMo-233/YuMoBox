@@ -181,6 +181,8 @@ dependencies {
     implementation(libs.okhttp.logging)
     implementation(libs.moshi)
     implementation(libs.moshi.kotlin)
+    // Moshi codegen：把反射适配器换成编译期生成的适配器，消除"R8 下 JSON 缺失字段不走默认值"的问题（见 ADR 0009）
+    kapt(libs.moshi.kotlin.codegen)
     implementation(libs.ms.graph)
     implementation("androidx.paging:paging-compose:3.3.2")
     implementation("sh.calvin.reorderable:reorderable:3.0.0")

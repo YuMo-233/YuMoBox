@@ -1,12 +1,18 @@
 package com.example.yumoflatimagemanager.data
 
+import com.squareup.moshi.JsonClass
+
 /**
  * 配置数据模型类，定义了应用中所有配置项的数据结构
+ *
+ * 全部使用 Moshi codegen（@JsonClass）：反射适配器在 release(R8) 下遇到"文件里缺失的字段"
+ * 不会应用 Kotlin 默认值、而是留成 null（见 ADR 0009）。
  */
 
 /**
  * 安全模式配置
  */
+@JsonClass(generateAdapter = true)
 data class SecurityConfig(
     // 是否启用安全模式
     var isSecureModeEnabled: Boolean = false,
@@ -17,6 +23,7 @@ data class SecurityConfig(
 /**
  * 横竖屏网格列数配置
  */
+@JsonClass(generateAdapter = true)
 data class OrientationGridColumns(
     // 竖屏时的网格列数
     var portrait: Int = 4,
@@ -27,6 +34,7 @@ data class OrientationGridColumns(
 /**
  * 相册配置
  */
+@JsonClass(generateAdapter = true)
 data class AlbumConfig(
     // 相册网格列数配置，key为相册ID，value为横竖屏列数配置
     val gridColumns: MutableMap<String, OrientationGridColumns> = mutableMapOf(),
@@ -53,6 +61,7 @@ data class AlbumConfig(
 /**
  * 滚动位置配置
  */
+@JsonClass(generateAdapter = true)
 data class ScrollPosition(
     val index: Int = 0,
     val offset: Int = 0
@@ -61,6 +70,7 @@ data class ScrollPosition(
 /**
  * 标签配置
  */
+@JsonClass(generateAdapter = true)
 data class TagConfig(
     // 展开的标签ID集合
     var expandedTagIds: Set<Long> = emptySet(),
@@ -83,6 +93,7 @@ data class TagConfig(
 /**
  * 水印配置
  */
+@JsonClass(generateAdapter = true)
 data class WatermarkConfig(
     // 是否显示水印
     var isWatermarkVisible: Boolean = false,
@@ -93,6 +104,7 @@ data class WatermarkConfig(
 /**
  * 迁移标记配置
  */
+@JsonClass(generateAdapter = true)
 data class MigrationConfig(
     var isConfigMigrated: Boolean = false,
     var isTagMigrationCompleted: Boolean = false,

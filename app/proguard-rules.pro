@@ -41,6 +41,10 @@
 # Keep Moshi classes（Retrofit 已移除，仅保留 Moshi 反射序列化所需）
 -keep class com.squareup.moshi.** { *; }
 
+# Moshi codegen 生成的适配器由 Moshi 按类名查找，禁止裁剪（见 ADR 0009）
+-keep class **JsonAdapter { <init>(...); }
+-keepnames @com.squareup.moshi.JsonClass class *
+
 # Keep enums used by Moshi (avoid missing enum constants after obfuscation)
 -keep class com.example.yumoflatimagemanager.data.SortType { *; }
 -keepclassmembers enum com.example.yumoflatimagemanager.data.SortType { *; }
@@ -104,14 +108,13 @@
 # HanLP 内部 CLI（Args）引用 android 不存在的 java.beans.*，且本项目只用 convertToPinyinList，忽略即可
 -dontwarn java.beans.**
 
-# Remove logging in release builds
+# Remove verbose logging in release builds
+# 只删 v/i/d：保留 w/e，让线上崩溃与告警仍能在 logcat 看到（2026-10-15 因"release 里连异常都被删掉"排查受阻，见 ADR 0009）
 -assumenosideeffects class android.util.Log {
     public static boolean isLoggable(java.lang.String, int);
     public static int v(...);
     public static int i(...);
-    public static int w(...);
     public static int d(...);
-    public static int e(...);
 }
 
 # Keep Microsoft Graph SDK / MSAL / okhttp / okio（OneDrive 规划 + 运行时代码）

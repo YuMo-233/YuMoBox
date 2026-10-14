@@ -31,6 +31,16 @@ object TagGroupFileManager {
     private val moshi: Moshi = Moshi.Builder()
         .add(KotlinJsonAdapterFactory())
         .build()
+
+    // TagGroupData 适配器（复用单例）
+    private val tagGroupAdapter: JsonAdapter<TagGroupData> by lazy { moshi.adapter(TagGroupData::class.java) }
+
+    /**
+     * 统一的标签组解析入口：所有反序列化都走这里，解析后立即归一，
+     * 把"JSON 中缺失字段在 release(R8) 下为 null"的情况就地吸收（见 ADR 0009）。
+     */
+    private fun parseTagGroupData(jsonString: String): TagGroupData? =
+        tagGroupAdapter.fromJson(jsonString)?.normalizeAfterParse()
     
     // 标签组数据缓存
     private val tagGroupCache: ConcurrentHashMap<Long, TagGroupData> = ConcurrentHashMap()
@@ -138,8 +148,7 @@ object TagGroupFileManager {
         
         return try {
             val jsonString = FileInputStream(tagGroupFile).bufferedReader().use { it.readText() }
-            val adapter: JsonAdapter<TagGroupData> = moshi.adapter(TagGroupData::class.java)
-            val tagGroupData = adapter.fromJson(jsonString)
+            val tagGroupData = parseTagGroupData(jsonString)
             tagGroupData?.let {
                 tagGroupCache[groupId] = it
                 cacheUpdateTimes[groupId] = currentTime
@@ -168,7 +177,7 @@ object TagGroupFileManager {
         
         val tagGroupFile = getTagGroupFile(tagGroupData.id)
         return try {
-            val adapter: JsonAdapter<TagGroupData> = moshi.adapter(TagGroupData::class.java)
+            val adapter: JsonAdapter<TagGroupData> = tagGroupAdapter
             val jsonString = adapter.toJson(tagGroupData)
             FileOutputStream(tagGroupFile).bufferedWriter().use { it.write(jsonString) }
             // 更新缓存和缓存时间
@@ -268,8 +277,7 @@ object TagGroupFileManager {
             // 先从缓存中查找，缓存中没有则读取文件
             val tagGroupData = tagGroupCache[groupId] ?: run {
                 val jsonString = FileInputStream(tagGroupFile).bufferedReader().use { it.readText() }
-                val adapter: JsonAdapter<TagGroupData> = moshi.adapter(TagGroupData::class.java)
-                val data = adapter.fromJson(jsonString)
+                val data = parseTagGroupData(jsonString)
                 data?.let { tagGroupCache[groupId] = it }
                 data
             }
@@ -307,8 +315,7 @@ object TagGroupFileManager {
         for (tagGroupFile in tagGroupFiles) {
             try {
                 val jsonString = FileInputStream(tagGroupFile).bufferedReader().use { it.readText() }
-                val adapter: JsonAdapter<TagGroupData> = moshi.adapter(TagGroupData::class.java)
-                val tagGroupData = adapter.fromJson(jsonString)
+                val tagGroupData = parseTagGroupData(jsonString)
                 if (tagGroupData?.name == name) {
                     // 更新缓存
                     tagGroupCache[tagGroupData.id] = tagGroupData

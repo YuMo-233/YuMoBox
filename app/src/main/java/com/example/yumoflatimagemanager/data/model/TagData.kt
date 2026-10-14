@@ -1,11 +1,16 @@
 package com.example.yumoflatimagemanager.data.model
 
 import com.example.yumoflatimagemanager.data.local.TagReferenceEntity
+import com.squareup.moshi.JsonClass
 
 /**
  * 标签数据模型，用于文件存储
  * 包含标签基本信息、媒体关联、引用关系等完整数据
+ *
+ * 说明：使用 Moshi codegen（@JsonClass）而非反射适配器——反射路径在 release(R8) 下
+ * 对"JSON 里缺失的字段"不会应用 Kotlin 默认值、而是留成 null（见 ADR 0009）。
  */
+@JsonClass(generateAdapter = true)
 data class TagData(
     var id: Long = 0,
     var parentId: Long? = null,
@@ -68,6 +73,7 @@ data class TagData(
     /**
      * 引用标签信息
      */
+    @JsonClass(generateAdapter = true)
     data class ReferencedTag(
         var childTagId: Long,
         var sortOrder: Int = 0
@@ -76,6 +82,7 @@ data class TagData(
     /**
      * 父引用信息（被其他标签引用）
      */
+    @JsonClass(generateAdapter = true)
     data class ParentReference(
         var parentTagId: Long,
         var sortOrder: Int = 0
@@ -107,6 +114,27 @@ data class TagData(
         // 因为可能还有旧路径没有转换为哈希
         @Suppress("DEPRECATION")
         return needsMigration || mediaPaths.isNotEmpty()
+    }
+
+    /**
+     * 解析后归一：把"JSON 里没有、于是在 release(R8) 构建下被留成 null"的集合/Map 字段补成空集合。
+     *
+     * 背景（见 ADR 0009）：R8 开启时，Moshi 反射适配器遇到"文件里缺失的字段"不会走 Kotlin 默认值，
+     * 而是留成 null。老标签文件缺 hashToFilePathMap / hashToFileSizeMap 时，统计与取址代码的
+     * `.values` 会直接抛 NPE——release 专属，debug 与关闭 R8 都不复现。
+     *
+     * 注意：这里用 `as Any?` 中转，避免编译器把"非空类型 == null"判成恒假而把兜底优化掉。
+     */
+    fun normalizeAfterParse(): TagData {
+        if ((imageHashes as Any?) == null) imageHashes = mutableSetOf()
+        if ((hashToPathMap as Any?) == null) hashToPathMap = mutableMapOf()
+        if ((hashToFilePathMap as Any?) == null) hashToFilePathMap = mutableMapOf()
+        if ((hashToFileSizeMap as Any?) == null) hashToFileSizeMap = mutableMapOf()
+        @Suppress("DEPRECATION")
+        if ((mediaPaths as Any?) == null) mediaPaths = mutableListOf()
+        if ((referencedTags as Any?) == null) referencedTags = mutableListOf()
+        if ((parentReferences as Any?) == null) parentReferences = mutableListOf()
+        return this
     }
     
     /**

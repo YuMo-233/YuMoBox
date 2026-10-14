@@ -1,5 +1,7 @@
 package com.example.yumoflatimagemanager.data.model
 
+import com.squareup.moshi.JsonClass
+
 /**
  * 标签回收站（tags_recycle）档案数据模型
  *
@@ -8,6 +10,7 @@ package com.example.yumoflatimagemanager.data.model
  * 超时且图片确认不存在则从标签解绑。与标签文件（tag_{id}.json）一一对应，
  * 每标签一份档案文件 tag_{id}_recycle.json。
  */
+@JsonClass(generateAdapter = true)
 data class TagRecycleData(
     var tagId: Long = 0,
     var entries: MutableList<RecycleEntry> = mutableListOf()
@@ -22,6 +25,7 @@ data class TagRecycleData(
  *        存人类可读字符串而非毫秒时间戳：打开 JSON 即可读、可直接改，方便人工调试。
  *        过期判定 = now - 解析(deletedAt) >= TTL。旧数据（毫秒时间戳）读取时惰性迁移。
  */
+@JsonClass(generateAdapter = true)
 data class RecycleEntry(
     var hash: String = "",
     var mediaPath: String = "",

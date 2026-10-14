@@ -31,6 +31,16 @@ object TagFileManager {
     private val moshi: Moshi = Moshi.Builder()
         .add(KotlinJsonAdapterFactory())
         .build()
+
+    // TagData 适配器（复用单例，避免每次解析都新建）
+    private val tagDataAdapter: JsonAdapter<TagData> by lazy { moshi.adapter(TagData::class.java) }
+
+    /**
+     * 统一的 TagData 解析入口：所有反序列化都必须走这里，不要再直接写 moshi.adapter(...).fromJson。
+     * 解析后立即归一，把"JSON 中缺失字段在 release(R8) 下为 null"的情况就地吸收（见 ADR 0009）。
+     */
+    private fun parseTagData(jsonString: String): TagData? =
+        tagDataAdapter.fromJson(jsonString)?.normalizeAfterParse()
     
     // 标签数据缓存
     private val tagCache: ConcurrentHashMap<Long, TagData> = ConcurrentHashMap()
@@ -103,8 +113,7 @@ object TagFileManager {
         
         return try {
             val jsonString = FileInputStream(tagFile).bufferedReader().use { it.readText() }
-            val adapter: JsonAdapter<TagData> = moshi.adapter(TagData::class.java)
-            val tagData = adapter.fromJson(jsonString)
+            val tagData = parseTagData(jsonString)
             tagData?.let {
                 tagCache[tagId] = it
                 cacheUpdateTimes[tagId] = currentTime
@@ -130,7 +139,7 @@ object TagFileManager {
     fun writeTag(tagData: TagData): Boolean {
         val tagFile = getTagFile(tagData.id)
         return try {
-            val adapter: JsonAdapter<TagData> = moshi.adapter(TagData::class.java)
+            val adapter: JsonAdapter<TagData> = tagDataAdapter
             val jsonString = adapter.toJson(tagData)
             
             // 调试日志：输出 JSON 内容的前 200 个字符
@@ -247,8 +256,7 @@ object TagFileManager {
             // 先从缓存中查找，缓存中没有则读取文件
             val tagData = tagCache[tagId] ?: run {
                 val jsonString = FileInputStream(tagFile).bufferedReader().use { it.readText() }
-                val adapter: JsonAdapter<TagData> = moshi.adapter(TagData::class.java)
-                val data = adapter.fromJson(jsonString)
+                val data = parseTagData(jsonString)
                 data?.let { tagCache[tagId] = it }
                 data
             }
@@ -288,8 +296,7 @@ object TagFileManager {
             // 先从缓存中查找，缓存中没有则读取文件
             val tagData = tagCache[tagId] ?: run {
                 val jsonString = FileInputStream(tagFile).bufferedReader().use { it.readText() }
-                val adapter: JsonAdapter<TagData> = moshi.adapter(TagData::class.java)
-                val data = adapter.fromJson(jsonString)
+                val data = parseTagData(jsonString)
                 data?.let { tagCache[tagId] = it }
                 data
             }
@@ -324,8 +331,7 @@ object TagFileManager {
         for (tagFile in tagFiles) {
             try {
                 val jsonString = FileInputStream(tagFile).bufferedReader().use { it.readText() }
-                val adapter: JsonAdapter<TagData> = moshi.adapter(TagData::class.java)
-                val tagData = adapter.fromJson(jsonString)
+                val tagData = parseTagData(jsonString)
                 if (tagData?.name == name) {
                     // 更新缓存
                     tagCache[tagData.id] = tagData

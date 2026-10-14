@@ -1,6 +1,7 @@
 package com.example.yumoflatimagemanager.data
 
 import androidx.compose.ui.graphics.Color
+import com.squareup.moshi.JsonClass
 
 /**
  * Theme preset definitions for the macaron palette system
@@ -135,6 +136,7 @@ object ThemePresets {
 /**
  * User's current theme configuration
  */
+@JsonClass(generateAdapter = true)
 data class ThemeConfig(
     var selectedPresetId: String = "lavender_dream",
 )
