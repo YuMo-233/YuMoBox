@@ -477,7 +477,12 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                     // 执行过滤计算
                     computeFilteredImages(current, filters, excludes)
                 }
-                
+
+                // 诊断日志：筛选输出条数（便于排查"标签筛不出图/筛出不该有的图"）
+                if (filters.isNotEmpty() || excludes.isNotEmpty()) {
+                    Log.d("MainViewModel", "标签筛选结束：输入 ${current.size} 条 → 输出 ${result.size} 条（筛选=$filters 排除=$excludes）")
+                }
+
                 // 更新过滤结果
                 withContext(Dispatchers.Main) {
                     _filteredImagesFlow.value = result
@@ -522,6 +527,11 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         // 地址 → 期望大小：地址命中后要复核大小，挡住"地址被复用/易主"造成的误配（见 ADR 0006）
         val addressToSize: Map<String, Long> =
             if (filters.isNotEmpty() || excludes.isNotEmpty()) buildAddressToSizeMap() else emptyMap()
+
+        // 诊断日志：筛选输入/输出条数（便于排查"标签筛不出图"类问题）
+        if (filters.isNotEmpty() || excludes.isNotEmpty()) {
+            Log.d("MainViewModel", "标签筛选开始：输入 ${current.size} 条，筛选=$filters 排除=$excludes")
+        }
 
         // 处理标签过滤逻辑
         if (filters.isNotEmpty() || excludes.isNotEmpty()) {
@@ -638,7 +648,10 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         val uriString = image.uri.toString()
         if (!uriSet.contains(uriString)) return null
         val expectedSize = addressToSize[uriString] ?: return true
-        return image.size == expectedSize
+        if (image.size == expectedSize) return true
+        // 地址命中但大小不符：地址很可能已被复用（易主），不采信这个地址、转身份找回
+        Log.d("MainViewModel", "地址命中但大小不符（疑似地址易主）：${image.name} uri=$uriString 期望=$expectedSize 实际=${image.size}")
+        return false
     }
 
     /**

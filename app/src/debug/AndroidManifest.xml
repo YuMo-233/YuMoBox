@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 仅 debug 构建包含：身份一致性探针，供跨设备校验内容身份是否稳定 -->
+    <application>
+        <activity
+            android:name=".debug.IdentityProbeActivity"
+            android:exported="true"
+            android:label="IdentityProbe"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+    </application>
+
+</manifest>
