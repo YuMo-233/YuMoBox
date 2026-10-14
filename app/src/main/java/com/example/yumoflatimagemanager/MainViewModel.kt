@@ -335,9 +335,30 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         // 当前生效的失效时间（毫秒）：debug 分钟档优先于天档，0 表示立即解绑
         val ttlMillis = com.example.yumoflatimagemanager.data.model.TagRecycleManager.currentTtlMillis()
         val tagFileManager = com.example.yumoflatimagemanager.data.model.TagFileManager
-        
+
+        // 一次性取出所有标签（原实现每张图片都取一次）；没有任何标签时直接结束：
+        // 没有标签就不存在"标签关联"，无需为任何图片计算哈希。
+        val allTags = tagFileManager.getAllTags()
+        if (allTags.isEmpty()) {
+            Log.d("MainViewModel", "没有任何标签，跳过删除建档（不计算哈希）")
+            return
+        }
+
         for (image in imagesToDelete) {
             try {
+                // 预筛：只有"地址命中"的图片才可能属于某个标签——地址簿是内存数据、比对零成本，
+                // 而计算哈希需要整图解码（昂贵）。原实现对所有图片无条件解码，无标签图片纯属白干。
+                // 取舍：换机后地址失效的图片会被此处跳过、因而不建档，结果是标签里残留一个
+                // 不可达身份（不丢标签关联本身）；该类残留由"媒体地址校准"统一负责。见 ADR 0005。
+                val uriString = image.uri.toString()
+                val hasRelatedTag = allTags.any { tagData ->
+                    tagData.hashToPathMap.values.any { it == uriString }
+                }
+                if (!hasRelatedTag) {
+                    Log.d("MainViewModel", "地址未命中任何标签，跳过删除建档：$uriString")
+                    continue
+                }
+
                 val hash = com.example.yumoflatimagemanager.utils.ImageHashCalculator.calculateImageHash(context, image.uri)
                     ?: continue
                 
@@ -346,7 +367,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                     tagRepo.removeHashFromAllTags(hash)
                 } else {
                     // 归档：按该图当前所属标签写入回收站档案（每标签一份）
-                    val matchedTags = tagFileManager.getAllTags().filter { it.imageHashes.contains(hash) }
+                    val matchedTags = allTags.filter { it.imageHashes.contains(hash) }
                     for (tagData in matchedTags) {
                         com.example.yumoflatimagemanager.data.model.TagRecycleManager.addEntry(
                             tagId = tagData.id,

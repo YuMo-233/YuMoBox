@@ -247,10 +247,11 @@ object TagRecycleManager {
      *
      * 对超过失效时间（TTL）的删除档案判定图片是否仍存活：
      * - 存活（重新导入/复制品存活/云同步恢复）→ 删除档案，标签关联保持（复活自动恢复）
-     * - 不存在 → 从对应标签解绑（移除哈希），并删除档案
+     * - 无法确认存活 → 保留档案与标签关联，等下次检查（不判死，见 ADR 0005）
      *
-     * 存活判定只比对 ImageHashCache 缓存中的哈希（peek 不计算），未缓存图片保守跳过
-     * 不做"判死"，避免惰性检查触发全量哈希计算。
+     * 判定只使用 ImageHashCache 中的缓存哈希（peek 不计算）：未命中仅代表"无法确认存活"
+     * （缓存过期、换机后地址全新、图片被移入私密目录都会未命中），并不构成"已消失"的证据；
+     * 因此未命中时既不解绑也不删档案，避免误删标签关联。
      *
      * @param tagRepo 标签仓库（按哈希解绑）
      * @param liveMediaUris 当前存活的媒体 URI 列表（MediaContentManager.allImages + allVideos）
@@ -282,9 +283,10 @@ object TagRecycleManager {
                     // 复活：图片回来了（或同内容复制品存活），标签关联保留，清掉档案
                     removeEntry(tagId, entry.hash)
                 } else {
-                    // 确认不存在：从所有标签解绑该哈希
-                    tagRepo.removeHashFromAllTags(entry.hash)
-                    removeEntry(tagId, entry.hash)
+                    // 无法确认存活时"不判死"：保留档案与标签关联，等下次检查（见 ADR 0005）。
+                    // 曾经这里直接 removeHashFromAllTags，导致换机（地址全新、缓存为空）或缓存过期时
+                    // 把仍然存活的图片误判为已消失，真删掉标签关联。
+                    Log.d(TAG, "无法确认图片已消失，保留档案与标签关联：tagId=$tagId, hash=${entry.hash}")
                 }
                 processed++
             } catch (e: Exception) {
