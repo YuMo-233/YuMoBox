@@ -142,7 +142,8 @@ class TagStatisticsManager(
                 runCatching {
                     com.example.yumoflatimagemanager.data.model.TagRecycleManager.performLazyRecycleCheck(
                         tagRepo = tagRepo,
-                        liveMediaUris = (mediaContentManager.allImages + mediaContentManager.allVideos).map { it.uri.toString() }
+                        liveMedia = (mediaContentManager.allImages + mediaContentManager.allVideos + mediaContentManager.allPrivateImages)
+                            .map { com.example.yumoflatimagemanager.data.model.TagRecycleManager.LiveMedia(it.uri.toString(), it.size) }
                     )
                 }
 

@@ -601,7 +601,11 @@ class FileTagRepositoryImpl(
             return@withContext false
         }
         
-            val hash = ImageHashCache.getOrComputeHash(context, uri)
+            var hash = ImageHashCache.getOrComputeHash(context, uri)
+            if (hash == null) {
+                // 视频算不出像素哈希：改用"封面帧 dHash"作为内容身份（见 ADR 0006）
+                hash = com.example.yumoflatimagemanager.utils.VideoIdentityUtils.computeFrameDHash(context, uri)
+            }
             
             if (hash != null) {
                 // 2. 添加哈希到标?
@@ -658,7 +662,11 @@ class FileTagRepositoryImpl(
             return@withContext
         }
         
-            val hash = ImageHashCache.getOrComputeHash(context, uri)
+            var hash = ImageHashCache.getOrComputeHash(context, uri)
+            if (hash == null) {
+                // 视频等算不出像素哈希：改用封面帧身份，否则解绑会漏掉身份、留下残留（见 ADR 0006）
+                hash = com.example.yumoflatimagemanager.utils.VideoIdentityUtils.computeFrameDHash(context, uri)
+            }
             
             if (hash != null) {
                 // 2. 从标签移除哈?
@@ -698,6 +706,11 @@ class FileTagRepositoryImpl(
         var hash: String? = null
         try {
             hash = ImageHashCache.getOrComputeHash(mediaPath)
+            if (hash == null) {
+                // 视频等算不出像素哈希：改用封面帧身份，否则解绑会漏掉身份、留下残留（见 ADR 0006）
+                hash = com.example.yumoflatimagemanager.utils.VideoIdentityUtils
+                    .computeFrameDHash(context, android.net.Uri.parse(mediaPath))
+            }
         } catch (e: Exception) {
             android.util.Log.e("TagRepository", "计算哈希失败：mediaPath=$mediaPath", e)
         }
@@ -794,7 +807,11 @@ class FileTagRepositoryImpl(
         // 新逻辑：优先检查哈希匹?
         try {
             val uri = android.net.Uri.parse(mediaPath)
-            val hash = ImageHashCache.getOrComputeHash(context, uri)
+            var hash = ImageHashCache.getOrComputeHash(context, uri)
+            if (hash == null) {
+                // 视频算不出像素哈希：改用封面帧身份（见 ADR 0006）
+                hash = com.example.yumoflatimagemanager.utils.VideoIdentityUtils.computeFrameDHash(context, uri)
+            }
             if (hash != null) {
                 return@withContext tagData.imageHashes.contains(hash)
             }
@@ -823,7 +840,11 @@ class FileTagRepositoryImpl(
                     allHashesMatch = false
                     break
                 }
-                val hash = ImageHashCache.getOrComputeHash(context, pathUri)
+                var hash = ImageHashCache.getOrComputeHash(context, pathUri)
+                if (hash == null) {
+                    // 视频算不出像素哈希：改用封面帧身份（见 ADR 0006）
+                    hash = com.example.yumoflatimagemanager.utils.VideoIdentityUtils.computeFrameDHash(context, pathUri)
+                }
                 if (hash == null || !tagData.imageHashes.contains(hash)) {
                     allHashesMatch = false
                     break

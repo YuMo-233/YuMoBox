@@ -39,7 +39,6 @@ import com.example.yumoflatimagemanager.ui.RefreshManagerImpl
 import com.example.yumoflatimagemanager.ui.createRefreshManager
 import com.example.yumoflatimagemanager.secure.SecureModeManager
 import com.example.yumoflatimagemanager.utils.naturalCompare
-import com.example.yumoflatimagemanager.data.cache.ImageHashCache
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
@@ -364,7 +363,9 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                     continue
                 }
 
-                val hash = com.example.yumoflatimagemanager.utils.ImageHashCalculator.calculateImageHash(context, image.uri)
+                // 图片走 SHA-256 像素哈希；视频算不出像素哈希，改用"封面帧 dHash"作为内容身份（见 ADR 0006）
+                val hash = com.example.yumoflatimagemanager.utils.VideoIdentityUtils
+                    .identityOf(context, image.uri, image.isVideo, image.size)
                     ?: continue
                 
                 if (ttlMillis <= 0) {
@@ -377,7 +378,8 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                         com.example.yumoflatimagemanager.data.model.TagRecycleManager.addEntry(
                             tagId = tagData.id,
                             hash = hash,
-                            mediaPath = image.uri.toString()
+                            mediaPath = image.uri.toString(),
+                            fileSize = image.size
                         )
                     }
                 }
@@ -517,6 +519,10 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     ): List<ImageItem> {
         var result = current
 
+        // 地址 → 期望大小：地址命中后要复核大小，挡住"地址被复用/易主"造成的误配（见 ADR 0006）
+        val addressToSize: Map<String, Long> =
+            if (filters.isNotEmpty() || excludes.isNotEmpty()) buildAddressToSizeMap() else emptyMap()
+
         // 处理标签过滤逻辑
         if (filters.isNotEmpty() || excludes.isNotEmpty()) {
             // 情况1：只有激活过滤（正常交集过滤）
@@ -525,7 +531,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 if (filters.contains(-1L) && filters.size == 1) {
                     val taggedPaths = tagRepo.getAllTaggedMediaPaths()
                     val taggedPathSet = taggedPaths.toHashSet()
-                    result = result.filter { !isUriInTagSet(it, taggedPathSet) }
+                    result = result.filter { !isUriInTagSet(it, taggedPathSet, addressToSize) }
                 } else {
                     // 对每个选中标签，取 该标签 ∪ 所有子孙（含引用） 的媒体路径集合
                     val effectiveTagIdsPerFilter: List<Set<Long>> = filters
@@ -545,7 +551,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                         }
 
                         val finalSet = intersection ?: emptySet()
-                        result = result.filter { matchesTagPath(it, finalSet, effectiveTagIdsPerFilter) }
+                        result = result.filter { matchesTagPath(it, finalSet, effectiveTagIdsPerFilter, addressToSize) }
                     }
                 }
             }
@@ -558,7 +564,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                         // 排除未分类 = 只保留有标签的图片
                         val taggedPaths = tagRepo.getAllTaggedMediaPaths()
                         val taggedPathSet = taggedPaths.toHashSet()
-                        return result.filter { isUriInTagSet(it, taggedPathSet) }
+                        return result.filter { isUriInTagSet(it, taggedPathSet, addressToSize) }
                     }
                     val descendants = tagRepo.getDescendantTagIds(excludeTagId)
                     val allExcludeTagIds = (descendants + excludeTagId).toSet()
@@ -566,7 +572,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                     excludedPaths.addAll(paths)
                 }
 
-                result = result.filter { !isUriInTagSet(it, excludedPaths) }
+                result = result.filter { !isUriInTagSet(it, excludedPaths, addressToSize) }
             }
             // 情况3：同时有激活过滤和排除过滤
             else if (filters.isNotEmpty() && excludes.isNotEmpty()) {
@@ -574,7 +580,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 if (filters.contains(-1L) && filters.size == 1) {
                     val taggedPaths = tagRepo.getAllTaggedMediaPaths()
                     val taggedPathSet = taggedPaths.toHashSet()
-                    result = result.filter { !isUriInTagSet(it, taggedPathSet) }
+                    result = result.filter { !isUriInTagSet(it, taggedPathSet, addressToSize) }
                 } else {
                     val effectiveTagIdsPerFilter: List<Set<Long>> = filters
                         .filter { it != -1L }
@@ -593,7 +599,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                         }
 
                         val finalSet = intersection ?: emptySet()
-                        result = result.filter { matchesTagPath(it, finalSet, effectiveTagIdsPerFilter) }
+                        result = result.filter { matchesTagPath(it, finalSet, effectiveTagIdsPerFilter, addressToSize) }
                     }
                 }
 
@@ -604,7 +610,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                         // 排除未分类 = 只保留有标签的图片（在已过滤结果上再过滤）
                         val taggedPaths = tagRepo.getAllTaggedMediaPaths()
                         val taggedPathSet = taggedPaths.toHashSet()
-                        result = result.filter { isUriInTagSet(it, taggedPathSet) }
+                        result = result.filter { isUriInTagSet(it, taggedPathSet, addressToSize) }
                         continue
                     }
                     val descendants = tagRepo.getDescendantTagIds(excludeTagId)
@@ -613,7 +619,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                     excludedPaths.addAll(paths)
                 }
 
-                result = result.filter { !isUriInTagSet(it, excludedPaths) }
+                result = result.filter { !isUriInTagSet(it, excludedPaths, addressToSize) }
             }
         }
 
@@ -621,38 +627,75 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     }
 
     /**
-     * 检查图片 URI 是否在标签路径集合中
-     * 对 file:// URI 的私密图片，回退到哈希匹配（因为安全模式切换导致 URI 变化）
+     * 地址命中后的复核（置信度阶梯的第二级）：大小一致 → 通过；大小不符 → 地址已易主，转身份找回；
+     * 地址未记录大小（老数据）→ 保守通过。返回 null 表示"地址未命中"，交给身份找回。
      */
-    private suspend fun isUriInTagSet(image: ImageItem, uriSet: Set<String>): Boolean {
-        if (uriSet.contains(image.uri.toString())) return true
-        if (image.uri.scheme != "file") return false
-
-        val hash = ImageHashCache.getOrComputeHash(context, image.uri) ?: return false
-        val allTags = com.example.yumoflatimagemanager.data.model.TagFileManager.getAllTags()
-        return allTags.any { tagData -> tagData.imageHashes.contains(hash) }
+    private fun addressHitVerdict(
+        image: ImageItem,
+        uriSet: Set<String>,
+        addressToSize: Map<String, Long>
+    ): Boolean? {
+        val uriString = image.uri.toString()
+        if (!uriSet.contains(uriString)) return null
+        val expectedSize = addressToSize[uriString] ?: return true
+        return image.size == expectedSize
     }
 
     /**
-     * 用 URI + 哈希匹配标签路径，主要处理私密图片因 file:// 与 content:// 不一致的问题
+     * 检查图片 URI 是否在标签路径集合中；地址未命中或已易主时，按内容身份找回
+     * （图片 SHA-256 / 视频封面帧 dHash；不再限定 file://，安全模式两个方向都覆盖）
+     */
+    private suspend fun isUriInTagSet(
+        image: ImageItem,
+        uriSet: Set<String>,
+        addressToSize: Map<String, Long> = emptyMap()
+    ): Boolean {
+        addressHitVerdict(image, uriSet, addressToSize)?.let { return it }
+
+        val identity = com.example.yumoflatimagemanager.utils.VideoIdentityUtils
+            .identityOf(context, image.uri, image.isVideo, image.size) ?: return false
+        val allTags = com.example.yumoflatimagemanager.data.model.TagFileManager.getAllTags()
+        return allTags.any { tagData -> tagData.imageHashes.contains(identity) }
+    }
+
+    /**
+     * 标签筛选的判定：地址（含大小复核）→ 内容身份，两段式；与地址形态变化（安全模式、换机）无关
      */
     private suspend fun matchesTagPath(
         image: ImageItem,
         uriSet: Set<String>,
-        effectiveTagIdsPerFilter: List<Set<Long>>
+        effectiveTagIdsPerFilter: List<Set<Long>>,
+        addressToSize: Map<String, Long> = emptyMap()
     ): Boolean {
-        // Fast path: URI matches directly
-        if (uriSet.contains(image.uri.toString())) return true
-        // Only hash-fallback for private images (file:// URI)
-        if (image.uri.scheme != "file") return false
+        addressHitVerdict(image, uriSet, addressToSize)?.let { return it }
 
-        val hash = ImageHashCache.getOrComputeHash(context, image.uri) ?: return false
+        val identity = com.example.yumoflatimagemanager.utils.VideoIdentityUtils
+            .identityOf(context, image.uri, image.isVideo, image.size) ?: return false
         val allTags = com.example.yumoflatimagemanager.data.model.TagFileManager.getAllTags()
         return effectiveTagIdsPerFilter.all { tagIdSet ->
             tagIdSet.any { tagId ->
-                allTags.any { it.id == tagId && it.imageHashes.contains(hash) }
+                allTags.any { it.id == tagId && it.imageHashes.contains(identity) }
             }
         }
+    }
+
+    /**
+     * 构建"地址 → 期望大小"映射，供地址命中后的复核使用。
+     * 从标签文件缓存读取；没有大小记录的地址会退化为"命中即通过"。
+     */
+    private fun buildAddressToSizeMap(): Map<String, Long> {
+        val tags = com.example.yumoflatimagemanager.data.model.TagFileManager.getAllTags()
+        if (tags.isEmpty()) return emptyMap()
+        val map = HashMap<String, Long>()
+        for (tagData in tags) {
+            for ((hash, address) in tagData.hashToPathMap) {
+                tagData.hashToFileSizeMap[hash]?.let { map[address] = it }
+            }
+            for ((hash, address) in tagData.hashToFilePathMap) {
+                tagData.hashToFileSizeMap[hash]?.let { map[address] = it }
+            }
+        }
+        return map
     }
     
     // 清除所有排除模式（委托）
@@ -858,7 +901,8 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 runCatching {
                     com.example.yumoflatimagemanager.data.model.TagRecycleManager.performLazyRecycleCheck(
                         tagRepo = tagRepo,
-                        liveMediaUris = (mediaContentManager.allImages + mediaContentManager.allVideos).map { it.uri.toString() }
+                        liveMedia = (mediaContentManager.allImages + mediaContentManager.allVideos + mediaContentManager.allPrivateImages)
+                            .map { com.example.yumoflatimagemanager.data.model.TagRecycleManager.LiveMedia(it.uri.toString(), it.size) }
                     )
                 }
 

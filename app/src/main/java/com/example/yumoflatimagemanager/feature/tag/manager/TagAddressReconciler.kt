@@ -77,11 +77,19 @@ object TagAddressReconciler {
                     // 唯一候选：直接认领（大小相等已是很强的约束）
                     candidates[0]
                 } else {
-                    // 多候选或已被认领：算哈希确认，绝不靠猜
+                    // 多候选或已被认领：算身份确认，绝不靠猜
                     candidates.firstOrNull { candidate ->
                         val candidateUri = candidate.uri.toString()
-                        candidateUri !in claimed &&
-                            ImageHashCache.getOrComputeHash(context, candidate.uri) == hash
+                        if (candidateUri in claimed) return@firstOrNull false
+                        // 视频身份（封面帧 dHash，16 位）走取帧；图片身份（SHA-256，64 位）走像素哈希
+                        val identity =
+                            if (com.example.yumoflatimagemanager.utils.VideoIdentityUtils.isVideoIdentity(hash)) {
+                                com.example.yumoflatimagemanager.utils.VideoIdentityUtils
+                                    .computeFrameDHash(context, candidate.uri)
+                            } else {
+                                ImageHashCache.getOrComputeHash(context, candidate.uri)
+                            }
+                        identity == hash
                     }
                 }
 

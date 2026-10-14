@@ -25,5 +25,11 @@ data class TagRecycleData(
 data class RecycleEntry(
     var hash: String = "",
     var mediaPath: String = "",
-    var deletedAt: String? = null
+    var deletedAt: String? = null,
+    /**
+     * 归档时该文件的字节大小。存活判定用它把候选压到极少（同内容必同大小），
+     * "库中无同大小候选"即构成内容已消失的确凿证据（见 ADR 0006）。
+     * 老档案没有这一项 → 跳过不判死。
+     */
+    var fileSize: Long? = null
 )

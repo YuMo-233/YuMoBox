@@ -170,18 +170,26 @@ object TagRecycleManager {
      * 同哈希重复归档时更新归档时间（图片再次被删除时复活窗口重新起算）。
      *
      * @param tagId 所属标签
-     * @param hash 图片 SHA-256 内容哈希
+     * @param hash 图片 SHA-256 内容哈希（视频为封面帧 dHash）
      * @param mediaPath 归档时该图片的 URI/路径
      * @param deletedAt 人类可读归档时间（默认当前时刻转换），见 [formatMillisToHuman]
+     * @param fileSize 归档时文件字节大小；存活判定靠它把候选压到极少（见 ADR 0006）
      */
-    fun addEntry(tagId: Long, hash: String, mediaPath: String, deletedAt: String = formatMillisToHuman(System.currentTimeMillis())) {
+    fun addEntry(
+        tagId: Long,
+        hash: String,
+        mediaPath: String,
+        deletedAt: String = formatMillisToHuman(System.currentTimeMillis()),
+        fileSize: Long? = null
+    ) {
         val entries = readEntries(tagId).toMutableList()
         val existing = entries.find { it.hash == hash }
         if (existing != null) {
             existing.mediaPath = mediaPath
             existing.deletedAt = deletedAt
+            if (fileSize != null && fileSize > 0) existing.fileSize = fileSize
         } else {
-            entries.add(RecycleEntry(hash = hash, mediaPath = mediaPath, deletedAt = deletedAt))
+            entries.add(RecycleEntry(hash = hash, mediaPath = mediaPath, deletedAt = deletedAt, fileSize = fileSize))
         }
         writeEntries(tagId, entries)
     }
@@ -243,23 +251,30 @@ object TagRecycleManager {
     }
 
     /**
+     * 存活媒体（地址 + 大小）：大小用于把候选压到极少，避免对全库算哈希
+     */
+    data class LiveMedia(val uri: String, val size: Long)
+
+    /**
      * 惰性回收检查：访问标签/刷新标签统计时顺带执行，不做定时后台任务
      *
-     * 对超过失效时间（TTL）的删除档案判定图片是否仍存活：
-     * - 存活（重新导入/复制品存活/云同步恢复）→ 删除档案，标签关联保持（复活自动恢复）
-     * - 无法确认存活 → 保留档案与标签关联，等下次检查（不判死，见 ADR 0005）
+     * 对超过失效时间（TTL）的删除档案判定内容是否仍存活（走 ADR 0006 的置信度阶梯）：
+     * 1. 档案地址的缓存哈希命中 → 存活（最便宜，只看缓存不做计算）
+     * 2. 按档案记录的**文件大小**预筛存活媒体：
+     *    - 无同大小候选 → 该内容已不在库中，证据确凿 → 解绑并清档
+     *    - 有候选（通常 0~1 个）→ 只对候选算身份确认（图片 SHA-256 / 视频封面帧 dHash）
+     * 3. 其余情况（档案缺大小、取不到身份）→ 不判死，保留档案与标签关联，等下次检查
      *
-     * 判定只使用 ImageHashCache 中的缓存哈希（peek 不计算）：未命中仅代表"无法确认存活"
-     * （缓存过期、换机后地址全新、图片被移入私密目录都会未命中），并不构成"已消失"的证据；
-     * 因此未命中时既不解绑也不删档案，避免误删标签关联。
+     * 注意第 1 条与第 2 条的区别：缓存未命中只代表"查不到"，而"库中无同大小候选"才是证据。
+     * 换机后缓存为空、地址全新，判定会落到第 2 条，因此不会把仍存活的图片误判为已消失。
      *
      * @param tagRepo 标签仓库（按哈希解绑）
-     * @param liveMediaUris 当前存活的媒体 URI 列表（MediaContentManager.allImages + allVideos）
+     * @param liveMedia 当前存活的媒体（图片 + 视频 + 私密图，含大小）
      * @return 本次处理的档案条数
      */
     suspend fun performLazyRecycleCheck(
         tagRepo: com.example.yumoflatimagemanager.data.repo.TagRepository,
-        liveMediaUris: List<String>
+        liveMedia: List<LiveMedia>
     ): Int {
         val ttlMillis = currentTtlMillis()
 
@@ -273,20 +288,52 @@ object TagRecycleManager {
         }
         if (expiredPairs.isEmpty()) return 0
 
+        val context = com.example.yumoflatimagemanager.AppApplication.appContext
         var processed = 0
         for ((tagId, entry) in expiredPairs) {
             try {
-                val alive = liveMediaUris.any { uri ->
-                    com.example.yumoflatimagemanager.data.cache.ImageHashCache.peekHash(uri) == entry.hash
+                // 1) 最便宜的一档：档案地址仍在库中，且它的缓存哈希与档案一致
+                var alive = liveMedia.any { media ->
+                    media.uri == entry.mediaPath &&
+                        com.example.yumoflatimagemanager.data.cache.ImageHashCache.peekHash(media.uri) == entry.hash
                 }
+
+                if (!alive) {
+                    val entrySize = entry.fileSize
+                    if (entrySize != null && entrySize > 0) {
+                        val candidates = liveMedia.filter { it.size == entrySize }
+                        if (candidates.isEmpty()) {
+                            // 2a) 库中无同大小候选 → 证据确凿：内容确实不在了 → 解绑并清档
+                            tagRepo.removeHashFromAllTags(entry.hash)
+                            removeEntry(tagId, entry.hash)
+                            Log.i(TAG, "确认内容已消失，解绑并清档：tagId=$tagId, hash=${entry.hash.take(16)}")
+                            processed++
+                            continue
+                        }
+                        // 2b) 有候选 → 只对候选算身份确认
+                        alive = candidates.any { candidate ->
+                            val candidateUri = android.net.Uri.parse(candidate.uri)
+                            val identity =
+                                if (com.example.yumoflatimagemanager.utils.VideoIdentityUtils.isVideoIdentity(entry.hash)) {
+                                    com.example.yumoflatimagemanager.utils.VideoIdentityUtils
+                                        .computeFrameDHash(context, candidateUri)
+                                } else {
+                                    com.example.yumoflatimagemanager.data.cache.ImageHashCache
+                                        .getOrComputeHash(context, candidateUri)
+                                }
+                            identity == entry.hash
+                        }
+                    }
+                }
+
                 if (alive) {
                     // 复活：图片回来了（或同内容复制品存活），标签关联保留，清掉档案
                     removeEntry(tagId, entry.hash)
                 } else {
-                    // 无法确认存活时"不判死"：保留档案与标签关联，等下次检查（见 ADR 0005）。
-                    // 曾经这里直接 removeHashFromAllTags，导致换机（地址全新、缓存为空）或缓存过期时
+                    // 没有确凿证据时"不判死"：保留档案与标签关联，等下次检查。
+                    // 旧实现直接按"缓存未命中"判死解绑，会在换机（地址全新、缓存为空）或缓存过期时
                     // 把仍然存活的图片误判为已消失，真删掉标签关联。
-                    Log.d(TAG, "无法确认图片已消失，保留档案与标签关联：tagId=$tagId, hash=${entry.hash}")
+                    Log.d(TAG, "无法确认内容已消失，保留档案与标签关联：tagId=$tagId, hash=${entry.hash.take(16)}")
                 }
                 processed++
             } catch (e: Exception) {

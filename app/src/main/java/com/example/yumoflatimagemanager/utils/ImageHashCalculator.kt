@@ -136,6 +136,64 @@ object ImageHashCalculator {
     }
 
     /**
+     * 从 Bitmap 计算 dHash（9×8 灰度邻比）。
+     * 与 calculateDHash(stream) 同一算法，输入换成已解码的帧（用于视频封面帧的内容身份）。
+     * 调用方负责回收传入的 bitmap，这里不回收。
+     */
+    fun calculateDHashFromBitmap(bitmap: Bitmap): Long {
+        val small = Bitmap.createScaledBitmap(bitmap, 9, 8, true)
+        val pixels = IntArray(9 * 8)
+        small.getPixels(pixels, 0, 9, 0, 0, 9, 8)
+        if (small !== bitmap) small.recycle()
+
+        var hash = 0L
+        for (row in 0 until 8) {
+            for (col in 0 until 8) {
+                val leftGray = getGrayFromPixel(pixels[row * 9 + col])
+                val rightGray = getGrayFromPixel(pixels[row * 9 + col + 1])
+                if (leftGray > rightGray) {
+                    hash = hash or (1L shl (row * 8 + col))
+                }
+            }
+        }
+        return hash
+    }
+
+    /**
+     * dHash 的十六进制字符串形态（16 位），用作视频的内容身份。
+     * 与图片的 SHA-256（64 位十六进制）长度不同，两者天然不会混淆。
+     */
+    fun calculateDHashHex(bitmap: Bitmap): String = String.format("%016x", calculateDHashFromBitmap(bitmap))
+
+    /**
+     * 判断视频帧是否近乎纯色（黑屏/渐入开场很常见）。
+     *
+     * 判据是"缩到 8×8 后的灰度方差极小"，而不是逐像素比对——这样判据对解码器的
+     * 像素微差不敏感，两台设备对"这帧是不是黑的"才会得出同一结论：
+     * 取帧顺延必须可复现，否则同一视频在不同设备上会取到不同的帧、算出不同的身份。
+     */
+    fun isBlankFrame(bitmap: Bitmap): Boolean {
+        val small = Bitmap.createScaledBitmap(bitmap, 8, 8, true)
+        val pixels = IntArray(8 * 8)
+        small.getPixels(pixels, 0, 8, 0, 0, 8, 8)
+        if (small !== bitmap) small.recycle()
+
+        var sum = 0.0
+        var sumSq = 0.0
+        for (p in pixels) {
+            val gray = getGrayFromPixel(p).toDouble()
+            sum += gray
+            sumSq += gray * gray
+        }
+        val mean = sum / pixels.size
+        val variance = sumSq / pixels.size - mean * mean
+        return variance < BLANK_FRAME_VARIANCE_THRESHOLD
+    }
+
+    /** 近乎纯色的判定阈值（0..255 灰度尺度上的方差） */
+    private const val BLANK_FRAME_VARIANCE_THRESHOLD = 4.0
+
+    /**
      * 计算两个 dHash 值之间的汉明距离（不同的比特位数）
      */
     fun hammingDistance(hash1: Long, hash2: Long): Int {
