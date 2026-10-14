@@ -606,7 +606,12 @@ class FileTagRepositoryImpl(
             if (hash != null) {
                 // 2. 添加哈希到标?
                 if (!tagData.imageHashes.contains(hash)) {
-                    tagData.addImageHash(hash, mediaPath)
+                    // 记录身份 + 地址（按形态入槽）+ 文件大小；大小用于日后地址校验与按大小找回
+                    val size = com.example.yumoflatimagemanager.utils.MediaAddressUtils.fileSizeOf(context, uri)
+                    tagData.addImageHash(hash, mediaPath, if (size > 0) size else null)
+                    // 双地址写入：公开态下顺手记下文件路径槽，进安全模式后可零成本命中
+                    com.example.yumoflatimagemanager.utils.MediaAddressUtils.resolveFilePath(context, uri)
+                        ?.let { tagData.recordAddress(hash, it) }
                     TagFileManager.writeTag(tagData)
                     added = true
                     android.util.Log.d("TagRepository", "成功添加哈希到标签：tagId=$tagId, hash=${hash.take(16)}...")
@@ -760,7 +765,9 @@ class FileTagRepositoryImpl(
                 
                 // 添加新哈?
                 if (newHash != null) {
-                    tagData.addImageHash(newHash, newPath)
+                    val newSize = com.example.yumoflatimagemanager.utils.MediaAddressUtils
+                        .fileSizeOf(context, android.net.Uri.parse(newPath))
+                    tagData.addImageHash(newHash, newPath, if (newSize > 0) newSize else null)
                 }
                 
                 isModified = true
@@ -846,8 +853,9 @@ class FileTagRepositoryImpl(
         for (tagId in tagIds) {
             val tagData = allTags.find { it.id == tagId }
             if (tagData != null) {
-                // 优先使用 hashToPathMap 获取路径
+                // 地址有两个槽（媒体ID / 文件路径），取址时两者都要算上
                 allMediaPaths.addAll(tagData.hashToPathMap.values)
+                allMediaPaths.addAll(tagData.hashToFilePathMap.values)
                 
                 // 同时保留旧方法作为补充（向后兼容?
                 @Suppress("DEPRECATION", "kotlin:S1874")
@@ -980,8 +988,9 @@ class FileTagRepositoryImpl(
         val allMediaPaths = mutableSetOf<String>()
         
         for (tagData in allTags) {
-            // 优先使用 hashToPathMap
+            // 地址有两个槽（媒体ID / 文件路径），取址时两者都要算上
             allMediaPaths.addAll(tagData.hashToPathMap.values)
+            allMediaPaths.addAll(tagData.hashToFilePathMap.values)
             // 同时保留旧方法作为补?
             @Suppress("DEPRECATION", "kotlin:S1874")
             allMediaPaths.addAll(tagData.mediaPaths)
@@ -1189,6 +1198,7 @@ class FileTagRepositoryImpl(
                 if (descendantTagData != null) {
                     // 优先使用 hashToPathMap
                     allMediaPaths.addAll(descendantTagData.hashToPathMap.values)
+                    allMediaPaths.addAll(descendantTagData.hashToFilePathMap.values)
                     // 同时保留旧方法作为补?
                     @Suppress("DEPRECATION", "kotlin:S1874")
                     allMediaPaths.addAll(descendantTagData.mediaPaths)
@@ -1313,6 +1323,7 @@ class FileTagRepositoryImpl(
         for (tagId in tagIds) {
             val tagData = allTags.find { it.id == tagId }
             tagData?.hashToPathMap?.values?.let { allImagePaths.addAll(it) }
+            tagData?.hashToFilePathMap?.values?.let { allImagePaths.addAll(it) }
         }
         
         allImagePaths.toList()

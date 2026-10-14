@@ -351,11 +351,12 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 // 取舍：换机后地址失效的图片会被此处跳过、因而不建档，结果是标签里残留一个
                 // 不可达身份（不丢标签关联本身）；该类残留由"媒体地址校准"统一负责。见 ADR 0005。
                 val uriString = image.uri.toString()
-                // 两种地址形态都要看：hashToPathMap（当前形态）与 mediaPaths（旧形态，视频等仍只在这里）。
-                // 与 getMediaPathsByAnyTag / getAllTaggedMediaPaths 的取址方式保持一致。
+                // 三种地址形态都要看：hashToPathMap（媒体ID槽）、hashToFilePathMap（文件路径槽，安全模式等）、
+                // mediaPaths（旧形态，视频等仍只在这里）。与取址方法保持一致。
                 @Suppress("DEPRECATION", "kotlin:S1874")
                 val hasRelatedTag = allTags.any { tagData ->
                     tagData.hashToPathMap.values.any { it == uriString } ||
+                        tagData.hashToFilePathMap.values.any { it == uriString } ||
                         tagData.mediaPaths.any { it == uriString }
                 }
                 if (!hasRelatedTag) {
@@ -861,6 +862,15 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                     )
                 }
 
+                // 媒体地址校准：用身份 + 大小把标签地址与当前媒体库对上。
+                // 地址只是缓存，换机/安全模式切换后自动重建，用户零感知（见 ADR 0006）。内置节流。
+                runCatching {
+                    com.example.yumoflatimagemanager.feature.tag.manager.TagAddressReconciler.reconcileIfDue(
+                        context = context,
+                        media = mediaContentManager.allImages + mediaContentManager.allVideos + mediaContentManager.allPrivateImages
+                    )
+                }
+
                 // 获取所有标签ID
                 val allTags = tagRepo.getAllTags().first()
                 val allTagIds = allTags.map { it.id } + listOf(-1L) // 包括未分类标签
@@ -1082,6 +1092,9 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             if (tagData != null) {
                 if (tagData.hashToPathMap.isNotEmpty()) {
                     return tagData.hashToPathMap.values.first()
+                }
+                if (tagData.hashToFilePathMap.isNotEmpty()) {
+                    return tagData.hashToFilePathMap.values.first()
                 }
                 if (tagData.mediaPaths.isNotEmpty()) {
                     return tagData.mediaPaths.first()

@@ -95,5 +95,7 @@ data class WatermarkConfig(
  */
 data class MigrationConfig(
     var isConfigMigrated: Boolean = false,
-    var isTagMigrationCompleted: Boolean = false
+    var isTagMigrationCompleted: Boolean = false,
+    // 标签地址回填（为已有身份补文件大小/文件路径槽）是否已完成，避免重复跑
+    var isTagAddressBackfillCompleted: Boolean = false
 )

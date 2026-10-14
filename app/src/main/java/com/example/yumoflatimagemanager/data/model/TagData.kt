@@ -38,10 +38,22 @@ data class TagData(
     var migrationStatus: MigrationStatus = MigrationStatus.NOT_STARTED,
     
     /**
-     * 哈希到路径的反向映射（用于显示和调试）
-     * key: SHA-256 哈希值，value: 原始文件路径
+     * 媒体ID 地址槽：哈希 → 媒体地址（content:// 形态）
+     * 与 hashToFilePathMap 共同构成"两个地址槽"：判定时命中任一即视为地址可用。
+     * 地址只是缓存，可随时由"媒体地址校准"重建。
      */
     var hashToPathMap: MutableMap<String, String> = mutableMapOf(),
+
+    /**
+     * 文件地址槽：哈希 → 文件路径（/storage/... 或 file:// 形态）
+     * 私密相册（安全模式）与被批量移动过的图片主要走这一形态。
+     */
+    var hashToFilePathMap: MutableMap<String, String> = mutableMapOf(),
+
+    /**
+     * 哈希 → 文件大小。用于地址校验与"按大小找回地址"（大小只作预过滤，不作裁决）。
+     */
+    var hashToFileSizeMap: MutableMap<String, Long> = mutableMapOf(),
     
     /**
      * 直接关联的媒体文件路径列表（旧方式，保留用于向后兼容和迁移）
@@ -102,20 +114,52 @@ data class TagData(
      * @param hash SHA-256 哈希值
      * @param path 可选的文件路径（用于反向映射）
      */
-    fun addImageHash(hash: String, path: String? = null) {
+    /**
+     * 添加图片哈希到标签
+     * @param hash SHA-256 哈希值
+     * @param address 可选地址，按形态写入对应槽位（content:// → 媒体ID槽，其余 → 文件路径槽）
+     * @param size 可选文件大小，用于后续地址校验与按大小找回
+     */
+    fun addImageHash(hash: String, address: String? = null, size: Long? = null) {
         imageHashes.add(hash)
-        if (path != null) {
-            hashToPathMap[hash] = path
+        if (address != null) {
+            recordAddress(hash, address)
+        }
+        if (size != null && size > 0) {
+            hashToFileSizeMap[hash] = size
         }
     }
-    
+
     /**
-     * 移除图片哈希
+     * 按地址形态写入对应槽位（不改动 imageHashes）
+     */
+    fun recordAddress(hash: String, address: String) {
+        if (address.startsWith("content://")) {
+            hashToPathMap[hash] = address
+        } else {
+            hashToFilePathMap[hash] = address
+        }
+    }
+
+    /**
+     * 该身份当前已知的全部地址（两个槽，可能为空或一条）
+     */
+    fun addressesOf(hash: String): List<String> {
+        val result = mutableListOf<String>()
+        hashToPathMap[hash]?.let { result.add(it) }
+        hashToFilePathMap[hash]?.let { result.add(it) }
+        return result
+    }
+
+    /**
+     * 移除图片哈希（连同它的地址与大小一起清理）
      * @param hash SHA-256 哈希值
      */
     fun removeImageHash(hash: String) {
         imageHashes.remove(hash)
         hashToPathMap.remove(hash)
+        hashToFilePathMap.remove(hash)
+        hashToFileSizeMap.remove(hash)
     }
 }
 

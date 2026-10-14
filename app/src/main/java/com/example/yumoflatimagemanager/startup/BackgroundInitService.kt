@@ -84,6 +84,13 @@ class BackgroundInitService : Service() {
                 android.util.Log.d("BackgroundInitService", "图片哈希缓存初始化完成")
             }
 
+            // 3.5 标签地址回填（一次性）：为已有身份补"文件大小 / 文件路径槽"。
+            // 只读文件属性、不解码图片，成本极低；标志位保证只跑一次。见 ADR 0006。
+            runCatching {
+                com.example.yumoflatimagemanager.feature.tag.manager.TagAddressBackfill
+                    .runIfNeeded(this@BackgroundInitService)
+            }
+
             // 4. HanLP 拼音引擎预热（多音字搜索主引擎，词典惰性加载较重，提前后台加载；
             //    失败自动走 pinyin4j 兜底，搜索功能不中断）
             runCatching {
