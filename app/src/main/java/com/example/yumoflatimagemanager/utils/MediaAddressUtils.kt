@@ -19,6 +19,11 @@ object MediaAddressUtils {
     /**
      * 取地址对应文件的大小（字节）；拿不到返回 -1。
      * 支持 content://、file:// 与裸文件路径三种形态。
+     *
+     * 三级兜底（见 ADR 0010）：statSize → MediaStore `_SIZE` 列 → 直接读文件长度。
+     * 为什么要这么多级：尺寸是大小预筛门的承重数据，而门的正确性依赖它完整；早期只走 statSize，
+     * 部分 provider 返回 UNKNOWN_LENGTH(-1) 就静默记成"缺尺寸"，真机上积累了 171 条残缺身份。
+     * 拿不到时用 `Log.w` 明确记录——不静默兜底。
      */
     fun fileSizeOf(context: Context, uri: Uri): Long {
         // 裸文件路径（updateMediaPath 写入的形态）
@@ -31,12 +36,44 @@ object MediaAddressUtils {
                 -1L
             }
         }
-        return try {
-            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+
+        // 一级：statSize（O(1)，不解码、不读文件内容）
+        try {
+            val size = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+            if (size > 0) return size
         } catch (e: Exception) {
-            Log.d(TAG, "取文件大小失败：$uri (${e.message})")
-            -1L
+            Log.w(TAG, "取文件大小失败（statSize）：$uri (${e.message})")
         }
+
+        // 二级：MediaStore 的 _SIZE 列
+        try {
+            context.contentResolver.query(
+                uri, arrayOf(MediaStore.MediaColumns.SIZE), null, null, null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                    if (idx >= 0) {
+                        val value = cursor.getLong(idx)
+                        if (value > 0) return value
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "取文件大小失败（_SIZE 列）：$uri (${e.message})")
+        }
+
+        // 三级：file:// 与裸路径形态的直接读取
+        uri.path?.let { path ->
+            try {
+                val file = File(path)
+                if (file.exists() && file.length() > 0) return file.length()
+            } catch (_: Exception) {
+            }
+        }
+
+        // 明确记录缺口：这条身份将退化为"只靠地址"
+        Log.w(TAG, "取文件大小最终失败，该身份将缺尺寸（退化为只靠地址）：$uri")
+        return -1L
     }
 
     /**
@@ -59,7 +96,7 @@ object MediaAddressUtils {
                 }
             }
         } catch (e: Exception) {
-            Log.d(TAG, "解析文件路径失败：$uri (${e.message})")
+            Log.w(TAG, "解析文件路径失败（该身份将只有媒体ID槽）：$uri (${e.message})")
             null
         }
     }

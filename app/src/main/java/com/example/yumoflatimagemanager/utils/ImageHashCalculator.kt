@@ -22,14 +22,24 @@ object ImageHashCalculator {
     private const val TAG = "ImageHashCalculator"
 
     /**
+     * 保真档的最大解码内存：解码后字节数 ≤ 它就走全分辨率 + 分带保真（字节流与旧实现逐字节相同 → 老档案不失效）。
+     * 这是"愿意为保住老档案付出的单张原生峰值上限"，与运行时可分配内存无关——必须是固定常量，
+     * 否则同一张图在不同设备上会走进不同分支、算出不同身份，破坏"换机后仍能对上"这一前提。
+     */
+    private const val MAX_EXACT_DECODE_BYTES = 128L * 1024 * 1024
+
+    /** 降采样档的解码目标（≈4MP）：身份只需要稳定，不需要高分辨率 */
+    private const val DOWNSAMPLE_TARGET_BYTES = 16L * 1024 * 1024
+
+    /** 分带的单带目标字节数：决定 Java 堆侧的峰值（原生侧的峰值由整张解码决定） */
+    private const val BAND_TARGET_BYTES = 4L * 1024 * 1024
+
+    /**
      * 计算图片的 SHA-256 哈希值
      */
     suspend fun calculateImageHash(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
         try {
-            val inputStream: InputStream? = context.contentResolver.openInputStream(uri)
-            inputStream?.use { stream ->
-                calculateHashFromStream(stream)
-            }
+            hashStream { context.contentResolver.openInputStream(uri) }
         } catch (e: Exception) {
             Log.e(TAG, "计算图片哈希失败：uri=$uri", e)
             null
@@ -46,14 +56,93 @@ object ImageHashCalculator {
                 Log.e(TAG, "文件不存在：$filePath")
                 return@withContext null
             }
-            val inputStream = file.inputStream()
-            inputStream.use { stream ->
-                calculateHashFromStream(stream)
-            }
+            hashStream { file.inputStream() }
         } catch (e: Exception) {
             Log.e(TAG, "计算图片哈希失败：path=$filePath", e)
             null
         }
+    }
+
+    /**
+     * 从"可重复打开的流"计算 SHA-256。
+     *
+     * 两遍读：第一遍 `inJustDecodeBounds` 只读尺寸（零像素内存），据此决定是否降采样；
+     * 第二遍才真正解码。content:// 与文件路径都能重复打开，所以用函数式供流而不是复用同一个 InputStream
+     * （decodeStream 会吃掉流，第二遍就读不到了）。
+     */
+    private fun hashStream(openStream: () -> InputStream?): String {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        openStream()?.use { BitmapFactory.decodeStream(it, null, bounds) }
+
+        val sample = computeInSampleSize(bounds.outWidth, bounds.outHeight)
+        val options = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inJustDecodeBounds = false
+            inSampleSize = sample
+        }
+        val bitmap = openStream()?.use { BitmapFactory.decodeStream(it, null, options) }
+            ?: throw IllegalStateException("无法解码图片为 Bitmap")
+
+        return try {
+            sha256OfBitmap(bitmap)
+        } finally {
+            if (!bitmap.isRecycled) bitmap.recycle()
+        }
+    }
+
+    /**
+     * 解码采样率：≤ 保真阈值 → 1（不降采样，字节流与旧实现相同）；超过 → 优先降采样档的目标。
+     *
+     * 只走 2 的幂：BitmapFactory 会把非 2 的幂向下取整到 2 的幂，若按"刚够"的数值申请，
+     * 实际会解出比预期更大的图（例如申请 53 被舍成 32）。
+     */
+    private fun computeInSampleSize(width: Int, height: Int): Int {
+        if (width <= 0 || height <= 0) return 1
+        if (decodedBytes(width, height, 1) <= MAX_EXACT_DECODE_BYTES) return 1
+        var sample = 1
+        while (decodedBytes(width, height, sample) > DOWNSAMPLE_TARGET_BYTES) {
+            sample *= 2
+        }
+        return sample
+    }
+
+    private fun decodedBytes(width: Int, height: Int, sample: Int): Long =
+        (width.toLong() / sample) * (height.toLong() / sample) * 4L
+
+    /**
+     * 分带计算 SHA-256：Java 堆峰值 ≈ 一条带（BAND_TARGET_BYTES），原生峰值 = 整张解码。
+     *
+     * 为什么用 `createBitmap` 取带 + `copyPixelsToBuffer`，而不是 `getPixels` 手工打包字节：
+     * ARGB_8888 的 rowBytes = width × 4（无行填充），取带后逐带拷贝拼起来的字节流与整图一次性拷贝
+     * 逐字节相同；而手工打包必须猜内部字节序（Skia 的 kN32 是 RGBA_8888，与 `getPixels` 返回的
+     * ARGB int 不同），一旦猜错就会让全库老档案失效。复用同一个 API 则不需要任何字节序假设。
+     */
+    private fun sha256OfBitmap(bitmap: Bitmap): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val width = bitmap.width
+        val height = bitmap.height
+        if (width <= 0 || height <= 0) throw IllegalStateException("位图尺寸非法：$width×$height")
+
+        val rowBytes = width.toLong() * 4
+        val bandRows = (BAND_TARGET_BYTES / rowBytes).toInt().coerceIn(1, height)
+        val buffer = java.nio.ByteBuffer.allocate((rowBytes * bandRows).toInt())
+
+        var y = 0
+        while (y < height) {
+            val rows = minOf(bandRows, height - y)
+            // 整图就是一条带时直接用原图，省掉一次多余的拷贝
+            val band = if (y == 0 && rows == height) bitmap
+            else Bitmap.createBitmap(bitmap, 0, y, width, rows)
+            try {
+                buffer.clear()
+                band.copyPixelsToBuffer(buffer)
+                digest.update(buffer.array(), 0, buffer.position())
+            } finally {
+                if (band !== bitmap && !band.isRecycled) band.recycle()
+            }
+            y += rows
+        }
+        return digest.digest().toHexString()
     }
 
     /**
@@ -246,37 +335,11 @@ object ImageHashCalculator {
     }
 
     /**
-     * 从输入流计算 SHA-256 哈希值
-     */
-    private fun calculateHashFromStream(stream: InputStream): String {
-        val options = BitmapFactory.Options().apply {
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-            inJustDecodeBounds = false
-        }
-        val bitmap = BitmapFactory.decodeStream(stream, null, options)
-            ?: throw IllegalStateException("无法解码图片为 Bitmap")
-
-        val byteCount = bitmap.byteCount
-        val buffer = java.nio.ByteBuffer.allocate(byteCount)
-        bitmap.copyPixelsToBuffer(buffer)
-        if (!bitmap.isRecycled) bitmap.recycle()
-
-        val sha256 = MessageDigest.getInstance("SHA-256")
-        val hashBytes = sha256.digest(buffer.array())
-        return hashBytes.toHexString()
-    }
-
-    /**
-     * 计算 Bitmap 的 SHA-256 哈希值
+     * 计算 Bitmap 的 SHA-256 哈希值（与流式入口共用同一套分带实现）
      */
     suspend fun calculateHashFromBitmap(bitmap: Bitmap): String = withContext(Dispatchers.IO) {
         try {
-            val byteCount = bitmap.byteCount
-            val buffer = java.nio.ByteBuffer.allocate(byteCount)
-            bitmap.copyPixelsToBuffer(buffer)
-            val sha256 = MessageDigest.getInstance("SHA-256")
-            val hashBytes = sha256.digest(buffer.array())
-            hashBytes.toHexString()
+            sha256OfBitmap(bitmap)
         } catch (e: Exception) {
             Log.e(TAG, "计算 Bitmap 哈希失败", e)
             throw e

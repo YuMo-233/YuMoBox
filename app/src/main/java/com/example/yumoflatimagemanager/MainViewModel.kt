@@ -667,7 +667,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
 
         // 诊断日志：预筛跳过与身份计算明细（含耗时），便于一眼判断慢在哪个环节
         if (filters.isNotEmpty() || excludes.isNotEmpty()) {
-            Log.d("MainViewModel", "标签筛选明细：预筛跳过 ${stats.prefilterSkipped} 条，身份计算 ${stats.identityComputed} 条，耗时 ${System.currentTimeMillis() - startMs}ms")
+            Log.d("MainViewModel", "标签筛选明细：预筛跳过 ${stats.prefilterSkipped} 条，身份计算 ${stats.identityComputed} 条，内存不足跳过 ${stats.oomSkipped} 条，耗时 ${System.currentTimeMillis() - startMs}ms")
         }
 
         return result
@@ -719,8 +719,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             return false
         }
 
-        val identity = VideoIdentityUtils
-            .identityOf(context, image.uri, image.isVideo, image.size) ?: return false
+        val identity = identityOrNull(image, stats, "集合判定") ?: return false
         stats?.let { it.identityComputed++ }
         return allTags.any { tagData -> tagHasIdentity(tagData, identity, image.size) }
     }
@@ -745,8 +744,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             return false
         }
 
-        val identity = VideoIdentityUtils
-            .identityOf(context, image.uri, image.isVideo, image.size) ?: return false
+        val identity = identityOrNull(image, stats, "标签判定") ?: return false
         stats.identityComputed++
         return effectiveTagIdsPerFilter.all { tagIdSet ->
             tagIdSet.any { tagId ->
@@ -755,33 +753,77 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         }
     }
 
-    /** 筛选过程的统计（诊断用：预筛跳过了多少条、真正算了多少身份） */
+    /** 筛选过程的统计（诊断用：预筛跳过了多少条、真正算了多少身份、内存不足跳过多少条） */
     private class FilterStats {
         var prefilterSkipped = 0
         var identityComputed = 0
+        var oomSkipped = 0
     }
 
     /**
+     * 计算条目身份；内存不足时**可见地**跳过（返回 null，调用方按"不是成员"处理），其它异常照抛。
+     *
+     * 只降级 `OutOfMemoryError`：它是 Error，`catch (Exception)` 接不住，而这正是
+     * "点标签没反应 → 闪退"的直接机制。不捕 `CancellationException`——吞掉它会让协程取消失效。
+     * 降级必须可见：`Log.w` + 计入统计，不静默。
+     */
+    private suspend fun identityOrNull(image: ImageItem, stats: FilterStats?, where: String): String? =
+        try {
+            VideoIdentityUtils.identityOf(context, image.uri, image.isVideo, image.size)
+        } catch (e: Throwable) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            if (e is OutOfMemoryError) {
+                if (stats != null) stats.oomSkipped++
+                Log.w("MainViewModel", "内存不足，跳过 1 条（$where）：${e.message}")
+                null
+            } else throw e
+        }
+
+    /**
      * 大小预筛门：判定"该条目在尺寸上不可能属于该标签集合"，用于跳过身份计算。
-     * 前提是"同内容必同大小"（ADR 0006）；只有集合内所有身份都记录了尺寸时才启用，
-     * 任一身份缺尺寸 → 整门作废（安全阀：宁可慢，也不误判）。
+     * 前提是"同内容必同大小"（ADR 0006）。
+     *
+     * **残缺身份不参与候选**（ADR 0010）：缺尺寸的身份（原件已删除、或安全模式打标签时取不到大小）
+     * 只保留"地址"这一级能力，不进候选尺寸集。早期实现是"任一身份缺尺寸 → 整门作废"，真机上
+     * 48/173 个标签被 171 条残缺记录一举击穿，退化成对全库逐项算身份（分钟级 + OOM）。
+     * 只有当一条完整身份都没有时才作废——那时确实没有可用的候选尺寸。
      */
     private class SizeGate(private val sizes: Set<Long>, private val complete: Boolean) {
         fun canSkip(itemSize: Long): Boolean =
             complete && itemSize > 0 && itemSize !in sizes
     }
 
-    /** 收集标签集合的候选尺寸并检查完整性 */
+    /** 收集标签集合的候选尺寸（只收完整身份） */
     private fun buildSizeGate(tagIds: Set<Long>, allTags: List<TagData>): SizeGate {
         if (tagIds.isEmpty()) return SizeGate(emptySet(), false)
         val sizes = HashSet<Long>()
+        var incomplete = 0
         for (tag in allTags) {
             if (tag.id !in tagIds) continue
             for (hash in tag.imageHashes) {
                 val size = tag.hashToFileSizeMap[hash]
-                if (size == null || size <= 0) return SizeGate(emptySet(), false)
+                if (size == null || size <= 0) {
+                    incomplete++
+                    continue
+                }
                 sizes.add(size)
             }
+        }
+        if (sizes.isEmpty()) {
+            if (incomplete > 0) {
+                Log.w(
+                    "MainViewModel",
+                    "大小预筛：标签集合 $tagIds 的 $incomplete 条身份全部残缺（无尺寸）→ 门作废，本集合无法预筛"
+                )
+            }
+            return SizeGate(emptySet(), false)
+        }
+        if (incomplete > 0) {
+            // 缺口可见：不静默兜底，明确告知有多少条被降级为"只靠地址"
+            Log.w(
+                "MainViewModel",
+                "大小预筛：标签集合 $tagIds 有 $incomplete 条残缺身份被忽略（完整候选尺寸 ${sizes.size} 个）"
+            )
         }
         return SizeGate(sizes, true)
     }

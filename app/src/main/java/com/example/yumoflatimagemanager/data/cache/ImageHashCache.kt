@@ -31,7 +31,10 @@ object ImageHashCache {
     
     // 内存缓存配置
     private const val MAX_MEMORY_CACHE_SIZE = 1000 // 最多缓存 1000 个哈希值
-    private const val CACHE_EXPIRY_TIME_MS = 7 * 24 * 60 * 60 * 1000L // 缓存有效期 7 天
+
+    // 说明：这里**没有**时间过期（见 ADR 0010）。这是**内容哈希**——内容不变，哈希就不变，
+    // 不该按时间失效。曾经有一条"7 天内有效"的规则，它会让全库身份每 7 天重算一遍，
+    // 正是真机上大图 OOM 的直接触发点。文件被改写造成的失效由"文件大小是否变化"兜住。
     
     // 命中/未命中计数器
     private var hitCount = AtomicLong(0)
@@ -89,18 +92,18 @@ object ImageHashCache {
         val cachedResult = getCachedHash(path)
         if (cachedResult != null) {
             val (hash, timestamp, fileSize) = cachedResult
-            
+
             // 检查文件是否被修改
             val currentFileSize = getFileSize(uri, context)
-            if (currentFileSize == fileSize && isCacheValid(timestamp)) {
-                Log.d(TAG, "持久化缓存命中：$path")
+            if (currentFileSize > 0 && currentFileSize == fileSize) {
+                Log.w(TAG, "持久化缓存命中：$path")
                 hitCount.incrementAndGet()
                 // 添加到内存缓存
                 memoryCache.put(path, hash)
                 return@withContext hash
             } else {
-                // 文件已修改或缓存过期，删除旧缓存
-                Log.d(TAG, "缓存失效（文件修改或过期），重新计算：$path")
+                // 文件已修改（大小不符）或大小取不到，删除旧缓存
+                Log.w(TAG, "缓存失效（文件大小不符或取不到），重新计算：$path")
                 removeCache(path)
             }
         }
@@ -138,12 +141,12 @@ object ImageHashCache {
             val file = File(filePath)
             val currentFileSize = if (file.exists()) file.length() else -1
             
-            if (currentFileSize == fileSize && isCacheValid(timestamp)) {
-                Log.d(TAG, "持久化缓存命中：$filePath")
+            if (currentFileSize > 0 && currentFileSize == fileSize) {
+                Log.w(TAG, "持久化缓存命中：$filePath")
                 memoryCache.put(filePath, hash)
                 return@withContext hash
             } else {
-                Log.d(TAG, "缓存失效，重新计算：$filePath")
+                Log.w(TAG, "缓存失效（文件大小不符或取不到），重新计算：$filePath")
                 removeCache(filePath)
             }
         }
@@ -229,27 +232,14 @@ object ImageHashCache {
     }
     
     /**
-     * 检查缓存是否有效
+     * 获取文件大小（走统一入口：statSize → MediaStore `_SIZE` → 文件长度）
+     *
+     * 旧实现用 `File(uri.path).length()`——content:// URI 的 path 形如
+     * `/external/images/media/12345`，不是真实文件路径，于是**永远返回 -1**，
+     * 使"文件大小是否变化"的校验形同虚设（见 ADR 0010）。
      */
-    private fun isCacheValid(timestamp: Long): Boolean {
-        val currentTime = System.currentTimeMillis()
-        return (currentTime - timestamp) < CACHE_EXPIRY_TIME_MS
-    }
-    
-    /**
-     * 获取文件大小
-     */
-    private fun getFileSize(uri: Uri, context: Context): Long {
-        return try {
-            val inputStream = context.contentResolver.openInputStream(uri)
-            inputStream?.use {
-                val file = File(uri.path ?: return 0)
-                if (file.exists()) file.length() else -1
-            } ?: -1
-        } catch (e: Exception) {
-            -1
-        }
-    }
+    private fun getFileSize(uri: Uri, context: Context): Long =
+        com.example.yumoflatimagemanager.utils.MediaAddressUtils.fileSizeOf(context, uri)
     
     /**
      * 获取缓存统计信息

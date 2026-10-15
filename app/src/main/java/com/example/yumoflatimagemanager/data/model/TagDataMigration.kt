@@ -7,7 +7,6 @@ import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.local.AppDatabase
 import com.example.yumoflatimagemanager.data.model.TagData.ReferencedTag
 import com.example.yumoflatimagemanager.data.model.TagData.ParentReference
-import com.example.yumoflatimagemanager.utils.ImageHashCalculator
 import com.example.yumoflatimagemanager.data.cache.ImageHashCache
 
 /**
@@ -298,10 +297,11 @@ object TagDataMigration {
             
             @Suppress("DEPRECATION", "kotlin:S1874")
             Log.d(TAG, "开始遍历 ${tagData.mediaPaths.size} 个路径")
+            val unmigratablePaths = mutableListOf<String>()
             for ((index, path) in tagData.mediaPaths.withIndex()) {
                 try {
                     Log.d(TAG, "处理路径 [$index/${tagData.mediaPaths.size}]: $path")
-                    
+
                     // 检查是否是 content:// URI
                     val uri = if (path.startsWith("content://")) {
                         android.net.Uri.parse(path)
@@ -309,75 +309,73 @@ object TagDataMigration {
                         // 如果是普通文件路径，转换为 file:// URI
                         val file = java.io.File(path)
                         if (!file.exists()) {
-                            Log.w(TAG, "文件不存在，跳过：$path")
-                            failedPaths.add(path)
+                            Log.w(TAG, "文件不存在（按终态处理，仅保留地址）：$path")
+                            unmigratablePaths.add(path)
                             continue
                         }
                         android.net.Uri.fromFile(file)
                     }
-                    
-                    // 计算哈希值
-                    Log.d(TAG, "URI 存在，开始计算哈希：$path")
-                    val hash = ImageHashCalculator.calculateImageHash(context, uri)
-                    
+
+                    // 按媒体类型分派身份算法：图片 SHA-256 / 视频封面帧 dHash（ADR 0006）。
+                    // 旧实现无差别调 calculateImageHash，把视频当图片解码 → 必然失败 → needsMigration 永远为 true
+                    val isVideo = isVideoAddress(path)
+                    val fileSize = com.example.yumoflatimagemanager.utils.MediaAddressUtils.fileSizeOf(context, uri)
+                    val hash = com.example.yumoflatimagemanager.utils.VideoIdentityUtils
+                        .identityOf(context, uri, isVideo, fileSize)
+
                     if (hash != null) {
-                        // 添加到标签的哈希集合
-                        tagData.addImageHash(hash, path)
-                        
-                        // 更新缓存
-                        val fileSize = try {
-                            context.contentResolver.openFileDescriptor(uri, "r")?.use { fd ->
-                                // 使用 FileDescriptor 获取文件大小
-                                val fileInputStream = java.io.FileInputStream(fd.fileDescriptor)
-                                val available = fileInputStream.available()
-                                fileInputStream.close()
-                                available.toLong()
-                            } ?: 0L
-                        } catch (e: Exception) {
-                            Log.w(TAG, "获取文件大小失败：$path", e)
-                            0L
-                        }
+                        // 添加到标签的哈希集合（尺寸一起落盘：大小预筛门依赖它完整）
+                        tagData.addImageHash(hash, path, if (fileSize > 0) fileSize else null)
                         ImageHashCache.cacheHash(path, hash, System.currentTimeMillis(), fileSize)
-                        
+
                         successCount++
-                        Log.d(TAG, "成功计算哈希：path=$path, hash=${hash.take(16)}...")
+                        Log.d(TAG, "成功计算身份：path=$path, isVideo=$isVideo, hash=${hash.take(16)}...")
                     } else {
-                        Log.e(TAG, "计算哈希失败：$path")
-                        failedPaths.add(path)
+                        // 算不出身份＝**终态**（视频取不到帧、文件损坏/云占位等），不是失败：
+                        // 当成失败保留的话 needsMigration 永远为 true，每次点击都白跑一遍注定失败的迁移。
+                        // 退化为"只靠地址"与虚拟相册那条路一致，图不会掉出标签（地址行在 Room 里不会被动）。
+                        Log.w(TAG, "无法计算内容身份（按终态处理，仅保留地址）：$path")
+                        unmigratablePaths.add(path)
                     }
-                    
-                } catch (e: Exception) {
-                    Log.e(TAG, "迁移路径失败：path=$path", e)
-                    failedPaths.add(path)
+
+                } catch (e: Throwable) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    if (e is OutOfMemoryError) {
+                        Log.w(TAG, "迁移中内存不足，按终态处理（仅保留地址）：$path (${e.message})")
+                        unmigratablePaths.add(path)
+                    } else if (e is Exception) {
+                        Log.e(TAG, "迁移路径失败：path=$path", e)
+                        failedPaths.add(path)
+                    } else throw e
                 }
             }
             
-            Log.d(TAG, "路径遍历完成：成功=$successCount, 失败=${failedPaths.size}")
-            
-            // 5. 更新迁移状态
+            Log.d(TAG, "路径遍历完成：成功=$successCount, 失败=${failedPaths.size}, 终态=${unmigratablePaths.size}")
+
+            // 5. 更新迁移状态：终态项不算失败，迁移到此收敛
             if (failedPaths.isEmpty()) {
                 tagData.migrationStatus = MigrationStatus.COMPLETED
                 tagData.needsMigration = false
-                
-                // 迁移完成后，清空 mediaPaths（因为已经全部转换为 imageHashes）
+
+                // 迁移完成后，清空 mediaPaths（已全部转换为 imageHashes，或按终态处理只保留地址）
                 @Suppress("DEPRECATION")
                 tagData.mediaPaths.clear()
-                
-                Log.d(TAG, "标签 ID=$tagId 迁移完成，成功：$successCount")
+
+                Log.w(TAG, "标签 ID=$tagId 迁移完成：成功=$successCount，终态（无法算身份、保留地址）=${unmigratablePaths.size}")
             } else {
                 tagData.migrationStatus = MigrationStatus.PARTIAL_SUCCESS
-                
-                // 部分成功时，移除已迁移的路径
+
+                // 部分成功时，移除已迁移的路径与终态项（只留下真失败的，下次重试）
                 @Suppress("DEPRECATION")
-                tagData.mediaPaths.removeAll { path -> 
-                    !failedPaths.contains(path) 
+                tagData.mediaPaths.removeAll { path ->
+                    !failedPaths.contains(path)
                 }
-                
+
                 // 如果还有未迁移的路径，保持 needsMigration 为 true
                 @Suppress("DEPRECATION")
                 tagData.needsMigration = tagData.mediaPaths.isNotEmpty()
-                
-                Log.w(TAG, "标签 ID=$tagId 部分迁移成功，成功：$successCount, 失败：${failedPaths.size}")
+
+                Log.w(TAG, "标签 ID=$tagId 部分迁移成功，成功：$successCount, 失败：${failedPaths.size}, 终态：${unmigratablePaths.size}")
             }
             
             // 6. 保存标签数据
@@ -483,4 +481,16 @@ object TagDataMigration {
         val failedTags: Int,
         val failedTagIds: List<Long> = emptyList()
     )
+
+    /**
+     * 该地址是否指向视频（用于按媒体类型分派身份算法）。
+     * MediaStore 的视频 URI 形如 `content://media/external/video/media/<id>`；
+     * file:// 形态则靠扩展名兜底（隐藏目录里的视频没有媒体 ID）。
+     */
+    private fun isVideoAddress(path: String): Boolean {
+        if (path.contains("/video/media/")) return true
+        val name = path.substringAfterLast('/', "").substringBefore('?').lowercase()
+        return name.endsWith(".mp4") || name.endsWith(".mov") || name.endsWith(".webm") ||
+            name.endsWith(".mkv") || name.endsWith(".3gp") || name.endsWith(".avi") || name.endsWith(".m4v")
+    }
 }

@@ -87,10 +87,8 @@ data class ImageDetailInfo(
     val latitude: Double?,
     val longitude: Double?,
     val address: String = "",
-    val tags: List<String> = emptyList(),
-    val histogramR: IntArray?,
-    val histogramG: IntArray?,
-    val histogramB: IntArray?
+    val tags: List<String> = emptyList()
+    // 直方图不再随信息一起返回：它由 startHistogram() 异步补算到视图上（见该类注释）
 )
 
 /**
@@ -107,6 +105,7 @@ class PhotoViewerActivity : AppCompatActivity() {
     // Info panel
     private var isInfoPanelVisible = false
     private var infoPanelJob: Job? = null
+    private var histogramJob: Job? = null
     private val infoScope = CoroutineScope(Dispatchers.Main)
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -259,7 +258,84 @@ class PhotoViewerActivity : AppCompatActivity() {
             }
             if (isInfoPanelVisible && currentPosition == imageUris.indexOf(uri)) {
                 populateInfoPanel(info)
+                startHistogram(uri)
             }
+        }
+    }
+
+    /**
+     * 直方图异步补算：文本信息先上屏，直方图算完再补一行。
+     *
+     * 直方图是信息面板里唯一需要"再解码一次图片"的项目；即便已用 inSampleSize 降到 ~200px，
+     * 取像素仍要一次真实解码。放到首帧里，一张大图就能把整个面板拖住，所以拆到后台。
+     */
+    private fun startHistogram(uri: Uri) {
+        histogramJob?.cancel()
+        // 先隐藏，避免显示上一张图的直方图
+        findViewById<LinearLayout>(R.id.row_histogram).isVisible = false
+        histogramJob = infoScope.launch {
+            val bins = withContext(Dispatchers.IO) { computeHistogram(uri) } ?: return@launch
+            if (!isInfoPanelVisible || currentPosition != imageUris.indexOf(uri)) return@launch
+            findViewById<HistogramView>(R.id.histogram_view).setHistogram(bins[0], bins[1], bins[2])
+            findViewById<LinearLayout>(R.id.row_histogram).isVisible = true
+        }
+    }
+
+    /**
+     * 计算直方图（64 桶 × RGB）。失败返回 null —— 直方图缺失不影响面板其余信息。
+     * 先 inJustDecodeBounds 读尺寸（零像素内存），再按 maxDim 降采样解码。
+     */
+    private fun computeHistogram(uri: Uri): Array<IntArray>? {
+        return try {
+            val boundsOpts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use { stream ->
+                android.graphics.BitmapFactory.decodeStream(stream, null, boundsOpts)
+            }
+            val bw = boundsOpts.outWidth
+            val bh = boundsOpts.outHeight
+            if (bw <= 0 || bh <= 0) return null
+
+            val maxDim = 200
+            val sampleSize = maxOf(1, kotlin.math.ceil(kotlin.math.max(bw.toDouble(), bh.toDouble()) / maxDim).toInt())
+            val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val bitmap = contentResolver.openInputStream(uri)?.use { stream ->
+                android.graphics.BitmapFactory.decodeStream(stream, null, opts)
+            } ?: return null
+
+            try {
+                val pixels = IntArray(bitmap.width * bitmap.height)
+                bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                val r = IntArray(256)
+                val g = IntArray(256)
+                val b = IntArray(256)
+                for (p in pixels) {
+                    r[Color.red(p)]++
+                    g[Color.green(p)]++
+                    b[Color.blue(p)]++
+                }
+                val bins = 64
+                val rB = IntArray(bins)
+                val gB = IntArray(bins)
+                val bB = IntArray(bins)
+                val binSize = 256 / bins
+                for (i in 0 until bins) {
+                    for (j in 0 until binSize) {
+                        val idx = i * binSize + j
+                        if (idx < 256) {
+                            rB[i] += r[idx]
+                            gB[i] += g[idx]
+                            bB[i] += b[idx]
+                        }
+                    }
+                }
+                arrayOf(rB, gB, bB)
+            } finally {
+                if (!bitmap.isRecycled) bitmap.recycle()
+            }
+        } catch (e: Throwable) {
+            // 用 try/catch(Throwable)：解码大图时 OutOfMemoryError 是 Error，catch(Exception) 接不住
+            android.util.Log.w("PhotoViewer", "直方图计算失败（不影响其余信息）：${e.message}")
+            null
         }
     }
 
@@ -278,9 +354,6 @@ class PhotoViewerActivity : AppCompatActivity() {
         var iso: String? = null
         var latitude: Double? = null
         var longitude: Double? = null
-        var histogramR: IntArray? = null
-        var histogramG: IntArray? = null
-        var histogramB: IntArray? = null
         var tags: List<String> = emptyList()
 
         try {
@@ -419,9 +492,13 @@ class PhotoViewerActivity : AppCompatActivity() {
                         }
                     }
                 }
-            } catch (e: Exception) {
-                android.util.Log.e("PhotoViewer", "Failed to query tags: ${e.message}")
-                emptyList()
+            } catch (e: Throwable) {
+                // 只降级 OutOfMemoryError（Error，catch(Exception) 接不住；这正是详情页 4 次闪退的机制）
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                if (e is OutOfMemoryError) {
+                    android.util.Log.w("PhotoViewer", "标签查询内存不足，退化为路径匹配：${e.message}")
+                    emptyList()
+                } else throw e
             }
         }
 
@@ -444,57 +521,9 @@ class PhotoViewerActivity : AppCompatActivity() {
             }
         }
 
-        // Histogram - 使用 inSampleSize 避免大圖 OOM
-        try {
-            // 先讀邊界
-            val boundsOpts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            contentResolver.openInputStream(uri)?.use { stream ->
-                android.graphics.BitmapFactory.decodeStream(stream, null, boundsOpts)
-            }
-            val bw = boundsOpts.outWidth
-            val bh = boundsOpts.outHeight
-            if (bw > 0 && bh > 0) {
-                val maxDim = 200
-                val sampleSize = maxOf(1, kotlin.math.ceil(kotlin.math.max(bw.toDouble(), bh.toDouble()) / maxDim).toInt())
-                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sampleSize }
-                val bitmap = contentResolver.openInputStream(uri)?.use { stream ->
-                    android.graphics.BitmapFactory.decodeStream(stream, null, opts)
-                }
-                if (bitmap != null) {
-                    val pixels = IntArray(bitmap.width * bitmap.height)
-                    bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-                    val r = IntArray(256)
-                    val g = IntArray(256)
-                    val b = IntArray(256)
-                    for (p in pixels) {
-                        r[Color.red(p)]++
-                        g[Color.green(p)]++
-                        b[Color.blue(p)]++
-                    }
-                    val bins = 64
-                    val rB = IntArray(bins)
-                    val gB = IntArray(bins)
-                    val bB = IntArray(bins)
-                    val binSize = 256 / bins
-                    for (i in 0 until bins) {
-                        for (j in 0 until binSize) {
-                            val idx = i * binSize + j
-                            if (idx < 256) {
-                                rB[i] += r[idx]
-                                gB[i] += g[idx]
-                                bB[i] += b[idx]
-                            }
-                        }
-                    }
-                    histogramR = rB
-                    histogramG = gB
-                    histogramB = bB
-                    bitmap.recycle()
-                }
-            }
-        } catch (e: Exception) {
-            android.util.Log.e("PhotoViewer", "Failed to compute histogram: ${e.message}")
-        }
+        // Histogram：不在这里算。它是唯一需要"再解码一次图片"的项目，大图（解码可达数百 MB）
+        // 即便已降采样到 ~200px 也仍要一次真实解码；放进首帧会让整个信息面板被一张大图拖住。
+        // 改为 populateInfoPanel 之后由 startHistogram() 后台补（用户要求：先显示能显示的，直方图慢慢生成）。
 
         return ImageDetailInfo(
             fileName = fileName,
@@ -512,10 +541,7 @@ class PhotoViewerActivity : AppCompatActivity() {
             latitude = latitude,
             longitude = longitude,
             address = address,
-            tags = tags,
-            histogramR = histogramR,
-            histogramG = histogramG,
-            histogramB = histogramB
+            tags = tags
         )
     }
 
@@ -589,26 +615,23 @@ class PhotoViewerActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.value_params).text = paramStr
         rowParams.isVisible = info.cameraMake != null || info.cameraModel != null
 
-        // Histogram
+        // Histogram：本帧先隐藏，由 startHistogram() 后台算完再补上
         val rowHistogram = findViewById<LinearLayout>(R.id.row_histogram)
-        val hasHistogram = info.histogramR != null
-        rowHistogram.isVisible = hasHistogram
-        if (hasHistogram) {
-            val hv = findViewById<HistogramView>(R.id.histogram_view)
-            hv.setHistogram(info.histogramR!!, info.histogramG!!, info.histogramB!!)
+        rowHistogram.isVisible = false
 
-            // EXIF params row
-            val rowExif = findViewById<LinearLayout>(R.id.row_exif_params)
-            val hasExifData = info.focalLength != null || info.aperture != null ||
-                info.shutterSpeed != null || info.iso != null
-            rowExif.isVisible = hasExifData
-            if (hasExifData) {
-                findViewById<TextView>(R.id.exif_focal_length).text = info.focalLength ?: "-"
-                findViewById<TextView>(R.id.exif_aperture).text = info.aperture ?: "-"
-                findViewById<TextView>(R.id.exif_shutter).text = info.shutterSpeed ?: "-"
-                findViewById<TextView>(R.id.exif_iso).text = info.iso?.let { "ISO $it" } ?: "-"
-                findViewById<TextView>(R.id.exif_ev).text = "EV 0"
-            }
+        // EXIF params row
+        // 原来这一行被嵌在 hasHistogram 里：直方图缺失时，连焦距/光圈/快门/ISO 都不显示。
+        // 两者本无关系，拆出来。
+        val rowExif = findViewById<LinearLayout>(R.id.row_exif_params)
+        val hasExifData = info.focalLength != null || info.aperture != null ||
+            info.shutterSpeed != null || info.iso != null
+        rowExif.isVisible = hasExifData
+        if (hasExifData) {
+            findViewById<TextView>(R.id.exif_focal_length).text = info.focalLength ?: "-"
+            findViewById<TextView>(R.id.exif_aperture).text = info.aperture ?: "-"
+            findViewById<TextView>(R.id.exif_shutter).text = info.shutterSpeed ?: "-"
+            findViewById<TextView>(R.id.exif_iso).text = info.iso?.let { "ISO $it" } ?: "-"
+            findViewById<TextView>(R.id.exif_ev).text = "EV 0"
         }
 
         // Path
