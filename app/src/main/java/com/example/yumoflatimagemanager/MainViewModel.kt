@@ -461,9 +461,16 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 val current = images
                 val filters = _tagViewModel.activeTagFilterIds
                 val excludes = _tagViewModel.excludedTagIds
-                
-                // 构建当前过滤状态键
-                val currentFilterState = "${filters.sorted()}_${excludes.sorted()}_${current.size}"
+                val hasActiveFilter = filters.isNotEmpty() || excludes.isNotEmpty()
+
+                // 安全模式开启时，标签筛选范围并入私密图（解锁状态下筛标签应能筛到私密内容，
+                // 否则"安全模式关闭时筛得到、打开后筛不到"）。未过滤的普通视图不受影响。
+                val secureMode = if (hasActiveFilter) {
+                    runCatching { secureModeManager.isSecureModeEnabled(context) }.getOrDefault(false)
+                } else false
+
+                // 构建当前过滤状态键（含安全模式状态：切换后缓存必须失效重算）
+                val currentFilterState = "${filters.sorted()}_${excludes.sorted()}_${current.size}_$secureMode"
                 
                 // 如果状态未变化且已有缓存，直接返回
                 if (currentFilterState == lastFilterState && _filteredImagesFlow.value.isNotEmpty()) {
@@ -474,11 +481,29 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 _isFiltering.value = true
                 
                 // 如果没有激活的过滤和排除，返回全部图片
-                val result = if (filters.isEmpty() && excludes.isEmpty()) {
+                val result = if (!hasActiveFilter) {
                     current
                 } else {
+                    // 基础列表并入私密图（仅安全模式开启且有过滤时）
+                    val base = if (secureMode) {
+                        val existingUris = current.mapTo(HashSet(current.size * 2)) { it.uri.toString() }
+                        current + mediaContentManager.allPrivateImages.filter { it.uri.toString() !in existingUris }
+                    } else {
+                        current
+                    }
+
+                    // 地址校准（大小找候选 → 多候选哈希确认 → 回填地址槽）挂在过滤流程上：
+                    // 安全模式切换/换机后地址变化，这里顺带回填文件路径槽等新地址；内置 5 分钟节流。
+                    runCatching {
+                        com.example.yumoflatimagemanager.feature.tag.manager.TagAddressReconciler.reconcileIfDue(
+                            context = context,
+                            media = mediaContentManager.allImages + mediaContentManager.allVideos +
+                                mediaContentManager.allPrivateImages
+                        )
+                    }.onFailure { Log.w("MainViewModel", "地址校准失败（筛选继续，用现有地址）", it) }
+
                     // 执行过滤计算
-                    computeFilteredImages(current, filters, excludes)
+                    computeFilteredImages(base, filters, excludes)
                 }
 
                 // 诊断日志：筛选输出条数（便于排查"标签筛不出图/筛出不该有的图"）
@@ -1327,7 +1352,10 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             val mediaPaths = tagRepo.getMediaPathsByAnyTag(allIds)
             val pathSet = mediaPaths.toHashSet()
 
-            val allMedia = mediaContentManager.allImages + mediaContentManager.allVideos
+            // 封面池并入私密图：安全模式下纯私密标签的封面不再必然空白
+            // （保持纯地址匹配——封面是逐标签调用的高频轻量操作，不走身份计算）
+            val allMedia = mediaContentManager.allImages + mediaContentManager.allVideos +
+                mediaContentManager.allPrivateImages
             val filtered = allMedia.filter { it.uri.toString() in pathSet }
             val sorted = com.example.yumoflatimagemanager.media.MediaManager.sortImages(filtered, sortConfig)
 
@@ -2321,19 +2349,20 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
 
     /**
      * 获取标签相册的图片列表（无副作用，供 TagVirtualAlbumScreen 使用）
+     *
+     * 与网格标签筛选**统一设计**：直接复用三段式匹配（地址含大小复核 → 大小预筛 → 内容身份），
+     * 保证"点开虚拟相册"和"打开标签过滤"看到同一批图；地址变化（安全模式/换机）由身份兜底。
+     * 基础列表在安全模式开启时并入私密图（与主网格筛选范围一致）。
      */
     suspend fun getTagAlbumImages(
         tagId: Long,
         sortConfig: SortConfig = ConfigManager.readAlbumConfig().sortConfigs["tag_$tagId"] ?: SortConfig()
     ): List<ImageItem> = withContext(Dispatchers.IO) {
-        val descendantIds = tagRepo.getDescendantTagIds(tagId)
-        val allIds = listOf(tagId) + descendantIds
-        val mediaPaths = tagRepo.getMediaPathsByAnyTag(allIds)
-        val pathSet = mediaPaths.toHashSet()
-
-        val allMedia = mediaContentManager.allImages + mediaContentManager.allVideos
-        val filtered = allMedia.filter { it.uri.toString() in pathSet }
-        com.example.yumoflatimagemanager.media.MediaManager.sortImages(filtered, sortConfig)
+        val secureMode = runCatching { secureModeManager.isSecureModeEnabled(context) }.getOrDefault(false)
+        val base = mediaContentManager.allImages + mediaContentManager.allVideos +
+            (if (secureMode) mediaContentManager.allPrivateImages else emptyList())
+        val matched = computeFilteredImages(base, setOf(tagId), emptySet())
+        com.example.yumoflatimagemanager.media.MediaManager.sortImages(matched, sortConfig)
     }
 
     /**

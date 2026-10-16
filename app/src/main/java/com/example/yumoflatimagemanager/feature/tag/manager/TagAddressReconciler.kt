@@ -1,19 +1,28 @@
 package com.example.yumoflatimagemanager.feature.tag.manager
 
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.cache.ImageHashCache
+import com.example.yumoflatimagemanager.data.model.TagData
 import com.example.yumoflatimagemanager.data.model.TagFileManager
+import com.example.yumoflatimagemanager.utils.MediaAddressUtils
+import com.example.yumoflatimagemanager.utils.VideoIdentityUtils
 
 /**
  * 媒体地址校准（Media Address Reconciliation）：用标签记录的内容身份与文件大小，
- * 把标签的地址记录与当前媒体库重新对上。
+ * 把标签的地址记录与当前媒体库重新对上，并**回填缺失的地址槽与尺寸**。
  *
  * 地址只是可随时重建的缓存，因此这一步全自动、没有用户入口（见 ADR 0006）。
- * 判定顺序走置信度阶梯的廉价侧：按大小找候选 → 唯一候选直接认领（大小相等是很强的约束，
- * 且换机/安全模式这类"换了地方没换内容"的场景下必然相等）→ 多候选才算哈希确认。
- * 找不到候选（图片真的不在了）时什么都不做，交给删除档案/复活窗口那条线。
+ * 三条回填路径（ADR 0011 验收规格）：
+ * 1. 有媒体ID + 大小（现地址有效）→ 顺带反解并回填缺失的文件路径槽（媒体ID ⇒ 文件路径，单向可推）；
+ * 2. 有媒体ID（仍可用）无大小 + 哈希 → 算一次哈希确认 → 回填大小 + 文件路径；
+ *    地址已死且无大小无路径时不可解（无锚点），保持残缺（ADR 0010 的"残缺身份"语义）。
+ * 3. 有大小 + 哈希（地址失效）→ 按大小找候选 → 唯一直接认领 / 多候选哈希确认 → 回填地址。
+ *
+ * 判定顺序走置信度阶梯的廉价侧：大小相等是很强的约束（换机/安全模式这类
+ * "换了地方没换内容"的场景下必然相等），多候选才升级到哈希确认，绝不靠猜。
  */
 object TagAddressReconciler {
 
@@ -26,8 +35,8 @@ object TagAddressReconciler {
     private var lastRunAt = 0L
 
     /**
-     * 带节流的入口：媒体库就绪/刷新后被调用，距上次不足间隔则直接返回。
-     * @return 本次认领的地址条数
+     * 带节流的入口：过滤流程/统计更新后被调用，距上次不足间隔则直接返回。
+     * @return 本次认领或回填的地址条数
      */
     suspend fun reconcileIfDue(context: Context, media: List<ImageItem>): Int {
         val now = System.currentTimeMillis()
@@ -54,50 +63,68 @@ object TagAddressReconciler {
                 sizeIndex.getOrPut(item.size) { mutableListOf() }.add(item)
             }
         }
-        if (sizeIndex.isEmpty()) return 0
+        if (uriToSize.isEmpty()) return 0
 
         val claimed = HashSet<String>()
         var fixedTags = 0
         var claimedAddresses = 0
+        var pathFilled = 0
+        var sizeRecovered = 0
 
         for (tagData in allTags) {
             var changed = false
             for (hash in tagData.imageHashes.toList()) {
-                val size = tagData.hashToFileSizeMap[hash] ?: continue
+                val size = tagData.hashToFileSizeMap[hash]
+                val currentAddresses = tagData.addressesOf(hash)
 
-                // 现有地址仍有效（命中且大小一致）→ 无需处理
-                val current = tagData.addressesOf(hash)
-                if (current.any { uriToSize[it] == size }) {
-                    claimed.addAll(current)
-                    continue
-                }
-
-                val candidates = sizeIndex[size] ?: continue
-                val target: ImageItem? = if (candidates.size == 1 && candidates[0].uri.toString() !in claimed) {
-                    // 唯一候选：直接认领（大小相等已是很强的约束）
-                    candidates[0]
-                } else {
-                    // 多候选或已被认领：算身份确认，绝不靠猜
-                    candidates.firstOrNull { candidate ->
-                        val candidateUri = candidate.uri.toString()
-                        if (candidateUri in claimed) return@firstOrNull false
-                        // 视频身份（封面帧 dHash，16 位）走取帧；图片身份（SHA-256，64 位）走像素哈希
-                        val identity =
-                            if (com.example.yumoflatimagemanager.utils.VideoIdentityUtils.isVideoIdentity(hash)) {
-                                com.example.yumoflatimagemanager.utils.VideoIdentityUtils
-                                    .computeFrameDHash(context, candidate.uri)
-                            } else {
-                                ImageHashCache.getOrComputeHash(context, candidate.uri)
-                            }
-                        identity == hash
+                if (size != null) {
+                    // ── 路径1：现地址有效 → 顺带补齐缺失的文件路径槽 ──
+                    val valid = currentAddresses.filter { uriToSize[it] == size }
+                    if (valid.isNotEmpty()) {
+                        claimed.addAll(currentAddresses)
+                        if (backfillComplement(context, tagData, hash, valid)) {
+                            pathFilled++
+                            changed = true
+                        }
+                        continue
                     }
-                }
 
-                if (target != null) {
-                    val targetUri = target.uri.toString()
-                    tagData.recordAddress(hash, targetUri)
-                    claimed.add(targetUri)
+                    // ── 路径3：地址失效 → 大小找候选 →（必要时）哈希确认 → 认领 ──
+                    val candidates = sizeIndex[size] ?: continue
+                    val target: ImageItem? = if (candidates.size == 1 && candidates[0].uri.toString() !in claimed) {
+                        // 唯一候选：直接认领（大小相等已是很强的约束）
+                        candidates[0]
+                    } else {
+                        // 多候选或已被认领：算身份确认，绝不靠猜
+                        candidates.firstOrNull { candidate ->
+                            val candidateUri = candidate.uri.toString()
+                            if (candidateUri in claimed) return@firstOrNull false
+                            identityOf(context, candidate.uri, hash) == hash
+                        }
+                    }
+
+                    if (target != null) {
+                        val targetUri = target.uri.toString()
+                        tagData.recordAddress(hash, targetUri)
+                        if (backfillComplement(context, tagData, hash, listOf(targetUri))) pathFilled++
+                        claimed.add(targetUri)
+                        claimedAddresses++
+                        changed = true
+                    }
+                } else {
+                    // ── 路径2：无大小、有哈希 → 现地址仍可用则哈希确认 → 回填大小 + 文件路径 ──
+                    val live = currentAddresses.filter { it in uriToSize }
+                    if (live.isEmpty()) continue // 地址已死且无大小：无锚点，不可解
+                    val confirmed = live.firstOrNull { address ->
+                        identityOf(context, Uri.parse(address), hash) == hash
+                    } ?: continue
+                    val confirmedSize = uriToSize[confirmed] ?: continue
+                    tagData.hashToFileSizeMap[hash] = confirmedSize
+                    tagData.recordAddress(hash, confirmed)
+                    backfillComplement(context, tagData, hash, listOf(confirmed))
+                    claimed.add(confirmed)
                     claimedAddresses++
+                    sizeRecovered++
                     changed = true
                 }
             }
@@ -107,11 +134,53 @@ object TagAddressReconciler {
             }
         }
 
-        if (claimedAddresses > 0) {
-            Log.i(TAG, "地址校准完成：修正标签 $fixedTags 个，认领地址 $claimedAddresses 条")
+        if (claimedAddresses > 0 || pathFilled > 0 || sizeRecovered > 0) {
+            Log.w(TAG, "地址校准完成：认领地址 $claimedAddresses 条，补路径槽 $pathFilled 条，补尺寸 $sizeRecovered 条（修正标签 $fixedTags 个）")
         } else {
-            Log.d(TAG, "地址校准完成：无需修正")
+            Log.i(TAG, "地址校准完成：无需修正")
         }
         return claimedAddresses
+    }
+
+    /** 按身份类型取内容身份：视频走封面帧 dHash，图片走像素哈希 */
+    private suspend fun identityOf(context: Context, uri: Uri, expectedHash: String): String? =
+        if (VideoIdentityUtils.isVideoIdentity(expectedHash)) {
+            VideoIdentityUtils.computeFrameDHash(context, uri)
+        } else {
+            ImageHashCache.getOrComputeHash(context, uri)
+        }
+
+    /**
+     * 补齐某身份缺失的地址槽：两槽（媒体ID / 文件路径）尽量都满。
+     * 媒体ID可经 MediaStore `_data` 反解出文件路径；反向（文件路径⇒媒体ID）推不出（隐藏目录不被索引）。
+     * @return 是否发生了写入
+     */
+    private fun backfillComplement(
+        context: Context,
+        tagData: TagData,
+        hash: String,
+        validAddresses: List<String>
+    ): Boolean {
+        val hasMediaId = tagData.hashToPathMap.containsKey(hash)
+        val hasFilePath = tagData.hashToFilePathMap.containsKey(hash)
+        if (hasMediaId && hasFilePath) return false
+
+        val mediaIdAddr = validAddresses.firstOrNull { it.startsWith("content://") }
+        val filePathAddr = validAddresses.firstOrNull { !it.startsWith("content://") }
+        var changed = false
+
+        if (!hasMediaId && mediaIdAddr != null) {
+            tagData.hashToPathMap[hash] = mediaIdAddr
+            changed = true
+        }
+        if (!hasFilePath) {
+            val resolved = filePathAddr
+                ?: mediaIdAddr?.let { MediaAddressUtils.resolveFilePath(context, Uri.parse(it)) }
+            if (resolved != null) {
+                tagData.hashToFilePathMap[hash] = resolved
+                changed = true
+            }
+        }
+        return changed
     }
 }
