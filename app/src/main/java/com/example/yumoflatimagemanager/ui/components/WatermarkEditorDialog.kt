@@ -7,7 +7,6 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.net.Uri
 import androidx.compose.foundation.Image
-import coil.compose.AsyncImage
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +29,9 @@ import kotlinx.coroutines.withContext
 
 /**
  * 水印预设编辑对话框。
+ *
+ * 布局三段式：顶部是属性类控件（名称/类型/内容/锚点），中间是实时效果预览，
+ * 底部集中全部数值调整滑条（大小/偏移/透明度）。
  *
  * 所有尺寸类参数都是相对目标图片的百分比（ADR 0012）：同一预设在大图小图上的
  * 视觉占比一致；预览与最终渲染共用 [WatermarkUtils.calculateAnchorPosition] 同一套数学。
@@ -63,7 +65,8 @@ fun WatermarkEditorDialog(
     // 示例底图（代码生成，零资源依赖）
     val sampleBitmap = remember { createSampleBitmap() }
 
-    // 预览用素材图：新选的是 content://，已有预设的是素材目录相对文件名
+    // 素材读取：新选的是 content://（resolver），已有预设从它自己的 .yumowm 包里解（ADR 0013）
+    val editorStore = remember { com.example.yumoflatimagemanager.feature.watermark.WatermarkStore(context) }
     val previewWatermark = produceState<Bitmap?>(initialValue = null, imageFile) {
         value = imageFile?.let { ref ->
             withContext(Dispatchers.IO) {
@@ -73,11 +76,7 @@ fun WatermarkEditorDialog(
                             android.graphics.BitmapFactory.decodeStream(it)
                         }
                     } else {
-                        val f = java.io.File(
-                            com.example.yumoflatimagemanager.utils.StoragePathCompat.getYuMoBoxDirectory(context),
-                            "watermarks/$ref"
-                        )
-                        if (f.exists()) android.graphics.BitmapFactory.decodeFile(f.absolutePath) else null
+                        preset?.let { editorStore.resolveAsset(it) }
                     }
                 } catch (e: Exception) { null }
             }
@@ -106,26 +105,14 @@ fun WatermarkEditorDialog(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
             ) {
+                // ===== 顶部：属性类控件（名称 / 类型 / 内容 / 锚点） =====
+
                 // 预设名称
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("预设名称") },
                     modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // 效果预览
-                Text("效果预览（示意底图）", style = MaterialTheme.typography.titleSmall)
-                Spacer(modifier = Modifier.height(8.dp))
-                Image(
-                    bitmap = previewBitmap.asImageBitmap(),
-                    contentDescription = "水印效果预览",
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp)),
-                    contentScale = ContentScale.FillWidth
                 )
 
                 Spacer(modifier = Modifier.height(16.dp))
@@ -148,7 +135,7 @@ fun WatermarkEditorDialog(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // 文字水印参数
+                // 内容类属性：文字内容/加粗 或 素材图选择
                 if (type == WatermarkType.TEXT) {
                     OutlinedTextField(
                         value = text,
@@ -159,36 +146,25 @@ fun WatermarkEditorDialog(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    Text("文字大小: ${"%.1f".format(textSizePct)}%（相对目标图宽）")
-                    Slider(
-                        value = textSizePct,
-                        onValueChange = { textSizePct = it },
-                        valueRange = 1f..20f
-                    )
-
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = textBold, onCheckedChange = { textBold = it })
                         Text("加粗")
                     }
                 } else {
-                    // 图片水印参数
                     if (imageFile != null) {
-                        // 显示已选图片预览（素材相对文件名要解析成真实文件给 coil）
-                        val displayModel = imageFile!!.let { ref ->
-                            if (ref.contains("://")) ref
-                            else java.io.File(
-                                com.example.yumoflatimagemanager.utils.StoragePathCompat.getYuMoBoxDirectory(context),
-                                "watermarks/$ref"
+                        // 已选素材图：直接显示解码位图（包内素材无法交给 coil，统一走位图）
+                        val assetBitmap = previewWatermark.value
+                        if (assetBitmap != null) {
+                            Image(
+                                bitmap = assetBitmap.asImageBitmap(),
+                                contentDescription = "水印图片",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(120.dp)
+                                    .clip(RoundedCornerShape(8.dp)),
+                                contentScale = ContentScale.Fit
                             )
                         }
-                        AsyncImage(
-                            model = displayModel,
-                            contentDescription = "水印图片",
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(120.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                        )
                         Spacer(modifier = Modifier.height(8.dp))
                         Row {
                             Button(onClick = { imagePicker.launch() }) {
@@ -208,15 +184,6 @@ fun WatermarkEditorDialog(
                             Text("选择水印图片")
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Text("图片缩放: ${(imageScale * 100).toInt()}%（相对目标图宽）")
-                    Slider(
-                        value = imageScale,
-                        onValueChange = { imageScale = it },
-                        valueRange = 0.02f..0.6f
-                    )
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
@@ -229,6 +196,37 @@ fun WatermarkEditorDialog(
                 )
 
                 Spacer(modifier = Modifier.height(16.dp))
+
+                // ===== 中间：效果预览 =====
+                Text("效果预览（示意底图）", style = MaterialTheme.typography.titleSmall)
+                Spacer(modifier = Modifier.height(8.dp))
+                Image(
+                    bitmap = previewBitmap.asImageBitmap(),
+                    contentDescription = "水印效果预览",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp)),
+                    contentScale = ContentScale.FillWidth
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // ===== 底部：数值调整滑条 =====
+                if (type == WatermarkType.TEXT) {
+                    Text("文字大小: ${"%.1f".format(textSizePct)}%（相对目标图宽）")
+                    Slider(
+                        value = textSizePct,
+                        onValueChange = { textSizePct = it },
+                        valueRange = 1f..20f
+                    )
+                } else {
+                    Text("图片缩放: ${(imageScale * 100).toInt()}%（相对目标图宽）")
+                    Slider(
+                        value = imageScale,
+                        onValueChange = { imageScale = it },
+                        valueRange = 0.02f..0.6f
+                    )
+                }
 
                 // 偏移量（百分比）
                 Text("偏移 X: ${"%.1f".format(offsetXPct)}%（相对目标图宽）")
@@ -244,8 +242,6 @@ fun WatermarkEditorDialog(
                     onValueChange = { offsetYPct = it },
                     valueRange = 0f..25f
                 )
-
-                Spacer(modifier = Modifier.height(16.dp))
 
                 // 透明度
                 Text("默认透明度: ${alpha}")
@@ -379,8 +375,12 @@ private fun renderPreview(
         val targetWidth = (result.width * imageScale).toInt()
         val scaleFactor = targetWidth.toFloat() / watermarkBitmap.width
         val targetHeight = (watermarkBitmap.height * scaleFactor).toInt()
-        val scaled = Bitmap.createScaledBitmap(watermarkBitmap, targetWidth, targetHeight, true)
-        val paint = Paint().apply { this.alpha = alpha }
+        // 像素画水印图走最近邻，与最终渲染一致（ADR 0013）
+        val pixelArt = com.example.yumoflatimagemanager.ui.components.isPixelArt(
+            minOf(watermarkBitmap.width, watermarkBitmap.height)
+        )
+        val scaled = Bitmap.createScaledBitmap(watermarkBitmap, targetWidth, targetHeight, !pixelArt)
+        val paint = Paint().apply { this.alpha = alpha; isFilterBitmap = !pixelArt }
         canvas.drawBitmap(scaled, -targetWidth / 2f, -targetHeight / 2f, paint)
         scaled.recycle()
     }

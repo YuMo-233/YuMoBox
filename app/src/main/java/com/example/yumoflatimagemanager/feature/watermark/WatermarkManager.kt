@@ -18,9 +18,9 @@ import java.io.File
 /**
  * WatermarkManager - 处理水印的业务逻辑。
  *
- * 存储分层（ADR 0012）：JSON 主存储（[WatermarkStore]）+ Room 运行缓存。
- * 所有增删改先落 JSON 再同步 Room；启动时 [initialize] 以 JSON 为准对齐缓存，
- * JSON 不存在而缓存有数据（v12 老用户首次升级）则把缓存导出为主存储。
+ * 存储分层（ADR 0013）：`.yumowm` 包即预设（[WatermarkStore]，公开目录）+ Room 运行缓存。
+ * 所有增删改**先写包**（数据真身）再同步 Room；启动时 [initialize] 先做旧格式一次性迁移，
+ * 再扫描目录整体对齐缓存。
  */
 class WatermarkManager(private val context: Context) {
 
@@ -29,67 +29,66 @@ class WatermarkManager(private val context: Context) {
     val store by lazy { WatermarkStore(context) }
 
     /**
-     * 启动对齐：主存储与运行缓存二选一为准。
-     * - JSON 存在 → 以 JSON 为准替换缓存（换机拷文件场景：缓存被 JSON 覆盖）。
-     * - JSON 不存在且缓存有数据（老版本升级）→ 缓存导出为主存储。
+     * 启动对齐：旧格式一次性迁移（JSON 主存储 + 散素材 → 包），随后扫描目录替换缓存。
      */
     suspend fun initialize() {
         withContext(Dispatchers.IO) {
-            val fromJson = store.readJson()
-            if (fromJson != null) {
-                val cached = watermarkDao.getAllPresetsOnce()
-                if (cached != fromJson) {
-                    watermarkDao.replaceAllPresets(fromJson)
-                    Log.i("WatermarkManager", "运行缓存已按主存储对齐：${fromJson.size} 条")
-                }
-            } else {
-                val cached = watermarkDao.getAllPresetsOnce()
-                if (cached.isNotEmpty()) {
-                    store.writeJson(cached)
-                    Log.i("WatermarkManager", "首次升级：${cached.size} 条预设已从缓存导出为主存储")
-                }
+            migrateLegacyIfNeeded()
+            val scanned = store.listPackageFiles().mapNotNull { store.parsePackageFile(it) }
+            val cached = watermarkDao.getAllPresetsOnce()
+            if (cached != scanned) {
+                watermarkDao.replaceAllPresets(scanned)
+                Log.i("WatermarkManager", "运行缓存已按包目录对齐：${scanned.size} 条")
             }
         }
     }
 
     /**
-     * 获取所有水印预设的Flow（运行缓存）
+     * 旧格式（ADR 0012：config/watermark_presets.json + watermarks/ 散素材）→ 包。
+     * 迁移成功后清理旧文件；JSON 损坏则不删任何东西（宁可留着，不覆盖旧数据）。
      */
+    private suspend fun migrateLegacyIfNeeded() {
+        if (!store.isLegacyPresent()) return
+        val legacy = store.readLegacyJson()
+        if (legacy == null) {
+            Log.w("WatermarkManager", "旧主存储损坏，跳过迁移（保留原文件）")
+            return
+        }
+        Log.i("WatermarkManager", "检测到旧格式，开始迁移：${legacy.size} 条")
+        for (preset in legacy) {
+            val bytes = store.readLegacyAssetBytes(preset.imageFile)
+            store.writePackage(preset, bytes)
+        }
+        store.cleanupLegacy()
+        Log.i("WatermarkManager", "迁移完成：${legacy.size} 条预设已转为包")
+    }
+
+    /** 获取所有水印预设的Flow（运行缓存） */
     fun getAllPresetsFlow(): Flow<List<WatermarkPreset>> {
         return watermarkDao.getAllPresets()
     }
 
-    /**
-     * 插入新的水印预设（图片素材落盘 → 缓存 → 主存储）
-     */
-    suspend fun insertPreset(preset: WatermarkPreset) {
-        withContext(Dispatchers.IO) {
-            val ready = materializeImage(preset)
-            watermarkDao.insertPreset(ready)
-            persistAll()
+    /** 图片素材字节归一：content://（编辑中选的图）走 resolver，否则从当前包里读 */
+    private fun assetBytesOf(preset: WatermarkPreset, oldName: String?): Pair<ByteArray?, String?> {
+        val ref = preset.imageFile ?: return null to null
+        if (ref.startsWith("content://")) {
+            val (bytes, name) = store.readUriBytes(Uri.parse(ref)) ?: return null to ref
+            return bytes to name
         }
+        // 已在包里：沿用（按改名前的包读）
+        val bytes = if (oldName != null && oldName != preset.name) {
+            store.readAssetBytes(preset.copy(name = oldName))
+        } else {
+            store.readAssetBytes(preset)
+        }
+        return bytes to ref
     }
 
-    /**
-     * 更新水印预设
-     */
-    suspend fun updatePreset(preset: WatermarkPreset) {
-        withContext(Dispatchers.IO) {
-            val ready = materializeImage(preset)
-            watermarkDao.updatePreset(ready)
-            persistAll()
-        }
-    }
-
-    /**
-     * 删除水印预设
-     */
-    suspend fun deletePreset(preset: WatermarkPreset) {
-        withContext(Dispatchers.IO) {
-            watermarkDao.deletePreset(preset)
-            persistAll()
-        }
-    }
+    /** 现有全部预设名（用于重名检查；excludeSelf 排除改名前的自己） */
+    private suspend fun existingNames(excludeSelf: String? = null): List<String> =
+        store.listPackageFiles()
+            .mapNotNull { store.parsePackageFile(it)?.name }
+            .filter { it != excludeSelf }
 
     /**
      * 保存水印预设（自动判断是插入还是更新）
@@ -102,38 +101,62 @@ class WatermarkManager(private val context: Context) {
         }
     }
 
-    /**
-     * 图片素材落盘：preset 携带的还是"刚选的图"引用（content://）时，
-     * 拷进素材目录并把 imageFile 换成相对文件名。
-     */
-    private suspend fun materializeImage(preset: WatermarkPreset): WatermarkPreset {
-        val ref = preset.imageFile ?: return preset
-        if (!ref.startsWith("content://")) return preset // 已是素材文件名
-        val filename = store.importAsset(Uri.parse(ref))
-        if (filename != null) return preset.copy(imageFile = filename)
-        Log.w("WatermarkManager", "素材拷贝失败，保留原引用：$ref")
-        return preset
+    /** 插入：写包（数据真身）→ 缓存登记 */
+    suspend fun insertPreset(preset: WatermarkPreset) {
+        withContext(Dispatchers.IO) {
+            val (bytes, assetName) = assetBytesOf(preset, oldName = null)
+            val deduped = preset.copy(
+                name = store.dedupName(preset.name, existingNames()),
+                imageFile = assetName
+            )
+            val newId = watermarkDao.insertPreset(deduped)
+            if (!store.writePackage(deduped.copy(id = newId), bytes)) {
+                Log.w("WatermarkManager", "包写入失败，预设仅存于缓存（重启后丢失）：${deduped.name}")
+            }
+        }
     }
 
-    /** 全量重写主存储（变更后的统一收口） */
-    private suspend fun persistAll() {
-        store.writeJson(watermarkDao.getAllPresetsOnce())
+    /** 更新：写包（改名时清旧文件）→ 缓存更新 */
+    suspend fun updatePreset(preset: WatermarkPreset) {
+        withContext(Dispatchers.IO) {
+            val old = watermarkDao.getPresetById(preset.id)
+            val (bytes, assetName) = assetBytesOf(preset, oldName = old?.name)
+            val ready = preset.copy(imageFile = assetName ?: preset.imageFile)
+            val deduped = ready.copy(
+                name = store.dedupName(ready.name, existingNames(excludeSelf = old?.name))
+            )
+            if (!store.writePackage(deduped, bytes, oldName = old?.name)) {
+                Log.w("WatermarkManager", "包写入失败：${deduped.name}")
+            }
+            watermarkDao.updatePreset(deduped)
+        }
     }
 
-    /** 导出单预设为 .yumowm 包 */
-    suspend fun exportPreset(preset: WatermarkPreset): File? = withContext(Dispatchers.IO) {
-        store.exportPreset(preset)
+    /** 删除：删包 → 缓存删除 */
+    suspend fun deletePreset(preset: WatermarkPreset) {
+        withContext(Dispatchers.IO) {
+            store.deletePackage(preset.name)
+            watermarkDao.deletePreset(preset)
+        }
     }
 
-    /** 从 .yumowm 导入（重名自动加后缀），返回是否成功 */
+    /** 从 .yumowm 导入（拷包入库，重名自动加后缀），返回是否成功 */
     suspend fun importPreset(packageUri: Uri): Boolean = withContext(Dispatchers.IO) {
-        val parsed = store.parsePackage(packageUri) ?: return@withContext false
-        val existing = watermarkDao.getAllPresetsOnce()
-        val preset = parsed.copy(name = store.dedupName(parsed.name, existing))
-        watermarkDao.insertPreset(preset)
-        persistAll()
+        val (parsed, assetBytes) = store.parseExternalPackage(packageUri)
+            ?: return@withContext false
+        val deduped = parsed.copy(
+            name = store.dedupName(parsed.name, existingNames()),
+            imageFile = parsed.imageFile ?: assetBytes?.let { "image.png" }
+        )
+        val newId = watermarkDao.insertPreset(deduped)
+        if (!store.writePackage(deduped.copy(id = newId), assetBytes)) {
+            Log.w("WatermarkManager", "导入的包写入失败，预设仅存于缓存：${deduped.name}")
+        }
         true
     }
+
+    /** 分享用：预设的包文件本体（FileProvider 交给系统分享器） */
+    fun getPackageFile(preset: WatermarkPreset): File = store.packageFile(preset)
 
     /**
      * 计算水印锚点位置（偏移已是相对目标图的百分比，不再需要 density）

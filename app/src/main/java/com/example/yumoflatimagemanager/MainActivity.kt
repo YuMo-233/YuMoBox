@@ -812,7 +812,7 @@ private fun ReferenceSnackbar(
                 onCreatePreset = { viewModel.createWatermarkPreset() },
                 onEditPreset = { preset -> viewModel.editWatermarkPreset(preset) },
                 onDeletePreset = { preset -> viewModel.deleteWatermarkPreset(preset) },
-                onExportPreset = { preset -> viewModel.exportWatermarkPreset(preset) },
+                onSharePreset = { preset -> viewModel.shareWatermarkPreset(preset) },
                 onImportPreset = { watermarkImportLauncher.launch(arrayOf("*/*")) },
                 onDismiss = { viewModel.dismissWatermarkDialogs() }
             )

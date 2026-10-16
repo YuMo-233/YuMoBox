@@ -1,6 +1,8 @@
 package com.example.yumoflatimagemanager.feature.watermark
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Log
 import com.example.yumoflatimagemanager.data.WatermarkPreset
@@ -8,24 +10,21 @@ import com.example.yumoflatimagemanager.utils.StoragePathCompat
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import java.io.File
-import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 /**
- * 水印预设主存储（ADR 0012）。
+ * 水印预设存储（ADR 0013，取代 ADR 0012 的 JSON 主存储方案）。
  *
- * 三层结构：
- * - `YuMoBox/config/watermark_presets.json` —— **主存储**。人类可读、可拷贝换机；
- *   Moshi codegen 序列化，每次预设变更全量重写（预设数量级 < 100，代价可忽略）。
- * - `YuMoBox/watermarks/` —— 图片水印的**素材目录**。创建/导入预设时把选中的图拷贝进来，
- *   预设只存相对文件名；换机时 config/ + watermarks/ 一起拷走即全量恢复。
- * - Room 表 `watermark_presets` —— **运行缓存**，为既有的 Flow 订阅服务；启动时以 JSON
- *   为准整体替换，所有变更先落 JSON 再同步 Room。
+ * **包即预设**：每个预设从创建起就是一个 `.yumowm` 文件（zip），躺在公开目录
+ * `YuMoBox/watermarks/` 下——文件管理器里看到的每个包就是一个可用预设：
+ * - `preset.json` —— 预设参数（Moshi codegen）；
+ * - `asset/<文件名>` —— 图片水印的素材字节（一体式，不再有散的素材文件）。
  *
- * `.yumowm` 包（本质 zip）是**单预设**的导出/导入格式：内含 `preset.json` + 素材文件，
- * 用于分享与备份；导入时素材进素材目录、预设以新 id 新名称入列表。
+ * Room 表 `watermark_presets` 仍是运行缓存（Flow 订阅），启动时扫描目录整体对齐；
+ * 所有增删改先写包再同步缓存。导入 = 拷包入库（重名加后缀）；分享 = 把包本体
+ * 交给系统分享器（FileProvider）。
  */
 class WatermarkStore(private val context: Context) {
 
@@ -33,6 +32,8 @@ class WatermarkStore(private val context: Context) {
         private const val TAG = "WatermarkStore"
         const val PACKAGE_EXTENSION = ".yumowm"
         private const val PRESET_ENTRY = "preset.json"
+        private const val ASSET_PREFIX = "asset/"
+        private const val LEGACY_JSON = "config/watermark_presets.json"
     }
 
     private val moshi = Moshi.Builder().build()
@@ -44,156 +45,206 @@ class WatermarkStore(private val context: Context) {
     private val presetAdapter by lazy { moshi.adapter<WatermarkPreset>(WatermarkPreset::class.java) }
 
     private val rootDir by lazy { StoragePathCompat.getYuMoBoxDirectory(context) }
-    private val jsonFile by lazy { File(File(rootDir, "config"), "watermark_presets.json") }
-    private val assetDir by lazy { File(rootDir, "watermarks").also { it.mkdirs() } }
-    private val exportDir by lazy { File(assetDir, "exports").also { it.mkdirs() } }
+    private val presetDir by lazy { File(rootDir, "watermarks").also { it.mkdirs() } }
 
-    // ==================== 主存储（JSON） ==================== //
+    // ==================== 包文件枚举与命名 ====================
 
-    /** 读主存储；文件不存在或损坏返回 null（损坏时记日志，不抛出） */
-    fun readJson(): List<WatermarkPreset>? {
-        if (!jsonFile.exists()) return null
-        return try {
-            listAdapter.fromJson(jsonFile.readText())?.also { Log.i(TAG, "预设主存储读取成功：${it.size} 条") }
-        } catch (e: Exception) {
-            Log.e(TAG, "预设主存储解析失败（视为不存在，不覆盖旧数据）：${e.message}")
-            null
-        }
+    /** 目录里全部 .yumowm 包（按名排序，顺序即启动对齐顺序） */
+    fun listPackageFiles(): List<File> =
+        presetDir.listFiles { f -> f.isFile && f.name.endsWith(PACKAGE_EXTENSION) }
+            ?.sortedBy { it.name.lowercase() }
+            ?: emptyList()
+
+    /** 预设名 → 合法包文件名（非法字符替换；保留末尾点号，如 "TestWM." → "TestWM..yumowm"） */
+    fun sanitizeName(name: String): String {
+        val cleaned = name.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifBlank { "preset" }
+        return if (cleaned == "." || cleaned == "..") "_$cleaned" else cleaned
     }
 
-    /** 全量重写主存储（每次预设变更后调用） */
-    fun writeJson(presets: List<WatermarkPreset>): Boolean {
-        return try {
-            jsonFile.parentFile?.mkdirs()
-            jsonFile.writeText(listAdapter.toJson(presets))
-            Log.i(TAG, "预设主存储已写入：${presets.size} 条")
-            true
-        } catch (e: Exception) {
-            Log.e(TAG, "预设主存储写入失败：${e.message}")
-            false
-        }
+    fun packageFile(preset: WatermarkPreset): File =
+        File(presetDir, sanitizeName(preset.name) + PACKAGE_EXTENSION)
+
+    /** 重名检查：返回不与 existing 冲突的名称（冲突则追加序号） */
+    fun dedupName(name: String, existing: Collection<String>): String {
+        if (existing.none { it == name }) return name
+        var i = 2
+        while (existing.any { it == "$name ($i)" }) i++
+        return "$name ($i)"
     }
 
-    // ==================== 素材目录 ==================== //
+    // ==================== 包读写 ====================
 
-    /** 把选中的图片拷进素材目录，返回相对文件名；失败返回 null */
-    fun importAsset(source: Uri): String? {
+    /** 解析单个包；损坏时记日志返回 null（跳过，不拖垮整体扫描） */
+    fun parsePackageFile(file: File): WatermarkPreset? {
         return try {
-            val ext = when (context.contentResolver.getType(source)) {
-                "image/png" -> "png"
-                "image/webp" -> "webp"
-                else -> "jpg"
+            ZipFile(file).use { zip ->
+                val entry = zip.getEntry(PRESET_ENTRY) ?: throw IllegalStateException("缺少 preset.json")
+                val json = zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                presetAdapter.fromJson(json) ?: throw IllegalStateException("preset.json 解析失败")
             }
-            val filename = "${UUID.randomUUID()}.$ext"
-            val target = File(assetDir, filename)
-            context.contentResolver.openInputStream(source)?.use { input ->
-                target.outputStream().use { output -> input.copyTo(output) }
-            } ?: return null
-            Log.i(TAG, "素材已导入：$filename (${target.length()} 字节)")
-            filename
         } catch (e: Exception) {
-            Log.e(TAG, "素材导入失败：$source (${e.message})")
+            Log.w(TAG, "包解析失败（跳过）：${file.name} (${e.message})")
             null
         }
     }
 
     /**
-     * 解析预设的素材文件。兼容两种形态：旧数据存 content:// 引用（直接走 resolver），
-     * 新数据存素材目录内的相对文件名。
+     * 写入预设包（全量重写：preset.json + 素材）。先写临时文件再改名，避免写一半损坏。
+     * @param assetBytes 图片素材字节；null = 无素材（文字预设），素材由调用方先读出再传入
+     * @param oldName 改名前的预设名，用于写完后清掉旧文件
      */
-    fun resolveAsset(preset: WatermarkPreset): android.graphics.Bitmap? {
+    fun writePackage(preset: WatermarkPreset, assetBytes: ByteArray?, oldName: String? = null): Boolean {
+        return try {
+            val target = packageFile(preset)
+            val tmp = File(presetDir, target.name + ".tmp")
+            ZipOutputStream(tmp.outputStream().buffered()).use { zip ->
+                zip.putNextEntry(ZipEntry(PRESET_ENTRY))
+                zip.write(presetAdapter.toJson(preset).toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+                if (assetBytes != null) {
+                    val assetName = sanitizeName(preset.imageFile ?: "image.png")
+                    zip.putNextEntry(ZipEntry(ASSET_PREFIX + assetName))
+                    zip.write(assetBytes)
+                    zip.closeEntry()
+                }
+            }
+            if (!tmp.renameTo(target)) {
+                target.delete()
+                check(tmp.renameTo(target)) { "包重命名失败" }
+            }
+            if (oldName != null && oldName != preset.name) {
+                File(presetDir, sanitizeName(oldName) + PACKAGE_EXTENSION).delete()
+            }
+            Log.i(TAG, "包已写入：${target.name}")
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "包写入失败：${preset.name} (${e.message})")
+            false
+        }
+    }
+
+    /** 删除预设包 */
+    fun deletePackage(name: String) {
+        val f = File(presetDir, sanitizeName(name) + PACKAGE_EXTENSION)
+        if (f.delete()) Log.i(TAG, "包已删除：${f.name}") else Log.w(TAG, "包删除失败或不存在：${f.name}")
+    }
+
+    // ==================== 素材读取（一体式：从包内取） ====================
+
+    /**
+     * 解析预设素材位图。两种形态：编辑中未保存的 content:// 引用走 resolver；
+     * 已入库的预设从**它自己的包**里解 asset 条目（优先精确名，退化取首个 asset 条目）。
+     */
+    fun resolveAsset(preset: WatermarkPreset): Bitmap? {
         val ref = preset.imageFile ?: return null
         return try {
             if (ref.contains("://")) {
                 context.contentResolver.openInputStream(Uri.parse(ref))?.use {
-                    android.graphics.BitmapFactory.decodeStream(it)
+                    BitmapFactory.decodeStream(it)
                 }
             } else {
-                val file = File(assetDir, ref)
-                if (file.exists()) android.graphics.BitmapFactory.decodeFile(file.absolutePath) else null
+                val bytes = readAssetBytes(preset) ?: return null
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
             }
         } catch (e: Exception) {
-            Log.e(TAG, "素材加载失败：$ref (${e.message})")
+            Log.e(TAG, "素材加载失败：${preset.name}/${ref} (${e.message})")
             null
         }
     }
 
-    // ==================== .yumowm 包（zip） ==================== //
+    /** 读预设包内的素材字节；无素材或包缺失返回 null */
+    fun readAssetBytes(preset: WatermarkPreset): ByteArray? {
+        val file = packageFile(preset)
+        if (!file.exists()) return null
+        return ZipFile(file).use { zip ->
+            val wanted = ASSET_PREFIX + sanitizeName(preset.imageFile ?: "")
+            val entry = zip.getEntry(wanted)
+                ?: zip.entries().toList().firstOrNull { it.name.startsWith(ASSET_PREFIX) }
+                ?: return null
+            zip.getInputStream(entry).use { it.readBytes() }
+        }
+    }
 
-    /** 导出单预设为 .yumowm（preset.json + 素材文件），返回包文件 */
-    fun exportPreset(preset: WatermarkPreset): File? {
+    /** 编辑器选图后、保存前：把 content:// 图读成字节（保存时写进包） */
+    fun readUriBytes(uri: Uri): Pair<ByteArray, String>? {
         return try {
-            exportDir.mkdirs()
-            val safeName = preset.name.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "preset" }
-            val outFile = File(exportDir, "$safeName$PACKAGE_EXTENSION")
-            ZipOutputStream(outFile.outputStream().buffered()).use { zip ->
-                zip.putNextEntry(ZipEntry(PRESET_ENTRY))
-                zip.write(presetAdapter.toJson(preset).toByteArray(Charsets.UTF_8))
-                zip.closeEntry()
-
-                val ref = preset.imageFile
-                if (ref != null && !ref.contains("://")) {
-                    val asset = File(assetDir, ref)
-                    if (asset.exists()) {
-                        zip.putNextEntry(ZipEntry("asset/${asset.name}"))
-                        asset.inputStream().use { it.copyTo(zip) }
-                        zip.closeEntry()
-                    } else {
-                        Log.w(TAG, "导出：素材文件缺失 $ref（包内将没有图片）")
-                    }
-                }
-            }
-            Log.i(TAG, "导出完成：${outFile.absolutePath}")
-            outFile
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: return null
+            val name = queryDisplayName(uri) ?: "image.png"
+            bytes to name
         } catch (e: Exception) {
-            Log.e(TAG, "导出失败：${e.message}")
+            Log.e(TAG, "选图读取失败：$uri (${e.message})")
             null
         }
     }
 
-    /** 从 .yumowm 导入：解析、素材落盘、重名加后缀；返回待入库的预设（id=0 由调用方插入） */
-    fun parsePackage(packageUri: Uri): WatermarkPreset? {
+    private fun queryDisplayName(uri: Uri): String? = try {
+        context.contentResolver.query(
+            uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null
+        )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    } catch (e: Exception) {
+        null
+    }
+
+    // ==================== 导入（拷包入库） ====================
+
+    /** 从外部 Uri（SAF 选中的 .yumowm）解析：返回 预设(id=0, imageFile=包内素材名) + 素材字节 */
+    fun parseExternalPackage(uri: Uri): Pair<WatermarkPreset, ByteArray?>? {
         return try {
-            val temp = File.createTempFile("import_", PACKAGE_EXTENSION, context.cacheDir)
-            context.contentResolver.openInputStream(packageUri)?.use { input ->
-                temp.outputStream().use { output -> input.copyTo(output) }
+            val tmp = File.createTempFile("import_", PACKAGE_EXTENSION, context.cacheDir)
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                tmp.outputStream().use { output -> input.copyTo(output) }
             } ?: return null
-
-            val imported = ZipFile(temp).use { zip ->
+            val result = ZipFile(tmp).use { zip ->
                 val presetEntry = zip.getEntry(PRESET_ENTRY) ?: throw IllegalStateException("包内缺少 preset.json")
-                val presetJson = zip.getInputStream(presetEntry).bufferedReader(Charsets.UTF_8).use {
-                    it.readText()
-                }
-                val preset = presetAdapter.fromJson(presetJson)
-                    ?: throw IllegalStateException("preset.json 解析失败")
-
-                // 素材落盘（有 asset/ 条目则用它替换包内记录的引用）
-                val assetEntry = zip.entries().toList().firstOrNull { it.name.startsWith("asset/") }
-                var result = preset.copy(id = 0)
-                if (assetEntry != null) {
-                    val ext = assetEntry.name.substringAfterLast('.', "jpg")
-                    val filename = "${UUID.randomUUID()}.$ext"
-                    zip.getInputStream(assetEntry).use { input ->
-                        File(assetDir, filename).outputStream().use { output -> input.copyTo(output) }
-                    }
-                    result = result.copy(imageFile = filename)
-                }
-                result
+                val json = zip.getInputStream(presetEntry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val preset = presetAdapter.fromJson(json) ?: throw IllegalStateException("preset.json 解析失败")
+                val assetEntry = zip.entries().toList().firstOrNull { it.name.startsWith(ASSET_PREFIX) }
+                val assetBytes = assetEntry?.let { zip.getInputStream(it).use { s -> s.readBytes() } }
+                preset.copy(id = 0, imageFile = assetEntry?.name?.removePrefix(ASSET_PREFIX)) to assetBytes
             }
-            temp.delete()
-            Log.i(TAG, "导入解析成功：${imported.name}")
-            imported
+            tmp.delete()
+            Log.i(TAG, "导入解析成功：${result.first.name}")
+            result
         } catch (e: Exception) {
             Log.e(TAG, "导入失败：${e.message}")
             null
         }
     }
 
-    /** 重名检查：返回不与 existing 冲突的名称（冲突则追加序号） */
-    fun dedupName(name: String, existing: List<WatermarkPreset>): String {
-        if (existing.none { it.name == name }) return name
-        var i = 2
-        while (existing.any { it.name == "$name ($i)" }) i++
-        return "$name ($i)"
+    // ==================== 旧格式迁移（ADR 0012 → 0013，一次性） ====================
+
+    /** 旧主存储（config/watermark_presets.json）是否存在 */
+    fun isLegacyPresent(): Boolean = File(rootDir, LEGACY_JSON).exists()
+
+    /** 读旧 JSON 主存储；不存在或损坏返回 null */
+    fun readLegacyJson(): List<WatermarkPreset>? = try {
+        val f = File(rootDir, LEGACY_JSON)
+        if (!f.exists()) null else listAdapter.fromJson(f.readText())?.also {
+            Log.i(TAG, "旧主存储读取成功：${it.size} 条")
+        }
+    } catch (e: Exception) {
+        Log.e(TAG, "旧主存储解析失败：${e.message}")
+        null
+    }
+
+    /** 读旧散素材文件字节（watermarks/<ref>，仅限不含 :// 的相对文件名） */
+    fun readLegacyAssetBytes(ref: String?): ByteArray? {
+        if (ref == null || ref.contains("://")) return null
+        return try {
+            val f = File(presetDir, ref)
+            if (f.exists()) f.readBytes() else null
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** 迁移收尾：删旧 JSON、散素材文件（非 .yumowm）、exports/ 目录 */
+    fun cleanupLegacy() {
+        runCatching { File(rootDir, LEGACY_JSON).delete() }
+        runCatching { File(presetDir, "exports").deleteRecursively() }
+        presetDir.listFiles { f -> f.isFile && !f.name.endsWith(PACKAGE_EXTENSION) }
+            ?.forEach { runCatching { it.delete() } }
+        Log.i(TAG, "旧格式已清理")
     }
 }

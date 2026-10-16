@@ -4469,8 +4469,8 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     fun saveWatermarkPreset(preset: com.example.yumoflatimagemanager.data.WatermarkPreset) = watermarkOps.saveWatermarkPreset(preset)
     fun deleteWatermarkPreset(preset: com.example.yumoflatimagemanager.data.WatermarkPreset) = watermarkOps.deleteWatermarkPreset(preset)
     fun dismissWatermarkDialogs() = watermarkOps.dismissWatermarkDialogs()
-    fun exportWatermarkPreset(preset: com.example.yumoflatimagemanager.data.WatermarkPreset) =
-        watermarkOps.exportWatermarkPreset(preset)
+    fun shareWatermarkPreset(preset: com.example.yumoflatimagemanager.data.WatermarkPreset) =
+        watermarkOps.shareWatermarkPreset(preset)
     fun importWatermarkPreset(uri: android.net.Uri) = watermarkOps.importWatermarkPreset(uri)
     
 }
@@ -4724,17 +4724,33 @@ class WatermarkOperations(
         }
     }
 
-    // 导出预设为 .yumowm 包
-    fun exportWatermarkPreset(preset: com.example.yumoflatimagemanager.data.WatermarkPreset) {
-        scope.launch(Dispatchers.IO) {
-            val file = watermarkManager.exportPreset(preset)
-            withContext(Dispatchers.Main) {
-                android.widget.Toast.makeText(
-                    context,
-                    if (file != null) "已导出：${file.absolutePath}" else "导出失败",
-                    android.widget.Toast.LENGTH_LONG
-                ).show()
+    // 分享预设包（包即预设：把 .yumowm 本体交给系统分享器，见 ADR 0013）
+    fun shareWatermarkPreset(preset: com.example.yumoflatimagemanager.data.WatermarkPreset) {
+        val file = watermarkManager.getPackageFile(preset)
+        if (!file.exists()) {
+            android.widget.Toast.makeText(context, "包不存在：${file.name}", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val uri = androidx.core.content.FileProvider.getUriForFile(
+            context, "${context.packageName}.fileprovider", file
+        )
+        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "application/zip"
+            putExtra(android.content.Intent.EXTRA_STREAM, uri)
+            addFlags(
+                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+            )
+        }
+        try {
+            // chooser 是新建的 intent，NEW_TASK 标志必须加在它身上（外层 context 非 Activity）
+            val chooser = android.content.Intent.createChooser(intent, "分享水印包").apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+            context.startActivity(chooser)
+        } catch (e: Exception) {
+            android.util.Log.w("WatermarkShare", "分享失败：${e.javaClass.simpleName}: ${e.message}")
+            android.widget.Toast.makeText(context, "没有可用的分享目标", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 

@@ -18,6 +18,7 @@ import com.example.yumoflatimagemanager.R
 import com.example.yumoflatimagemanager.data.WatermarkState
 import com.example.yumoflatimagemanager.data.WatermarkType
 import com.example.yumoflatimagemanager.data.ImageWatermarkParams
+import com.example.yumoflatimagemanager.ui.components.isPixelArt
 import com.github.chrisbanes.photoview.PhotoView
 import kotlin.math.pow
 import kotlin.math.sqrt
@@ -348,6 +349,7 @@ class WatermarkOverlayView @JvmOverloads constructor(
     // 水印预设和图片
     private var watermarkPreset: com.example.yumoflatimagemanager.data.WatermarkPreset? = null
     private var watermarkBitmap: android.graphics.Bitmap? = null
+    private var watermarkIsPixelArt: Boolean = false
     
     // 视图引用
     private var photoView: PhotoView? = null
@@ -498,7 +500,10 @@ class WatermarkOverlayView @JvmOverloads constructor(
     }
     
     private fun loadWatermarkImage(preset: com.example.yumoflatimagemanager.data.WatermarkPreset) {
-        watermarkBitmap = com.example.yumoflatimagemanager.feature.watermark.WatermarkStore(context).resolveAsset(preset)
+        val bmp = com.example.yumoflatimagemanager.feature.watermark.WatermarkStore(context).resolveAsset(preset)
+        watermarkBitmap = bmp
+        // 像素画水印图走最近邻（与编辑器预览、最终渲染一致，ADR 0013）
+        watermarkIsPixelArt = bmp?.let { isPixelArt(minOf(it.width, it.height)) } ?: false
     }
     
     fun setPhotoView(view: PhotoView) {
@@ -581,7 +586,10 @@ class WatermarkOverlayView @JvmOverloads constructor(
             val scaleFactor = baseTargetWidth.toFloat() / bitmap.width
             val baseTargetHeight = (bitmap.height * scaleFactor).toInt()
             
-            val watermarkPaintBitmap = Paint().apply { alpha = watermarkAlpha }
+            val watermarkPaintBitmap = Paint().apply {
+                alpha = watermarkAlpha
+                isFilterBitmap = !watermarkIsPixelArt
+            }
             canvas.drawBitmap(
                 bitmap,
                 null,

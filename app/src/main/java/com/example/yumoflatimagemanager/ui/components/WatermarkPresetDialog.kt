@@ -23,7 +23,7 @@ fun WatermarkPresetDialog(
     onCreatePreset: () -> Unit,
     onEditPreset: (WatermarkPreset) -> Unit,
     onDeletePreset: (WatermarkPreset) -> Unit,
-    onExportPreset: (WatermarkPreset) -> Unit,
+    onSharePreset: (WatermarkPreset) -> Unit,
     onImportPreset: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -57,8 +57,8 @@ fun WatermarkPresetDialog(
                                 )
                             }
                             Row {
-                                IconButton(onClick = { onExportPreset(preset) }) {
-                                    Icon(Icons.Default.FileDownload, "导出 .yumowm")
+                                IconButton(onClick = { onSharePreset(preset) }) {
+                                    Icon(Icons.Default.FileDownload, "分享水印包")
                                 }
                                 IconButton(onClick = { onEditPreset(preset) }) {
                                     Icon(Icons.Default.Edit, "编辑")

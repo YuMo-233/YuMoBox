@@ -14,6 +14,7 @@ import com.example.yumoflatimagemanager.data.WatermarkAnchor
 import com.example.yumoflatimagemanager.data.WatermarkSaveOption
 import com.example.yumoflatimagemanager.data.WatermarkState
 import com.example.yumoflatimagemanager.data.WatermarkType
+import com.example.yumoflatimagemanager.ui.components.isPixelArt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -89,24 +90,26 @@ object WatermarkUtils {
         state: WatermarkState,
         context: Context
     ): Bitmap {
-        val watermarkBitmap = loadWatermarkImage(state.preset.imageFile, context) ?: return src
-        
+        val watermarkBitmap = loadWatermarkImage(state.preset, context) ?: return src
+
         val result = src.copy(Bitmap.Config.ARGB_8888, true)
         val canvas = Canvas(result)
-        
+
         // 根据预设比例缩放水印
         val targetWidth = (result.width * state.preset.imageScale).toInt()
         val scaleFactor = targetWidth.toFloat() / watermarkBitmap.width
         val targetHeight = (watermarkBitmap.height * scaleFactor).toInt()
-        
+
+        // 像素画水印图（最短边 ≤ 抗锯齿阈值）走最近邻，预览与实际渲染一致（ADR 0013）
+        val pixelArt = isPixelArt(minOf(watermarkBitmap.width, watermarkBitmap.height))
         val scaledWatermark = Bitmap.createScaledBitmap(
-            watermarkBitmap, targetWidth, targetHeight, true
+            watermarkBitmap, targetWidth, targetHeight, !pixelArt
         )
-        
+
         val x = result.width * state.currentX - targetWidth / 2f
         val y = result.height * state.currentY - targetHeight / 2f
-        
-        val paint = Paint().apply { alpha = state.currentAlpha }
+
+        val paint = Paint().apply { alpha = state.currentAlpha; isFilterBitmap = !pixelArt }
         
         canvas.save()
         canvas.translate(x + targetWidth / 2f, y + targetHeight / 2f)
@@ -292,21 +295,23 @@ object WatermarkUtils {
         val result = src.copy(Bitmap.Config.ARGB_8888, true)
         val canvas = Canvas(result)
         
-        val watermarkBitmap = loadWatermarkImage(preset.imageFile, context)
+        val watermarkBitmap = loadWatermarkImage(preset, context)
             ?: return result
         
         val targetWidth = (result.width * preset.imageScale * params.watermarkScale).toInt()
         val scaleFactor = targetWidth.toFloat() / watermarkBitmap.width
         val targetHeight = (watermarkBitmap.height * scaleFactor).toInt()
         
+        // 像素画水印图走最近邻（ADR 0013）
+        val pixelArt = isPixelArt(minOf(watermarkBitmap.width, watermarkBitmap.height))
         val scaledWatermark = Bitmap.createScaledBitmap(
-            watermarkBitmap, targetWidth, targetHeight, true
+            watermarkBitmap, targetWidth, targetHeight, !pixelArt
         )
         
         val x = result.width * params.watermarkX - targetWidth / 2f
         val y = result.height * params.watermarkY - targetHeight / 2f
         
-        val paint = Paint().apply { alpha = params.watermarkAlpha }
+        val paint = Paint().apply { alpha = params.watermarkAlpha; isFilterBitmap = !pixelArt }
         
         canvas.save()
         canvas.rotate(params.watermarkRotation, x + targetWidth / 2f, y + targetHeight / 2f)
@@ -370,30 +375,9 @@ object WatermarkUtils {
         }
     }
     
-    // 加载水印素材：content:// 旧引用走 resolver；否则按 watermarks/ 素材目录相对文件名（ADR 0012）
-    private fun loadWatermarkImage(reference: String?, context: Context): Bitmap? {
-        if (reference == null) return null
-        return try {
-            if (reference.contains("://")) {
-                val uri = Uri.parse(reference)
-                context.contentResolver.openInputStream(uri)?.use { inputStream ->
-                    val options = BitmapFactory.Options().apply {
-                        inPreferredConfig = Bitmap.Config.ARGB_8888
-                        inSampleSize = 1  // 不降采样
-                        inJustDecodeBounds = false
-                    }
-                    BitmapFactory.decodeStream(inputStream, null, options)
-                }
-            } else {
-                val file = java.io.File(
-                    com.example.yumoflatimagemanager.utils.StoragePathCompat.getYuMoBoxDirectory(context),
-                    "watermarks/$reference"
-                )
-                if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
-            }
-        } catch (e: Exception) {
-            null
-        }
+    // 加载水印素材：content://（编辑中未保存）走 resolver；已入库预设从它自己的 .yumowm 包里取（ADR 0013）
+    private fun loadWatermarkImage(preset: com.example.yumoflatimagemanager.data.WatermarkPreset, context: Context): Bitmap? {
+        return com.example.yumoflatimagemanager.feature.watermark.WatermarkStore(context).resolveAsset(preset)
     }
     
     // 保留原有的简单方法以保持兼容性
