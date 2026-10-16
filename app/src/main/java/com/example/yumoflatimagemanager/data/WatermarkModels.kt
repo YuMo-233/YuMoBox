@@ -3,6 +3,7 @@ package com.example.yumoflatimagemanager.data
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import android.graphics.Color
+import com.squareup.moshi.JsonClass
 
 // 水印类型
 enum class WatermarkType {
@@ -23,31 +24,39 @@ enum class WatermarkSaveOption {
     CREATE_NEW      // 创建新文件
 }
 
-// 水印预设数据类
+/**
+ * 水印预设。
+ *
+ * 存储三层（ADR 0012）：`config/watermark_presets.json` 是**主存储**（公开目录、可人类查看、
+ * 可拷贝换机），Room 表 `watermark_presets` 只是运行缓存，`watermarks/` 存图片水印的素材文件。
+ * 所有尺寸类参数都是**相对目标图片的百分比**——同一预设在大图和小图上的视觉占比一致；
+ * 透明度保持 0-255 不变。
+ */
+@JsonClass(generateAdapter = true)
 @Entity(tableName = "watermark_presets")
 data class WatermarkPreset(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
     val name: String,
     val type: WatermarkType,
-    
+
     // 文字水印参数
     val text: String? = null,
-    val textSize: Float = 48f,
+    val textSizePct: Float = 4.4f,   // 文字大小：相对目标图宽的百分比（旧 48px@1080 ≈ 4.4%）
     val textColor: Int = Color.WHITE,
     val textBold: Boolean = false,
-    
+
     // 图片水印参数
-    val imageUri: String? = null,
-    val imageScale: Float = 0.2f,  // 相对于图片宽度的比例
-    
+    val imageFile: String? = null,   // 素材文件名（watermarks/ 目录内相对路径）；旧数据可能是 content:// 引用
+    val imageScale: Float = 0.2f,    // 水印图宽 = 目标图宽 × imageScale
+
     // 通用参数
     val anchor: WatermarkAnchor = WatermarkAnchor.BOTTOM_RIGHT,
-    val offsetX: Int = 20,      // 从锚点的偏移X (dp)
-    val offsetY: Int = 20,      // 从锚点的偏移Y (dp)
-    val alpha: Int = 200,       // 透明度 (0-255)
-    val rotation: Float = 0f,   // 旋转角度
-    
+    val offsetXPct: Float = 1.85f,   // 锚点偏移：相对目标图宽的百分比（旧 20dp@1080 ≈ 1.85%）
+    val offsetYPct: Float = 1.85f,   // 锚点偏移：相对目标图高的百分比
+    val alpha: Int = 200,            // 透明度 (0-255)
+    val rotation: Float = 0f,        // 旋转角度
+
     val createdAt: Long = System.currentTimeMillis(),
     val isDefault: Boolean = false
 ) : android.os.Parcelable {
@@ -62,8 +71,8 @@ data class WatermarkPreset(
         parcel.readString(),
         parcel.readFloat(),
         WatermarkAnchor.values()[parcel.readInt()],
-        parcel.readInt(),
-        parcel.readInt(),
+        parcel.readFloat(),
+        parcel.readFloat(),
         parcel.readInt(),
         parcel.readFloat(),
         parcel.readLong(),
@@ -75,14 +84,14 @@ data class WatermarkPreset(
         parcel.writeString(name)
         parcel.writeInt(type.ordinal)
         parcel.writeString(text)
-        parcel.writeFloat(textSize)
+        parcel.writeFloat(textSizePct)
         parcel.writeInt(textColor)
         parcel.writeByte(if (textBold) 1 else 0)
-        parcel.writeString(imageUri)
+        parcel.writeString(imageFile)
         parcel.writeFloat(imageScale)
         parcel.writeInt(anchor.ordinal)
-        parcel.writeInt(offsetX)
-        parcel.writeInt(offsetY)
+        parcel.writeFloat(offsetXPct)
+        parcel.writeFloat(offsetYPct)
         parcel.writeInt(alpha)
         parcel.writeFloat(rotation)
         parcel.writeLong(createdAt)

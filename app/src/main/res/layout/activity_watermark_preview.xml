@@ -37,6 +37,17 @@
             android:textSize="16sp"
             android:gravity="start|center_vertical" />
         
+        <!-- 同步操作：把当前调整同步给批内全部图片 -->
+        <TextView
+            android:id="@+id/sync_button"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="同步"
+            android:textColor="@android:color/white"
+            android:textSize="14sp"
+            android:padding="10dp"
+            android:background="?attr/selectableItemBackground" />
+        
         <!-- 导航区域 -->
         <LinearLayout
             android:layout_width="wrap_content"

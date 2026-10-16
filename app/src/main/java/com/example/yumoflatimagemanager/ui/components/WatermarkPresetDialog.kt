@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -22,6 +23,8 @@ fun WatermarkPresetDialog(
     onCreatePreset: () -> Unit,
     onEditPreset: (WatermarkPreset) -> Unit,
     onDeletePreset: (WatermarkPreset) -> Unit,
+    onExportPreset: (WatermarkPreset) -> Unit,
+    onImportPreset: () -> Unit,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
@@ -54,6 +57,9 @@ fun WatermarkPresetDialog(
                                 )
                             }
                             Row {
+                                IconButton(onClick = { onExportPreset(preset) }) {
+                                    Icon(Icons.Default.FileDownload, "导出 .yumowm")
+                                }
                                 IconButton(onClick = { onEditPreset(preset) }) {
                                     Icon(Icons.Default.Edit, "编辑")
                                 }
@@ -69,6 +75,9 @@ fun WatermarkPresetDialog(
             }
         },
         confirmButton = {
+            TextButton(onClick = onImportPreset) {
+                Text("导入")
+            }
             TextButton(onClick = onCreatePreset) {
                 Text("创建新预设")
             }

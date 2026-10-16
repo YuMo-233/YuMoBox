@@ -38,9 +38,9 @@ class WatermarkPreviewActivity : AppCompatActivity() {
     private lateinit var imageUris: List<Uri>
     private var currentIndex: Int = 0
     
-    // 水印参数
+    // 水印参数（文字大小为相对目标图宽的百分比，见 ADR 0012）
     private var watermarkText: String = ""
-    private var watermarkSize: Float = 48f
+    private var watermarkTextSizePct: Float = 4.4f
     private var watermarkAlpha: Int = 200
     
     // 水印预设（支持文字和图片水印）
@@ -65,7 +65,7 @@ class WatermarkPreviewActivity : AppCompatActivity() {
             imageUris: List<Uri>,
             currentIndex: Int = 0,
             watermarkText: String,
-            watermarkSize: Float,
+            watermarkTextSizePct: Float,
             watermarkAlpha: Int,
             watermarkX: Float,
             watermarkY: Float,
@@ -76,7 +76,7 @@ class WatermarkPreviewActivity : AppCompatActivity() {
                 putStringArrayListExtra(EXTRA_IMAGE_URIS, ArrayList(imageUris.map { it.toString() }))
                 putExtra(EXTRA_CURRENT_INDEX, currentIndex)
                 putExtra(EXTRA_WATERMARK_TEXT, watermarkText)
-                putExtra(EXTRA_WATERMARK_SIZE, watermarkSize)
+                putExtra(EXTRA_WATERMARK_SIZE, watermarkTextSizePct)
                 putExtra(EXTRA_WATERMARK_ALPHA, watermarkAlpha)
                 putExtra(EXTRA_WATERMARK_X, watermarkX)
                 putExtra(EXTRA_WATERMARK_Y, watermarkY)
@@ -95,7 +95,7 @@ class WatermarkPreviewActivity : AppCompatActivity() {
         imageUris = imageUriStrings.map { Uri.parse(it) }
         currentIndex = intent.getIntExtra(EXTRA_CURRENT_INDEX, 0)
         watermarkText = intent.getStringExtra(EXTRA_WATERMARK_TEXT) ?: ""
-        watermarkSize = intent.getFloatExtra(EXTRA_WATERMARK_SIZE, 48f)
+        watermarkTextSizePct = intent.getFloatExtra(EXTRA_WATERMARK_SIZE, 4.4f)
         watermarkAlpha = intent.getIntExtra(EXTRA_WATERMARK_ALPHA, 200)
         watermarkPreset = intent.getParcelableExtra(EXTRA_WATERMARK_PRESET)
         
@@ -130,6 +130,19 @@ class WatermarkPreviewActivity : AppCompatActivity() {
         
         findViewById<android.widget.ImageButton>(R.id.close_button).setOnClickListener {
             finish()
+        }
+
+        // 同步操作：把当前图片的水印调整（位置/缩放/旋转/透明度）同步给批内其余图片
+        findViewById<android.widget.TextView>(R.id.sync_button).setOnClickListener {
+            saveCurrentImageParams()
+            val currentUri = imageUris[currentIndex].toString()
+            val current = imageWatermarkParams[currentUri] ?: return@setOnClickListener
+            imageUris.forEach { uri ->
+                imageWatermarkParams[uri.toString()] = current.copy(imageUri = uri.toString())
+            }
+            android.widget.Toast.makeText(
+                this, "已将当前调整同步到全部 ${imageUris.size} 张", android.widget.Toast.LENGTH_SHORT
+            ).show()
         }
         
         prevButton.setOnClickListener {
@@ -182,7 +195,7 @@ class WatermarkPreviewActivity : AppCompatActivity() {
         watermarkOverlay.setWatermarkParamsWithPreset(
             watermarkPreset,
             watermarkText, 
-            watermarkSize, 
+            watermarkTextSizePct, 
             currentParams.watermarkAlpha, 
             currentParams.watermarkX, 
             currentParams.watermarkY, 
@@ -267,7 +280,7 @@ class WatermarkPreviewActivity : AppCompatActivity() {
             val newParams = getCurrentImageParams()
             watermarkOverlay.setWatermarkParams(
                 watermarkText,
-                watermarkSize,
+                watermarkTextSizePct,
                 newParams.watermarkAlpha,
                 newParams.watermarkX,
                 newParams.watermarkY,
@@ -323,9 +336,9 @@ class WatermarkOverlayView @JvmOverloads constructor(
     defStyleAttr: Int = 0
 ) : View(context, attrs, defStyleAttr) {
     
-    // 水印参数
+    // 水印参数（文字大小为相对目标图宽的百分比，见 ADR 0012）
     private var watermarkText: String = ""
-    private var watermarkSize: Float = 48f
+    private var watermarkTextSizePct: Float = 4.4f
     private var watermarkAlpha: Int = 200
     var watermarkX: Float = 0.9f
     var watermarkY: Float = 0.9f
@@ -396,8 +409,16 @@ class WatermarkOverlayView @JvmOverloads constructor(
         }
     }
     
-    // 手势检测器
-    private lateinit var scaleGestureDetector: ScaleGestureDetector
+    // 捏合状态（画世界式：两指距离→缩放、两指向量角→旋转、中点移动→拖动）
+    private var isPinching = false
+    private var pinchInitialDist = 0f
+    private var pinchInitialAngle = 0f
+    private var pinchInitialMidX = 0f
+    private var pinchInitialMidY = 0f
+    private var pinchInitialScale = 1f
+    private var pinchInitialRotation = 0f
+    private var pinchInitialX = 0f
+    private var pinchInitialY = 0f
     
     // 监听器
     private var onDragListener: ((Float, Float) -> Unit)? = null
@@ -407,7 +428,6 @@ class WatermarkOverlayView @JvmOverloads constructor(
     
     init {
         setupPaints()
-        setupGestureDetector()
     }
     
     private fun setupPaints() {
@@ -435,26 +455,10 @@ class WatermarkOverlayView @JvmOverloads constructor(
         }
     }
     
-    private fun setupGestureDetector() {
-        scaleGestureDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-            override fun onScale(detector: ScaleGestureDetector): Boolean {
-                // 只在水印选中时缩放水印
-                if (isWatermarkSelected) {
-                    val scaleFactor = detector.scaleFactor
-                    val newScale = (watermarkScale * scaleFactor).coerceIn(0.1f, 10.0f)
-                    watermarkScale = newScale
-                    onScaleListener?.invoke(newScale)
-                    invalidate()
-                    return true
-                }
-                return false
-            }
-        })
-    }
     
-    fun setWatermarkParams(text: String, size: Float, alpha: Int, x: Float, y: Float, rotation: Float, scale: Float = 1.0f) {
+    fun setWatermarkParams(text: String, sizePct: Float, alpha: Int, x: Float, y: Float, rotation: Float, scale: Float = 1.0f) {
         watermarkText = text
-        watermarkSize = size
+        watermarkTextSizePct = sizePct
         watermarkAlpha = alpha
         watermarkX = x
         watermarkY = y
@@ -476,16 +480,16 @@ class WatermarkOverlayView @JvmOverloads constructor(
     ) {
         this.watermarkPreset = preset
         watermarkText = text
-        watermarkSize = size
+        watermarkTextSizePct = size
         watermarkAlpha = alpha
         watermarkX = x
         watermarkY = y
         watermarkRotation = rotation
         watermarkScale = scale
         
-        // 如果是图片水印，加载图片
-        if (preset != null && preset.type == com.example.yumoflatimagemanager.data.WatermarkType.IMAGE && preset.imageUri != null) {
-            loadWatermarkImage(preset.imageUri)
+        // 如果是图片水印，加载素材（watermarks/ 目录相对文件名或旧 content:// 引用）
+        if (preset != null && preset.type == com.example.yumoflatimagemanager.data.WatermarkType.IMAGE && preset.imageFile != null) {
+            loadWatermarkImage(preset)
         } else {
             watermarkBitmap = null
         }
@@ -493,16 +497,8 @@ class WatermarkOverlayView @JvmOverloads constructor(
         invalidate()
     }
     
-    private fun loadWatermarkImage(uriString: String) {
-        try {
-            val uri = Uri.parse(uriString)
-            val inputStream = context.contentResolver.openInputStream(uri)
-            watermarkBitmap = android.graphics.BitmapFactory.decodeStream(inputStream)
-            inputStream?.close()
-        } catch (e: Exception) {
-            e.printStackTrace()
-            watermarkBitmap = null
-        }
+    private fun loadWatermarkImage(preset: com.example.yumoflatimagemanager.data.WatermarkPreset) {
+        watermarkBitmap = com.example.yumoflatimagemanager.feature.watermark.WatermarkStore(context).resolveAsset(preset)
     }
     
     fun setPhotoView(view: PhotoView) {
@@ -556,7 +552,7 @@ class WatermarkOverlayView @JvmOverloads constructor(
         android.util.Log.d("WatermarkPreview", 
             "绘制水印 - imageWidth=$imageWidth, displayWidth=$displayWidth, " +
             "imageToDisplayScale=$imageToDisplayScale, photoViewScale=$photoViewScale, " +
-            "watermarkSize=$watermarkSize, watermarkScale=$watermarkScale"
+            "textSizePct=$watermarkTextSizePct, watermarkScale=$watermarkScale"
         )
         
         // 绘制水印
@@ -599,10 +595,10 @@ class WatermarkOverlayView @JvmOverloads constructor(
             )
             // 通过 canvas.scale(totalScale, totalScale) 统一缩放
         } else {
-            // 绘制文字水印
-            // 使用原始水印大小，缩放通过 canvas.scale 统一处理
+            // 绘制文字水印：基准 = 目标图宽 × 百分比（与最终渲染同一套数学，ADR 0012），
+            // 预览缩放通过 canvas.scale(totalScale) 统一处理
             watermarkPaint.apply {
-                textSize = watermarkSize
+                textSize = imageWidth * watermarkTextSizePct / 100f
                 color = Color.WHITE
                 alpha = watermarkAlpha
                 textAlign = Paint.Align.CENTER
@@ -644,10 +640,12 @@ class WatermarkOverlayView @JvmOverloads constructor(
             scaledWidth = baseTargetWidth * totalScale
             scaledHeight = baseTargetHeight * totalScale
         } else {
-            // 文字水印边界
-            watermarkPaint.textSize = watermarkSize
+            // 文字水印边界（基准 = 目标图宽 × 百分比，与绘制口径一致）
+            val drawable = photoView?.drawable
+            val imageWidth = drawable?.intrinsicWidth ?: (rect.width() / photoViewScale).toInt()
+            watermarkPaint.textSize = imageWidth * watermarkTextSizePct / 100f
             val textWidth = watermarkPaint.measureText(watermarkText)
-            val textHeight = watermarkSize
+            val textHeight = watermarkPaint.textSize
             
             scaledWidth = textWidth * totalScale
             scaledHeight = textHeight * totalScale
@@ -771,32 +769,31 @@ class WatermarkOverlayView @JvmOverloads constructor(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val rect = displayRect ?: return false
         
-        // 处理多指手势
+        // 处理多指手势：任一手指在水印上 → 捏合（缩放+旋转+中点拖动），否则交给 PhotoView
         if (event.pointerCount >= 2) {
-            // 检查是否有任何手指在水印上
             val actualX = rect.left + rect.width() * watermarkX
             val actualY = rect.top + rect.height() * watermarkY
             
             val anyFingerOnWatermark = (0 until event.pointerCount).any { index ->
-                isTouchingWatermark(event.getX(index), event.getY(index), actualX, actualY)
+                isTouchingWatermark(event.getX(index), event.getY(index), actualX, actualY, rect)
             }
             
             if (anyFingerOnWatermark) {
-                // 有手指在水印上，缩放水印
-                if (!isWatermarkSelected) {
-                    setWatermarkSelected(true)
+                if (!isWatermarkSelected) setWatermarkSelected(true)
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_POINTER_DOWN -> if (!isPinching) beginPinch(event, rect)
+                    MotionEvent.ACTION_MOVE -> if (isPinching) continuePinch(event, rect)
+                    MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> endPinch()
                 }
-                // 让ScaleGestureDetector处理缩放
-                scaleGestureDetector.onTouchEvent(event)
-                return true  // 拦截事件，缩放水印
+                return true
             } else {
-                // 都不在水印上，不拦截，让PhotoView处理图片缩放
+                endPinch()
                 return false
             }
         }
         
-        // 单指手势，让ScaleGestureDetector处理（虽然单指不会触发）
-        scaleGestureDetector.onTouchEvent(event)
+        // 单指回落：捏合中抬起一指 → 结束捏合，避免状态悬挂
+        if (isPinching && event.actionMasked == MotionEvent.ACTION_UP) endPinch()
         
         when (event.action) {
             MotionEvent.ACTION_DOWN -> {
@@ -827,7 +824,7 @@ class WatermarkOverlayView @JvmOverloads constructor(
                 }
                 
                 // 检查是否点击在水印上
-                if (isTouchingWatermark(event.x, event.y, actualX, actualY)) {
+                if (isTouchingWatermark(event.x, event.y, actualX, actualY, rect)) {
                     // 选中水印
                     setWatermarkSelected(true)
                     // 开始拖动
@@ -902,6 +899,7 @@ class WatermarkOverlayView @JvmOverloads constructor(
             }
             
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (isPinching) endPinch()
                 if (isDragging || isRotating || isCornerScaling) {
                     isDragging = false
                     isRotating = false
@@ -922,11 +920,92 @@ class WatermarkOverlayView @JvmOverloads constructor(
         return true
     }
     
-    private fun isTouchingWatermark(touchX: Float, touchY: Float, centerX: Float, centerY: Float): Boolean {
-        val distance = sqrt((touchX - centerX).pow(2) + (touchY - centerY).pow(2))
-        // 使用更大的触摸范围，确保容易点击
-        val touchRadius = 150f
-        return distance < touchRadius
+    /**
+     * 水印在屏幕上的渲染尺寸（宽, 高），与 onDraw / drawSelectionBox 同一套口径：
+     * 基准 = 目标图宽 ×（图片：imageScale / 文字：textSizePct），再乘 watermarkScale × photoViewScale。
+     */
+    private fun renderedWatermarkSize(rect: RectF): Pair<Float, Float>? {
+        val preset = watermarkPreset ?: return null
+        val photoViewScale = photoView?.scale ?: 1.0f
+        val totalScale = watermarkScale * photoViewScale
+        val drawable = photoView?.drawable
+        val imageWidth = drawable?.intrinsicWidth ?: (rect.width() / photoViewScale).toInt()
+        return if (preset.type == com.example.yumoflatimagemanager.data.WatermarkType.IMAGE && watermarkBitmap != null) {
+            val bitmap = watermarkBitmap!!
+            val baseTargetWidth = (imageWidth * preset.imageScale).toFloat()
+            val baseTargetHeight = baseTargetWidth * bitmap.height / bitmap.width
+            Pair(baseTargetWidth * totalScale, baseTargetHeight * totalScale)
+        } else {
+            watermarkPaint.textSize = imageWidth * watermarkTextSizePct / 100f
+            Pair(watermarkPaint.measureText(watermarkText) * totalScale, watermarkPaint.textSize * totalScale)
+        }
+    }
+
+    /** 触摸是否落在水印的旋转包围盒内（留少量外扩余量，好抓） */
+    private fun isTouchingWatermark(
+        touchX: Float, touchY: Float, centerX: Float, centerY: Float, rect: RectF
+    ): Boolean {
+        val size = renderedWatermarkSize(rect)
+            ?: return sqrt((touchX - centerX).pow(2) + (touchY - centerY).pow(2)) < 150f
+        val photoViewScale = photoView?.scale ?: 1.0f
+        val pad = 24f * photoViewScale
+        val halfW = size.first / 2f + pad
+        val halfH = size.second / 2f + pad
+        // 把触点旋转到水印本地坐标系再做包围盒判定
+        val rad = -Math.toRadians(watermarkRotation.toDouble())
+        val dx = touchX - centerX
+        val dy = touchY - centerY
+        val localX = dx * kotlin.math.cos(rad) - dy * kotlin.math.sin(rad)
+        val localY = dx * kotlin.math.sin(rad) + dy * kotlin.math.cos(rad)
+        return kotlin.math.abs(localX) <= halfW && kotlin.math.abs(localY) <= halfH
+    }
+
+    // ==================== 捏合（缩放 + 旋转 + 中点拖动） ==================== //
+
+    private fun beginPinch(event: MotionEvent, rect: RectF) {
+        isPinching = true
+        val dx = event.getX(1) - event.getX(0)
+        val dy = event.getY(1) - event.getY(0)
+        pinchInitialDist = kotlin.math.sqrt(dx * dx + dy * dy).coerceAtLeast(1f)
+        pinchInitialAngle = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat()
+        pinchInitialMidX = (event.getX(0) + event.getX(1)) / 2f
+        pinchInitialMidY = (event.getY(0) + event.getY(1)) / 2f
+        pinchInitialScale = watermarkScale
+        pinchInitialRotation = watermarkRotation
+        pinchInitialX = watermarkX
+        pinchInitialY = watermarkY
+    }
+
+    private fun continuePinch(event: MotionEvent, rect: RectF) {
+        if (event.pointerCount < 2) { endPinch(); return }
+        val dx = event.getX(1) - event.getX(0)
+        val dy = event.getY(1) - event.getY(0)
+        val dist = kotlin.math.sqrt(dx * dx + dy * dy).coerceAtLeast(1f)
+        val angle = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat()
+        val midX = (event.getX(0) + event.getX(1)) / 2f
+        val midY = (event.getY(0) + event.getY(1)) / 2f
+
+        // 缩放：两指距离比
+        val newScale = (pinchInitialScale * dist / pinchInitialDist).coerceIn(0.1f, 10.0f)
+        // 旋转：两指向量角变化（跟随手指方向，画世界式）
+        val newRotation = (((pinchInitialRotation + (angle - pinchInitialAngle)) % 360f) + 360f) % 360f
+        // 位置：两指中点位移（跟随手指平移）
+        val newX = (pinchInitialX + (midX - pinchInitialMidX) / rect.width()).coerceIn(0f, 1f)
+        val newY = (pinchInitialY + (midY - pinchInitialMidY) / rect.height()).coerceIn(0f, 1f)
+
+        watermarkScale = newScale
+        watermarkRotation = newRotation
+        watermarkX = newX
+        watermarkY = newY
+        onScaleListener?.invoke(newScale)
+        onRotationListener?.invoke(newRotation)
+        onDragListener?.invoke(newX, newY)
+        invalidate()
+    }
+
+    private fun endPinch() {
+        isPinching = false
+        invalidate()
     }
     
     private fun isTouchingRotateButton(touchX: Float, touchY: Float): Boolean {

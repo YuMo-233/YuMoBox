@@ -4469,6 +4469,9 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     fun saveWatermarkPreset(preset: com.example.yumoflatimagemanager.data.WatermarkPreset) = watermarkOps.saveWatermarkPreset(preset)
     fun deleteWatermarkPreset(preset: com.example.yumoflatimagemanager.data.WatermarkPreset) = watermarkOps.deleteWatermarkPreset(preset)
     fun dismissWatermarkDialogs() = watermarkOps.dismissWatermarkDialogs()
+    fun exportWatermarkPreset(preset: com.example.yumoflatimagemanager.data.WatermarkPreset) =
+        watermarkOps.exportWatermarkPreset(preset)
+    fun importWatermarkPreset(uri: android.net.Uri) = watermarkOps.importWatermarkPreset(uri)
     
 }
 
@@ -4488,6 +4491,10 @@ class WatermarkOperations(
     private val setOperationTotal: (Int) -> Unit,
     private val setOperationFileName: (String) -> Unit
 ) {
+    private val watermarkManager by lazy {
+        com.example.yumoflatimagemanager.feature.watermark.WatermarkManager(context)
+    }
+
     // 水印相关状态
     var showWatermarkPresetDialog by mutableStateOf(false)
     var showWatermarkEditor by mutableStateOf(false)
@@ -4504,9 +4511,10 @@ class WatermarkOperations(
     var selectedWatermarkSaveOption by mutableStateOf<com.example.yumoflatimagemanager.data.WatermarkSaveOption?>(null)
         private set
 
-    // 加载水印预设
+    // 加载水印预设（先对齐主存储：JSON 为准，见 ADR 0012）
     fun loadWatermarkPresets() {
         scope.launch {
+            watermarkManager.initialize()
             db.watermarkDao().getAllPresets().collect { presets ->
                 watermarkPresets = presets
             }
@@ -4526,16 +4534,13 @@ class WatermarkOperations(
     fun selectWatermarkPreset(preset: com.example.yumoflatimagemanager.data.WatermarkPreset) {
         showWatermarkPresetDialog = false
 
-        val density = context.resources.displayMetrics.density
-
-        // 计算初始位置
+        // 计算初始位置（偏移为相对目标图的百分比，预览基准 1000×1000，见 ADR 0012）
         val (x, y) = com.example.yumoflatimagemanager.media.WatermarkUtils.calculateAnchorPosition(
             imageWidth = 1000,
             imageHeight = 1000,
             anchor = preset.anchor,
-            offsetXDp = preset.offsetX,
-            offsetYDp = preset.offsetY,
-            density = density
+            offsetXPct = preset.offsetXPct,
+            offsetYPct = preset.offsetYPct
         )
 
         currentWatermarkState = com.example.yumoflatimagemanager.data.WatermarkState(
@@ -4703,15 +4708,10 @@ class WatermarkOperations(
         showWatermarkEditor = true
     }
 
-    // 保存预设
+    // 保存预设（素材落盘 + 主存储落盘，见 ADR 0012）
     fun saveWatermarkPreset(preset: com.example.yumoflatimagemanager.data.WatermarkPreset) {
         scope.launch(Dispatchers.IO) {
-            if (preset.id == 0L) {
-                db.watermarkDao().insertPreset(preset)
-            } else {
-                db.watermarkDao().updatePreset(preset)
-            }
-            loadWatermarkPresets()
+            watermarkManager.savePreset(preset)
         }
         showWatermarkEditor = false
         showWatermarkPresetDialog = true
@@ -4720,7 +4720,35 @@ class WatermarkOperations(
     // 删除预设
     fun deleteWatermarkPreset(preset: com.example.yumoflatimagemanager.data.WatermarkPreset) {
         scope.launch(Dispatchers.IO) {
-            db.watermarkDao().deletePreset(preset)
+            watermarkManager.deletePreset(preset)
+        }
+    }
+
+    // 导出预设为 .yumowm 包
+    fun exportWatermarkPreset(preset: com.example.yumoflatimagemanager.data.WatermarkPreset) {
+        scope.launch(Dispatchers.IO) {
+            val file = watermarkManager.exportPreset(preset)
+            withContext(Dispatchers.Main) {
+                android.widget.Toast.makeText(
+                    context,
+                    if (file != null) "已导出：${file.absolutePath}" else "导出失败",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    // 从 .yumowm 包导入预设
+    fun importWatermarkPreset(uri: android.net.Uri) {
+        scope.launch(Dispatchers.IO) {
+            val ok = watermarkManager.importPreset(uri)
+            withContext(Dispatchers.Main) {
+                android.widget.Toast.makeText(
+                    context,
+                    if (ok) "导入成功" else "导入失败（不是有效的水印包）",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
         }
     }
 

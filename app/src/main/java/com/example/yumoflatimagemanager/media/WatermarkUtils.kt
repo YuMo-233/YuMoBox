@@ -20,17 +20,16 @@ import java.io.IOException
 
 object WatermarkUtils {
     
-    // 根据锚点计算初始位置
+    // 根据锚点计算初始位置（偏移为相对目标图宽/高的百分比，见 ADR 0012）
     fun calculateAnchorPosition(
         imageWidth: Int,
         imageHeight: Int,
         anchor: WatermarkAnchor,
-        offsetXDp: Int,
-        offsetYDp: Int,
-        density: Float
+        offsetXPct: Float,
+        offsetYPct: Float
     ): Pair<Float, Float> {
-        val offsetX = offsetXDp * density
-        val offsetY = offsetYDp * density
+        val offsetX = imageWidth * offsetXPct / 100f
+        val offsetY = imageHeight * offsetYPct / 100f
         
         return when (anchor) {
             WatermarkAnchor.TOP_LEFT -> Pair(offsetX, offsetY)
@@ -63,7 +62,7 @@ object WatermarkUtils {
         val canvas = Canvas(result)
         
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = state.preset.textSize
+            textSize = result.width * state.preset.textSizePct / 100f
             color = state.preset.textColor
             alpha = state.currentAlpha
             isFakeBoldText = state.preset.textBold
@@ -90,7 +89,7 @@ object WatermarkUtils {
         state: WatermarkState,
         context: Context
     ): Bitmap {
-        val watermarkBitmap = loadWatermarkImage(state.preset.imageUri, context) ?: return src
+        val watermarkBitmap = loadWatermarkImage(state.preset.imageFile, context) ?: return src
         
         val result = src.copy(Bitmap.Config.ARGB_8888, true)
         val canvas = Canvas(result)
@@ -260,22 +259,10 @@ object WatermarkUtils {
         val result = src.copy(Bitmap.Config.ARGB_8888, true)
         val canvas = Canvas(result)
         
-        // 计算缩放补偿：如果预览图和原图分辨率不同，需要调整水印大小
-        val resolutionScale = if (params.previewImageWidth > 0) {
-            result.width.toFloat() / params.previewImageWidth
-        } else {
-            1.0f
-        }
-        
-        // 调试日志
-        android.util.Log.d("WatermarkUtils", 
-            "保存水印 - imageWidth=${result.width}, previewWidth=${params.previewImageWidth}, " +
-            "resolutionScale=$resolutionScale, preset.textSize=${preset.textSize}, " +
-            "watermarkScale=${params.watermarkScale}"
-        )
-        
+        // 文字大小已是相对目标图宽的百分比（ADR 0012），天然随分辨率缩放，
+        // 不再需要旧的"预览宽/原图宽"补偿；watermarkScale 是用户在预览里的调整系数。
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = preset.textSize
+            textSize = result.width * preset.textSizePct / 100f
             color = preset.textColor
             alpha = params.watermarkAlpha
             isFakeBoldText = preset.textBold
@@ -288,8 +275,7 @@ object WatermarkUtils {
         canvas.save()
         canvas.translate(x, y)
         canvas.rotate(params.watermarkRotation)
-        // 应用用户调整的缩放和分辨率补偿
-        canvas.scale(params.watermarkScale * resolutionScale, params.watermarkScale * resolutionScale)
+        canvas.scale(params.watermarkScale, params.watermarkScale)
         canvas.drawText(preset.text ?: "", 0f, 0f, paint)
         canvas.restore()
         
@@ -306,7 +292,7 @@ object WatermarkUtils {
         val result = src.copy(Bitmap.Config.ARGB_8888, true)
         val canvas = Canvas(result)
         
-        val watermarkBitmap = loadWatermarkImage(preset.imageUri, context)
+        val watermarkBitmap = loadWatermarkImage(preset.imageFile, context)
             ?: return result
         
         val targetWidth = (result.width * preset.imageScale * params.watermarkScale).toInt()
@@ -384,18 +370,26 @@ object WatermarkUtils {
         }
     }
     
-    // 加载水印图片
-    private fun loadWatermarkImage(uriString: String?, context: Context): Bitmap? {
-        if (uriString == null) return null
+    // 加载水印素材：content:// 旧引用走 resolver；否则按 watermarks/ 素材目录相对文件名（ADR 0012）
+    private fun loadWatermarkImage(reference: String?, context: Context): Bitmap? {
+        if (reference == null) return null
         return try {
-            val uri = Uri.parse(uriString)
-            context.contentResolver.openInputStream(uri)?.use { inputStream ->
-                val options = BitmapFactory.Options().apply {
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
-                    inSampleSize = 1  // 不降采样
-                    inJustDecodeBounds = false
+            if (reference.contains("://")) {
+                val uri = Uri.parse(reference)
+                context.contentResolver.openInputStream(uri)?.use { inputStream ->
+                    val options = BitmapFactory.Options().apply {
+                        inPreferredConfig = Bitmap.Config.ARGB_8888
+                        inSampleSize = 1  // 不降采样
+                        inJustDecodeBounds = false
+                    }
+                    BitmapFactory.decodeStream(inputStream, null, options)
                 }
-                BitmapFactory.decodeStream(inputStream, null, options)
+            } else {
+                val file = java.io.File(
+                    com.example.yumoflatimagemanager.utils.StoragePathCompat.getYuMoBoxDirectory(context),
+                    "watermarks/$reference"
+                )
+                if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
             }
         } catch (e: Exception) {
             null

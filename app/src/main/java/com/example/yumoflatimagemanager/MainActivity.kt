@@ -801,12 +801,19 @@ private fun ReferenceSnackbar(
         
         // 水印相关对话框
         if (viewModel.showWatermarkPresetDialog) {
+            val watermarkImportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                uri?.let { viewModel.importWatermarkPreset(it) }
+            }
             WatermarkPresetDialog(
                 presets = viewModel.watermarkPresets,
                 onSelectPreset = { preset -> viewModel.selectWatermarkPreset(preset) },
                 onCreatePreset = { viewModel.createWatermarkPreset() },
                 onEditPreset = { preset -> viewModel.editWatermarkPreset(preset) },
                 onDeletePreset = { preset -> viewModel.deleteWatermarkPreset(preset) },
+                onExportPreset = { preset -> viewModel.exportWatermarkPreset(preset) },
+                onImportPreset = { watermarkImportLauncher.launch(arrayOf("*/*")) },
                 onDismiss = { viewModel.dismissWatermarkDialogs() }
             )
         }
@@ -840,7 +847,7 @@ private fun ReferenceSnackbar(
                         imageUris = imageUris,
                         currentIndex = 0,
                         watermarkText = state.preset.text ?: "",
-                        watermarkSize = state.preset.textSize,
+                        watermarkTextSizePct = state.preset.textSizePct,
                         watermarkAlpha = state.currentAlpha,
                         watermarkX = state.currentX,
                         watermarkY = state.currentY,

@@ -11,7 +11,7 @@ import java.io.File
 
 @Database(
     entities = [TagEntity::class, MediaTagCrossRef::class, TagReferenceEntity::class, com.example.yumoflatimagemanager.data.WatermarkPreset::class],
-    version = 12,  // 版本 12：移除 deleted_images 表（标签回收站改为 tags_recycle 文件档案）
+    version = 13,  // 版本 13：水印预设百分比化（textSize/offset dp→pct）+ imageUri→imageFile（ADR 0012）
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -29,7 +29,7 @@ abstract class AppDatabase : RoomDatabase() {
 					AppDatabase::class.java,
 					"yumo_box.db"
                 )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
                 .fallbackToDestructiveMigration() // 添加这行以防止迁移失败
                 .build().also { INSTANCE = it }
 			}
@@ -246,6 +246,43 @@ abstract class AppDatabase : RoomDatabase() {
             override fun migrate(database: SupportSQLiteDatabase) {
                 // 标签回收站改为 tags_recycle 文件档案（公开目录），删除旧 deleted_images 表
                 database.execSQL("DROP TABLE IF EXISTS deleted_images")
+            }
+        }
+
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                // 水印预设百分比化（ADR 0012）：旧 textSize(px)/offsetX|Y(dp) 按 1080 基准换算成
+                // 相对目标图宽/高的百分比；imageUri 改名 imageFile（旧 content:// 引用原样保留，
+                // 加载时兼容两种形态）。SQLite 不能改列，走重建表。
+                database.execSQL(
+                    "CREATE TABLE watermark_presets_new (" +
+                        "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "name TEXT NOT NULL, " +
+                        "type TEXT NOT NULL, " +
+                        "text TEXT, " +
+                        "textSizePct REAL NOT NULL, " +
+                        "textColor INTEGER NOT NULL, " +
+                        "textBold INTEGER NOT NULL, " +
+                        "imageFile TEXT, " +
+                        "imageScale REAL NOT NULL, " +
+                        "anchor TEXT NOT NULL, " +
+                        "offsetXPct REAL NOT NULL, " +
+                        "offsetYPct REAL NOT NULL, " +
+                        "alpha INTEGER NOT NULL, " +
+                        "rotation REAL NOT NULL, " +
+                        "createdAt INTEGER NOT NULL, " +
+                        "isDefault INTEGER NOT NULL)"
+                )
+                database.execSQL(
+                    "INSERT INTO watermark_presets_new " +
+                        "(id, name, type, text, textSizePct, textColor, textBold, imageFile, imageScale, " +
+                        "anchor, offsetXPct, offsetYPct, alpha, rotation, createdAt, isDefault) " +
+                        "SELECT id, name, type, text, textSize/10.8, textColor, textBold, imageUri, imageScale, " +
+                        "anchor, offsetX/10.8, offsetY/10.8, alpha, rotation, createdAt, isDefault " +
+                        "FROM watermark_presets"
+                )
+                database.execSQL("DROP TABLE watermark_presets")
+                database.execSQL("ALTER TABLE watermark_presets_new RENAME TO watermark_presets")
             }
         }
 	}
