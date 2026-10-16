@@ -100,4 +100,36 @@ object MediaAddressUtils {
             null
         }
     }
+
+    /**
+     * 按文件路径反查媒体ID（`_data` 精确匹配，图片库 → 视频库依次查）；
+     * 查不到返回 null。隐藏目录（dot 目录）不被 MediaStore 索引，天然查不到。
+     * 与 [resolveFilePath] 互为补充：媒体ID ⇒ 文件路径单向必达，文件路径 ⇒ 媒体ID仅索引文件可达。
+     */
+    fun resolveMediaId(context: Context, path: String): String? {
+        val clean = path.removePrefix("file://")
+        val collections = listOf(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        )
+        for (collection in collections) {
+            try {
+                context.contentResolver.query(
+                    collection,
+                    arrayOf(MediaStore.MediaColumns._ID),
+                    "${MediaStore.MediaColumns.DATA}=?",
+                    arrayOf(clean),
+                    null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val id = cursor.getLong(0)
+                        return android.content.ContentUris.withAppendedId(collection, id).toString()
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "按路径反查媒体ID失败：$clean (${e.message})")
+            }
+        }
+        return null
+    }
 }
