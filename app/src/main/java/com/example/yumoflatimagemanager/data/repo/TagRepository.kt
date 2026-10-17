@@ -628,7 +628,8 @@ class FileTagRepositoryImpl(
                 @Suppress("DEPRECATION", "kotlin:S1874")
                 if (!tagData.mediaPaths.contains(mediaPath)) {
                     tagData.mediaPaths.add(mediaPath)
-                    tagData.directImageCount = tagData.mediaPaths.size
+                    // 记账按哈希口径（ADR 0014）：仅落 mediaPaths 的遗留成员不计入 directImageCount
+                    tagData.directImageCount = tagData.imageHashes.size
                     TagFileManager.writeTag(tagData)
                     added = true
                 }
@@ -639,7 +640,8 @@ class FileTagRepositoryImpl(
             @Suppress("DEPRECATION", "kotlin:S1874")
             if (!tagData.mediaPaths.contains(mediaPath)) {
                 tagData.mediaPaths.add(mediaPath)
-                tagData.directImageCount = tagData.mediaPaths.size
+                // 记账按哈希口径（ADR 0014）：仅落 mediaPaths 的遗留成员不计入 directImageCount
+                tagData.directImageCount = tagData.imageHashes.size
                 TagFileManager.writeTag(tagData)
                 added = true
             }
@@ -683,7 +685,8 @@ class FileTagRepositoryImpl(
                 @Suppress("DEPRECATION", "kotlin:S1874")
                 if (tagData.mediaPaths.contains(mediaPath)) {
                     tagData.mediaPaths.remove(mediaPath)
-                    tagData.directImageCount = tagData.mediaPaths.size
+                    // 记账按哈希口径（ADR 0014）
+                    tagData.directImageCount = tagData.imageHashes.size
                     TagFileManager.writeTag(tagData)
                 }
             }
@@ -693,7 +696,8 @@ class FileTagRepositoryImpl(
             @Suppress("DEPRECATION", "kotlin:S1874")
             if (tagData.mediaPaths.contains(mediaPath)) {
                 tagData.mediaPaths.remove(mediaPath)
-                tagData.directImageCount = tagData.mediaPaths.size
+                // 记账按哈希口径（ADR 0014）
+                tagData.directImageCount = tagData.imageHashes.size
                 TagFileManager.writeTag(tagData)
             }
         }
@@ -732,10 +736,9 @@ class FileTagRepositoryImpl(
                 isModified = true
             }
             
-            // 重新计算 directImageCount
+            // 重新计算 directImageCount（按哈希口径，ADR 0014）
             if (isModified) {
-                @Suppress("DEPRECATION", "kotlin:S1874")
-                tagData.directImageCount = tagData.mediaPaths.size + tagData.imageHashes.size
+                tagData.directImageCount = tagData.imageHashes.size
                 TagFileManager.writeTag(tagData)
             }
         }
@@ -747,8 +750,8 @@ class FileTagRepositoryImpl(
         for (tagData in allTags) {
             if (tagData.imageHashes.contains(hash)) {
                 tagData.removeImageHash(hash)
-                @Suppress("DEPRECATION", "kotlin:S1874")
-                tagData.directImageCount = tagData.mediaPaths.size + tagData.imageHashes.size
+                // 按哈希口径回写（ADR 0014）
+                tagData.directImageCount = tagData.imageHashes.size
                 TagFileManager.writeTag(tagData)
             }
         }
@@ -1198,38 +1201,36 @@ class FileTagRepositoryImpl(
     }
     
     // 获取标签统计信息
+    // 口径（ADR 0014）：一律按内容哈希计数——一张图无论记录了几种地址形态都只算一张；
+    // 地址槽降级为"哈希→地址"映射，遗留 mediaPaths 不参与统计。
     override suspend fun getTagStatistics(tagId: Long): TagStatistics = withContext(Dispatchers.IO) {
         val allTags = TagFileManager.getAllTags()
         val tagData = allTags.find { it.id == tagId }
-        
+
         tagData?.let { tag ->
-            // 计算直接图片数量（使用哈希值数量）
-            @Suppress("DEPRECATION", "kotlin:S1874")
-            val directCount = tag.imageHashes.size + tag.mediaPaths.size
-            
-            // 计算被引用次?
+            // 直接数：按内容哈希去重（地址化名不再计入）
+            val directCount = tag.imageHashes.size
+
+            // 计算被引用次数
             val referencedCount = tag.parentReferences.size
-            
-            // 计算总图片数量（去重? 包括标签自身和所有后?
+
+            // 总数：本标签及全部子孙/引用标签的哈希并集（地址槽的 key 即哈希，一并并入兜底残缺身份）
             val descendantIds = getDescendantTagIds(tagId)
-            val allMediaPaths = mutableSetOf<String>()
-            
+            val allHashes = mutableSetOf<String>()
+
             for (tagIdToProcess in descendantIds) {
                 val descendantTagData = allTags.find { it.id == tagIdToProcess }
                 if (descendantTagData != null) {
-                    // 优先使用 hashToPathMap
-                    allMediaPaths.addAll(descendantTagData.hashToPathMap.values)
-                    allMediaPaths.addAll(descendantTagData.hashToFilePathMap.values)
-                    // 同时保留旧方法作为补?
-                    @Suppress("DEPRECATION", "kotlin:S1874")
-                    allMediaPaths.addAll(descendantTagData.mediaPaths)
+                    allHashes.addAll(descendantTagData.imageHashes)
+                    allHashes.addAll(descendantTagData.hashToPathMap.keys)
+                    allHashes.addAll(descendantTagData.hashToFilePathMap.keys)
                 }
             }
-            
+
             TagStatistics(
                 tagId = tagId,
                 directImageCount = directCount,
-                totalImageCount = allMediaPaths.size,
+                totalImageCount = allHashes.size,
                 referencedCount = referencedCount
             )
         } ?: TagStatistics(tagId = tagId, directImageCount = 0, totalImageCount = 0, referencedCount = 0)

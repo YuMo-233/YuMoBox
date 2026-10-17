@@ -2,6 +2,7 @@ package com.example.yumoflatimagemanager.feature.tag.manager
 
 import android.util.Log
 import com.example.yumoflatimagemanager.data.local.TagStatistics
+import com.example.yumoflatimagemanager.data.model.TagFileManager
 import com.example.yumoflatimagemanager.data.repo.TagRepository
 import com.example.yumoflatimagemanager.feature.tag.state.TagState
 import com.example.yumoflatimagemanager.media.MediaContentManager
@@ -9,13 +10,21 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
  * 标签统计管理器
- * 负责标签统计信息的计算、缓存和批量更新
+ * 负责标签统计信息的计算、缓存和批量更新。
+ *
+ * 失效机制（ADR 0014）：事件驱动——任何标签数据落盘（TagFileManager.writeTag / deleteTag /
+ * clearCache 都会 emit tagChanges）即作废全部统计缓存，并重算"当前可见"的标签
+ * （以 TagState 中已有统计数字的标签为可见性代理），不做全量预计算。
+ * 缓存仅承担去抖/去重职责，不再是真相的来源；手动 clear 各变更点逐个补救的旧模式已废除。
+ *
+ * 统计口径（ADR 0014）：一律按内容哈希计数，地址只是哈希的映射线索，遗留 mediaPaths 不参与。
  */
 class TagStatisticsManager(
     private val tagRepo: TagRepository,
@@ -23,31 +32,58 @@ class TagStatisticsManager(
     private val tagState: TagState,
     private val scope: CoroutineScope
 ) {
-    // 标签统计信息缓存
+    // 统计缓存：仅作去抖/去重（去重 = 避免对同一标签并发重复计算），真相以事件驱动的重算为准
     private val tagStatisticsCache = mutableMapOf<Long, TagStatistics>()
     private val statisticsUpdateJobs = mutableMapOf<Long, Job>()
-    
-    // ==================== 统计信息更新 ====================
-    
+
+    init {
+        startObservingTagChanges()
+    }
+
+    // ==================== 事件驱动失效（ADR 0014） ====================
+
     /**
-     * 更新标签统计信息 - 优化版本（支持懒加载）
+     * 订阅标签数据落盘通知：数据一变，缓存作废、可见标签重算。
+     * debounce 合并批量写盘（一次批量打标会产生一串 writeTag 事件）。
+     */
+    private fun startObservingTagChanges() {
+        scope.launch {
+            TagFileManager.tagChanges
+                .debounce(300)
+                .collect {
+                    // 在途计算一并作废，防止把变更前的旧值写回 TagState（旧双缓存互踩的根因）
+                    statisticsUpdateJobs.values.forEach { it.cancel() }
+                    statisticsUpdateJobs.clear()
+                    tagStatisticsCache.clear()
+
+                    // 只重算可见标签：TagState 中已有统计数字的标签 = 正在被 UI 展示的标签；未分类恒算
+                    val visibleIds = (tagState.tagStatistics.keys + listOf(-1L)).distinct()
+                    updateTagStatisticsBatch(visibleIds)
+                }
+        }
+    }
+
+    // ==================== 统计信息更新 ====================
+
+    /**
+     * 更新标签统计信息（缓存命中则直接回填，未命中才计算；缓存作废只由 tagChanges 事件驱动）
      */
     fun updateTagStatistics(tagId: Long) {
         // 取消之前的更新任务，避免重复计算
         statisticsUpdateJobs[tagId]?.cancel()
-        
-        // 检查缓存，如果缓存存在，直接使用缓存
+
+        // 缓存去重：已有结果直接回填 TagState（不重算）
         val cachedStats = tagStatisticsCache[tagId]
         if (cachedStats != null) {
             tagState.updateTagStatistic(tagId, cachedStats)
             return
         }
-        
+
         // 对于未分类标签，确保媒体内容已加载
         if (tagId == -1L) {
             mediaContentManager.loadAllMedia()
         }
-        
+
         // 异步计算统计信息
         val job = scope.launch(Dispatchers.IO) {
             try {
@@ -57,10 +93,10 @@ class TagStatisticsManager(
                 } else {
                     tagRepo.getTagStatistics(tagId)
                 }
-                
+
                 // 更新缓存
                 tagStatisticsCache[tagId] = statistics
-                
+
                 // 在主线程更新UI
                 withContext(Dispatchers.Main) {
                     tagState.updateTagStatistic(tagId, statistics)
@@ -75,10 +111,10 @@ class TagStatisticsManager(
                 statisticsUpdateJobs.remove(tagId)
             }
         }
-        
+
         statisticsUpdateJobs[tagId] = job
     }
-    
+
     /**
      * 计算未分类标签的统计信息
      */
@@ -95,7 +131,7 @@ class TagStatisticsManager(
             referencedCount = 0
         )
     }
-    
+
     /**
      * 批量更新标签统计信息 - 优化版本
      */
@@ -112,9 +148,9 @@ class TagStatisticsManager(
             }
         }
     }
-    
+
     /**
-     * 智能批量更新标签统计信息 - 只更新未缓存的
+     * 智能批量更新标签统计信息 - 只更新未缓存的（进页面的兜底重算入口）
      */
     fun updateTagStatisticsBatchIfNeeded(tagIds: List<Long>) {
         scope.launch(Dispatchers.IO) {
@@ -122,7 +158,7 @@ class TagStatisticsManager(
             val uncachedTagIds = tagIds.filter { tagId ->
                 !tagStatisticsCache.containsKey(tagId) && !statisticsUpdateJobs.containsKey(tagId)
             }
-            
+
             if (uncachedTagIds.isNotEmpty()) {
                 Log.d("TagStatisticsManager", "需要更新 ${uncachedTagIds.size} 个标签的统计信息")
                 updateTagStatisticsBatch(uncachedTagIds)
@@ -131,7 +167,7 @@ class TagStatisticsManager(
             }
         }
     }
-    
+
     /**
      * 更新所有标签的统计信息
      */
@@ -150,7 +186,7 @@ class TagStatisticsManager(
                 // 获取所有标签ID
                 val allTags = tagRepo.getAllTags().first()
                 val allTagIds = allTags.map { it.id } + listOf(-1L) // 包括未分类标签
-                
+
                 // 批量更新统计信息
                 updateTagStatisticsBatch(allTagIds)
             } catch (e: Exception) {
@@ -158,40 +194,40 @@ class TagStatisticsManager(
             }
         }
     }
-    
+
     /**
-     * 清理统计信息缓存
+     * 清理统计信息缓存（整体重置用；常规失效走 tagChanges 事件，不需要手动调用）
      */
     fun clearTagStatisticsCache() {
         tagStatisticsCache.clear()
         statisticsUpdateJobs.values.forEach { it.cancel() }
         statisticsUpdateJobs.clear()
     }
-    
+
     /**
-     * 清理特定标签的统计信息缓存
+     * 清理特定标签的统计信息缓存并级联父标签（保守兜底入口；常规失效走 tagChanges 事件）
      */
     fun clearTagStatisticsCacheForTag(tagId: Long) {
         tagStatisticsCache.remove(tagId)
         statisticsUpdateJobs[tagId]?.cancel()
         statisticsUpdateJobs.remove(tagId)
-        
+
         // 立即重新计算该标签的统计信息
         updateTagStatistics(tagId)
-        
+
         // 异步更新所有父标签的统计信息（包括引用父标签）
         scope.launch(Dispatchers.IO) {
             try {
                 // 获取所有父标签ID（包括直接父标签和引用父标签）
                 val parentTagIds = tagRepo.getParentTagIds(tagId)
-                
+
                 // 递归更新所有父标签的统计信息
                 parentTagIds.forEach { parentTagId ->
                     // 清除父标签的缓存
                     tagStatisticsCache.remove(parentTagId)
                     statisticsUpdateJobs[parentTagId]?.cancel()
                     statisticsUpdateJobs.remove(parentTagId)
-                    
+
                     // 重新计算父标签的统计信息
                     updateTagStatistics(parentTagId)
                 }
@@ -201,4 +237,3 @@ class TagStatisticsManager(
         }
     }
 }
-

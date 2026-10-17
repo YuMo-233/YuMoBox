@@ -97,8 +97,8 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     // ============ 新架构：标签功能代理 ============
     // 使用新的 TagViewModel 来管理所有标签功能
     // 注意：使用 lazy 初始化以避免循环依赖，但确保在需要时已初始化
-    private val _tagViewModel by lazy { 
-        com.example.yumoflatimagemanager.feature.tag.TagViewModelNew(context, mediaContentManager)
+    private val _tagViewModel by lazy {
+        com.example.yumoflatimagemanager.feature.tag.TagViewModelNew(context, mediaContentManager, tagRepo)
     }
     
     // 公开的标签视图模型，供UI组件使用
@@ -925,11 +925,8 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             tagRepo.removeTagReference(parentTagId, childTagId)
             // 触发引用刷新
             _tagViewModel.triggerTagReferenceRefresh()
-            // 更新相关标签的统计信息
-            clearTagStatisticsCacheForTag(parentTagId)
-            clearTagStatisticsCacheForTag(childTagId)
-            clearTagStatisticsCacheForTag(-1L) // 更新未分类标签统计
-            
+            // 统计刷新由 tagChanges 事件驱动（ADR 0014），无需手动失效
+
             // 检查父标签是否需要切换到普通组
             val allTags = tagsFlow.first()
             val parentTag = allTags.find { it.tag.id == parentTagId }
@@ -972,145 +969,37 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     }
     
     // 撤回删除（委托）
+    // 统计刷新由 TagCrudManager.undoDeleteTag 的回调以"恢复后的新 id"触发（ADR 0014）；
+    // 这里不再用撤回前的旧 id 更新统计——旧 id 已不存在，更新它只会留下永不刷新的僵尸数字。
     fun undoDeleteTag() {
-        val cache = _tagViewModel.recentlyDeletedTag ?: return
         _tagViewModel.undoDeleteTag()
-        viewModelScope.launch {
-            updateTagStatistics(cache.tag.id)
-            if (cache.tag.parentId != null) updateTagStatistics(cache.tag.parentId)
-        }
     }
     
-    // 标签统计信息缓存
-    private val tagStatisticsCache = mutableMapOf<Long, com.example.yumoflatimagemanager.data.local.TagStatistics>()
-    private val statisticsUpdateJobs = mutableMapOf<Long, Job>()
-    
-    // 更新标签统计信息 - 优化版本（支持懒加载）
-    fun updateTagStatistics(tagId: Long) {
-        // 取消之前的更新任务，避免重复计算
-        statisticsUpdateJobs[tagId]?.cancel()
-        
-        // 检查缓存，如果缓存存在且时间不超过5分钟，直接使用缓存
-        val cachedStats = tagStatisticsCache[tagId]
-        if (cachedStats != null) {
-            _tagViewModel.updateTagStatistic(tagId, cachedStats)
-            return
-        }
-        
-        // 对于未分类标签，确保媒体内容已加载
-        if (tagId == -1L) {
-            // 确保媒体内容已加载
-            mediaContentManager.loadAllMedia()
-        }
-        
-        // 异步计算统计信息
-        val job = viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val statistics = if (tagId == -1L) {
-                    // 为"未分类"标签创建虚拟统计
-                    val taggedPaths = tagRepo.getAllTaggedMediaPaths()
-                    // 获取所有媒体内容，而不仅仅是当前相册的图片
-                    val allMediaImages = mediaContentManager.allImages + mediaContentManager.allVideos
-                    val allImagePaths = allMediaImages.map { it.uri.toString() }
-                    val untaggedPaths = allImagePaths.filter { !taggedPaths.contains(it) }
-                    com.example.yumoflatimagemanager.data.local.TagStatistics(
-                        tagId = -1L,
-                        directImageCount = untaggedPaths.size,
-                        totalImageCount = untaggedPaths.size,
-                        referencedCount = 0
-                    )
-                } else {
-                    tagRepo.getTagStatistics(tagId)
-                }
-                
-                // 更新缓存
-                tagStatisticsCache[tagId] = statistics
-                
-                // 在主线程更新UI
-                withContext(Dispatchers.Main) {
-                    _tagViewModel.updateTagStatistic(tagId, statistics)
-                }
-            } catch (e: Exception) {
-                // 只在非取消异常时记录错误日志
-                if (e !is kotlinx.coroutines.CancellationException) {
-                    Log.e("MainViewModel", "更新标签统计信息失败: $tagId", e)
-                }
-                // 取消异常是正常行为，不需要记录
-            } finally {
-                statisticsUpdateJobs.remove(tagId)
-            }
-        }
-        
-        statisticsUpdateJobs[tagId] = job
-    }
-    
-    // 批量更新标签统计信息 - 优化版本
-    fun updateTagStatisticsBatch(tagIds: List<Long>) {
-        viewModelScope.launch(Dispatchers.IO) {
-            // 分批处理，避免一次性处理大量标签
-            val batchSize = 5
-            tagIds.chunked(batchSize).forEach { batch ->
-                batch.forEach { tagId ->
-                    updateTagStatistics(tagId)
-                }
-                // 批次间延迟，避免过度占用资源
-                kotlinx.coroutines.delay(100)
-            }
-        }
-    }
-    
-    // 智能批量更新标签统计信息 - 只更新未缓存的
-    fun updateTagStatisticsBatchIfNeeded(tagIds: List<Long>) {
-        viewModelScope.launch(Dispatchers.IO) {
-            // 过滤出未缓存的标签ID
-            val uncachedTagIds = tagIds.filter { tagId ->
-                !tagStatisticsCache.containsKey(tagId) && !statisticsUpdateJobs.containsKey(tagId)
-            }
-            
-            if (uncachedTagIds.isNotEmpty()) {
-                Log.d("MainViewModel", "需要更新 ${uncachedTagIds.size} 个标签的统计信息")
-                updateTagStatisticsBatch(uncachedTagIds)
-            } else {
-                Log.d("MainViewModel", "所有标签统计信息已缓存，跳过更新")
-            }
-        }
-    }
-    
-    /**
-     * 更新所有标签的统计信息
-     */
+    // ============ 标签统计（ADR 0014：统一收敛到 TagStatisticsManager，事件驱动失效） ============
+    // 唯一实现与唯一缓存在 TagStatisticsManager（经 TagViewModelNew 代理）；
+    // 失效由 TagFileManager.tagChanges 事件驱动，不再保留第二套缓存与手动 clear。
+
+    fun updateTagStatistics(tagId: Long) = _tagViewModel.updateTagStatistics(tagId)
+
+    fun updateTagStatisticsBatch(tagIds: List<Long>) = _tagViewModel.updateTagStatisticsBatch(tagIds)
+
+    fun updateTagStatisticsBatchIfNeeded(tagIds: List<Long>) = _tagViewModel.updateTagStatisticsBatchIfNeeded(tagIds)
+
     fun updateAllTagStatistics() {
+        // 媒体地址校准：地址只是可重建的缓存，内置节流（ADR 0006）；
+        // 惰性回收检查与统计重算本体由 TagStatisticsManager.updateAllTagStatistics 负责。
         viewModelScope.launch(Dispatchers.IO) {
-            try {
-                // 惰性回收检查：顺带处理过期删除档案（图片复活则保留标签，确认消失则解绑）
-                runCatching {
-                    com.example.yumoflatimagemanager.data.model.TagRecycleManager.performLazyRecycleCheck(
-                        tagRepo = tagRepo,
-                        liveMedia = (mediaContentManager.allImages + mediaContentManager.allVideos + mediaContentManager.allPrivateImages)
-                            .map { com.example.yumoflatimagemanager.data.model.TagRecycleManager.LiveMedia(it.uri.toString(), it.size) }
-                    )
-                }
-
-                // 媒体地址校准：用身份 + 大小把标签地址与当前媒体库对上。
-                // 地址只是缓存，换机/安全模式切换后自动重建，用户零感知（见 ADR 0006）。内置节流。
-                runCatching {
-                    com.example.yumoflatimagemanager.feature.tag.manager.TagAddressReconciler.reconcileIfDue(
-                        context = context,
-                        media = mediaContentManager.allImages + mediaContentManager.allVideos + mediaContentManager.allPrivateImages
-                    )
-                }
-
-                // 获取所有标签ID
-                val allTags = tagRepo.getAllTags().first()
-                val allTagIds = allTags.map { it.id } + listOf(-1L) // 包括未分类标签
-                
-                // 批量更新统计信息
-                updateTagStatisticsBatch(allTagIds)
-            } catch (e: Exception) {
-                e.printStackTrace()
+            runCatching {
+                com.example.yumoflatimagemanager.feature.tag.manager.TagAddressReconciler.reconcileIfDue(
+                    context = context,
+                    media = mediaContentManager.allImages + mediaContentManager.allVideos + mediaContentManager.allPrivateImages
+                )
             }
         }
+        _tagViewModel.updateAllTagStatistics()
     }
+
+    fun clearTagStatisticsCache() = _tagViewModel.clearTagStatisticsCache()
 
     /**
      * 根据标签ID获取标签名称
@@ -1135,45 +1024,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             emptyList()
         }
     }
-    
-    // 清理统计信息缓存
-    fun clearTagStatisticsCache() {
-        tagStatisticsCache.clear()
-        statisticsUpdateJobs.values.forEach { it.cancel() }
-        statisticsUpdateJobs.clear()
-    }
-    
-    // 清理特定标签的统计信息缓存
-    private fun clearTagStatisticsCacheForTag(tagId: Long) {
-        tagStatisticsCache.remove(tagId)
-        statisticsUpdateJobs[tagId]?.cancel()
-        statisticsUpdateJobs.remove(tagId)
-        
-        // 立即重新计算该标签的统计信息
-        updateTagStatistics(tagId)
-        
-        // 异步更新所有父标签的统计信息（包括引用父标签）
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                // 获取所有父标签ID（包括直接父标签和引用父标签）
-                val parentTagIds = tagRepo.getParentTagIds(tagId)
-                
-                // 递归更新所有父标签的统计信息
-                parentTagIds.forEach { parentTagId ->
-                    // 清理父标签的缓存
-                    tagStatisticsCache.remove(parentTagId)
-                    statisticsUpdateJobs[parentTagId]?.cancel()
-                    statisticsUpdateJobs.remove(parentTagId)
-                    
-                    // 重新计算父标签的统计信息
-                    updateTagStatistics(parentTagId)
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-        }
-    }
-    
+
     // ============ 标签结构缓存（聚焦优化：秒开标签网格） ============
     // 内存态结构缓存：key=tagId -> TagWithChildren。量级=标签数，有界且不随图片数增长。
     // 失效由 tagsFlow(Drop后)流驱动：任何标签增删改/引用/移动/refresh 都会让 DB 发新数据 → 自动失效，避免脏读。

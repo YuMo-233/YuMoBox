@@ -11,6 +11,7 @@ import com.example.yumoflatimagemanager.data.local.TagWithChildren
 import com.example.yumoflatimagemanager.data.model.TagGroupData
 import com.example.yumoflatimagemanager.data.model.TagGroupFileManager
 import com.example.yumoflatimagemanager.data.repo.FileTagRepositoryImpl
+import com.example.yumoflatimagemanager.data.repo.TagRepository
 import com.example.yumoflatimagemanager.domain.usecase.ObserveTagsUseCase
 import com.example.yumoflatimagemanager.feature.tag.manager.TagCrudManager
 import com.example.yumoflatimagemanager.feature.tag.manager.TagFilterManager
@@ -42,12 +43,13 @@ import java.util.concurrent.atomic.AtomicLong
  */
 class TagViewModelNew(
     private val context: Context,
-    private val mediaContentManager: MediaContentManager
+    private val mediaContentManager: MediaContentManager,
+    tagRepository: TagRepository? = null
 ) : ViewModel() {
-    
-    // 数据库和仓库
+
+    // 数据库和仓库（ADR 0014：与 MainViewModel 共享同一 FileTagRepositoryImpl 实例，未注入时才自建）
     private val db by lazy { com.example.yumoflatimagemanager.data.local.AppDatabase.get(context) }
-    private val tagRepo by lazy { FileTagRepositoryImpl(db.tagDao(), context) }
+    private val tagRepo: TagRepository = tagRepository ?: FileTagRepositoryImpl(db.tagDao(), context)
     
     // 状态管理
     val tagState = TagState()
@@ -359,12 +361,9 @@ class TagViewModelNew(
             val result = batchAddTagToMedia(targets, tagId)
             val addedCount = result.addedMediaPaths.size
             val skippedCount = result.skippedMediaPaths.size
-            
-            if (addedCount > 0) {
-                statisticsManager.clearTagStatisticsCacheForTag(tagId)
-                statisticsManager.clearTagStatisticsCacheForTag(-1L)
-            }
-            
+
+            // 统计刷新由 tagChanges 事件驱动（ADR 0014），无需手动失效
+
             withContext(Dispatchers.Main) {
                 val message = when {
                     result.failureCount > 0 && addedCount > 0 -> "已添加${addedCount}张图片到${tagName}，${skippedCount}张已存在，${result.failureCount}张失败"
@@ -393,12 +392,9 @@ class TagViewModelNew(
             }
             
             val result = batchRemoveTagFromMedia(targets, tagId)
-            
-            if (result.successCount > 0) {
-                statisticsManager.clearTagStatisticsCacheForTag(tagId)
-                statisticsManager.clearTagStatisticsCacheForTag(-1L)
-            }
-            
+
+            // 统计刷新由 tagChanges 事件驱动（ADR 0014），无需手动失效
+
             withContext(Dispatchers.Main) {
                 val message = if (result.failureCount > 0) {
                     if (result.successCount > 0) {
@@ -461,10 +457,7 @@ class TagViewModelNew(
             greenUris.addAll(result.addedMediaPaths)
             redUris.addAll(result.skippedMediaPaths)
             failureCount += result.failureCount
-            if (result.addedMediaPaths.isNotEmpty()) {
-                statisticsManager.clearTagStatisticsCacheForTag(tagId)
-                statisticsManager.clearTagStatisticsCacheForTag(-1L)
-            }
+            // 统计刷新由 tagChanges 事件驱动（ADR 0014），无需手动失效
             tagNames.add(tagName)
         }
         val green = greenUris
