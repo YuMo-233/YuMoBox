@@ -6,9 +6,11 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.net.Uri
 import android.provider.MediaStore
+import androidx.exifinterface.media.ExifInterface
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.WatermarkAnchor
 import com.example.yumoflatimagemanager.data.WatermarkSaveOption
@@ -20,7 +22,48 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 
 object WatermarkUtils {
-    
+
+    /**
+     * 解码并按 EXIF 方向转正。
+     * 预览侧 Glide 自动转正；产出侧 BitmapFactory 不认 EXIF —— 有方向的图片
+     * （手机竖拍等）画出来的水印会整体错位。这里与预览对齐（ADR 0013 验收后修正）。
+     * 注意：转正的像素回写 JPEG 时 EXIF 会被重编码剥掉，不存在"二次旋转"。
+     */
+    fun decodeBitmapWithExif(context: Context, uri: Uri): Bitmap? {
+        val bitmap = context.contentResolver.openInputStream(uri)?.use { inputStream ->
+            val options = BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+                inSampleSize = 1  // 不降采样
+            }
+            BitmapFactory.decodeStream(inputStream, null, options)
+        } ?: return null
+
+        val transform = try {
+            val orientation = context.contentResolver.openInputStream(uri)?.use {
+                ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+            } ?: ExifInterface.ORIENTATION_NORMAL
+            exifTransform(orientation)
+        } catch (e: Exception) {
+            null
+        } ?: return bitmap
+
+        val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, transform, true)
+        if (rotated != bitmap) bitmap.recycle()
+        return rotated
+    }
+
+    /** EXIF 方向 → 像素变换矩阵；无需变换返回 null */
+    private fun exifTransform(orientation: Int): Matrix? = when (orientation) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> Matrix().apply { postRotate(90f) }
+        ExifInterface.ORIENTATION_ROTATE_180 -> Matrix().apply { postRotate(180f) }
+        ExifInterface.ORIENTATION_ROTATE_270 -> Matrix().apply { postRotate(270f) }
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> Matrix().apply { postScale(-1f, 1f) }
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> Matrix().apply { postScale(1f, -1f) }
+        ExifInterface.ORIENTATION_TRANSPOSE -> Matrix().apply { postRotate(90f); postScale(-1f, 1f) }
+        ExifInterface.ORIENTATION_TRANSVERSE -> Matrix().apply { postRotate(270f); postScale(-1f, 1f) }
+        else -> null
+    }
+
     // 根据锚点计算初始位置（偏移为相对目标图宽/高的百分比，见 ADR 0012）
     fun calculateAnchorPosition(
         imageWidth: Int,
@@ -138,14 +181,8 @@ object WatermarkUtils {
         
         images.forEachIndexed { index, image ->
             try {
-                val bitmap = context.contentResolver.openInputStream(image.uri)?.use { inputStream ->
-                    val options = BitmapFactory.Options().apply {
-                        inPreferredConfig = Bitmap.Config.ARGB_8888
-                        inSampleSize = 1  // 不降采样
-                        inJustDecodeBounds = false
-                    }
-                    BitmapFactory.decodeStream(inputStream, null, options)
-                } ?: throw IOException("Failed to load image")
+                val bitmap = decodeBitmapWithExif(context, image.uri)
+                    ?: throw IOException("Failed to load image")
                 
                 val watermarked = applyWatermark(bitmap, state, context)
                 
@@ -197,14 +234,8 @@ object WatermarkUtils {
                 )
                 
                 val imageUri = Uri.parse(params.imageUri)
-                val bitmap = context.contentResolver.openInputStream(imageUri)?.use { inputStream ->
-                    val options = BitmapFactory.Options().apply {
-                        inPreferredConfig = Bitmap.Config.ARGB_8888
-                        inSampleSize = 1  // 不降采样
-                        inJustDecodeBounds = false
-                    }
-                    BitmapFactory.decodeStream(inputStream, null, options)
-                } ?: throw IOException("Failed to load image")
+                val bitmap = decodeBitmapWithExif(context, imageUri)
+                    ?: throw IOException("Failed to load image")
                 
                 val watermarked = applyWatermarkWithParams(bitmap, params, preset, context)
                 

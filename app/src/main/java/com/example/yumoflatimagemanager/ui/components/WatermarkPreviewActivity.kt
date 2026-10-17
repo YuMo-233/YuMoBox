@@ -541,22 +541,14 @@ class WatermarkOverlayView @JvmOverloads constructor(
         val actualX = rect.left + rect.width() * watermarkX
         val actualY = rect.top + rect.height() * watermarkY
         
-        // 获取PhotoView的缩放比例
+        // 获取PhotoView的缩放比例（仅日志用）
         val photoView = photoView
         val photoViewScale = photoView?.scale ?: 1.0f
-        
-        // 获取图片实际宽度（加载后的bitmap宽度）
-        val drawable = photoView?.drawable
-        val imageWidth = drawable?.intrinsicWidth ?: rect.width().toInt()
         val displayWidth = rect.width()
-        
-        // 计算图片实际显示的缩放比例
-        val imageToDisplayScale = if (imageWidth > 0) displayWidth / imageWidth else 1.0f
-        
+
         // 调试日志
-        android.util.Log.d("WatermarkPreview", 
-            "绘制水印 - imageWidth=$imageWidth, displayWidth=$displayWidth, " +
-            "imageToDisplayScale=$imageToDisplayScale, photoViewScale=$photoViewScale, " +
+        android.util.Log.d("WatermarkPreview",
+            "绘制水印 - displayWidth=$displayWidth, photoViewScale=$photoViewScale, " +
             "textSizePct=$watermarkTextSizePct, watermarkScale=$watermarkScale"
         )
         
@@ -564,28 +556,24 @@ class WatermarkOverlayView @JvmOverloads constructor(
         canvas.save()
         canvas.translate(actualX, actualY)
         canvas.rotate(watermarkRotation)
-        
-        // 应用水印缩放和PhotoView缩放，让水印随图片缩放
-        val totalScale = watermarkScale * photoViewScale
+
+        // 水印目标尺寸的基准 = **屏幕上显示的图片宽度**（rect.width）× 百分比 × 用户缩放。
+        // 旧实现误用原图像素宽 × photoViewScale：Glide 加载全尺寸位图、PhotoView fit 缩小显示时，
+        // 预览水印被放大 (原图宽/显示宽) 倍 —— 正是"预览所见 ≠ 产出所得"的元凶（ADR 0013 验收后修正）。
+        val totalScale = watermarkScale
         canvas.scale(totalScale, totalScale)
         
         // 根据水印类型绘制
         val currentPreset = watermarkPreset
         val currentBitmap = watermarkBitmap
         if (currentPreset != null && currentPreset.type == com.example.yumoflatimagemanager.data.WatermarkType.IMAGE && currentBitmap != null) {
-            // 绘制图片水印
+            // 绘制图片水印（基准 = 显示图宽 × imageScale，与产出管线同比例）
             val bitmap = currentBitmap
             val preset = currentPreset
-            
-            // 使用图片原始宽度作为基准（不包含PhotoView缩放）
-            val drawable = photoView?.drawable
-            val imageWidth = drawable?.intrinsicWidth ?: rect.width().toInt()
-            
-            // 计算基础水印尺寸（不包含PhotoView缩放）
-            val baseTargetWidth = (imageWidth * preset.imageScale).toInt()
-            val scaleFactor = baseTargetWidth.toFloat() / bitmap.width
-            val baseTargetHeight = (bitmap.height * scaleFactor).toInt()
-            
+
+            val baseTargetWidth = rect.width() * preset.imageScale
+            val baseTargetHeight = baseTargetWidth * bitmap.height / bitmap.width
+
             val watermarkPaintBitmap = Paint().apply {
                 alpha = watermarkAlpha
                 isFilterBitmap = !watermarkIsPixelArt
@@ -603,10 +591,9 @@ class WatermarkOverlayView @JvmOverloads constructor(
             )
             // 通过 canvas.scale(totalScale, totalScale) 统一缩放
         } else {
-            // 绘制文字水印：基准 = 目标图宽 × 百分比（与最终渲染同一套数学，ADR 0012），
-            // 预览缩放通过 canvas.scale(totalScale) 统一处理
+            // 绘制文字水印：基准 = 显示图宽 × 百分比（与最终渲染同一套数学，ADR 0012）
             watermarkPaint.apply {
-                textSize = imageWidth * watermarkTextSizePct / 100f
+                textSize = rect.width() * watermarkTextSizePct / 100f
                 color = Color.WHITE
                 alpha = watermarkAlpha
                 textAlign = Paint.Align.CENTER
@@ -626,35 +613,27 @@ class WatermarkOverlayView @JvmOverloads constructor(
         // 获取PhotoView的缩放比例
         val photoView = photoView
         val photoViewScale = photoView?.scale ?: 1.0f
-        
-        // 计算水印边界 - 根据类型
+
+        // 计算水印边界 - 根据类型（基准 = 显示图宽 × 百分比 × 用户缩放，与 onDraw/产出同口径）
         val scaledWidth: Float
         val scaledHeight: Float
-        val totalScale = watermarkScale * photoViewScale
-        
+        val totalScale = watermarkScale
+
         val preset = watermarkPreset ?: return
         val bitmap = watermarkBitmap ?: return
         if (preset.type == com.example.yumoflatimagemanager.data.WatermarkType.IMAGE) {
             // 图片水印边界
-            
-            // 使用图片原始宽度作为基准（不包含PhotoView缩放）
-            val drawable = photoView?.drawable
-            val imageWidth = drawable?.intrinsicWidth ?: rect.width().toInt()
-            
-            val baseTargetWidth = (imageWidth * preset.imageScale).toInt()
-            val scaleFactor = baseTargetWidth.toFloat() / bitmap.width
-            val baseTargetHeight = (bitmap.height * scaleFactor).toInt()
-            
+            val baseTargetWidth = rect.width() * preset.imageScale
+            val baseTargetHeight = baseTargetWidth * bitmap.height / bitmap.width
+
             scaledWidth = baseTargetWidth * totalScale
             scaledHeight = baseTargetHeight * totalScale
         } else {
-            // 文字水印边界（基准 = 目标图宽 × 百分比，与绘制口径一致）
-            val drawable = photoView?.drawable
-            val imageWidth = drawable?.intrinsicWidth ?: (rect.width() / photoViewScale).toInt()
-            watermarkPaint.textSize = imageWidth * watermarkTextSizePct / 100f
+            // 文字水印边界（基准 = 显示图宽 × 百分比，与绘制口径一致）
+            watermarkPaint.textSize = rect.width() * watermarkTextSizePct / 100f
             val textWidth = watermarkPaint.measureText(watermarkText)
             val textHeight = watermarkPaint.textSize
-            
+
             scaledWidth = textWidth * totalScale
             scaledHeight = textHeight * totalScale
         }
@@ -791,7 +770,19 @@ class WatermarkOverlayView @JvmOverloads constructor(
                 when (event.actionMasked) {
                     MotionEvent.ACTION_POINTER_DOWN -> if (!isPinching) beginPinch(event, rect)
                     MotionEvent.ACTION_MOVE -> if (isPinching) continuePinch(event, rect)
-                    MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> endPinch()
+                    MotionEvent.ACTION_POINTER_UP -> {
+                        // 捏合中抬一指：剩指无缝接管为单指拖动。
+                        // 以剩指当前位置重设 lastTouch，否则遗留的 isDragging 会用捏合前的旧锚点
+                        // 算出整段捏合位移的 dx —— 水印"立马朝剩指方向跳一段"（ADR 0013 验收后修正）。
+                        val remaining = if (event.actionIndex == 0) 1 else 0
+                        if (remaining < event.pointerCount) {
+                            lastTouchX = event.getX(remaining)
+                            lastTouchY = event.getY(remaining)
+                        }
+                        isDragging = true
+                        isPinching = false
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> endPinch()
                 }
                 return true
             } else {
@@ -930,21 +921,18 @@ class WatermarkOverlayView @JvmOverloads constructor(
     
     /**
      * 水印在屏幕上的渲染尺寸（宽, 高），与 onDraw / drawSelectionBox 同一套口径：
-     * 基准 = 目标图宽 ×（图片：imageScale / 文字：textSizePct），再乘 watermarkScale × photoViewScale。
+     * 基准 = **显示图宽**（rect.width）×（图片：imageScale / 文字：textSizePct），再乘 watermarkScale。
      */
     private fun renderedWatermarkSize(rect: RectF): Pair<Float, Float>? {
         val preset = watermarkPreset ?: return null
-        val photoViewScale = photoView?.scale ?: 1.0f
-        val totalScale = watermarkScale * photoViewScale
-        val drawable = photoView?.drawable
-        val imageWidth = drawable?.intrinsicWidth ?: (rect.width() / photoViewScale).toInt()
+        val totalScale = watermarkScale
         return if (preset.type == com.example.yumoflatimagemanager.data.WatermarkType.IMAGE && watermarkBitmap != null) {
             val bitmap = watermarkBitmap!!
-            val baseTargetWidth = (imageWidth * preset.imageScale).toFloat()
+            val baseTargetWidth = rect.width() * preset.imageScale
             val baseTargetHeight = baseTargetWidth * bitmap.height / bitmap.width
             Pair(baseTargetWidth * totalScale, baseTargetHeight * totalScale)
         } else {
-            watermarkPaint.textSize = imageWidth * watermarkTextSizePct / 100f
+            watermarkPaint.textSize = rect.width() * watermarkTextSizePct / 100f
             Pair(watermarkPaint.measureText(watermarkText) * totalScale, watermarkPaint.textSize * totalScale)
         }
     }
@@ -972,6 +960,10 @@ class WatermarkOverlayView @JvmOverloads constructor(
 
     private fun beginPinch(event: MotionEvent, rect: RectF) {
         isPinching = true
+        // 清理单指手势状态，防止抬指后遗留 isDragging 等标志误触单指分支
+        isDragging = false
+        isCornerScaling = false
+        isRotating = false
         val dx = event.getX(1) - event.getX(0)
         val dy = event.getY(1) - event.getY(0)
         pinchInitialDist = kotlin.math.sqrt(dx * dx + dy * dy).coerceAtLeast(1f)
