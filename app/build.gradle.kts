@@ -6,7 +6,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
-    id("org.jetbrains.kotlin.kapt")
+    alias(libs.plugins.ksp)
 }
 
 android {
@@ -31,13 +31,7 @@ android {
         versionName = "0.6.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        
-        // 配置Room数据库schema导出路径
-        javaCompileOptions {
-            annotationProcessorOptions {
-                argument("room.schemaLocation", "$projectDir/schemas")
-            }
-        }
+
         // ⚠️ 兜底值，不是真正的构建时间：
         // 这句在“配置阶段”求值，而配置缓存（org.gradle.configuration-cache=true）会复用整个配置阶段，
         // 导致 Date() 被冻住，值永远停在首次配置的时刻（2026-10-15 实测：装了 3 次一直显示 03:02）。
@@ -105,6 +99,13 @@ android {
 
 }
 
+// ===== KSP 配置 =====
+// Room 的 schema 导出：kapt 时代用 javaCompileOptions.annotationProcessorOptions 传参，
+// KSP 不走 javac 选项，必须用 ksp { arg(...) }，否则 schema 会静默不更新。
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 // ===== 真实构建时间（配置缓存友好）=====
 // 用一个“每次构建都执行”的脚本任务，在执行阶段把当前时间写进 assets/build_time.txt，
 // 再由 assets 打包进 APK；运行时读该文件即可拿到真实构建时间。
@@ -170,7 +171,7 @@ dependencies {
     implementation(libs.androidx.paging.runtime)
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.room.runtime)
-    kapt(libs.androidx.room.compiler)
+    ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.room.ktx)
     implementation(libs.androidx.exifinterface)
 
@@ -182,7 +183,8 @@ dependencies {
     implementation(libs.moshi)
     implementation(libs.moshi.kotlin)
     // Moshi codegen：把反射适配器换成编译期生成的适配器，消除"R8 下 JSON 缺失字段不走默认值"的问题（见 ADR 0009）
-    kapt(libs.moshi.kotlin.codegen)
+    // 已从 kapt 迁到 KSP：kapt 不支持语言版本 2.0+，会把整模块降级到 1.9（丢掉 K2），且每次改动全量重生成桩
+    ksp(libs.moshi.kotlin.codegen)
     implementation(libs.ms.graph)
     implementation("androidx.paging:paging-compose:3.3.2")
     implementation("sh.calvin.reorderable:reorderable:3.0.0")
