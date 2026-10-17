@@ -141,10 +141,11 @@ class PhotoViewerActivity : AppCompatActivity() {
         // 顶点锚：到达上限时屏幕横向铺开的源图像素数。64 个 ≈ 每个源像素占 16.9 个屏幕像素
         // （约 1690%，绘画软件的常态上限档），同时天然挡住"整屏只剩一两个像素"。
         const val ULTRA_VISIBLE_PIXELS = 64f
-        // 抗锯齿过渡带（ADR 0016 修订二）：像素化程度由"一个源像素占几个屏幕像素"连续驱动。
-        // 5 → 10 之间从双线性匀到最近邻，摊在一段放大距离上，比 200ms 的时间动画看得清。
-        const val PIXEL_FADE_START = 5f
-        const val PIXEL_FADE_END = 10f
+        // 抗锯齿过渡带（ADR 0016 修订三）：按"捏合硬上限的百分比"定，并且**在上限之前就完成**。
+        // 若全方块只在最顶出现，用户停在"想看局部"的倍率时就永远只能看到半糊；
+        // 区间也不能拉长——半糊的中间态越久，越像"不人不鬼"，所以只用上限 50%→65% 这一小段。
+        const val PIXEL_FADE_FROM_RATIO = 0.50f
+        const val PIXEL_FADE_TO_RATIO = 0.65f
         // 调试按钮的步进：1.3 让一次点击也能看到 2–3 个中间态
         const val DEBUG_ZOOM_STEP = 1.3f
         // 深度解码护栏：解码大小超过它就不再追求原图（沿用 ADR 0010 的保真档阈值）
@@ -2406,13 +2407,13 @@ class PhotoViewerActivity : AppCompatActivity() {
     }
 
     /**
-     * 像素化程度由**像素比**连续驱动（ADR 0016 修订二）。
+     * 像素化程度由**倍率相对捏合上限的位置**连续驱动（ADR 0016 修订三）。
      *
-     * 度量单位是"一个源图像素占多少个屏幕像素"：到 [PIXEL_FADE_START] 开始柔化，
-     * 到 [PIXEL_FADE_END] 完全方块化，中间是连续混合。
+     * 上限的 [PIXEL_FADE_FROM_RATIO] → [PIXEL_FADE_TO_RATIO] 之间从双线性匀到最近邻，
+     * 到 `上限 × 0.65` 就完全方块，之后保持到顶 —— 这样"停在看得见局部的倍率"也能拿到干净像素。
      *
-     * 为什么不再用"阈值 + 200ms 时间动画 + 3% 滞回"：时间动画只有一瞬间，眼睛来不及分辨；
-     * 位置驱动把过渡摊在一段放大距离上，捏到哪就是哪。而且 mix 是 scale 的连续函数，
+     * 为什么不用"阈值 + 200ms 时间动画 + 3% 滞回"：时间动画只有一瞬间，眼睛来不及分辨；
+     * 位置驱动把过渡摊在一段放大距离上，捏到哪就是哪。mix 是 scale 的连续函数，
      * 来回微抖只会让 mix 抖动千分之几 —— 滞回那套防抖手段自然就不需要了。
      */
     private fun evaluatePixelMode(photoView: PhotoView) {
@@ -2425,9 +2426,13 @@ class PhotoViewerActivity : AppCompatActivity() {
         }
         if (!pixelModeGuard.add(photoView)) return
         try {
-            val ratio = currentPixelRatio(photoView)
-            val mix = ((ratio - PIXEL_FADE_START) / (PIXEL_FADE_END - PIXEL_FADE_START))
-                .coerceIn(0f, 1f)
+            // 过渡带锚在捏合硬上限的一小段行程上，且在上限之前就收尾：
+            // 50% → 65% 上限之间完成方块化，之后直到上限都保持全方块（还有余量可继续放大）。
+            val ceiling = zoomCeilings[photoView]?.get(1) ?: 1f
+            val fadeStart = ceiling * PIXEL_FADE_FROM_RATIO
+            val fadeEnd = ceiling * PIXEL_FADE_TO_RATIO
+            val span = (fadeEnd - fadeStart).coerceAtLeast(0.001f)
+            val mix = ((photoView.scale - fadeStart) / span).coerceIn(0f, 1f)
             controllable?.nearestMix = mix
 
             val fullyPixel = mix >= 0.999f
@@ -2435,12 +2440,13 @@ class PhotoViewerActivity : AppCompatActivity() {
                 pixelMode[photoView] = fullyPixel
                 android.util.Log.d(
                     "PhotoViewer",
-                    "Pixelation ${if (fullyPixel) "FULL" else "partial"} at ratio=$ratio mix=$mix"
+                    "Pixelation ${if (fullyPixel) "FULL" else "partial"} at scale=${photoView.scale} " +
+                        "mix=$mix (ceiling=$ceiling, fade=[$fadeStart, $fadeEnd])"
                 )
             }
 
             // 接近过渡带就提前深度解码：让"换图"发生在方块观感变化之前（换图本身是原地 + 渐隐）
-            if (ratio > PIXEL_FADE_START - 1f) {
+            if (photoView.scale > fadeStart * 0.95f) {
                 sourceMeta[photoView]?.let { meta ->
                     requestDeepDecode(photoView, meta, force = controllable == null)
                 }
