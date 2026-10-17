@@ -31,10 +31,14 @@ import java.util.ArrayList
 import com.google.android.exoplayer2.SimpleExoPlayer
 import com.google.android.exoplayer2.MediaItem
 import com.google.android.exoplayer2.ui.PlayerView
+import android.animation.ValueAnimator
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.RectF
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.Color
+import android.view.animation.DecelerateInterpolator
 import com.example.yumoflatimagemanager.data.ConfigManager
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -102,6 +106,20 @@ class PhotoViewerActivity : AppCompatActivity() {
     private lateinit var adapter: PhotoPagerAdapter
     private val playbackPositions = hashMapOf<String, Long>()
 
+    // === 超限放大区的每页状态（随 ViewHolder 复用重置）===
+    // 值 = floatArrayOf(双击上限, 捏合硬上限)
+    private val zoomCeilings = HashMap<PhotoView, FloatArray>()
+    // 当前是否处于"像素模式"（抗锯齿已关）
+    private val pixelMode = HashMap<PhotoView, Boolean>()
+    private val nearestAnimators = HashMap<PhotoView, ValueAnimator>()
+    // 源图真实尺寸与地址：超限顶点与深度解码都要用源图尺寸，不能用解码位图尺寸
+    private val sourceMeta = HashMap<PhotoView, SourceMeta>()
+    private val deepDecodeInFlight = HashSet<PhotoView>()
+    // 防止"替换 drawable → 矩阵变化 → 再次求值"的递归
+    private val pixelModeGuard = HashSet<PhotoView>()
+
+    private data class SourceMeta(val uri: Uri, val width: Int, val height: Int)
+
     // Info panel
     private var isInfoPanelVisible = false
     private var infoPanelJob: Job? = null
@@ -119,6 +137,16 @@ class PhotoViewerActivity : AppCompatActivity() {
         // 改为进程内持有同一份列表引用（调用方本来就持有，不复制），Intent 只传起始位置。
         const val EXTRA_CURRENT_POSITION = "extra_current_position"
         const val SWIPE_THRESHOLD_PERCENTAGE = 0.3f // 切换阈值为30%
+
+        // === 超限放大区（ADR 0016）===
+        // 顶点锚：到达上限时屏幕横向铺开的源图像素数。64 个 ≈ 每个源像素占 16.9 个屏幕像素
+        // （约 1690%，绘画软件的常态上限档），同时天然挡住"整屏只剩一两个像素"。
+        const val ULTRA_VISIBLE_PIXELS = 64f
+        // 抗锯齿切换的滞回带：越过双击上限 ×(1+h) 才关，退回 ×(1-h) 才开，带内不动（防手指微抖闪烁）
+        const val AA_HYSTERESIS = 0.03f
+        const val AA_CROSSFADE_MS = 200L
+        // 深度解码护栏：解码大小超过它就不再追求原图（沿用 ADR 0010 的保真档阈值）
+        const val DEEP_DECODE_MAX_BYTES = 128L * 1024 * 1024
 
         // 当前待展示的图片列表（静态引用）。生命周期：
         // - start() 每次覆盖为最新列表
@@ -1168,12 +1196,23 @@ class PhotoViewerActivity : AppCompatActivity() {
             photoView.setZoomable(true)
             photoView.isEnabled = true
             photoView.setZoomTransitionDuration(300)
-            
+
             // 设置默认缩放倍率，避免用户缩放时回弹 - 参考PictureSelector
             photoView.minimumScale = 1.0f
             photoView.mediumScale = 1.75f // 参考PictureSelector的DEFAULT_MID_SCALE
             photoView.maximumScale = 10.0f
-            
+
+            // 换页时清掉上一张图的超限区状态
+            resetUltraZoomState(photoView)
+
+            // 任何矩阵变化（捏合、双击动画、程序化 setScale）都重新判定像素模式
+            val attacher = photoView.getAttacher()
+            if (attacher is PhotoViewAttacher) {
+                attacher.setOnMatrixChangeListener {
+                    evaluatePixelMode(photoView)
+                }
+            }
+
             // 延迟设置精确的缩放参数，避免与用户操作冲突
             photoView.post {
                 setupPhotoViewScaling(photoView)
@@ -1182,45 +1221,43 @@ class PhotoViewerActivity : AppCompatActivity() {
         
         private fun setupPhotoViewScaling(photoView: PhotoView) {
             val drawable = photoView.drawable
-            if (drawable != null) {
-                val imageWidth = drawable.intrinsicWidth
-                val imageHeight = drawable.intrinsicHeight
+            val imageWidth = drawable?.intrinsicWidth ?: 0
+            val imageHeight = drawable?.intrinsicHeight ?: 0
 
-                if (isPixelArt(minOf(imageWidth, imageHeight))) {
-                    val bd = drawable as? android.graphics.drawable.BitmapDrawable
-                    if (bd != null) {
-                        bd.paint.isFilterBitmap = false
-                    }
-                }
-
-                if (imageWidth > 0 && imageHeight > 0) {
-                    // 计算图片的宽高比
-                    val aspectRatio = maxOf(imageWidth, imageHeight).toFloat() / minOf(imageWidth, imageHeight).toFloat()
-                    val isLongImage = aspectRatio > 3.0f || aspectRatio < 1.0f / 3.0f
-            
-                    // 获取屏幕尺寸
-                    val displayMetrics = resources.displayMetrics
-                    val screenWidth = displayMetrics.widthPixels
-                    val screenHeight = displayMetrics.heightPixels
-                    
-                    // 根据图片类型和尺寸动态计算最大缩放倍率
-                    val maxScale = calculateOptimalMaxScale(imageWidth, imageHeight, screenWidth, screenHeight, isLongImage)
-                    
-                    // 只有在当前缩放倍率不超过新的最大缩放倍率时才更新
-                    if (photoView.scale <= maxScale) {
-                        photoView.maximumScale = maxScale
-                    }
-                    
-                    android.util.Log.d("PhotoViewer", "Image: ${imageWidth}x${imageHeight}, AspectRatio: $aspectRatio, MaxScale: $maxScale")
-                } else {
-                    // 如果无法获取图片尺寸，使用更大的默认缩放倍率
-                    photoView.maximumScale = 10.0f
-                }
-            } else {
-                // 默认缩放倍率 - 大幅提升
-                photoView.maximumScale = 10.0f
+            if (drawable != null && imageWidth > 0 && imageHeight > 0) {
+                applyPixelArtFilter(drawable, minOf(imageWidth, imageHeight))
             }
-            
+
+            // 双击上限：沿用既有口径（按当次解码位图估），保证双击手感与升级前一致
+            val doubleTapCeiling = if (imageWidth > 0 && imageHeight > 0) {
+                // max/min 恒 >= 1，所以长图只可能是"横长"这一侧
+                val aspectRatio = maxOf(imageWidth, imageHeight).toFloat() / minOf(imageWidth, imageHeight).toFloat()
+                val isLongImage = aspectRatio > 3.0f
+                val displayMetrics = resources.displayMetrics
+                calculateOptimalMaxScale(
+                    imageWidth, imageHeight,
+                    displayMetrics.widthPixels, displayMetrics.heightPixels,
+                    isLongImage
+                )
+            } else {
+                10.0f
+            }
+
+            // 捏合硬上限：超限顶点（一屏可见像素锚定）与双击上限取大。
+            // 源图比锚点还小的时候（典型像素画），顶点会低于双击上限，取大后等同于"没有超限区"。
+            val ultraCeiling = sourceMeta[photoView]?.let { meta ->
+                computeUltraPinchScale(photoView, meta.width, meta.height)
+            } ?: 0f
+            val pinchCeiling = maxOf(doubleTapCeiling, ultraCeiling)
+
+            zoomCeilings[photoView] = floatArrayOf(doubleTapCeiling, pinchCeiling)
+            photoView.maximumScale = pinchCeiling
+
+            android.util.Log.d(
+                "PhotoViewer",
+                "Image: ${imageWidth}x${imageHeight}, doubleTapMax: $doubleTapCeiling, pinchMax: $pinchCeiling"
+            )
+
             // 设置双击缩放行为 - 使用简化的逻辑
             val attacher = photoView.getAttacher()
             if (attacher is PhotoViewAttacher) {
@@ -1237,8 +1274,9 @@ class PhotoViewerActivity : AppCompatActivity() {
                                     photoView.setScale(photoView.mediumScale, x, y, true)
                                 }
                                 photoView.scale <= photoView.mediumScale + 0.01f -> {
-                                    // 2级 -> 3级
-                                    photoView.setScale(photoView.maximumScale, x, y, true)
+                                    // 2级 -> 3级（双击上限）。刻意不用 maximumScale：
+                                    // 后者是捏合硬上限，双击若指向它会一步跨进超限放大区（ADR 0016）
+                                    photoView.setScale(doubleTapCeilingOf(photoView), x, y, true)
                                 }
                                 else -> {
                                     // 3级 -> 回到1级
@@ -1420,6 +1458,11 @@ class PhotoViewerActivity : AppCompatActivity() {
         private fun loadImageWithDynamicResolution(photoView: PhotoView, uri: Uri, holder: PhotoViewHolder) {
             // 首先获取图片信息，判断是否为高分辨率图片
             getImageInfo(uri) { imageInfo ->
+                if (imageInfo.width > 0 && imageInfo.height > 0) {
+                    // 超限顶点与深度解码都要用源图尺寸：解码位图尺寸随采样率变，不能当基准
+                    sourceMeta[photoView] = SourceMeta(uri, imageInfo.width, imageInfo.height)
+                    setupPhotoViewScaling(photoView)
+                }
                 val isHighResolution = imageInfo.width > 2048 || imageInfo.height > 2048
                 val isUltraHighResolution = imageInfo.width > 4096 || imageInfo.height > 4096
                 
@@ -1490,10 +1533,8 @@ class PhotoViewerActivity : AppCompatActivity() {
                 listener(
                     onSuccess = { _, _ ->
                         val d = photoView.drawable
-                        if (d is android.graphics.drawable.BitmapDrawable) {
-                            if (isPixelArt(minOf(d.intrinsicWidth, d.intrinsicHeight))) {
-                                d.paint.isFilterBitmap = false
-                            }
+                        if (d != null && d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
+                            applyPixelArtFilter(d, minOf(d.intrinsicWidth, d.intrinsicHeight))
                         }
                         photoView.postDelayed({
                             setupPhotoViewScaling(photoView)
@@ -1538,21 +1579,9 @@ class PhotoViewerActivity : AppCompatActivity() {
                     
                     runOnUiThread {
                         if (photoView.isAttachedToWindowCompat()) {
-                            // 完整保存当前的缩放和显示状态
-                            val currentScale = photoView.scale
-                            val currentDisplayRect = photoView.displayRect
-                            
-                            // 平滑替换为高分辨率图片
-                            setPhotoViewBitmap(photoView, highResBitmap)
-                            
-                            // 立即恢复缩放和平移状态，避免回弹
-                            // 无论用户是否手动缩放，都恢复状态
-                            if (currentScale > 1.0f && currentDisplayRect != null) {
-                                // 使用 post 确保在图片完全渲染后再恢复，不使用动画避免回弹
-                                photoView.post {
-                                    photoView.setScale(currentScale, currentDisplayRect.centerX(), currentDisplayRect.centerY(), false)
-                                }
-                            }
+                            // 换图会让 PhotoView 把缩放重置为 1.0，这里按"画面中心对应的图片坐标"
+                            // 复位倍率与平移，避免正在看的像素跳走（ADR 0016）
+                            swapBitmapKeepViewport(photoView, highResBitmap)
                             
                             // 记录性能信息
                             val memoryUsage = getMemoryUsage()
@@ -1681,10 +1710,8 @@ class PhotoViewerActivity : AppCompatActivity() {
                 listener(
                     onSuccess = { _, _ ->
                         val d = photoView.drawable
-                        if (d is android.graphics.drawable.BitmapDrawable) {
-                            if (isPixelArt(minOf(d.intrinsicWidth, d.intrinsicHeight))) {
-                                d.paint.isFilterBitmap = false
-                            }
+                        if (d != null && d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
+                            applyPixelArtFilter(d, minOf(d.intrinsicWidth, d.intrinsicHeight))
                         }
                         photoView.postDelayed({
                             setupPhotoViewScaling(photoView)
@@ -1801,20 +1828,8 @@ class PhotoViewerActivity : AppCompatActivity() {
                         
                         runOnUiThread {
                             if (photoView.isAttachedToWindowCompat() && highResBitmap != null) {
-                                // 完整保存当前的缩放和显示状态
-                                val currentScale = photoView.scale
-                                val currentDisplayRect = photoView.displayRect
-                                
-                                // 替换为高分辨率图片
-                                setPhotoViewBitmap(photoView, highResBitmap)
-                                
-                                // 立即恢复缩放状态，使用 PhotoView 的原生方法
-                                if (currentScale > 1.0f && currentDisplayRect != null) {
-                                    // 使用 post 确保在图片完全渲染后再恢复，不使用动画避免回弹
-                                    photoView.post {
-                                        photoView.setScale(currentScale, currentDisplayRect.centerX(), currentDisplayRect.centerY(), false)
-                                    }
-                                }
+                                // 视口保真替换：倍率与"画面中心对应的图片坐标"都不变
+                                swapBitmapKeepViewport(photoView, highResBitmap)
                                 
                                 val resolutionType = if (targetSize <= 0) "ORIGINAL" else "UPSCALED"
                                 android.util.Log.d("PhotoViewer", 
@@ -2207,13 +2222,230 @@ class PhotoViewerActivity : AppCompatActivity() {
     private fun setPhotoViewBitmap(photoView: PhotoView, bitmap: Bitmap?) {
         if (bitmap == null) return
         val shortestSide = minOf(bitmap.width, bitmap.height)
-        if (isPixelArt(shortestSide)) {
-            val drawable = BitmapDrawable(resources, bitmap)
-            drawable.paint.isFilterBitmap = false
-            photoView.setImageDrawable(drawable)
-        } else {
-            photoView.setImageBitmap(bitmap)
+        // 统一用可交叉淡入的 drawable：抗锯齿开关只在超限放大区里"渐变"生效
+        val drawable = FilterCrossfadeBitmapDrawable(resources, bitmap)
+        drawable.forceNearest = isPixelArt(shortestSide)
+        photoView.setImageDrawable(drawable)
+        evaluatePixelMode(photoView)
+    }
+
+    /**
+     * 像素画判定 + 滤镜落地。优先走可交叉淡入的 drawable，退化为直接改 paint
+     * （Coil 出来的 drawable 可能不是 BitmapDrawable，此时只能放弃渐变）。
+     */
+    private fun applyPixelArtFilter(drawable: Drawable, shortestSide: Int) {
+        val pixelArt = isPixelArt(shortestSide)
+        when (drawable) {
+            is FilterCrossfadeBitmapDrawable -> {
+                drawable.forceNearest = pixelArt
+                if (pixelArt) drawable.nearestMix = 1f
+            }
+            is BitmapDrawable -> drawable.paint.isFilterBitmap = !pixelArt
         }
+    }
+
+    private fun doubleTapCeilingOf(photoView: PhotoView): Float =
+        zoomCeilings[photoView]?.get(0) ?: photoView.maximumScale
+
+    private fun resetUltraZoomState(photoView: PhotoView) {
+        nearestAnimators.remove(photoView)?.cancel()
+        pixelMode[photoView] = false
+        deepDecodeInFlight.remove(photoView)
+        pixelModeGuard.remove(photoView)
+    }
+
+    /**
+     * 超限顶点：到达时屏幕横向恰好铺开 [ULTRA_VISIBLE_PIXELS] 个源图像素。
+     *
+     * PhotoView 的 scale 恒相对"适配尺寸"，所以适配宽度 = 当前显示宽度 / 当前倍率。
+     * 用源图宽度（不是解码位图宽度）做基准：解码位图尺寸随采样率漂移，做锚点会让同一张图
+     * 在不同内存状态下给出不同上限。
+     */
+    private fun computeUltraPinchScale(photoView: PhotoView, sourceWidth: Int, sourceHeight: Int): Float {
+        if (sourceWidth <= 0 || sourceHeight <= 0) return 0f
+        val rect = photoView.displayRect ?: return 0f
+        val scale = photoView.scale
+        if (scale <= 0f || rect.width() <= 0f) return 0f
+        val fitWidth = rect.width() / scale
+        val fitPxPerSourcePx = fitWidth / sourceWidth.toFloat()
+        if (fitPxPerSourcePx <= 0f) return 0f
+        val targetPxPerSourcePx = resources.displayMetrics.widthPixels / ULTRA_VISIBLE_PIXELS
+        return targetPxPerSourcePx / fitPxPerSourcePx
+    }
+
+    /**
+     * 判定是否进入/离开超限放大区，并驱动抗锯齿的交叉淡入。
+     * 滞回：已在区内时只有跌破 `双击上限 × (1 − h)` 才离开；区外要越过 `× (1 + h)` 才进入。
+     */
+    private fun evaluatePixelMode(photoView: PhotoView) {
+        val ceilings = zoomCeilings[photoView] ?: return
+        if (!pixelModeGuard.add(photoView)) return
+        try {
+            val controllable = photoView.drawable as? FilterCrossfadeBitmapDrawable
+            if (controllable?.forceNearest == true) {
+                // 像素画本来就恒定最近邻，不参与超限区判定
+                pixelMode[photoView] = false
+                controllable.nearestMix = 1f
+                return
+            }
+            val doubleTapCeiling = ceilings[0]
+            val wasOn = pixelMode[photoView] ?: false
+            val enterAt = doubleTapCeiling * (1f + AA_HYSTERESIS)
+            val exitAt = doubleTapCeiling * (1f - AA_HYSTERESIS)
+            val scale = photoView.scale
+            val on = if (wasOn) scale > exitAt else scale > enterAt
+            if (on == wasOn) return
+
+            pixelMode[photoView] = on
+            android.util.Log.d(
+                "PhotoViewer",
+                "Pixel mode ${if (on) "ON" else "OFF"} at scale=$scale (doubleTapMax=$doubleTapCeiling)"
+            )
+            if (controllable != null) {
+                animateNearestMix(photoView, controllable, if (on) 1f else 0f)
+            }
+            if (on) {
+                // 进入像素级观察：若当前位图明显小于源图，补一次更深的解码（先糙后清）
+                sourceMeta[photoView]?.let { meta ->
+                    requestDeepDecode(photoView, meta, force = controllable == null)
+                }
+            }
+        } finally {
+            pixelModeGuard.remove(photoView)
+        }
+    }
+
+    private fun animateNearestMix(
+        photoView: PhotoView,
+        drawable: FilterCrossfadeBitmapDrawable,
+        target: Float
+    ) {
+        nearestAnimators.remove(photoView)?.cancel()
+        val start = drawable.nearestMix
+        if (abs(start - target) < 0.01f) {
+            drawable.nearestMix = target
+            return
+        }
+        val animator = ValueAnimator.ofFloat(start, target).apply {
+            duration = AA_CROSSFADE_MS
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { drawable.nearestMix = it.animatedValue as Float }
+        }
+        animator.addListener(object : android.animation.AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: android.animation.Animator) {
+                if (nearestAnimators[photoView] === animation) {
+                    nearestAnimators.remove(photoView)
+                }
+            }
+        })
+        nearestAnimators[photoView] = animator
+        animator.start()
+    }
+
+    /**
+     * 执行一次"会重置缩放"的操作（换 drawable / 换位图），并尽量把画面中心落回原处。
+     * PhotoView 的 update() 会把 suppMatrix 清空（倍率回到 1.0），所以换完必须自己复位。
+     */
+    private fun withViewportPreserved(photoView: PhotoView, action: () -> Unit) {
+        val oldScale = photoView.scale
+        val oldRect = photoView.displayRect
+        var nx = 0.5f
+        var ny = 0.5f
+        if (oldRect != null && oldRect.width() > 0f && oldRect.height() > 0f) {
+            nx = ((photoView.width / 2f) - oldRect.left) / oldRect.width()
+            ny = ((photoView.height / 2f) - oldRect.top) / oldRect.height()
+        }
+        action()
+        if (oldScale <= 1.01f) return
+        restoreViewport(photoView, oldScale, nx, ny)
+    }
+
+    /**
+     * 让图片上的归一化点 (nx, ny) 重新落在视图中心，且倍率不变。
+     *
+     * PhotoView 没有平移 API，只能反解捏合焦点：以焦点 F 缩放 s 后，点 P 落到 F + s(P − F)；
+     * 令其等于视图中心 C，得 F = (C − sP) / (1 − s)。这样一次 setScale 就把倍率和位置都摆好。
+     */
+    private fun restoreViewport(photoView: PhotoView, targetScale: Float, nx: Float, ny: Float) {
+        try {
+            // 换图后 scale 已被重置为 1.0，displayRect 即适配矩形
+            if (abs(photoView.scale - 1f) > 0.01f) return
+            val target = targetScale.coerceIn(photoView.minimumScale, photoView.maximumScale)
+            if (target <= photoView.minimumScale + 0.001f) return
+            val fitRect = photoView.displayRect ?: return
+            if (fitRect.width() <= 0f || fitRect.height() <= 0f) return
+            val cx = photoView.width / 2f
+            val cy = photoView.height / 2f
+            val px = fitRect.left + nx * fitRect.width()
+            val py = fitRect.top + ny * fitRect.height()
+            val focusX = (cx - target * px) / (1f - target)
+            val focusY = (cy - target * py) / (1f - target)
+            photoView.setScale(target, focusX, focusY, false)
+        } catch (e: Exception) {
+            // setScale 对越界倍率直接抛 IllegalArgumentException：宁可回到适配，也不要崩
+            android.util.Log.w("PhotoViewer", "restoreViewport failed: ${e.message}")
+            try {
+                photoView.setScale(1.0f, true)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun swapBitmapKeepViewport(photoView: PhotoView, bitmap: Bitmap?) {
+        if (bitmap == null) return
+        withViewportPreserved(photoView) {
+            setPhotoViewBitmap(photoView, bitmap)
+        }
+    }
+
+    /**
+     * 进入超限放大区时补一次更深的解码。
+     * 目标分辨率受 [DEEP_DECODE_MAX_BYTES] 护栏约束（按源图宽高 × 4 估算解码大小），
+     * 超护栏的巨图不再追求原图，接受"先糙后清"。
+     */
+    private fun requestDeepDecode(photoView: PhotoView, meta: SourceMeta, force: Boolean) {
+        val currentWidth = photoView.drawable?.intrinsicWidth ?: 0
+        if (!force && currentWidth > 0 && currentWidth >= (meta.width * 0.9f).toInt()) return
+        if (!deepDecodeInFlight.add(photoView)) return
+
+        Thread {
+            try {
+                val decodedBytes = meta.width.toLong() * meta.height.toLong() * 4L
+                val targetSize = if (decodedBytes <= DEEP_DECODE_MAX_BYTES) 0 else 8192
+                var sampleSize = 1
+                if (targetSize > 0) {
+                    val maxDimension = maxOf(meta.width, meta.height)
+                    while (maxDimension / sampleSize > targetSize) {
+                        sampleSize *= 2
+                    }
+                }
+                val options = BitmapFactory.Options().apply {
+                    inJustDecodeBounds = false
+                    inSampleSize = sampleSize
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                    inDither = true
+                    inScaled = !isPixelArt(minOf(meta.width, meta.height))
+                }
+                val bitmap = contentResolver.openInputStream(meta.uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, options)
+                }
+                if (bitmap != null) {
+                    runOnUiThread {
+                        if (photoView.isAttachedToWindowCompat() && photoView.drawable != null) {
+                            swapBitmapKeepViewport(photoView, bitmap)
+                            android.util.Log.d(
+                                "PhotoViewer",
+                                "Deep decode: ${bitmap.width}x${bitmap.height} for ${meta.width}x${meta.height}"
+                            )
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("PhotoViewer", "Deep decode failed: ${e.message}")
+            } finally {
+                runOnUiThread { deepDecodeInFlight.remove(photoView) }
+            }
+        }.start()
     }
 
     /**
