@@ -32,6 +32,7 @@
 2. **`kotlin.compiler.execution.strategy` 由 `in-process` 改回 `daemon`**。已实测不再出现 AccessDenied；若将来复发，应修临时目录权限或杀软排除，**不得退回 in-process**（退回即等于放弃增量编译）。
 3. **"真实构建时间"特性保持原样**（用户决定：影响不大不动）。保留 `generateBuildStamp` + assets 注入 + `buildConfigField` 兜底。
 4. **R8 激进优化保持原样**（用户决定：release 非常规动作，包体积优先）。
+5. **版本号从 `defaultConfig` 搬到 `AndroidManifest.xml`**（`android:versionCode` / `android:versionName`）。AGP 在 `defaultConfig` 未指定时直接采用合并清单里的值。改版本号不再触碰 `build.gradle.kts`，配置缓存得以复用。
 
 ## 关键取舍
 
@@ -63,7 +64,7 @@ release 提升有限是预期内的：它每次都要全量编译 + R8 全量收
 - [ ] **真机/模拟器冒烟：老档案 + release 包**（标签数量、按标签筛选、日志无 NPE）——交付包已生成，待用户装机验证
 - [ ] 连续多次增量构建耗时稳定性（内存紧张环境下仍有波动）
 
-## 版本号变更的实测成本（2026-10-18，方案待决）
+## 版本号变更的实测成本（2026-10-18，已采纳搬到清单）
 
 用户问："只改个版本号再编译，能压进 10 秒吗？"实测三组：
 
@@ -83,7 +84,15 @@ release 提升有限是预期内的：它每次都要全量编译 + R8 全量收
 - `AboutScreen` 的 `?: BuildConfig.BUILD_TIME` 兜底 → 改为固定文案
 - `PhotoViewerActivity` 的 `BuildConfig.DEBUG` 判断 → 同上
 
-**当前判断**：暂不改。版本号只在出 release 时改，而 release 本身要 6 分钟，140s 或 45s 都是零头；为它引入 debug 开关的初始化时机风险不划算。若将来版本变更变成高频动作（例如每次装机都要改名），再评估 `buildConfig=false`。
+**决定**：采纳搬到清单（约 140s → 55s）。**不**采用 `buildConfig=false` 方案——它需要把 `DebugEnv` 的 debug 判定从编译期常量改成运行时 `ApplicationInfo.FLAG_DEBUGGABLE`，引入初始化时机风险，而版本号变更是低频动作，不值得。
+
+**副作用核查（已逐项验证）**：
+- AGP 正确采用清单版本：合并清单与 `aapt2 dump badging` 均为 `versionCode=44 / versionName=0.6.1`（debug 与 release 双分支）
+- 无任何"版本未设置/回退默认值"告警（构建日志中 version 相关行数为 0）
+- 工程内无其它版本号消费方：`build-release.bat`、各 `.kts`、应用源码均不读 `versionCode`/`versionName`（源码只用到 `BuildConfig.DEBUG` 与 `BuildConfig.BUILD_TIME`）
+- `BuildConfig.VERSION_CODE` 仍由 AGP 按清单值生成，行为不变
+- 配置缓存命中（`Configuration cache entry reused`）
+- 唯一约束：今后改版本号请改 `AndroidManifest.xml`，不要再往 `defaultConfig` 里加回 `versionCode`（会同时打穿配置缓存与增量编译）。`build.gradle.kts` 里已留注释指向清单。
 
 ## 遗留观察
 

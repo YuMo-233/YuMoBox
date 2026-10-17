@@ -27,8 +27,10 @@ android {
         applicationId = "com.example.yumoflatimagemanager"
         minSdk = 26
         targetSdk = 36
-        versionCode = 44
-        versionName = "0.6.1"
+        // 版本号在 app/src/main/AndroidManifest.xml 里（android:versionCode / android:versionName）。
+        // 原因见 ADR 0017：versionCode 写在这里时，每次改版本号都要改本文件 → 配置缓存失效重配置（约 14s）
+        // + BuildConfig.java 变动 → Kotlin/KSP/dex 全链路重跑，实测 140s；搬到清单后约 55s。
+        // AGP 在 defaultConfig 未指定 versionCode 时，直接采用合并清单里的值（已用 aapt2 验证 APK 内版本正确）。
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
