@@ -63,6 +63,28 @@ release 提升有限是预期内的：它每次都要全量编译 + R8 全量收
 - [ ] **真机/模拟器冒烟：老档案 + release 包**（标签数量、按标签筛选、日志无 NPE）——交付包已生成，待用户装机验证
 - [ ] 连续多次增量构建耗时稳定性（内存紧张环境下仍有波动）
 
+## 版本号变更的实测成本（2026-10-18，方案待决）
+
+用户问："只改个版本号再编译，能压进 10 秒吗？"实测三组：
+
+| 版本号位置 | 耗时 | 构成 |
+|---|---|---|
+| **`defaultConfig`（现状）** | **140s** | 配置缓存失效重配置 13.8s + `dexBuilderDebug` 66.9s + `compileDebugKotlin` 24.2s + KSP 12.1s |
+| `AndroidManifest.xml` | 23s / 57s / 55s（波动大） | `compileDebugKotlin` 21s + KSP 11.5s + dex 3.2s |
+
+**结论：不改结构压不进 10 秒。**
+
+两个原因：
+1. 改 `build.gradle.kts` 会打穿配置缓存，每次版本变更都要重配置（约 14s）。
+2. **更根本的**：`versionCode` / `versionName` 会被 AGP 写进 `BuildConfig.java`。常量值变化 → `BuildConfig.java` 变动 → `compileDebugKotlin` + `kspDebugKotlin` + dex 全部重跑。搬到清单只能省掉第 1 项，省不掉第 2 项（清单里的版本号同样进入 `BuildConfig`）。
+
+**唯一能进 10 秒档的路**：`buildFeatures.buildConfig = false`，彻底不生成 `BuildConfig.java`。那样版本变更只触动合并清单 + 打包，预计 5~8 秒。代价是改造 3 处调用点：
+- `DebugEnv.isDebug = BuildConfig.DEBUG` → 需改为运行时 `ApplicationInfo.FLAG_DEBUGGABLE`（涉及初始化时机）
+- `AboutScreen` 的 `?: BuildConfig.BUILD_TIME` 兜底 → 改为固定文案
+- `PhotoViewerActivity` 的 `BuildConfig.DEBUG` 判断 → 同上
+
+**当前判断**：暂不改。版本号只在出 release 时改，而 release 本身要 6 分钟，140s 或 45s 都是零头；为它引入 debug 开关的初始化时机风险不划算。若将来版本变更变成高频动作（例如每次装机都要改名），再评估 `buildConfig=false`。
+
 ## 遗留观察
 
 - 构建机内存长期吃紧（占用 92%），R8 与"从构建缓存恢复"的任务都出现过异常耗时（解包 26~38s）。同一份代码在腾出 2GB 内存后应当更快，此项未量化。
