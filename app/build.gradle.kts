@@ -34,12 +34,15 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // ⚠️ 兜底值，不是真正的构建时间：
-        // 这句在“配置阶段”求值，而配置缓存（org.gradle.configuration-cache=true）会复用整个配置阶段，
-        // 导致 Date() 被冻住，值永远停在首次配置的时刻（2026-10-15 实测：装了 3 次一直显示 03:02）。
-        // 真实构建时间由下方 generateBuildStamp 任务在执行阶段写入 assets/build_time.txt，运行时优先读它。
-        val buildTime = SimpleDateFormat("yyyy-MM-dd HH:mm").format(Date())
-        buildConfigField("String", "BUILD_TIME", "\"$buildTime\"")
+        // 【2026-10-18 移除 BuildConfig.BUILD_TIME】曾在此写：
+        //   val buildTime = SimpleDateFormat(...).format(Date())
+        //   buildConfigField("String", "BUILD_TIME", "\"$buildTime\"")
+        // 两个问题叠加：① 配置缓存命中时 Date() 被冻住，值永远停在首次配置时刻；
+        // ② 配置缓存 key 含命令行任务组合，换一种调用方式（如 clean assembleRelease）就会重配置 →
+        //    时间戳变 → BuildConfig.java 变 → compileReleaseKotlin 与 minifyReleaseWithR8 的输入指纹全部失效，
+        //    R8 永远无法命中构建缓存（实测每轮多花约 2 分钟，且 R8 本身是 @CacheableTask，白白浪费）。
+        // 真实构建时间由下方 generateBuildStamp 任务在执行阶段写入 assets/build_time.txt，运行时读它。
+        // 若该文件意外缺失，关于页回退显示“未知”，不再依赖任何编译期常量。
     }
 
     buildTypes {

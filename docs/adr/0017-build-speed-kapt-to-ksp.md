@@ -31,6 +31,7 @@
 1. **Room 与 Moshi 的注解处理从 kapt 迁到 KSP**。新增 `com.google.devtools.ksp` 插件（版本 `2.0.21-1.0.28`，与 Kotlin 版本严格配对），`room-compiler` 与 `moshi-kotlin-codegen` 均改由 `ksp(...)` 声明。kapt 插件与 `kapt.use.worker.api=false` 一并移除。Room 的 schema 导出参数从 `javaCompileOptions.annotationProcessorOptions` 改为 `ksp { arg("room.schemaLocation", ...) }`（KSP 不走 javac 选项，沿用旧写法会静默失效）。
 2. **`kotlin.compiler.execution.strategy` 由 `in-process` 改回 `daemon`**。已实测不再出现 AccessDenied；若将来复发，应修临时目录权限或杀软排除，**不得退回 in-process**（退回即等于放弃增量编译）。
 3. **"真实构建时间"特性保持原样**（用户决定：影响不大不动）。保留 `generateBuildStamp` + assets 注入 + `buildConfigField` 兜底。
+   > **已被 ADR 0018 取代（2026-10-18）**：`buildConfigField("BUILD_TIME")` 已移除。实测证明它会打碎 R8 的构建缓存（clean 重建 3m23s → 13s）。
 4. **R8 激进优化保持原样**（用户决定：release 非常规动作，包体积优先）。
 5. **版本号从 `defaultConfig` 搬到 `AndroidManifest.xml`**（`android:versionCode` / `android:versionName`）。AGP 在 `defaultConfig` 未指定时直接采用合并清单里的值。改版本号不再触碰 `build.gradle.kts`，配置缓存得以复用。
 
@@ -99,3 +100,4 @@ release 提升有限是预期内的：它每次都要全量编译 + R8 全量收
 - 构建机内存长期吃紧（占用 92%），R8 与"从构建缓存恢复"的任务都出现过异常耗时（解包 26~38s）。同一份代码在腾出 2GB 内存后应当更快，此项未量化。
 - `MainViewModel.kt` 4641 行、`PhotoViewerActivity.kt` 2753 行，单文件体量会放大增量编译的抖动。
 - 配置缓存未命中时 `buildConfigField("BUILD_TIME")` 会产出新时间戳 → `BuildConfig.java` 变动 → 触发全量重编（实测 167s）。目前只在切换命令/改脚本时触发，暂不处理；若将来频繁切换构建命令，应把 `BUILD_TIME` 换成固定占位串。
+  > **已由 ADR 0018 处理（2026-10-18）**：该常量已整体移除，不只是换固定串。原因是它同时打碎 `compileReleaseKotlin` 与 `minifyReleaseWithR8` 的构建缓存。

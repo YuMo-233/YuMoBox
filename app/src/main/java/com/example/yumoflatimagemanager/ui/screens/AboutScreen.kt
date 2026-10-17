@@ -20,7 +20,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.yumoflatimagemanager.MainViewModel
-import com.example.yumoflatimagemanager.BuildConfig
 
 /**
  * 关于页面
@@ -35,12 +34,13 @@ fun AboutScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
     val uriHandler = LocalUriHandler.current
 
     // 真实构建时间：构建时由 generateBuildStamp 任务写入 assets/build_time.txt（见 app/build.gradle.kts）。
-    // 不能用 BuildConfig.BUILD_TIME——它在 Gradle 配置阶段求值，配置缓存会把它冻在首次配置的时刻。
+    // 不再读取 BuildConfig.BUILD_TIME——该常量已于 2026-10-18 移除：它在配置阶段求值，
+    // 每次配置缓存失效都会产生新时间戳，进而使 R8 的构建缓存永久失效（详见 build.gradle.kts 注释）。
     val context = LocalContext.current
     val buildTime = remember {
         runCatching {
             context.assets.open("build_time.txt").bufferedReader().use { it.readText().trim() }
-        }.getOrNull()?.takeIf { it.isNotEmpty() } ?: BuildConfig.BUILD_TIME
+        }.getOrNull()?.takeIf { it.isNotEmpty() } ?: "未知"
     }
 
     Column(
