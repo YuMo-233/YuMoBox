@@ -33,14 +33,12 @@ import java.util.ArrayList
 import com.google.android.exoplayer2.SimpleExoPlayer
 import com.google.android.exoplayer2.MediaItem
 import com.google.android.exoplayer2.ui.PlayerView
-import android.animation.ValueAnimator
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.RectF
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.Color
-import android.view.animation.DecelerateInterpolator
 import com.example.yumoflatimagemanager.data.ConfigManager
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -111,9 +109,8 @@ class PhotoViewerActivity : AppCompatActivity() {
     // === 超限放大区的每页状态（随 ViewHolder 复用重置）===
     // 值 = floatArrayOf(双击上限, 捏合硬上限)
     private val zoomCeilings = HashMap<PhotoView, FloatArray>()
-    // 当前是否处于"像素模式"（抗锯齿已关）
+    // 当前是否"完全方块化"（过渡中为 false）
     private val pixelMode = HashMap<PhotoView, Boolean>()
-    private val nearestAnimators = HashMap<PhotoView, ValueAnimator>()
     // 源图真实尺寸与地址：超限顶点与深度解码都要用源图尺寸，不能用解码位图尺寸
     private val sourceMeta = HashMap<PhotoView, SourceMeta>()
     private val deepDecodeInFlight = HashSet<PhotoView>()
@@ -144,9 +141,12 @@ class PhotoViewerActivity : AppCompatActivity() {
         // 顶点锚：到达上限时屏幕横向铺开的源图像素数。64 个 ≈ 每个源像素占 16.9 个屏幕像素
         // （约 1690%，绘画软件的常态上限档），同时天然挡住"整屏只剩一两个像素"。
         const val ULTRA_VISIBLE_PIXELS = 64f
-        // 抗锯齿切换的滞回带：越过双击上限 ×(1+h) 才关，退回 ×(1-h) 才开，带内不动（防手指微抖闪烁）
-        const val AA_HYSTERESIS = 0.03f
-        const val AA_CROSSFADE_MS = 200L
+        // 抗锯齿过渡带（ADR 0016 修订二）：像素化程度由"一个源像素占几个屏幕像素"连续驱动。
+        // 5 → 10 之间从双线性匀到最近邻，摊在一段放大距离上，比 200ms 的时间动画看得清。
+        const val PIXEL_FADE_START = 5f
+        const val PIXEL_FADE_END = 10f
+        // 调试按钮的步进：1.3 让一次点击也能看到 2–3 个中间态
+        const val DEBUG_ZOOM_STEP = 1.3f
         // 深度解码护栏：解码大小超过它就不再追求原图（沿用 ADR 0010 的保真档阈值）
         const val DEEP_DECODE_MAX_BYTES = 128L * 1024 * 1024
 
@@ -2254,7 +2254,7 @@ class PhotoViewerActivity : AppCompatActivity() {
             textSize = 22f
             gravity = Gravity.CENTER
             setBackgroundColor(0x33FFFFFF)
-            setOnClickListener { debugZoomBy(1.5f) }
+            setOnClickListener { debugZoomBy(DEBUG_ZOOM_STEP) }
         }
         val buttonOut = TextView(this).apply {
             text = "－"
@@ -2262,7 +2262,7 @@ class PhotoViewerActivity : AppCompatActivity() {
             textSize = 22f
             gravity = Gravity.CENTER
             setBackgroundColor(0x33FFFFFF)
-            setOnClickListener { debugZoomBy(1f / 1.5f) }
+            setOnClickListener { debugZoomBy(1f / DEBUG_ZOOM_STEP) }
         }
 
         panel.addView(label, LinearLayout.LayoutParams(dp(64), LinearLayout.LayoutParams.WRAP_CONTENT))
@@ -2309,18 +2309,21 @@ class PhotoViewerActivity : AppCompatActivity() {
         }
         val ceilings = zoomCeilings[photoView]
         val drawable = photoView.drawable as? FilterCrossfadeBitmapDrawable
+        val mix = if (drawable?.forceNearest == true) 1f else (drawable?.nearestMix ?: 0f)
         val mode = when {
-            // 像素画本来就恒定最近邻，不走超限区判定
+            // 像素画恒定最近邻
             drawable?.forceNearest == true -> "pixelart"
-            pixelMode[photoView] == true -> "PIXEL"
-            else -> "smooth"
+            mix <= 0.002f -> "smooth"
+            mix >= 0.998f -> "PIXEL"
+            else -> "pixel ${(mix * 100).toInt()}%"
         }
         label.text = String.format(
             Locale.US,
-            "%.1f×\ndt %.1f\nmax %.1f\n%s",
+            "%.1f×\ndt %.1f\nmax %.1f\n%.1fpx\n%s",
             photoView.scale,
             ceilings?.get(0) ?: 0f,
             ceilings?.get(1) ?: 0f,
+            currentPixelRatio(photoView),
             mode
         )
     }
@@ -2378,7 +2381,6 @@ class PhotoViewerActivity : AppCompatActivity() {
         zoomCeilings[photoView]?.get(0) ?: photoView.maximumScale
 
     private fun resetUltraZoomState(photoView: PhotoView) {
-        nearestAnimators.remove(photoView)?.cancel()
         pixelMode[photoView] = false
         deepDecodeInFlight.remove(photoView)
         pixelModeGuard.remove(photoView)
@@ -2404,47 +2406,41 @@ class PhotoViewerActivity : AppCompatActivity() {
     }
 
     /**
-     * 判定是否进入/离开超限放大区，并驱动抗锯齿的交叉淡入。
-     * 滞回：已在区内时只有跌破 `双击上限 × (1 − h)` 才离开；区外要越过 `× (1 + h)` 才进入。
+     * 像素化程度由**像素比**连续驱动（ADR 0016 修订二）。
+     *
+     * 度量单位是"一个源图像素占多少个屏幕像素"：到 [PIXEL_FADE_START] 开始柔化，
+     * 到 [PIXEL_FADE_END] 完全方块化，中间是连续混合。
+     *
+     * 为什么不再用"阈值 + 200ms 时间动画 + 3% 滞回"：时间动画只有一瞬间，眼睛来不及分辨；
+     * 位置驱动把过渡摊在一段放大距离上，捏到哪就是哪。而且 mix 是 scale 的连续函数，
+     * 来回微抖只会让 mix 抖动千分之几 —— 滞回那套防抖手段自然就不需要了。
      */
     private fun evaluatePixelMode(photoView: PhotoView) {
-        val ceilings = zoomCeilings[photoView] ?: return
+        val controllable = photoView.drawable as? FilterCrossfadeBitmapDrawable
+        if (controllable?.forceNearest == true) {
+            // 像素画本来就恒定最近邻，不参与过渡
+            pixelMode[photoView] = true
+            controllable.nearestMix = 1f
+            return
+        }
         if (!pixelModeGuard.add(photoView)) return
         try {
-            val controllable = photoView.drawable as? FilterCrossfadeBitmapDrawable
-            if (controllable?.forceNearest == true) {
-                // 像素画本来就恒定最近邻，不参与超限区判定
-                pixelMode[photoView] = false
-                controllable.nearestMix = 1f
-                return
-            }
-            val doubleTapCeiling = ceilings[0]
-            val wasOn = pixelMode[photoView] ?: false
-            val enterAt = doubleTapCeiling * (1f + AA_HYSTERESIS)
-            val exitAt = doubleTapCeiling * (1f - AA_HYSTERESIS)
-            val scale = photoView.scale
+            val ratio = currentPixelRatio(photoView)
+            val mix = ((ratio - PIXEL_FADE_START) / (PIXEL_FADE_END - PIXEL_FADE_START))
+                .coerceIn(0f, 1f)
+            controllable?.nearestMix = mix
 
-            // 提前预取：离上限还有 15% 就开始深度解码，把"换图"挪到视觉边界之外。
-            // 换图本身是原地替换 + 180ms 渐隐，不再打断缩放，所以提前换也没有副作用。
-            if (scale > doubleTapCeiling * 0.85f) {
-                sourceMeta[photoView]?.let { meta ->
-                    requestDeepDecode(photoView, meta, force = controllable == null)
-                }
+            val fullyPixel = mix >= 0.999f
+            if ((pixelMode[photoView] ?: false) != fullyPixel) {
+                pixelMode[photoView] = fullyPixel
+                android.util.Log.d(
+                    "PhotoViewer",
+                    "Pixelation ${if (fullyPixel) "FULL" else "partial"} at ratio=$ratio mix=$mix"
+                )
             }
 
-            val on = if (wasOn) scale > exitAt else scale > enterAt
-            if (on == wasOn) return
-
-            pixelMode[photoView] = on
-            android.util.Log.d(
-                "PhotoViewer",
-                "Pixel mode ${if (on) "ON" else "OFF"} at scale=$scale (doubleTapMax=$doubleTapCeiling)"
-            )
-            if (controllable != null) {
-                animateNearestMix(photoView, controllable, if (on) 1f else 0f)
-            }
-            if (on) {
-                // 进入像素级观察：若当前位图明显小于源图，补一次更深的解码（先糙后清）
+            // 接近过渡带就提前深度解码：让"换图"发生在方块观感变化之前（换图本身是原地 + 渐隐）
+            if (ratio > PIXEL_FADE_START - 1f) {
                 sourceMeta[photoView]?.let { meta ->
                     requestDeepDecode(photoView, meta, force = controllable == null)
                 }
@@ -2456,31 +2452,13 @@ class PhotoViewerActivity : AppCompatActivity() {
         }
     }
 
-    private fun animateNearestMix(
-        photoView: PhotoView,
-        drawable: FilterCrossfadeBitmapDrawable,
-        target: Float
-    ) {
-        nearestAnimators.remove(photoView)?.cancel()
-        val start = drawable.nearestMix
-        if (abs(start - target) < 0.01f) {
-            drawable.nearestMix = target
-            return
-        }
-        val animator = ValueAnimator.ofFloat(start, target).apply {
-            duration = AA_CROSSFADE_MS
-            interpolator = DecelerateInterpolator()
-            addUpdateListener { drawable.nearestMix = it.animatedValue as Float }
-        }
-        animator.addListener(object : android.animation.AnimatorListenerAdapter() {
-            override fun onAnimationEnd(animation: android.animation.Animator) {
-                if (nearestAnimators[photoView] === animation) {
-                    nearestAnimators.remove(photoView)
-                }
-            }
-        })
-        nearestAnimators[photoView] = animator
-        animator.start()
+    /** 当前"一个源图像素占几个屏幕像素"。显示宽度 ÷ 源图宽度，与是否缩放无关。 */
+    private fun currentPixelRatio(photoView: PhotoView): Float {
+        val meta = sourceMeta[photoView] ?: return 0f
+        if (meta.width <= 0) return 0f
+        val rect = photoView.displayRect ?: return 0f
+        if (rect.width() <= 0f) return 0f
+        return rect.width() / meta.width
     }
 
     /**
