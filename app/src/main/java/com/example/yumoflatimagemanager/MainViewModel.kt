@@ -463,14 +463,8 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 val excludes = _tagViewModel.excludedTagIds
                 val hasActiveFilter = filters.isNotEmpty() || excludes.isNotEmpty()
 
-                // 安全模式开启时，标签筛选范围并入私密图（解锁状态下筛标签应能筛到私密内容，
-                // 否则"安全模式关闭时筛得到、打开后筛不到"）。未过滤的普通视图不受影响。
-                val secureMode = if (hasActiveFilter) {
-                    runCatching { secureModeManager.isSecureModeEnabled(context) }.getOrDefault(false)
-                } else false
-
-                // 构建当前过滤状态键（含安全模式状态：切换后缓存必须失效重算）
-                val currentFilterState = "${filters.sorted()}_${excludes.sorted()}_${current.size}_$secureMode"
+                // 构建当前过滤状态键
+                val currentFilterState = "${filters.sorted()}_${excludes.sorted()}_${current.size}"
                 
                 // 如果状态未变化且已有缓存，直接返回
                 if (currentFilterState == lastFilterState && _filteredImagesFlow.value.isNotEmpty()) {
@@ -484,13 +478,10 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                 val result = if (!hasActiveFilter) {
                     current
                 } else {
-                    // 基础列表并入私密图（仅安全模式开启且有过滤时）
-                    val base = if (secureMode) {
-                        val existingUris = current.mapTo(HashSet(current.size * 2)) { it.uri.toString() }
-                        current + mediaContentManager.allPrivateImages.filter { it.uri.toString() !in existingUris }
-                    } else {
-                        current
-                    }
+                    // 筛选名单永远以当前相册已显示的列表为界（"怎么样都只过滤本相册的图片"）：
+                    // "所有"等聚合相册的列表本身已含私密图（见 getImagesByAlbumId），
+                    // 私密相册的列表只含本相册私密图，普通相册则完全不含——
+                    // 因此不再并入全量私密图（废止 ADR 0011 Q4a，见 ADR 0014）。
 
                     // 地址校准（大小找候选 → 多候选哈希确认 → 回填地址槽）挂在过滤流程上：
                     // 安全模式切换/换机后地址变化，这里顺带回填文件路径槽等新地址；内置 5 分钟节流。
@@ -503,7 +494,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
                     }.onFailure { Log.w("MainViewModel", "地址校准失败（筛选继续，用现有地址）", it) }
 
                     // 执行过滤计算
-                    computeFilteredImages(base, filters, excludes)
+                    computeFilteredImages(current, filters, excludes)
                 }
 
                 // 诊断日志：筛选输出条数（便于排查"标签筛不出图/筛出不该有的图"）
@@ -1216,6 +1207,19 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
             }
             sorted.firstOrNull()?.uri
         }
+    }
+
+    /**
+     * 校验持久化封面 URI 是否仍指向当前媒体池中的有效条目。
+     * 安全模式改名目录（如 Twitter → .Twitter）+ .nomedia 后，旧的 content:// URI 会被
+     * MediaStore 逐出、旧 file:// 路径失效，若继续信任持久化封面就会出现纯白封面；
+     * 因此封面卡片在使用持久化值前先对媒体池做一次成员校验，失效则重算。
+     */
+    fun isTagCoverUriValid(uri: Uri): Boolean {
+        val s = uri.toString()
+        return mediaContentManager.allImages.any { it.uri.toString() == s } ||
+            mediaContentManager.allVideos.any { it.uri.toString() == s } ||
+            mediaContentManager.allPrivateImages.any { it.uri.toString() == s }
     }
 
     // 批量添加/移除标签（委托给 TagViewModelNew）

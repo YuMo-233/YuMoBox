@@ -245,7 +245,11 @@ private fun TagSelectionGridCard(
     val vmCoverUri = viewModel.tagCoverUris[tagId]
 
     LaunchedEffect(tagId) {
-        if (persistedUri != null) return@LaunchedEffect
+        // 持久化封面须先经媒体池成员校验：安全模式改名/媒体库逐出后旧 URI 失效（白封面），失效则重算
+        val persistedValid = withContext(Dispatchers.IO) {
+            persistedUri != null && viewModel.isTagCoverUriValid(persistedUri)
+        }
+        if (persistedValid) return@LaunchedEffect
         val tagSortConfig = ConfigManager.readAlbumConfig().sortConfigs[tagAlbumKey]
             ?: SortConfig(SortType.NAME, SortDirection.ASCENDING)
         val uri = withContext(Dispatchers.IO) {
