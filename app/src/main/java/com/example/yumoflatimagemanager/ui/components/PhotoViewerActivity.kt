@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.GestureDetector
 import android.view.GestureDetector.SimpleOnGestureListener
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -24,6 +25,7 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import coil.load
 import com.example.yumoflatimagemanager.R
+import com.example.yumoflatimagemanager.BuildConfig
 import com.example.yumoflatimagemanager.media.SimplifiedImageLoaderHelper
 import com.github.chrisbanes.photoview.PhotoView
 import com.github.chrisbanes.photoview.PhotoViewAttacher
@@ -180,6 +182,8 @@ class PhotoViewerActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_photo_viewer)
+        // 仅 debug 包：模拟器上没法做双指捏合，用两个按钮代替（见 setupDebugZoomControls）
+        setupDebugZoomControls()
 
         @Suppress("UNCHECKED_CAST")
         (savedInstanceState?.getSerializable("playback_positions") as? HashMap<String, Long>)?.let {
@@ -2219,6 +2223,108 @@ class PhotoViewerActivity : AppCompatActivity() {
         }
     }
 
+    // ==== 仅 debug 包：缩放替身按钮 ====
+    // 模拟器上 adb 只有单点触控，做不出双指捏合，所以给一个走 setScale 的替代入口。
+    // 走的是与捏合相同的矩阵通道，像素模式的判定/滞回/交叉淡入都会照常触发。
+    private var debugZoomLabel: TextView? = null
+
+    private fun setupDebugZoomControls() {
+        if (!BuildConfig.DEBUG) return
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setBackgroundColor(0x99000000.toInt())
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+
+        val label = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 11f
+            gravity = Gravity.CENTER
+            text = "—"
+        }
+        debugZoomLabel = label
+
+        val buttonIn = TextView(this).apply {
+            text = "＋"
+            setTextColor(Color.WHITE)
+            textSize = 22f
+            gravity = Gravity.CENTER
+            setBackgroundColor(0x33FFFFFF)
+            setOnClickListener { debugZoomBy(1.5f) }
+        }
+        val buttonOut = TextView(this).apply {
+            text = "－"
+            setTextColor(Color.WHITE)
+            textSize = 22f
+            gravity = Gravity.CENTER
+            setBackgroundColor(0x33FFFFFF)
+            setOnClickListener { debugZoomBy(1f / 1.5f) }
+        }
+
+        panel.addView(label, LinearLayout.LayoutParams(dp(64), LinearLayout.LayoutParams.WRAP_CONTENT))
+        panel.addView(buttonIn, LinearLayout.LayoutParams(dp(56), dp(56)).apply { topMargin = dp(6) })
+        panel.addView(buttonOut, LinearLayout.LayoutParams(dp(56), dp(56)).apply { topMargin = dp(6) })
+
+        val params = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.END or Gravity.CENTER_VERTICAL
+        ).apply { marginEnd = dp(12) }
+        findViewById<ViewGroup>(android.R.id.content)?.addView(panel, params)
+        updateDebugZoomLabel()
+    }
+
+    private fun debugZoomBy(factor: Float) {
+        val photoView = currentPhotoView() ?: return
+        val target = (photoView.scale * factor)
+            .coerceIn(photoView.minimumScale, photoView.maximumScale)
+        if (abs(target - photoView.scale) < 0.001f) return
+        try {
+            photoView.setScale(target, photoView.width / 2f, photoView.height / 2f, true)
+        } catch (e: Exception) {
+            android.util.Log.w("PhotoViewer", "debugZoomBy failed: ${e.message}")
+        }
+        updateDebugZoomLabel()
+    }
+
+    private fun currentPhotoView(): PhotoView? {
+        // 控件面板在 onCreate 里就建好了，此时 viewPager 还没绑定
+        if (!::viewPager.isInitialized) return null
+        val recyclerView = viewPager.getChildAt(0) as? RecyclerView ?: return null
+        val holder = recyclerView.findViewHolderForAdapterPosition(viewPager.currentItem) ?: return null
+        // 视频/整页 GIF 的 itemView 里没有 photo_view，findViewById 自然返回 null
+        return holder.itemView.findViewById(R.id.photo_view)
+    }
+
+    private fun updateDebugZoomLabel() {
+        val label = debugZoomLabel ?: return
+        val photoView = currentPhotoView()
+        if (photoView == null) {
+            label.text = "—"
+            return
+        }
+        val ceilings = zoomCeilings[photoView]
+        val drawable = photoView.drawable as? FilterCrossfadeBitmapDrawable
+        val mode = when {
+            // 像素画本来就恒定最近邻，不走超限区判定
+            drawable?.forceNearest == true -> "pixelart"
+            pixelMode[photoView] == true -> "PIXEL"
+            else -> "smooth"
+        }
+        label.text = String.format(
+            Locale.US,
+            "%.1f×\ndt %.1f\nmax %.1f\n%s",
+            photoView.scale,
+            ceilings?.get(0) ?: 0f,
+            ceilings?.get(1) ?: 0f,
+            mode
+        )
+    }
+
     private fun setPhotoViewBitmap(photoView: PhotoView, bitmap: Bitmap?) {
         if (bitmap == null) return
         val shortestSide = minOf(bitmap.width, bitmap.height)
@@ -2312,6 +2418,8 @@ class PhotoViewerActivity : AppCompatActivity() {
             }
         } finally {
             pixelModeGuard.remove(photoView)
+            // 仅 debug 才真正更新（release 下 label 为 null，直接返回）
+            updateDebugZoomLabel()
         }
     }
 
