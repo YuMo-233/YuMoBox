@@ -2327,11 +2327,35 @@ class PhotoViewerActivity : AppCompatActivity() {
 
     private fun setPhotoViewBitmap(photoView: PhotoView, bitmap: Bitmap?) {
         if (bitmap == null) return
-        val shortestSide = minOf(bitmap.width, bitmap.height)
-        // 统一用可交叉淡入的 drawable：抗锯齿开关只在超限放大区里"渐变"生效
-        val drawable = FilterCrossfadeBitmapDrawable(resources, bitmap)
-        drawable.forceNearest = isPixelArt(shortestSide)
-        photoView.setImageDrawable(drawable)
+        val pixelArt = isPixelArt(minOf(bitmap.width, bitmap.height))
+
+        // 已经是我们的 drawable：原地换位图，绝不碰 ImageView。
+        // 走 setImageDrawable 会让 PhotoView 同步 update() 清空缩放，且尺寸变化触发的布局
+        // 会再清一次（setFrame → update），表现为"画面缩一下再弹回"。这条路径彻底不存在。
+        val existing = photoView.drawable as? FilterCrossfadeBitmapDrawable
+        if (existing != null) {
+            existing.forceNearest = pixelArt
+            existing.replaceBitmap(bitmap)
+            android.util.Log.d(
+                "PhotoViewer",
+                "Bitmap replaced in place: ${bitmap.width}x${bitmap.height}, scale=${photoView.scale}"
+            )
+            evaluatePixelMode(photoView)
+            return
+        }
+
+        // 第一次：把 Coil 的 drawable 换成我们的。这一步绕不开 setImageDrawable，
+        // 所以再上两道保险：①锁住旧 intrinsic 尺寸，避免 requestLayout → setFrame → 二次 update；
+        // ②换完立刻按"画面中心对应的图片坐标"把倍率和平移摆回去。
+        val oldWidth = photoView.drawable?.intrinsicWidth ?: 0
+        val oldHeight = photoView.drawable?.intrinsicHeight ?: 0
+        val drawable = FilterCrossfadeBitmapDrawable(resources, bitmap).apply {
+            forceNearest = pixelArt
+            lockIntrinsicSize(oldWidth, oldHeight)
+        }
+        withViewportPreserved(photoView) {
+            photoView.setImageDrawable(drawable)
+        }
         evaluatePixelMode(photoView)
     }
 
@@ -2399,6 +2423,15 @@ class PhotoViewerActivity : AppCompatActivity() {
             val enterAt = doubleTapCeiling * (1f + AA_HYSTERESIS)
             val exitAt = doubleTapCeiling * (1f - AA_HYSTERESIS)
             val scale = photoView.scale
+
+            // 提前预取：离上限还有 15% 就开始深度解码，把"换图"挪到视觉边界之外。
+            // 换图本身是原地替换 + 180ms 渐隐，不再打断缩放，所以提前换也没有副作用。
+            if (scale > doubleTapCeiling * 0.85f) {
+                sourceMeta[photoView]?.let { meta ->
+                    requestDeepDecode(photoView, meta, force = controllable == null)
+                }
+            }
+
             val on = if (wasOn) scale > exitAt else scale > enterAt
             if (on == wasOn) return
 
@@ -2500,10 +2533,9 @@ class PhotoViewerActivity : AppCompatActivity() {
     }
 
     private fun swapBitmapKeepViewport(photoView: PhotoView, bitmap: Bitmap?) {
-        if (bitmap == null) return
-        withViewportPreserved(photoView) {
-            setPhotoViewBitmap(photoView, bitmap)
-        }
+        // 视口保真已收进 setPhotoViewBitmap：能原地换就原地换（根本不重置矩阵），
+        // 必须 setImageDrawable 时才锁尺寸 + 复位倍率。这里保留名字是为了调用点可读。
+        setPhotoViewBitmap(photoView, bitmap)
     }
 
     /**
@@ -2512,7 +2544,12 @@ class PhotoViewerActivity : AppCompatActivity() {
      * 超护栏的巨图不再追求原图，接受"先糙后清"。
      */
     private fun requestDeepDecode(photoView: PhotoView, meta: SourceMeta, force: Boolean) {
-        val currentWidth = photoView.drawable?.intrinsicWidth ?: 0
+        // 用位图真实宽度判断：我们的 drawable 的 intrinsicWidth 是"尺寸锁"留下的旧值，
+        // 拿它判断会导致同一张图被反复解码（每次解码都是一个新 Bitmap 对象，很容易漏判）。
+        val drawable = photoView.drawable
+        val currentWidth = (drawable as? FilterCrossfadeBitmapDrawable)?.bitmapWidth
+            ?: drawable?.intrinsicWidth
+            ?: 0
         if (!force && currentWidth > 0 && currentWidth >= (meta.width * 0.9f).toInt()) return
         if (!deepDecodeInFlight.add(photoView)) return
 
