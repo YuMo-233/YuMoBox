@@ -1646,123 +1646,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     }
     
     /**
-     * 移动选中的图片
-     */
-    fun moveSelectedImages(targetAlbum: Album) {
-        val selectedImages = selectionManager.selectedImages
-        if (selectedImages.isEmpty()) {
-            uiStateManager.hideMoveDialog()
-            return
-        }
-        
-        // 隐藏对话框
-        uiStateManager.hideMoveDialog()
-        
-        // 在后台执行移动操作
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                // 根据相册类型确定目标路径
-                val targetPath = when (targetAlbum.type) {
-                    com.example.yumoflatimagemanager.data.AlbumType.MAIN -> {
-                        when (targetAlbum.id) {
-                            "all" -> com.example.yumoflatimagemanager.utils.StoragePathCompat.getPublicDirectory(context, android.os.Environment.DIRECTORY_PICTURES).absolutePath
-                            "video" -> com.example.yumoflatimagemanager.utils.StoragePathCompat.getPublicDirectory(context, android.os.Environment.DIRECTORY_MOVIES).absolutePath
-                            "camera" -> com.example.yumoflatimagemanager.utils.StoragePathCompat.getPublicDirectory(context, android.os.Environment.DIRECTORY_DCIM).absolutePath + "/Camera"
-                            "screenshot" -> com.example.yumoflatimagemanager.utils.StoragePathCompat.getPublicDirectory(context, android.os.Environment.DIRECTORY_PICTURES).absolutePath + "/Screenshots"
-                            else -> com.example.yumoflatimagemanager.utils.StoragePathCompat.getPublicDirectory(context, android.os.Environment.DIRECTORY_PICTURES).absolutePath
-                        }
-                    }
-                    com.example.yumoflatimagemanager.data.AlbumType.CUSTOM -> {
-                        val folderName = if (targetAlbum.isPrivate) ".${targetAlbum.name}" else targetAlbum.name
-                        com.example.yumoflatimagemanager.utils.StoragePathCompat.getPublicDirectory(context, android.os.Environment.DIRECTORY_PICTURES).absolutePath + "/" + folderName
-                    }
-                    com.example.yumoflatimagemanager.data.AlbumType.SYSTEM -> {
-                        com.example.yumoflatimagemanager.utils.StoragePathCompat.getPublicDirectory(context, android.os.Environment.DIRECTORY_PICTURES).absolutePath
-                    }
-                    com.example.yumoflatimagemanager.data.AlbumType.GROUPED -> {
-                        com.example.yumoflatimagemanager.utils.StoragePathCompat.getPublicDirectory(context, android.os.Environment.DIRECTORY_PICTURES).absolutePath
-                    }
-                }
-                
-                com.example.yumoflatimagemanager.media.FileOperationManager.moveFilesToAlbum(
-                    context = context,
-                    images = selectedImages,
-                    targetAlbumPath = targetPath,
-                    callback = object : com.example.yumoflatimagemanager.media.FileOperationManager.OperationProgressCallback {
-                        override fun onProgress(current: Int, total: Int, fileName: String) {
-                            // 静默执行，不更新UI
-                        }
-                        
-                        override fun onCompleted(result: com.example.yumoflatimagemanager.media.FileOperationManager.OperationResult) {
-                            if (result.success) {
-                                // 记录已移动的图片文件名（移动后不变）
-                                viewModelScope.launch(Dispatchers.Main) {
-                                    selectedImages.forEach { image ->
-                                        addMovedImageName(image.name ?: "")
-                                    }
-                                }
-                                
-                                // 同步更新标签中存储的图片位置信息
-                                viewModelScope.launch(Dispatchers.IO) {
-                                    try {
-                                        selectedImages.forEach { image ->
-                                            // 更新该图片在标签中的路径信息
-                                            val newPath = targetPath + "/" + (image.name ?: "unknown")
-                                            tagRepo.updateMediaPath(image.uri.toString(), newPath)
-                                        }
-                                    } catch (e: Exception) {
-                                        e.printStackTrace()
-                                    }
-                                }
-                                
-                                // 立即从当前视图移除，用户马上看到图片消失，不等 refreshMedia
-                                removeImagesFromView(selectedImages.map { it.id }.toSet())
-                                
-                                // 后台刷新以保证数据最终一致
-                                refreshMedia()
-                                
-                                // 刷新标签统计信息
-                                updateAllTagStatistics()
-                                
-                                // 清除选中状态并退出选择模式
-        selectionManager.clearSelection()
-        selectionManager.toggleSelectionMode()
-                                
-                                // 显示成功提示
-                                viewModelScope.launch(Dispatchers.Main) {
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        "已移动${selectedImages.size}张图片到${targetAlbum.name}",
-                                        android.widget.Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            } else {
-                                // 显示失败提示
-                                viewModelScope.launch(Dispatchers.Main) {
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        "移动操作失败: ${result.message}",
-                                        android.widget.Toast.LENGTH_LONG
-                                    ).show()
-                                }
-                            }
-                        }
-                    }
-                )
-            } catch (e: Exception) {
-                // 显示异常提示
-                viewModelScope.launch(Dispatchers.Main) {
-                    android.widget.Toast.makeText(
-                        context,
-                        "移动操作失败: ${e.message}",
-                        android.widget.Toast.LENGTH_LONG
-                    ).show()
-                }
-            }
-        }
-    }
-    
-    /**
      * 显示删除确认对话框
      */
     fun showDeleteConfirmDialog() {
@@ -1916,10 +1799,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         showDeleteConfirmDialog()
     }
 
-    // 相册详情：显示移动/复制选择对话框
-    fun showMoveDialog() {
-        uiStateManager.showMoveDialog()
-    }
     
     // ==================== 相册元数据与配置（委托到 albumMetaManager，见 ADR 0022 ⑤3a） ====================
 
