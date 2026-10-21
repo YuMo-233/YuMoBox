@@ -64,6 +64,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.example.yumoflatimagemanager.permissions.PermissionsManager
 import com.example.yumoflatimagemanager.MainViewModel
+import com.example.yumoflatimagemanager.feature.mediaops.manager.AlbumSelectionExitAnimation
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.ui.screens.AlbumDetailScreen
 import com.example.yumoflatimagemanager.ui.components.AlbumsTopAppBar
