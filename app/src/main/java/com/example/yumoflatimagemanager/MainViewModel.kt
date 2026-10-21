@@ -73,6 +73,19 @@ import java.io.File
  * MainViewModel 用于管理应用的主要状态和逻辑
  */
 class MainViewModel(private val context: Context, isColdStart: Boolean = false) : ViewModel() {
+    /*
+     * ── 文件导航（按关键词 grep 比数行号可靠）────────────────────────────
+     * 已委托给 feature 包的部分：
+     *   水印 → watermarkOps            复制移动 → copyMoveOps      删除 → deleteOps
+     *   排序 → tagSortOps              筛选引擎 → filterEngine      相册加载 → albumLoadManager
+     *   元数据 → albumMetaManager      隐私 → albumPrivacyManager  分享 → shareActions
+     *   时间 → mediaTimeManager        导航 → navCoordinator       启动 → startupCoordinator
+     *   封面 → tagCoverManager         结构缓存 → tagStructureCache
+     * 尚未抽出、仍散落本文件的三个域（见 ADR 0023 抽取计划）：
+     *   [A] 标签施加/筛选/引用   [B] 媒体刷新/权限/网格/滚动   [C] 点击与选择分发
+     * ─────────────────────────────────────────────────────────────────────
+     */
+
     // 权限启动器
     lateinit var permissionLauncher: ActivityResultLauncher<Array<String>>
     
@@ -94,7 +107,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     // 配置管理器 - 替换原有的 preferencesManager
     // ConfigManager 是一个单例对象，直接使用即可
     
-    // ============ 新架构：标签功能代理 ============
+    // ============ 标签域依赖：TagViewModelNew 与标签仓库 ============
     // 使用新的 TagViewModel 来管理所有标签功能
     // 注意：使用 lazy 初始化以避免循环依赖，但确保在需要时已初始化
     private val _tagViewModel by lazy {
@@ -110,7 +123,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     // 刷新管理器
     private val refreshManager: RefreshManager = createRefreshManager(selectionManager, screenManager)
 
-    // ============ 标签代理（委托给 TagViewModelNew） ============
+    // 数据层：Room 数据库 / 标签仓库 / 标签树 Flow
     private val db by lazy { AppDatabase.get(context) }
     private val tagRepo by lazy { FileTagRepositoryImpl(db.tagDao(), context) }
     val tagsFlow: Flow<List<com.example.yumoflatimagemanager.data.local.TagWithChildren>> =
@@ -214,7 +227,8 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     private var _privateAlbumConfirmAction by mutableStateOf<(() -> Unit)?>(null)
     val privateAlbumConfirmAction: (() -> Unit)? get() = _privateAlbumConfirmAction
 
-    // ==================== 水印功能（委托到 watermarkOps） ====================
+    // ==================== 水印委托对象 + 水印 UI 状态转发 ====================
+    // 说明：水印的具体方法在文件末尾「水印方法」段，此处只是构造与状态转发
     private val watermarkOps = com.example.yumoflatimagemanager.feature.watermark.WatermarkOperations(
         context = context,
         db = db,
@@ -299,6 +313,8 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     @Deprecated("Use filteredImagesFlow.collectAsState() instead", ReplaceWith("filteredImagesFlow.value"))
     val filteredImages: List<ImageItem>
         get() = _filteredImagesFlow.value
+
+    // ==================== [A] 标签施加 · 筛选 · 引用（散落本文件，待抽为 TagActions） ====================
 
     // 添加标签到选中图片（委托）
     fun addTagToSelected(tagId: Long) {
@@ -693,6 +709,8 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         clearFilterCache()
     }
     
+    // ==================== [B] 滚动位置 · 媒体刷新 · 权限 · 网格列数（散落本文件，待抽为 MediaActions） ====================
+
     // 保存/恢复网格滚动位置
     fun saveGridScroll(firstIndex: Int, firstOffset: Int) {
         // 从配置文件读取当前相册配置
@@ -788,6 +806,8 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     val albums: List<Album>
         get() = mergedAlbums
     
+    // ==================== [C] 屏幕导航 · 点击与选择分发（散落本文件，待抽为 SelectionActions） ====================
+
     // 导航到相册列表
     fun navigateToAlbums() {
         // 清空移动图片标记
@@ -1414,7 +1434,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     fun updateSelectedModifyTimeToNow(orderedTargets: List<ImageItem>) =
         mediaTimeManager.updateSelectedModifyTimeToNow(orderedTargets)
     
-    // ==================== 过滤管理功能 ====================
+    // ==================== [A] 标签筛选重置（零引用的遗留方法，见 ADR 0023 待删） ====================
     
     fun resetAllTagFilters() {
         _tagViewModel.resetAllTagStates()
@@ -1469,7 +1489,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     fun performCopyOperation() = copyMoveOps.performCopyOperation()
     fun cancelCurrentOperation() = copyMoveOps.cancelCurrentOperation()
 
-    // ==================== 水印功能（委托到 watermarkOps） ====================
+    // ==================== 水印方法（委托到 watermarkOps） ====================
     
     fun showWatermarkDialog() = watermarkOps.showWatermarkDialog()
     fun selectWatermarkPreset(preset: com.example.yumoflatimagemanager.data.WatermarkPreset) = watermarkOps.selectWatermarkPreset(preset)
