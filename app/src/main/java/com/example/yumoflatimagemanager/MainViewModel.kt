@@ -154,6 +154,27 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         onRefreshMedia = { onDone -> refreshMedia(onDone) }
     )
 
+    // 删除图片时的标签回收站建档（标签域，见 ADR 0022 ⑤3b）
+    private val tagRecycleArchiver =
+        com.example.yumoflatimagemanager.feature.tag.manager.TagRecycleArchiver(
+            context = context,
+            tagRepo = tagRepo
+        )
+
+    // 删除选中图片（委托到 deleteOps，见 ADR 0022 ⑤3b）
+    private val deleteOps = com.example.yumoflatimagemanager.feature.mediaops.manager.DeleteOperations(
+        context = context,
+        scope = viewModelScope,
+        selectionManager = selectionManager,
+        mediaOpState = mediaOpState,
+        imagesProvider = { images },
+        onImagesChanged = { list -> images = list },
+        onArchiveDeletedImages = { imagesToDelete -> tagRecycleArchiver.archiveDeletedImages(imagesToDelete) },
+        onTriggerFilterUpdate = { triggerFilterUpdate() },
+        onRefreshMedia = { refreshMedia() },
+        onUpdateAllTagStatistics = { updateAllTagStatistics() }
+    )
+
     // 以下为兼容委托属性（保持对外接口不变，新代码请直接使用 mediaOpState）
     var showAlbumSelectionScreen
         get() = mediaOpState.showAlbumSelectionScreen
@@ -339,72 +360,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         // 当启用标签过滤时，检查是否需要迁移
         if (_tagViewModel.activeTagFilterIds.contains(tagId)) {
             triggerPassiveMigration(tagId)
-        }
-    }
-    
-    /**
-     * 删除图片时归档哈希到标签回收站（tags_recycle）
-     *
-     * 标签回收站时间窗口方案：删除图片（物理删除）后，把该图片的内容哈希按所属标签
-     * 写入档案；TTL 内图片复活（重新导入/复制品存活/云同步恢复）则标签关联保留，
-     * 超时由惰性回收检查确认图片不存在后自动解绑。TTL 设为 0 时跳过档案、立即解绑。
-     */
-    private suspend fun cacheDeletedImages(imagesToDelete: List<com.example.yumoflatimagemanager.data.ImageItem>) {
-        // 当前生效的失效时间（毫秒）：debug 分钟档优先于天档，0 表示立即解绑
-        val ttlMillis = com.example.yumoflatimagemanager.data.model.TagRecycleManager.currentTtlMillis()
-        val tagFileManager = com.example.yumoflatimagemanager.data.model.TagFileManager
-
-        // 一次性取出所有标签（原实现每张图片都取一次）；没有任何标签时直接结束：
-        // 没有标签就不存在"标签关联"，无需为任何图片计算哈希。
-        val allTags = tagFileManager.getAllTags()
-        if (allTags.isEmpty()) {
-            Log.d("MainViewModel", "没有任何标签，跳过删除建档（不计算哈希）")
-            return
-        }
-
-        for (image in imagesToDelete) {
-            try {
-                // 预筛：只有"地址命中"的图片才可能属于某个标签——地址簿是内存数据、比对零成本，
-                // 而计算哈希需要整图解码（昂贵）。原实现对所有图片无条件解码，无标签图片纯属白干。
-                // 取舍：换机后地址失效的图片会被此处跳过、因而不建档，结果是标签里残留一个
-                // 不可达身份（不丢标签关联本身）；该类残留由"媒体地址校准"统一负责。见 ADR 0005。
-                val uriString = image.uri.toString()
-                // 三种地址形态都要看：hashToPathMap（媒体ID槽）、hashToFilePathMap（文件路径槽，安全模式等）、
-                // mediaPaths（旧形态，视频等仍只在这里）。与取址方法保持一致。
-                @Suppress("DEPRECATION", "kotlin:S1874")
-                val hasRelatedTag = allTags.any { tagData ->
-                    tagData.hashToPathMap.values.any { it == uriString } ||
-                        tagData.hashToFilePathMap.values.any { it == uriString } ||
-                        tagData.mediaPaths.any { it == uriString }
-                }
-                if (!hasRelatedTag) {
-                    Log.d("MainViewModel", "地址未命中任何标签，跳过删除建档：$uriString")
-                    continue
-                }
-
-                // 图片走 SHA-256 像素哈希；视频算不出像素哈希，改用"封面帧 dHash"作为内容身份（见 ADR 0006）
-                val hash = com.example.yumoflatimagemanager.utils.VideoIdentityUtils
-                    .identityOf(context, image.uri, image.isVideo, image.size)
-                    ?: continue
-                
-                if (ttlMillis <= 0) {
-                    // TTL=0：删除后立即解绑，跳过档案直接按哈希从所有标签移除
-                    tagRepo.removeHashFromAllTags(hash)
-                } else {
-                    // 归档：按该图当前所属标签写入回收站档案（每标签一份）
-                    val matchedTags = allTags.filter { it.imageHashes.contains(hash) }
-                    for (tagData in matchedTags) {
-                        com.example.yumoflatimagemanager.data.model.TagRecycleManager.addEntry(
-                            tagId = tagData.id,
-                            hash = hash,
-                            mediaPath = image.uri.toString(),
-                            fileSize = image.size
-                        )
-                    }
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
         }
     }
     
@@ -1645,22 +1600,13 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         }
     }
     
-    /**
-     * 显示删除确认对话框
-     */
-    fun showDeleteConfirmDialog() {
-        val selectedCount = selectionManager.selectedImages.size
-        deleteConfirmMessage = "确定要删除选中的 $selectedCount 个文件吗？\n\n删除的文件将移动到回收站，可以在系统相册的\"最近删除\"中恢复。"
-        showDeleteConfirmDialog = true
-    }
-    
-    /**
-     * 隐藏删除确认对话框
-     */
-    fun hideDeleteConfirmDialog() {
-        showDeleteConfirmDialog = false
-    }
-    
+    // ==================== 删除选中图片（委托到 deleteOps，见 ADR 0022 ⑤3b） ====================
+
+    fun showDeleteConfirmDialog() = deleteOps.showDeleteConfirmDialog()
+    fun hideDeleteConfirmDialog() = deleteOps.hideDeleteConfirmDialog()
+    fun confirmDeleteSelectedImages() = deleteOps.confirmDeleteSelectedImages()
+    fun deleteSelectedImages() = deleteOps.deleteSelectedImages()
+
     /**
      * 显示私有相册确认对话框
      */
@@ -1669,7 +1615,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         _privateAlbumConfirmAction = onConfirm
         showPrivateAlbumConfirmDialog = true
     }
-    
+
     /**
      * 隐藏私有相册确认对话框
      */
@@ -1677,128 +1623,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         showPrivateAlbumConfirmDialog = false
         _privateAlbumConfirmAction = null
     }
-    
-    /**
-     * 确认删除选中的图片
-     */
-    fun confirmDeleteSelectedImages() {
-        val selectedImages = selectionManager.selectedImages
-        if (selectedImages.isEmpty()) {
-            hideDeleteConfirmDialog()
-            return
-        }
-        
-        hideDeleteConfirmDialog()
-        
-        // 立即退出多选模式并隐藏要删除的图片
-        val imagesToDelete = selectedImages.toList() // 保存要删除的图片列表
-        
-        // 先缓存已删除图片的信息（缩略图 + 哈希 + 标签关联）— 必须在文件删除前完成
-        runBlocking(Dispatchers.IO) {
-            cacheDeletedImages(imagesToDelete)
-        }
-        
-        // 清理 Coil 缓存，避免删除后显示错误的缓存图片
-        viewModelScope.launch(Dispatchers.Main) {
-            try {
-                val imageLoader = coil.ImageLoader(context)
-                imagesToDelete.forEach { image ->
-                    // 清理内存缓存
-                    imageLoader.memoryCache?.remove(coil.memory.MemoryCache.Key(image.uri.toString()))
-                    // 清理磁盘缓存（通过多种可能的缓存键）
-                    val sizes = listOf(150, 160, 180, 200, 250, 300, 400)
-                    sizes.forEach { size ->
-                        imageLoader.memoryCache?.remove(coil.memory.MemoryCache.Key("${image.uri}_${size}"))
-                        imageLoader.diskCache?.remove("${image.uri}_${size}")
-                    }
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-        }
-        
-        selectionManager.clearSelection() // 清除选中状态
-        selectionManager.toggleSelectionMode() // 退出选择模式
-        
-        // 从当前图片列表中移除要删除的图片，实现立即隐藏效果
-        val currentImages = images.toMutableList()
-        currentImages.removeAll { image -> 
-            imagesToDelete.any { toDelete -> toDelete.uri == image.uri }
-        }
-        images = currentImages
-        
-        // 触发过滤更新，确保删除后的图片列表正确应用标签过滤
-        triggerFilterUpdate()
-        
-        // 在后台默默执行删除操作
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                    com.example.yumoflatimagemanager.media.FileOperationManager.deleteFiles(
-                        context = context,
-                    images = imagesToDelete,
-                        callback = object : com.example.yumoflatimagemanager.media.FileOperationManager.OperationProgressCallback {
-                            override fun onProgress(current: Int, total: Int, fileName: String) {
-                            // 静默执行，不更新UI
-                            }
-                            
-                            override fun onCompleted(result: com.example.yumoflatimagemanager.media.FileOperationManager.OperationResult) {
-                            // 删除完成后刷新媒体内容和标签统计
-                                if (result.success) {
-                                // 注意：不再自动删除标签关联，用户可在“标签回收站”中手动管理
-                                
-                                // 刷新媒体内容（包括标签同步）
-                                refreshMedia()
-                                
-                                // 刷新标签统计信息
-                                updateAllTagStatistics()
-                                
-                                // 在主线程显示删除成功提示
-                                viewModelScope.launch(Dispatchers.Main) {
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        "已删除${imagesToDelete.size}张图片",
-                                        android.widget.Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            } else {
-                                // 删除失败，重新加载媒体内容恢复图片显示
-                                refreshMedia()
-                                
-                                // 在主线程显示删除失败提示
-                                viewModelScope.launch(Dispatchers.Main) {
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        "删除操作失败: ${result.message}",
-                                        android.widget.Toast.LENGTH_LONG
-                                    ).show()
-                                }
-                            }
-                        }
-                    }
-                )
-            } catch (e: Exception) {
-                // 删除异常，重新加载媒体内容恢复图片显示
-                refreshMedia()
-                
-                // 在主线程显示异常提示
-                viewModelScope.launch(Dispatchers.Main) {
-                    android.widget.Toast.makeText(
-                        context,
-                        "删除操作失败: ${e.message}",
-                        android.widget.Toast.LENGTH_LONG
-                    ).show()
-                }
-            }
-        }
-    }
-    
-    /**
-     * 删除选中的图片（旧方法，保留兼容性）
-     */
-    fun deleteSelectedImages() {
-        showDeleteConfirmDialog()
-    }
-
     
     // ==================== 相册元数据与配置（委托到 albumMetaManager，见 ADR 0022 ⑤3a） ====================
 
