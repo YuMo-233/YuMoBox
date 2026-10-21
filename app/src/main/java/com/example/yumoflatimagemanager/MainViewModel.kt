@@ -1,76 +1,40 @@
 package com.example.yumoflatimagemanager
 
 import android.content.Context
-import android.content.Intent
-import android.os.Build
-import android.os.Environment
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.activity.result.ActivityResultLauncher
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import com.example.yumoflatimagemanager.data.Album
-import com.example.yumoflatimagemanager.R
-import com.example.yumoflatimagemanager.data.AlbumType
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.ConfigManager
-import com.example.yumoflatimagemanager.data.ConfigMigration
 import com.example.yumoflatimagemanager.data.TagConfig
-import com.example.yumoflatimagemanager.data.AlbumConfig
-import com.example.yumoflatimagemanager.data.ScrollPosition
 import com.example.yumoflatimagemanager.data.SortConfig
-import com.example.yumoflatimagemanager.data.SortType
-import com.example.yumoflatimagemanager.data.SortDirection
-import com.example.yumoflatimagemanager.media.AlbumPathManager
-import com.example.yumoflatimagemanager.media.FileRenameManager
 import com.example.yumoflatimagemanager.media.MediaContentManager
-import com.example.yumoflatimagemanager.permissions.PermissionsManager
 import com.example.yumoflatimagemanager.ui.screens.Screen
 import com.example.yumoflatimagemanager.ui.AlbumManagerImpl
 import com.example.yumoflatimagemanager.ui.SelectionManagerImpl
 import com.example.yumoflatimagemanager.ui.ScreenManagerImpl
 import com.example.yumoflatimagemanager.ui.UiStateManagerImpl
 import com.example.yumoflatimagemanager.ui.RefreshManager
-import com.example.yumoflatimagemanager.ui.RefreshManagerImpl
 import com.example.yumoflatimagemanager.ui.createRefreshManager
-import com.example.yumoflatimagemanager.utils.naturalCompare
-import com.example.yumoflatimagemanager.utils.VideoIdentityUtils
-import com.example.yumoflatimagemanager.data.model.TagData
 import com.example.yumoflatimagemanager.data.model.TagFileManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import com.example.yumoflatimagemanager.data.local.AppDatabase
 import com.example.yumoflatimagemanager.data.repo.FileTagRepositoryImpl
 import com.example.yumoflatimagemanager.domain.usecase.ObserveTagsUseCase
-import com.example.yumoflatimagemanager.sync.OneDriveSyncWorker
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.drop
-import com.example.yumoflatimagemanager.media.TimeMetadataUpdater
-import com.example.yumoflatimagemanager.data.local.TagEntity
-import com.example.yumoflatimagemanager.data.local.TagReferenceEntity
-import com.example.yumoflatimagemanager.data.local.MediaTagCrossRef
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import android.util.Log
 import android.net.Uri
-import androidx.core.content.FileProvider
-import android.widget.Toast
-import java.io.File
 
 /**
  * MainViewModel 用于管理应用的主要状态和逻辑
  */
 class MainViewModel private constructor(
-    private val context: Context,
+    internal val context: Context,
     isColdStart: Boolean,
     tagActions: com.example.yumoflatimagemanager.feature.tag.TagActions,
     mediaActions: com.example.yumoflatimagemanager.feature.media.manager.MediaActionsImpl,
@@ -99,16 +63,16 @@ class MainViewModel private constructor(
     val mediaContentManager = MediaContentManager(context)
     
     // 相册管理器
-    private val albumManager = AlbumManagerImpl()
+    internal val albumManager = AlbumManagerImpl()
     
     // 选择管理器
     val selectionManager = SelectionManagerImpl()
     
     // 屏幕管理器
-    private val screenManager = ScreenManagerImpl()
-    
+    internal val screenManager = ScreenManagerImpl()
+
     // UI状态管理器
-    private val uiStateManager = UiStateManagerImpl()
+    internal val uiStateManager = UiStateManagerImpl()
     
     // 配置管理器 - 替换原有的 preferencesManager
     // ConfigManager 是一个单例对象，直接使用即可
@@ -124,21 +88,22 @@ class MainViewModel private constructor(
     val tagViewModel get() = _tagViewModel
     
     // 刷新管理器
-    private val refreshManager: RefreshManager = createRefreshManager(selectionManager, screenManager)
+    internal val refreshManager: RefreshManager = createRefreshManager(selectionManager, screenManager)
 
     // 数据层：Room 数据库 / 标签仓库 / 标签树 Flow
-    private val db by lazy { AppDatabase.get(context) }
-    private val tagRepo by lazy { FileTagRepositoryImpl(db.tagDao(), context) }
+    internal val db by lazy { AppDatabase.get(context) }
+    internal val tagRepo by lazy { FileTagRepositoryImpl(db.tagDao(), context) }
     val tagsFlow: Flow<List<com.example.yumoflatimagemanager.data.local.TagWithChildren>> =
         ObserveTagsUseCase(tagRepo).invoke()
 
+    // 组合根：16 个域管理器的装配外提至 composition/MainComponents.kt（见 ADR 0023）。
+    // lazy 保证首次访问（start() / 各转发方法）时宿主已构造完成。
+    internal val components by lazy {
+        com.example.yumoflatimagemanager.composition.MainComponents(this, mediaActions, isColdStart)
+    }
+
     // 标签排序/分组（委托到 tagSortOps，与 TagSortManager 并行存在，见 ADR 0022 Q6）
-    private val tagSortOps = com.example.yumoflatimagemanager.feature.tag.manager.TagSortOperations(
-        scope = viewModelScope,
-        tagsFlow = tagsFlow,
-        tagRepo = tagRepo,
-        onTriggerTagReferenceRefresh = { _tagViewModel.triggerTagReferenceRefresh() }
-    )
+    private val tagSortOps get() = components.tagSortOps
 
     // 主题配置
     var selectedThemePresetId by mutableStateOf(ConfigManager.readThemeConfig().selectedPresetId)
@@ -155,39 +120,13 @@ class MainViewModel private constructor(
     val mediaOpState = com.example.yumoflatimagemanager.ui.MediaOperationStateManager()
 
     // 复制/移动操作（委托到 copyMoveOps，见 ADR 0022）
-    private val copyMoveOps = com.example.yumoflatimagemanager.feature.mediaops.manager.CopyMoveOperations(
-        context = context,
-        scope = viewModelScope,
-        selectionManager = selectionManager,
-        mediaOpState = mediaOpState,
-        ensurePermissionForFileOps = { mediaActions.ensureManageAllFilesPermissionForFileOps() },
-        onRemoveImagesFromView = { ids -> mediaActions.removeImagesFromView(ids) },
-        onAddMovedImageName = { name -> addMovedImageName(name) },
-        onAddPendingOperationImageIds = { ids -> mediaActions.addPendingOperationImageIds(ids) },
-        onRemovePendingOperationImageIds = { ids -> mediaActions.removePendingOperationImageIds(ids) },
-        onRefreshMedia = { onDone -> mediaActions.refreshMedia(onDone) }
-    )
+    private val copyMoveOps get() = components.copyMoveOps
 
     // 删除图片时的标签回收站建档（标签域，见 ADR 0022 ⑤3b）
-    private val tagRecycleArchiver =
-        com.example.yumoflatimagemanager.feature.tag.manager.TagRecycleArchiver(
-            context = context,
-            tagRepo = tagRepo
-        )
+    private val tagRecycleArchiver get() = components.tagRecycleArchiver
 
     // 删除选中图片（委托到 deleteOps，见 ADR 0022 ⑤3b）
-    private val deleteOps = com.example.yumoflatimagemanager.feature.mediaops.manager.DeleteOperations(
-        context = context,
-        scope = viewModelScope,
-        selectionManager = selectionManager,
-        mediaOpState = mediaOpState,
-        imagesProvider = { images },
-        onImagesChanged = { list -> images = list },
-        onArchiveDeletedImages = { imagesToDelete -> tagRecycleArchiver.archiveDeletedImages(imagesToDelete) },
-        onTriggerFilterUpdate = { triggerFilterUpdate() },
-        onRefreshMedia = { mediaActions.refreshMedia() },
-        onUpdateAllTagStatistics = { updateAllTagStatistics() }
-    )
+    private val deleteOps get() = components.deleteOps
 
     // 以下为兼容委托属性（保持对外接口不变，新代码请直接使用 mediaOpState）
     var showAlbumSelectionScreen
@@ -229,19 +168,8 @@ class MainViewModel private constructor(
     val privateAlbumConfirmAction: (() -> Unit)? get() = _privateAlbumConfirmAction
 
     // ==================== 水印委托对象 + 水印 UI 状态转发 ====================
-    // 说明：水印的具体方法在文件末尾「水印方法」段，此处只是构造与状态转发
-    private val watermarkOps = com.example.yumoflatimagemanager.feature.watermark.WatermarkOperations(
-        context = context,
-        db = db,
-        scope = viewModelScope,
-        selectionManager = selectionManager,
-        images = { images },
-        onRefreshMedia = { mediaActions.refreshMedia() },
-        showProgressDialog = { showOperationProgressDialog = it },
-        setOperationProgress = { operationProgress = it },
-        setOperationTotal = { operationTotal = it },
-        setOperationFileName = { currentOperationFileName = it }
-    )
+    // 说明：水印的具体方法在文件末尾「水印方法」段，此处只是转发
+    private val watermarkOps get() = components.watermarkOps
     
     var showWatermarkPresetDialog: Boolean
         get() = watermarkOps.showWatermarkPresetDialog
@@ -275,29 +203,15 @@ class MainViewModel private constructor(
         set(v) { mediaOpState.deleteConfirmMessage = v }
 
     // 过滤结果 StateFlow - 非阻塞式响应式数据流
-    private val _filteredImagesFlow = MutableStateFlow<List<ImageItem>>(emptyList())
+    internal val _filteredImagesFlow = MutableStateFlow<List<ImageItem>>(emptyList())
     val filteredImagesFlow: StateFlow<List<ImageItem>> = _filteredImagesFlow
-    
+
     // 过滤状态：是否正在过滤
-    private val _isFiltering = MutableStateFlow(false)
+    internal val _isFiltering = MutableStateFlow(false)
     val isFiltering: StateFlow<Boolean> = _isFiltering
     
     // 过滤缓存键已下沉到 FilterEngine
-    private val filterEngine = com.example.yumoflatimagemanager.feature.filter.manager.FilterEngine(
-        context = context,
-        scope = viewModelScope,
-        tagRepo = tagRepo,
-        selectionManager = selectionManager,
-        imagesProvider = { images },
-        activeFilterIdsProvider = { _tagViewModel.activeTagFilterIds },
-        excludedIdsProvider = { _tagViewModel.excludedTagIds },
-        reconcilerMediaProvider = {
-            mediaContentManager.allImages + mediaContentManager.allVideos + mediaContentManager.allPrivateImages
-        },
-        currentResultProvider = { _filteredImagesFlow.value },
-        onResult = { result -> _filteredImagesFlow.value = result },
-        onFilteringChanged = { filtering -> _isFiltering.value = filtering }
-    )
+    private val filterEngine get() = components.filterEngine
     
     // 兼容性：保留旧的 getter 用于向后兼容，但现在它只是返回 Flow 的当前值
     @Deprecated("Use filteredImagesFlow.collectAsState() instead", ReplaceWith("filteredImagesFlow.value"))
@@ -310,7 +224,7 @@ class MainViewModel private constructor(
     /**
      * 异步触发过滤更新 - 在后台线程执行，不阻塞主线程（委托到 filterEngine）
      */
-    private fun triggerFilterUpdate() = filterEngine.triggerFilterUpdate()
+    internal fun triggerFilterUpdate() = filterEngine.triggerFilterUpdate()
     
     // ============ 标签统计（ADR 0014：统一收敛到 TagStatisticsManager，事件驱动失效） ============
     // 唯一实现与唯一缓存在 TagStatisticsManager（经 TagViewModelNew 代理）；
@@ -326,19 +240,9 @@ class MainViewModel private constructor(
 
     // ============ 标签结构缓存 + 封面（委托到 TagStructureCache / TagCoverManager，见 ADR 0022） ============
 
-    private val tagStructureCache =
-        com.example.yumoflatimagemanager.feature.tag.manager.TagStructureCache(tagRepo)
+    private val tagStructureCache get() = components.tagStructureCache
 
-    private val tagCoverManager = com.example.yumoflatimagemanager.feature.tag.manager.TagCoverManager(
-        tagRepo = tagRepo,
-        scope = viewModelScope,
-        tagCoverUrisProvider = { tagCoverUris },
-        onTagCoverUrisChanged = { uris -> tagCoverUris = uris },
-        mediaPoolProvider = {
-            mediaContentManager.allImages + mediaContentManager.allVideos + mediaContentManager.allPrivateImages
-        },
-        mediaUriSetProvider = { mediaContentManager.mediaUriSet }
-    )
+    private val tagCoverManager get() = components.tagCoverManager
 
     // 失效结构缓存（结构变化时整体失效）
     private fun invalidateTagStructureCache() = tagStructureCache.invalidate()
@@ -393,14 +297,14 @@ class MainViewModel private constructor(
     
     // 获取相册列表 - 使用可观察的状态变量
     var mainAlbums: List<Album> by mutableStateOf(emptyList())
-        private set
-    
+        internal set
+
     var customAlbums: List<Album> by mutableStateOf(emptyList())
-        private set
-    
+        internal set
+
     // 标签相册封面URI映射（tagId -> coverUri），排序变化后自动更新
     var tagCoverUris: Map<Long, Uri?> by mutableStateOf(emptyMap())
-        private set
+        internal set
     
     val mergedAlbums: List<Album>
         get() = albumManager.mergedAlbums
@@ -424,7 +328,7 @@ class MainViewModel private constructor(
 
     // 相册中的图片列表
     var images: List<ImageItem> by mutableStateOf(emptyList())
-        private set
+        internal set
     
     // 滚动位置状态
     val isAlbumDetailNearTop: Boolean
@@ -435,7 +339,7 @@ class MainViewModel private constructor(
     val movedImageNames: Set<String> get() = _movedImageNames
     
     // 进行中的移动/复制操作涉及的图片 id（乐观更新期间防止缓存闪回）
-    private var _pendingOperationImageIds by mutableStateOf<Set<String>>(emptySet())
+    internal var _pendingOperationImageIds by mutableStateOf<Set<String>>(emptySet())
     val pendingOperationImageIds: Set<String> get() = _pendingOperationImageIds
     
     // 打标签后的边框闪烁状态（绿=新增，红=已存在重复）
@@ -455,24 +359,7 @@ class MainViewModel private constructor(
         get() = uiStateManager.isCreateAlbumDialogVisible
     
     // 初始化（启动编排委托到 StartupCoordinator，见 ADR 0022 ⑤1）
-    private val startupCoordinator = com.example.yumoflatimagemanager.startup.StartupCoordinator(
-        context = context,
-        scope = viewModelScope,
-        mediaContentManager = mediaContentManager,
-        isColdStart = isColdStart,
-        tagsFlow = tagsFlow,
-        host = object : com.example.yumoflatimagemanager.startup.StartupCoordinator.StartupHost {
-            override fun clearScrollPositionOnAppRestart() = mediaActions.clearScrollPositionOnAppRestart()
-            override fun restoreTagStates() { _tagViewModel.restoreAllTagStates() }
-            override fun updateGridColumnCountForOrientation() = mediaActions.updateAlbumsGridColumnCountForOrientation()
-            override fun loadWatermarkPresets() = watermarkOps.loadWatermarkPresets()
-            override fun invalidateTagStructureCache() = this@MainViewModel.invalidateTagStructureCache()
-            override suspend fun pruneStaleTagCovers() = this@MainViewModel.pruneStaleTagCovers()
-            override fun updateAlbumsFromCache(albums: List<Album>) = this@MainViewModel.updateAlbumsFromCache(albums)
-            override fun loadAlbumData() = this@MainViewModel.loadAlbumData()
-            override suspend fun saveCacheAndWarmup() = this@MainViewModel.saveCacheAndWarmup()
-        }
-    )
+    private val startupCoordinator get() = components.startupCoordinator
 
     /**
      * 启动初始化。**必须由宿主在构造完成后显式调用**（MainActivity 构造后立即调 start()）。
@@ -488,21 +375,7 @@ class MainViewModel private constructor(
 
     // ==================== 相册数据加载（委托到 albumLoadManager，见 ADR 0022 ⑤2） ====================
 
-    private val albumLoadManager =
-        com.example.yumoflatimagemanager.feature.album.manager.AlbumLoadManager(
-            context = context,
-            scope = viewModelScope,
-            mediaContentManager = mediaContentManager,
-            albumManager = albumManager,
-            pendingOperationImageIdsProvider = { _pendingOperationImageIds },
-            onMainAlbumsChanged = { albums -> mainAlbums = albums },
-            onCustomAlbumsChanged = { albums -> customAlbums = albums },
-            onImagesChanged = { list -> images = list },
-            onUpdateAllTagStatistics = { updateAllTagStatistics() },
-            onUpdateGridColumnCount = { album -> mediaActions.updateGridColumnCountForOrientation(album) },
-            onTriggerFilterUpdate = { triggerFilterUpdate() },
-            onLoadTagAlbumImages = { album -> loadTagAlbumImages(album) }
-        )
+    private val albumLoadManager get() = components.albumLoadManager
 
     private suspend fun saveCacheAndWarmup() = albumLoadManager.saveCacheAndWarmup()
 
@@ -523,25 +396,11 @@ class MainViewModel private constructor(
 
     // ==================== 标签虚拟相册（委托到 tagAlbumProvider，见 ADR 0022 ⑤4） ====================
 
-    private val tagAlbumProvider =
-        com.example.yumoflatimagemanager.feature.tag.manager.TagAlbumProvider(
-            context = context,
-            scope = viewModelScope,
-            tagRepo = tagRepo,
-            mediaContentManager = mediaContentManager,
-            albumManager = albumManager,
-            screenManager = screenManager,
-            filterEngine = filterEngine,
-            clearAllTagFilters = { _tagViewModel.clearAllTagFilters() },
-            imagesProvider = { images },
-            onImagesChanged = { list -> images = list },
-            onUpdateGridColumnCount = { album -> mediaActions.updateGridColumnCountForOrientation(album) },
-            pendingOperationImageIdsProvider = { _pendingOperationImageIds }
-        )
+    private val tagAlbumProvider get() = components.tagAlbumProvider
 
     fun openTagAsAlbum(tagId: Long) = tagAlbumProvider.openTagAsAlbum(tagId)
     fun openTagAsAlbum(tagId: Long, tagName: String) = tagAlbumProvider.openTagAsAlbum(tagId, tagName)
-    private fun loadTagAlbumImages(album: Album) = tagAlbumProvider.loadTagAlbumImages(album)
+    internal fun loadTagAlbumImages(album: Album) = tagAlbumProvider.loadTagAlbumImages(album)
     suspend fun getTagAlbumImages(
         tagId: Long,
         sortConfig: SortConfig = ConfigManager.readAlbumConfig().sortConfigs["tag_$tagId"] ?: SortConfig()
@@ -555,18 +414,7 @@ class MainViewModel private constructor(
         
     // ==================== 相册隐私切换（委托到 albumPrivacyManager，见 ADR 0022 ⑤5） ====================
 
-    private val albumPrivacyManager =
-        com.example.yumoflatimagemanager.feature.secure.manager.AlbumPrivacyManager(
-            context = context,
-            scope = viewModelScope,
-            selectionManager = selectionManager,
-            mediaContentManager = mediaContentManager,
-            findAlbumRealPath = { albumId -> getAlbumRealPath(albumId) },
-            onRequestSubfolderConfirm = { albumsInfo, onConfirm ->
-                showPrivateAlbumConfirmDialog(albumsInfo, onConfirm)
-            },
-            onLoadAlbumData = { loadAlbumData() }
-        )
+    private val albumPrivacyManager get() = components.albumPrivacyManager
 
     fun toggleSelectedAlbumsPrivacy() = albumPrivacyManager.toggleSelectedAlbumsPrivacy()
     
@@ -580,7 +428,7 @@ class MainViewModel private constructor(
     /**
      * 显示私有相册确认对话框
      */
-    private fun showPrivateAlbumConfirmDialog(albumsInfo: List<com.example.yumoflatimagemanager.ui.components.AlbumSubFoldersInfo>, onConfirm: () -> Unit) {
+    internal fun showPrivateAlbumConfirmDialog(albumsInfo: List<com.example.yumoflatimagemanager.ui.components.AlbumSubFoldersInfo>, onConfirm: () -> Unit) {
         _privateAlbumConfirmAlbumsInfo = albumsInfo
         _privateAlbumConfirmAction = onConfirm
         showPrivateAlbumConfirmDialog = true
@@ -596,29 +444,7 @@ class MainViewModel private constructor(
     
     // ==================== 相册元数据与配置（委托到 albumMetaManager，见 ADR 0022 ⑤3a） ====================
 
-    private val albumMetaManager =
-        com.example.yumoflatimagemanager.feature.album.manager.AlbumMetadataManager(
-            context = context,
-            scope = viewModelScope,
-            mediaContentManager = mediaContentManager,
-            albumManager = albumManager,
-            selectionManager = selectionManager,
-            uiStateManager = uiStateManager,
-            ensurePermissionForFileOps = { mediaActions.ensureManageAllFilesPermissionForFileOps() },
-            orientationProvider = { mediaActions.getCurrentOrientation() },
-            onLoadAlbumData = { loadAlbumData() },
-            onLoadAlbumImages = { album -> loadAlbumImages(album) },
-            onInvalidateFilterCache = { filterEngine.invalidateCache() },
-            onGetFirstMediaUriForTag = { tagId, sortConfig -> getFirstMediaUriForTag(tagId, sortConfig) },
-            mainAlbumsProvider = { mainAlbums },
-            onMainAlbumsChanged = { albums -> mainAlbums = albums },
-            customAlbumsProvider = { customAlbums },
-            onCustomAlbumsChanged = { albums -> customAlbums = albums },
-            tagCoverUrisProvider = { tagCoverUris },
-            onTagCoverUrisChanged = { uris -> tagCoverUris = uris },
-            onGridColumnCountChanged = { value -> gridColumnCount = value },
-            onAlbumsGridColumnCountChanged = { value -> albumsGridColumnCount = value }
-        )
+    private val albumMetaManager get() = components.albumMetaManager
 
     fun deleteSelectedAlbums() = albumMetaManager.deleteSelectedAlbums()
     fun createNewAlbum(name: String) = albumMetaManager.createNewAlbum(name)
@@ -644,20 +470,7 @@ class MainViewModel private constructor(
      * 处理返回按钮点击
      */
     // 返回键编排（委托到 navCoordinator，见 ADR 0022 ⑤4）
-    private val navCoordinator = com.example.yumoflatimagemanager.feature.nav.NavigationCoordinator(
-        host = object : com.example.yumoflatimagemanager.feature.nav.NavigationCoordinator.NavigationHost {
-            override fun isSelectionMode(): Boolean = this@MainViewModel.isSelectionMode
-            override fun clearSelectionAndExitSelectionMode() {
-                selectionManager.clearSelection()
-                selectionManager.toggleSelectionMode()
-            }
-            override fun isCreateAlbumDialogVisible(): Boolean = this@MainViewModel.showCreateAlbumDialog
-            override fun hideCreateAlbumDialog() { uiStateManager.hideCreateAlbumDialog() }
-            override fun isInAlbumDetail(): Boolean = this@MainViewModel.currentScreen is Screen.AlbumDetail
-            override fun refreshSelectionMode() { refreshManager.refreshSelectionMode() }
-            override fun screenBack() { screenManager.handleBackPress() }
-        }
-    )
+    private val navCoordinator get() = components.navCoordinator
 
     fun handleBackPress() = navCoordinator.handleBackPress()
     
@@ -672,12 +485,7 @@ class MainViewModel private constructor(
     }
 
     // 时间属性更新（委托到 mediaTimeManager，见 ADR 0022 ⑤6）
-    private val mediaTimeManager = com.example.yumoflatimagemanager.feature.mediaops.manager.MediaTimeManager(
-        context = context,
-        scope = viewModelScope,
-        selectionManager = selectionManager,
-        onRefreshMedia = { mediaActions.refreshMedia() }
-    )
+    private val mediaTimeManager get() = components.mediaTimeManager
 
     // 时间属性更新入口：对选中图片批量更新拍摄或修改时间
     fun updateSelectedTakenTime(takenTimeMillis: Long) = mediaTimeManager.updateSelectedTakenTime(takenTimeMillis)
@@ -688,11 +496,7 @@ class MainViewModel private constructor(
     
     // ==================== 分享与临时展示（委托到 shareActions，见 ADR 0022 ⑤6） ====================
 
-    private val shareActions = com.example.yumoflatimagemanager.feature.share.manager.ShareActions(
-        context = context,
-        scope = viewModelScope,
-        selectionManager = selectionManager
-    )
+    private val shareActions get() = components.shareActions
 
     fun shareSelectedImages() = shareActions.shareSelectedImages()
 
