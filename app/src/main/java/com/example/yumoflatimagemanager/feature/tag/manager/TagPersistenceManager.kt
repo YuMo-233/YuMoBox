@@ -73,20 +73,15 @@ class TagPersistenceManager(
     }
     
     /**
-     * 保存展开的标签
+     * 保存展开态（普通子标签 + 引用标签，一次写盘）。
+     *
+     * 展开态是纯 UI 偏好，唯一权威存储是 tagConfig（见 ADR 0019）。
+     * 快照由调用方在主线程取好再传进来：本方法会在 IO 线程执行，不应在此读 Compose 状态。
      */
-    fun saveExpandedTags() {
+    fun saveExpandedTags(expandedTagIds: Set<Long>, expandedReferencedTagIds: Set<Long>) {
         val tagConfig = ConfigManager.readTagConfig()
-        tagConfig.expandedTagIds = tagState.expandedTagIds
-        ConfigManager.writeTagConfig(tagConfig)
-    }
-    
-    /**
-     * 保存展开的引用标签
-     */
-    fun saveExpandedReferencedTags() {
-        val tagConfig = ConfigManager.readTagConfig()
-        tagConfig.expandedReferencedTagIds = tagState.expandedReferencedTagIds
+        tagConfig.expandedTagIds = expandedTagIds
+        tagConfig.expandedReferencedTagIds = expandedReferencedTagIds
         ConfigManager.writeTagConfig(tagConfig)
     }
     

@@ -244,19 +244,32 @@ class TagViewModelNew(
     
     // ==================== 展开状态（代理到 tagState 和 persistenceManager） ====================
     
+    // 展开/收起是纯 UI 偏好，只写 tagConfig（ADR 0019）。
+    // 曾经这里还调 tagRepo.toggleTagExpanded() 去写 tag_<id>.json：那会重写整份标签档案（含全部
+    // 哈希/地址/大小映射）并 emit tagChanges，让统计缓存与结构缓存整体失效，子标签被迫重新走
+    // 「逐项读盘 + 全目录扫描」的慢路径。TagData.isExpanded 是只写不读的死字段，删除该调用零语义损失。
+    private var expandedStateSaveJob: Job? = null
+
     fun toggleTagExpanded(tagId: Long) {
-        viewModelScope.launch {
-            val isExpanded = tagState.expandedTagIds.contains(tagId)
-            tagState.toggleExpandedTagId(tagId)
-            tagRepo.toggleTagExpanded(tagId, !isExpanded)
-            persistenceManager.saveExpandedTags()
-        }
+        tagState.toggleExpandedTagId(tagId)
+        scheduleExpandedStateSave()
     }
     
     fun toggleReferencedTagExpanded(tagId: Long) {
-        viewModelScope.launch {
-            tagState.toggleExpandedReferencedTagId(tagId)
-            persistenceManager.saveExpandedReferencedTags()
+        tagState.toggleExpandedReferencedTagId(tagId)
+        scheduleExpandedStateSave()
+    }
+
+    // 连续展开多个标签只落盘一次；写盘切到 IO，避免主线程做整份 tagConfig 的序列化与覆盖写
+    private fun scheduleExpandedStateSave() {
+        expandedStateSaveJob?.cancel()
+        expandedStateSaveJob = viewModelScope.launch {
+            delay(400)
+            val expanded = tagState.expandedTagIds
+            val expandedReferenced = tagState.expandedReferencedTagIds
+            withContext(Dispatchers.IO) {
+                persistenceManager.saveExpandedTags(expanded, expandedReferenced)
+            }
         }
     }
     

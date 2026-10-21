@@ -1216,10 +1216,9 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
      * 因此封面卡片在使用持久化值前先对媒体池做一次成员校验，失效则重算。
      */
     fun isTagCoverUriValid(uri: Uri): Boolean {
-        val s = uri.toString()
-        return mediaContentManager.allImages.any { it.uri.toString() == s } ||
-            mediaContentManager.allVideos.any { it.uri.toString() == s } ||
-            mediaContentManager.allPrivateImages.any { it.uri.toString() == s }
+        // 媒体池 URI 集合是 O(1) 查询（见 MediaContentManager.mediaUriSet），
+        // 不再为每张卡片遍历全部媒体做强转字符串比较
+        return uri.toString() in mediaContentManager.mediaUriSet
     }
 
     // 批量添加/移除标签（委托给 TagViewModelNew）

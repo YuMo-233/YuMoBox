@@ -52,6 +52,9 @@ import com.example.yumoflatimagemanager.data.local.TagWithChildren
 import com.example.yumoflatimagemanager.ui.drawer.DrawerController
 import com.example.yumoflatimagemanager.ui.drawer.TagDrawerHost
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -96,16 +99,22 @@ fun SubTagAlbumScreen(
             currentTagStats = null
             return@LaunchedEffect
         }
-        val refChildTags = parentData.referencedTags.mapNotNull { ref ->
-            viewModel.getTagWithChildrenForUi(ref.childTagId)?.tag
-        }
-        val allChildren = (parentData.children + refChildTags).distinctBy { it.id }
-        val childWithChildren = allChildren.map { child ->
-            viewModel.getTagWithChildrenForUi(child.id) ?: TagWithChildren(
-                tag = child,
-                children = emptyList(),
-                referencedTags = emptyList()
-            )
+        // 子项并行取：串行写法下 K 个子标签要排队等 K 次取数，卡片越多越像"卡住"
+        val childWithChildren = coroutineScope {
+            val refChildTags = parentData.referencedTags
+                .map { ref -> async { viewModel.getTagWithChildrenForUi(ref.childTagId)?.tag } }
+                .awaitAll()
+                .filterNotNull()
+            val allChildren = (parentData.children + refChildTags).distinctBy { it.id }
+            allChildren
+                .map { child -> child to async { viewModel.getTagWithChildrenForUi(child.id) } }
+                .map { (child, deferred) ->
+                    deferred.await() ?: TagWithChildren(
+                        tag = child,
+                        children = emptyList(),
+                        referencedTags = emptyList()
+                    )
+                }
         }
         val stats = viewModel.tagViewModel.tagStatistics[currentTagId]
         val directCount = stats?.directImageCount ?: 0

@@ -86,7 +86,6 @@ interface TagRepository {
 	suspend fun isImageTagged(imageHash: String, tagId: Long): Boolean
 	
 	// 新的标签功能
-	suspend fun toggleTagExpanded(tagId: Long, isExpanded: Boolean)
 	suspend fun addTagReference(parentTagId: Long, childTagId: Long): Boolean
 	suspend fun removeTagReference(parentTagId: Long, childTagId: Long)
 	suspend fun getTagReferences(parentTagId: Long): List<TagWithReferenceOrder>
@@ -261,11 +260,6 @@ class TagRepositoryImpl(private val dao: TagDao) : TagRepository {
 	// 获取所有已打标签的媒体路径，用于计算未分类图片
 	override suspend fun getAllTaggedMediaPaths(): List<String> {
 		return dao.getAllTaggedMediaPaths()
-	}
-	
-	// 切换标签展开状?
-	override suspend fun toggleTagExpanded(tagId: Long, isExpanded: Boolean) {
-		dao.updateTagExpandedState(tagId, isExpanded)
 	}
 	
 	// 添加标签引用（支持多对多关系?
@@ -467,9 +461,8 @@ class FileTagRepositoryImpl(
      */
     private fun getRootTagsWithChildren(): List<TagWithChildren> {
         val allTags = TagFileManager.getAllTags()
-        
-        // 创建标签ID到标签数据的映射，用于快速查?
-        val tagMap = allTags.associateBy { it.id }
+        // 父子索引：每个根标签取子标签是 O(1)，不再是 O(根标签数 × 标签总数)
+        val childrenByParent = TagFileManager.getTagsByParentIndex()
         
         // 筛选根标签并按排序字段排序（与DAO查询逻辑一致）
         val rootTags = allTags.filter { it.parentId == null }
@@ -490,8 +483,8 @@ class FileTagRepositoryImpl(
         return rootTags.mapNotNull { tagData ->
             val tagEntity = tagData.toTagEntity()
             
-            // 使用标签映射快速查找子标签
-            val children = allTags.filter { it.parentId == tagData.id }
+            // 使用父子索引直接取子标签
+            val children = childrenByParent[tagData.id].orEmpty()
                 .map { it.toTagEntity() }
             
             // 创建引用标签实体
@@ -932,13 +925,15 @@ class FileTagRepositoryImpl(
         visited.add(tagId)
         result.add(tagId)
         
-        val allTags = TagFileManager.getAllTags()
+        // 预建索引：避免每层 BFS 都对全量列表 filter 一遍（O(n²) → O(n+e)）
+        val tagsById = TagFileManager.getAllTagsById()
+        val childrenByParent = TagFileManager.getTagsByParentIndex()
         
         while (queue.isNotEmpty() && result.size < 1000) {
             val current = queue.removeFirst()
             
             // 获取子标签（通过parentId?
-            val children = allTags.filter { it.parentId == current }.map { it.id }
+            val children = childrenByParent[current].orEmpty().map { it.id }
             for (child in children) {
                 if (child !in visited) {
                     result.add(child)
@@ -948,7 +943,7 @@ class FileTagRepositoryImpl(
             }
             
             // 获取引用标签（通过tag_references?
-            val tagData = allTags.find { it.id == current }
+            val tagData = tagsById[current]
             val references = tagData?.referencedTags?.map { it.childTagId } ?: emptyList()
             for (refId in references) {
                 if (refId !in visited) {
@@ -971,13 +966,15 @@ class FileTagRepositoryImpl(
         queue.add(tagId)
         visited.add(tagId)
         
-        val allTags = TagFileManager.getAllTags()
+        // 预建索引：避免每层 BFS 都对全量列表 filter 一遍（O(n²) → O(n+e)）
+        val tagsById = TagFileManager.getAllTagsById()
+        val childrenByParent = TagFileManager.getTagsByParentIndex()
         
         while (queue.isNotEmpty() && result.size < 1000) {
             val current = queue.removeFirst()
             
             // 获取子标签（通过parentId?
-            val children = allTags.filter { it.parentId == current }.map { it.id }
+            val children = childrenByParent[current].orEmpty().map { it.id }
             for (child in children) {
                 if (child !in visited) {
                     result.add(child)
@@ -987,7 +984,7 @@ class FileTagRepositoryImpl(
             }
             
             // 获取引用标签（通过referencedTags?
-            val tagData = allTags.find { it.id == current }
+            val tagData = tagsById[current]
             val references = tagData?.referencedTags?.map { it.childTagId } ?: emptyList()
             for (refId in references) {
                 if (refId !in visited) {
@@ -1021,15 +1018,6 @@ class FileTagRepositoryImpl(
         }
         
         allMediaPaths.toList()
-    }
-    
-    // 切换标签展开状?
-    override suspend fun toggleTagExpanded(tagId: Long, isExpanded: Boolean) = withContext(Dispatchers.IO) {
-        val tagData = TagFileManager.readTag(tagId)
-        if (tagData != null) {
-            tagData.isExpanded = isExpanded
-            TagFileManager.writeTag(tagData)
-        }
     }
     
     // 添加标签引用（支持多对多关系?
@@ -1077,7 +1065,7 @@ class FileTagRepositoryImpl(
         }
         
         // 2. 祖先-子孙循环检测：检查子标签是否是父标签的祖?
-        val allTags = TagFileManager.getAllTags()
+        val tagsById = TagFileManager.getAllTagsById()
         val visited = mutableSetOf<Long>()
         val queue = ArrayDeque<Long>()
         
@@ -1093,7 +1081,7 @@ class FileTagRepositoryImpl(
             }
             
             // 获取当前标签的所有父引用
-            val tagData = allTags.find { it.id == current }
+            val tagData = tagsById[current]
             
             // 检查直接父标签（通过parentId?
             val parentId = tagData?.parentId
@@ -1135,13 +1123,12 @@ class FileTagRepositoryImpl(
     
     // 获取标签的引用标签（包含引用关系的排序值）
     override suspend fun getTagReferences(parentTagId: Long): List<TagWithReferenceOrder> = withContext(Dispatchers.IO) {
-        val allTags = TagFileManager.getAllTags()
-        val parentTagData = allTags.find { it.id == parentTagId }
+        val tagsById = TagFileManager.getAllTagsById()
+        val parentTagData = tagsById[parentTagId]
         
         parentTagData?.let { tagData ->
             tagData.referencedTags.mapNotNull { ref ->
-                val childTagData = allTags.find { it.id == ref.childTagId }
-                childTagData?.let { childTag ->
+                tagsById[ref.childTagId]?.let { childTag ->
                     TagWithReferenceOrder(childTag.toTagEntity(), ref.sortOrder)
                 }
             }
@@ -1172,12 +1159,12 @@ class FileTagRepositoryImpl(
         queue.add(tagId)
         visited.add(tagId)
         
-        val allTags = TagFileManager.getAllTags()
+        val tagsById = TagFileManager.getAllTagsById()
         
         while (queue.isNotEmpty() && result.size < 1000) {
             val current = queue.removeFirst()
             
-            val tagData = allTags.find { it.id == current }
+            val tagData = tagsById[current]
             
             // 获取直接引用当前标签的父标签
             tagData?.parentReferences?.forEach { parentRef ->
@@ -1204,8 +1191,8 @@ class FileTagRepositoryImpl(
     // 口径（ADR 0014）：一律按内容哈希计数——一张图无论记录了几种地址形态都只算一张；
     // 地址槽降级为"哈希→地址"映射，遗留 mediaPaths 不参与统计。
     override suspend fun getTagStatistics(tagId: Long): TagStatistics = withContext(Dispatchers.IO) {
-        val allTags = TagFileManager.getAllTags()
-        val tagData = allTags.find { it.id == tagId }
+        val tagsById = TagFileManager.getAllTagsById()
+        val tagData = tagsById[tagId]
 
         tagData?.let { tag ->
             // 直接数：按内容哈希去重（地址化名不再计入）
@@ -1219,7 +1206,7 @@ class FileTagRepositoryImpl(
             val allHashes = mutableSetOf<String>()
 
             for (tagIdToProcess in descendantIds) {
-                val descendantTagData = allTags.find { it.id == tagIdToProcess }
+                val descendantTagData = tagsById[tagIdToProcess]
                 if (descendantTagData != null) {
                     allHashes.addAll(descendantTagData.imageHashes)
                     allHashes.addAll(descendantTagData.hashToPathMap.keys)
@@ -1254,8 +1241,7 @@ class FileTagRepositoryImpl(
     
     // 根据父标签ID获取引用标签列表
     override suspend fun getTagsByParentId(parentId: Long): List<TagEntity> = withContext(Dispatchers.IO) {
-        TagFileManager.getAllTags()
-            .filter { it.parentId == parentId }
+        TagFileManager.getTagsByParentIndex()[parentId].orEmpty()
             .map { it.toTagEntity() }
     }
     

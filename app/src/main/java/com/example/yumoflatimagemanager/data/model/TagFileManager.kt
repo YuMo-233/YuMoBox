@@ -50,7 +50,33 @@ object TagFileManager {
     
     // 缓存过期时间（毫秒）
     private const val CACHE_EXPIRY_TIME = 30000 // 30秒
-    
+
+    // ==================== 全量快照（ADR 0019） ====================
+    // 以前每次 getAllTags() 都要「列举目录 + 按文件名排序 + 逐个查缓存」，
+    // 而调用方经常一次操作里连扫好几遍（统计、引用、父子关系各一遍），
+    // 子标签逐个取数时更是每个节点扫两遍。这里把「一次全量」的结果存成快照：
+    // 目录没有变化时零成本复用；任何写入/删除都会 bump 内容版本让快照失效。
+    private val contentVersion = java.util.concurrent.atomic.AtomicLong(0L)
+
+    @Volatile
+    private var tagsSnapshot: List<TagData> = emptyList()
+
+    @Volatile
+    private var tagsByIdSnapshot: Map<Long, TagData> = emptyMap()
+
+    @Volatile
+    private var tagsByParentSnapshot: Map<Long, List<TagData>> = emptyMap()
+
+    @Volatile
+    private var tagsSnapshotVersion: Long = -1L
+
+    private val snapshotLock = Any()
+
+    /** 标签内容发生变化：让全量快照作废（下一次读取时重建一次） */
+    private fun invalidateSnapshot() {
+        contentVersion.incrementAndGet()
+    }
+
     // 标签变化通知流，用于通知标签数据变化
     private val _tagChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val tagChanges: SharedFlow<Unit> = _tagChanges
@@ -154,7 +180,8 @@ object TagFileManager {
             // 更新缓存和缓存时间
             tagCache[tagData.id] = tagData
             cacheUpdateTimes[tagData.id] = System.currentTimeMillis()
-            // 发送标签变化通知
+            // 内容变了：快照作废，并发送标签变化通知
+            invalidateSnapshot()
             _tagChanges.tryEmit(Unit)
             
             Log.d(TAG, "写入标签文件成功：${tagFile.absolutePath}, 文件大小=${tagFile.length()}")
@@ -184,7 +211,8 @@ object TagFileManager {
                 // 从缓存中移除
                 tagCache.remove(tagId)
                 cacheUpdateTimes.remove(tagId)
-                // 发送标签变化通知
+                // 内容变了：快照作废，并发送标签变化通知
+                invalidateSnapshot()
                 _tagChanges.tryEmit(Unit)
             }
             deleted
@@ -217,7 +245,40 @@ object TagFileManager {
      * @return 所有标签数据列表
      */
     fun getAllTags(): List<TagData> {
-        return getAllTagsPaged(0, Int.MAX_VALUE)
+        val version = contentVersion.get()
+        if (tagsSnapshotVersion == version) return tagsSnapshot
+
+        synchronized(snapshotLock) {
+            val current = contentVersion.get()
+            if (tagsSnapshotVersion == current) return tagsSnapshot
+
+            val loaded = getAllTagsPaged(0, Int.MAX_VALUE)
+            tagsByIdSnapshot = loaded.associateBy { it.id }
+            tagsByParentSnapshot = loaded
+                .filter { it.parentId != null }
+                .groupBy { it.parentId!! }
+            tagsSnapshot = loaded
+            tagsSnapshotVersion = current
+            return loaded
+        }
+    }
+
+    /**
+     * 全量标签的 id → TagData 索引（与 getAllTags 同一份快照）。
+     * 供需要反复按 id 查找的调用方使用，避免在每个循环里 allTags.find { } 的 O(n) 扫描。
+     */
+    fun getAllTagsById(): Map<Long, TagData> {
+        getAllTags()
+        return tagsByIdSnapshot
+    }
+
+    /**
+     * 父标签 id → 直接子标签列表（与 getAllTags 同一份快照）。
+     * 递归遍历子孙时用它，避免每层都 filter 一遍全量列表。
+     */
+    fun getTagsByParentIndex(): Map<Long, List<TagData>> {
+        getAllTags()
+        return tagsByParentSnapshot
     }
     
     /**
@@ -257,7 +318,12 @@ object TagFileManager {
             val tagData = tagCache[tagId] ?: run {
                 val jsonString = FileInputStream(tagFile).bufferedReader().use { it.readText() }
                 val data = parseTagData(jsonString)
-                data?.let { tagCache[tagId] = it }
+                data?.let {
+                    tagCache[tagId] = it
+                    // 批量加载同样要登记时间戳：否则 readTag() 会认为「缓存无时间戳 = 不可信」，
+                    // 导致刚批量解析过的标签又被逐个重读重解析（子标签取名慢的一环）
+                    cacheUpdateTimes[tagId] = System.currentTimeMillis()
+                }
                 data
             }
             
@@ -351,6 +417,8 @@ object TagFileManager {
      */
     fun clearCache() {
         tagCache.clear()
+        cacheUpdateTimes.clear()
+        invalidateSnapshot()
         // 发送标签变化通知
         _tagChanges.tryEmit(Unit)
     }

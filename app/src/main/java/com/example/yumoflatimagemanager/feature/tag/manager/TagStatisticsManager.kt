@@ -12,6 +12,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -133,18 +134,49 @@ class TagStatisticsManager(
     }
 
     /**
-     * 批量更新标签统计信息 - 优化版本
+     * 批量更新标签统计信息。
+     *
+     * 旧实现是「每 5 个 delay(100)」+「每个标签单独回写 TagState」：
+     * 174 个标签光排队就要 3.4 秒，写回又触发 174 轮抽屉重组。
+     * 现在改为：顺序计算（共享同一份标签快照，单次遍历），最后一次写回。
      */
     fun updateTagStatisticsBatch(tagIds: List<Long>) {
         scope.launch(Dispatchers.IO) {
-            // 分批处理，避免一次性处理大量标签
-            val batchSize = 5
-            tagIds.chunked(batchSize).forEach { batch ->
-                batch.forEach { tagId ->
-                    updateTagStatistics(tagId)
+            val computed = mutableMapOf<Long, TagStatistics>()
+
+            for (tagId in tagIds.distinct()) {
+                if (!isActive) return@launch
+
+                val cachedStats = tagStatisticsCache[tagId]
+                if (cachedStats != null) {
+                    computed[tagId] = cachedStats
+                    continue
                 }
-                // 批次间延迟，避免过度占用资源
-                delay(100)
+
+                if (tagId == -1L) {
+                    mediaContentManager.loadAllMedia()
+                }
+
+                try {
+                    val statistics = if (tagId == -1L) {
+                        calculateUntaggedStatistics()
+                    } else {
+                        tagRepo.getTagStatistics(tagId)
+                    }
+                    tagStatisticsCache[tagId] = statistics
+                    computed[tagId] = statistics
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e("TagStatisticsManager", "更新标签统计信息失败：$tagId", e)
+                }
+            }
+
+            if (computed.isNotEmpty()) {
+                // 一次合并写回：只触发一轮重组
+                withContext(Dispatchers.Main) {
+                    tagState.updateTagStatistics(tagState.tagStatistics + computed)
+                }
             }
         }
     }

@@ -37,6 +37,18 @@ class MediaContentManager(private val context: Context) {
     // 私密相册图片列表（通过 File API 加载，绕过 MediaStore）
     var allPrivateImages: List<ImageItem> by mutableStateOf(emptyList())
         private set
+
+    // 媒体池 URI 集合：封面成员校验用它做 O(1) 命中。
+    // 以前每张标签卡片都要把三个列表整体遍历一遍并逐项 uri.toString()（8000 图 × 30 卡），
+    // 现在只在列表本身变化时重建一次集合。
+    private val mediaUriSetState = androidx.compose.runtime.derivedStateOf {
+        buildSet {
+            allImages.forEach { add(it.uri.toString()) }
+            allVideos.forEach { add(it.uri.toString()) }
+            allPrivateImages.forEach { add(it.uri.toString()) }
+        }
+    }
+    val mediaUriSet: Set<String> get() = mediaUriSetState.value
     
     // 私密相册列表
     var privateAlbums: List<Album> by mutableStateOf(emptyList())
