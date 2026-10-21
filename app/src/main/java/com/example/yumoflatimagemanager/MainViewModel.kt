@@ -1013,7 +1013,15 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         }
     )
 
-    init {
+    /**
+     * 启动初始化。**必须由宿主在构造完成后显式调用**（MainActivity 构造后立即调 start()）。
+     *
+     * 不能放回 init 块：initialize() 会同步回调本类的委托方法
+     * （clearScrollPositionOnAppRestart / updateAlbumsGridColumnCountForOrientation），
+     * 而这些方法搬进各域 impl 后要经由 hostProvider 读取实例状态；构造尚未返回时
+     * 实例引用还没赋值，会直接抛 UninitializedPropertyAccessException。见 ADR 0023。
+     */
+    fun start() {
         startupCoordinator.initialize()
     }
 

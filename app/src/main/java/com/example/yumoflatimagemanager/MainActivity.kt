@@ -232,6 +232,9 @@ class MainActivity : ComponentActivity() {
         
         val newViewModel = MainViewModel(this@MainActivity.application, savedInstanceState == null)
         newViewModel.permissionLauncher = permissionLauncher
+        // 启动初始化从 ViewModel 的 init 块移到构造之后（见 ADR 0023）：
+        // initialize() 会同步回调委托方法，构造期间实例引用尚未就绪
+        newViewModel.start()
         viewModel = newViewModel
         
         android.util.Log.d("MainActivity", "ViewModel设置完成，触发UI更新")
