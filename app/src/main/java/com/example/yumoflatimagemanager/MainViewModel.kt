@@ -1148,87 +1148,31 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         loadAlbumImages(album)
     }
 
-    /**
-     * 以标签相册模式打开标签
-     * 设置该标签为唯一激活过滤，并切换到相册详情页
-     */
-    fun openTagAsAlbum(tagId: Long) = openTagAsAlbum(tagId, "")
-    
-    fun openTagAsAlbum(tagId: Long, tagName: String) {
-        _tagViewModel.clearAllTagFilters()
-        
-        val savedSortConfig = ConfigManager.readAlbumConfig().sortConfigs["tag_$tagId"] ?: SortConfig()
-        
-        val tagAlbum = Album(
-            id = "tag_$tagId",
-            name = tagName,
-            coverImage = R.drawable.ic_launcher_foreground,
-            count = 0,
-            type = AlbumType.CUSTOM,
-            sortConfig = savedSortConfig
-        )
-        
-        screenManager.navigateToAlbumDetail()
-        albumManager.switchToAlbum(tagAlbum)
-        images = emptyList()
-        
-        loadTagAlbumImages(tagAlbum)
-    }
-    
-    private fun loadTagAlbumImages(album: Album) {
-        viewModelScope.launch {
-            val tagId = album.id.removePrefix("tag_").toLongOrNull() ?: return@launch
-            val savedSortConfig = ConfigManager.readAlbumConfig().sortConfigs[album.id] ?: SortConfig()
-            val sortConfig = if (savedSortConfig.type == SortType.RANDOM) {
-                savedSortConfig.copy(randomConfig = ConfigManager.readAlbumConfig().randomConfig)
-            } else {
-                savedSortConfig
-            }
-            
-            updateGridColumnCountForOrientation(album)
-            
-            // 异步获取标签及其后代的媒体路径
-            val descendantIds = withContext(Dispatchers.IO) { tagRepo.getDescendantTagIds(tagId) }
-            val allIds = listOf(tagId) + descendantIds
-            val mediaPaths = withContext(Dispatchers.IO) { tagRepo.getMediaPathsByAnyTag(allIds) }
-            
-            val allMedia = mediaContentManager.allImages + mediaContentManager.allVideos
-            val pathSet = mediaPaths.toHashSet()
-            val filtered = allMedia.filter { it.uri.toString() in pathSet }
-            
-            images = com.example.yumoflatimagemanager.media.MediaManager.sortImages(filtered, sortConfig)
-                .filter { it.id !in _pendingOperationImageIds }
-            
-            // 更新相册计数和排序配置
-            if (albumManager.selectedAlbum?.id == album.id) {
-                albumManager.switchToAlbum(album.copy(
-                    count = images.size,
-                    name = album.name.ifBlank {
-                        runCatching { kotlinx.coroutines.runBlocking(Dispatchers.IO) { tagRepo.getTagById(tagId) }?.name ?: "" }.getOrDefault("")
-                    },
-                    sortConfig = sortConfig
-                ))
-            }
-        }
-    }
+    // ==================== 标签虚拟相册（委托到 tagAlbumProvider，见 ADR 0022 ⑤4） ====================
 
-    /**
-     * 获取标签相册的图片列表（无副作用，供 TagVirtualAlbumScreen 使用）
-     *
-     * 与网格标签筛选**统一设计**：直接复用三段式匹配（地址含大小复核 → 大小预筛 → 内容身份），
-     * 保证"点开虚拟相册"和"打开标签过滤"看到同一批图；地址变化（安全模式/换机）由身份兜底。
-     * 基础列表在安全模式开启时并入私密图（与主网格筛选范围一致）。
-     */
+    private val tagAlbumProvider =
+        com.example.yumoflatimagemanager.feature.tag.manager.TagAlbumProvider(
+            context = context,
+            scope = viewModelScope,
+            tagRepo = tagRepo,
+            mediaContentManager = mediaContentManager,
+            albumManager = albumManager,
+            screenManager = screenManager,
+            filterEngine = filterEngine,
+            clearAllTagFilters = { _tagViewModel.clearAllTagFilters() },
+            imagesProvider = { images },
+            onImagesChanged = { list -> images = list },
+            onUpdateGridColumnCount = { album -> updateGridColumnCountForOrientation(album) },
+            pendingOperationImageIdsProvider = { _pendingOperationImageIds }
+        )
+
+    fun openTagAsAlbum(tagId: Long) = tagAlbumProvider.openTagAsAlbum(tagId)
+    fun openTagAsAlbum(tagId: Long, tagName: String) = tagAlbumProvider.openTagAsAlbum(tagId, tagName)
+    private fun loadTagAlbumImages(album: Album) = tagAlbumProvider.loadTagAlbumImages(album)
     suspend fun getTagAlbumImages(
         tagId: Long,
         sortConfig: SortConfig = ConfigManager.readAlbumConfig().sortConfigs["tag_$tagId"] ?: SortConfig()
-    ): List<ImageItem> = withContext(Dispatchers.IO) {
-        val secureMode = runCatching { secureModeManager.isSecureModeEnabled(context) }.getOrDefault(false)
-        val base = mediaContentManager.allImages + mediaContentManager.allVideos +
-            (if (secureMode) mediaContentManager.allPrivateImages else emptyList())
-        val matched = filterEngine.filterByTags(base, setOf(tagId))
-        com.example.yumoflatimagemanager.media.MediaManager.sortImages(matched, sortConfig)
-    }
+    ): List<ImageItem> = tagAlbumProvider.getTagAlbumImages(tagId, sortConfig)
 
     /**
      * 处理图片点击
