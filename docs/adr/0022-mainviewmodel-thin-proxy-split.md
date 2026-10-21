@@ -57,3 +57,31 @@
 
 **关键发现**：MainViewModel 的标签排序实现与 `TagSortManager` 确实是两套**都活着**的平行实现（抽屉 `TagListContent` / `ReferenceTagSortDialog` 走前者，`TagViewModelNew` 走后者），收敛需专门批次。
 
+
+### ⑤ 执行记录：六片切分（2026-10-21 续）
+
+二次侦查推翻了原四片方案：⑤a「标签相册与封面」**在迁移前就已被并行重构完成**（`tagCoverManager` / `tagStructureCache` 委托就位），而私密相册那段 224 行自成一体。故重切为六片，每片独立 commit。
+
+| 批次 | 产出 | 验证 | commit |
+|---|---|---|---|
+| ⑤1 启动编排 | `startup/StartupCoordinator.kt`（`init` 100 行 → 宿主接口收口） | 冷启动日志序列完整、相册计数全对 | `2e37593` |
+| ⑤2 相册加载 | `feature/album/manager/AlbumLoadManager.kt` + 5 条排序单测 | 单测全绿；相册列表/进相册/分类相册三路径冒烟 | `1bf493e` |
+| ⑤3a 相册元数据 | `feature/album/manager/AlbumMetadataManager.kt` | 排序配置落盘生效、真实文件夹改名 789→1789→789 并复原 | `7212072` |
+| ⑤3b 删除操作 | `feature/mediaops/manager/DeleteOperations.kt` + `feature/tag/manager/TagRecycleArchiver.kt` + 6 条单测 | 自造测试图走「取消」与「确认删除」两分支 | `e19d73e` |
+| ⑤3b 死代码 | `moveSelectedImages`（113 行）+ `showMoveDialog()` | 全仓零引用核实后删除；该 commit 独立可编译 | `b822d71` |
+
+**MainViewModel：4639 → 1992 行（-57%）。**
+
+### ⑤3b 的三个事实
+
+1. **`moveSelectedImages` 是死代码**：全仓（含 test/androidTest）仅剩其自身定义，① 之前已被"相册选择屏 + CopyMoveOperations"取代。按"迁移与清理分离"的例外处理——零引用删除对 UI 零感知，比把死代码搬进新家更诚实，故单独一个 commit 便于回滚。
+2. **`cacheDeletedImages` 属标签域而非媒体域**：它不改媒体文件，只写 `tags_recycle` 档案（TTL + 内容身份）。搬到 `feature/tag/manager/TagRecycleArchiver.kt` 后，其"三种地址形态命中预筛"变成可测纯函数，补 6 条单测——这是"删一张无标签图不该白解码整图"的性能不变量（ADR 0005）。
+3. **`showDeleteConfirmDialog` / `hideDeleteConfirmDialog` 本就在 `MediaOperationStateManager` 里有一份**：迁移只是把重复实现换成一行委托，文案由 `showDeleteConfirm(selectedCount)` 统一生成。
+
+### 已知偏差（不在本次范围，记录待办）
+
+删除确认框文案声称「删除的文件将移动到回收站，可以在系统相册的"最近删除"中恢复」，但 `FileOperationManager.deleteFiles` 实际首选 `contentResolver.delete(uri)`（`deleteFileToTrash` 方法1），**不是** `MediaStore.createTrashRequest`。即文案承诺了可恢复，实现可能是物理删除。后果：任何依赖"删了还能从最近删除找回"的用户预期都不成立；破坏性冒烟也因此不能拿真实图片赌可恢复。修文案还是修实现，需单独决策。
+
+### 工程教训
+
+**按行号区间做手术会误伤邻座**：删除 `moveSelectedImages` 时，区间末尾一并吞掉了紧随其后的 `showPrivateAlbumConfirmDialog` / `hidePrivateAlbumConfirmDialog`（它们在原始布局里正好夹在删除方法与 `showMoveDialog()` 之间）。编译立刻报 `Unresolved reference`，已原样恢复。结论：**区间手术的边界断言要断言"切除后下一个锚点是什么"，而不是只断言区间首尾**；或者在每次 splice 后立即编译。
