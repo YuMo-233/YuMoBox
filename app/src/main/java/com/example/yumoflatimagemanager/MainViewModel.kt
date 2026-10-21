@@ -18,7 +18,6 @@ import com.example.yumoflatimagemanager.data.AlbumType
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.ConfigMigration
-import com.example.yumoflatimagemanager.data.PrefKeys
 import com.example.yumoflatimagemanager.data.TagConfig
 import com.example.yumoflatimagemanager.data.AlbumConfig
 import com.example.yumoflatimagemanager.data.ScrollPosition
@@ -37,7 +36,6 @@ import com.example.yumoflatimagemanager.ui.UiStateManagerImpl
 import com.example.yumoflatimagemanager.ui.RefreshManager
 import com.example.yumoflatimagemanager.ui.RefreshManagerImpl
 import com.example.yumoflatimagemanager.ui.createRefreshManager
-import com.example.yumoflatimagemanager.secure.SecureModeManager
 import com.example.yumoflatimagemanager.utils.naturalCompare
 import com.example.yumoflatimagemanager.utils.VideoIdentityUtils
 import com.example.yumoflatimagemanager.data.model.TagData
@@ -125,9 +123,6 @@ class MainViewModel private constructor(
     // 公开的标签视图模型，供UI组件使用
     val tagViewModel get() = _tagViewModel
     
-    // 安全模式管理器
-    private val secureModeManager = SecureModeManager
-    
     // 刷新管理器
     private val refreshManager: RefreshManager = createRefreshManager(selectionManager, screenManager)
 
@@ -155,8 +150,6 @@ class MainViewModel private constructor(
         config.selectedPresetId = presetId
         ConfigManager.writeThemeConfig(config)
     }
-    
-    val availableThemePresets = com.example.yumoflatimagemanager.data.ThemePresets.allPresets
     
     // 媒体操作状态管理器（管理删除/移动/复制/水印的 UI 状态）
     val mediaOpState = com.example.yumoflatimagemanager.ui.MediaOperationStateManager()
@@ -281,15 +274,6 @@ class MainViewModel private constructor(
         get() = mediaOpState.deleteConfirmMessage
         set(v) { mediaOpState.deleteConfirmMessage = v }
 
-    // 标签展开状态与滚动位置持久化key
-    private val PREF_ACTIVE_TAGS = PrefKeys.ACTIVE_TAGS
-    private val PREF_EXCLUDED_TAGS = PrefKeys.EXCLUDED_TAGS
-    private val PREF_EXPANDED_TAGS = PrefKeys.EXPANDED_TAGS
-    private val PREF_EXPANDED_REFERENCED_TAGS = PrefKeys.EXPANDED_REFERENCED_TAGS
-    private val PREF_TAG_DRAWER_SCROLL_INDEX = PrefKeys.TAG_DRAWER_SCROLL_INDEX
-    private val PREF_GRID_SCROLL_INDEX = PrefKeys.GRID_SCROLL_INDEX
-    private val PREF_GRID_SCROLL_OFFSET = PrefKeys.GRID_SCROLL_OFFSET
-
     // 过滤结果 StateFlow - 非阻塞式响应式数据流
     private val _filteredImagesFlow = MutableStateFlow<List<ImageItem>>(emptyList())
     val filteredImagesFlow: StateFlow<List<ImageItem>> = _filteredImagesFlow
@@ -406,10 +390,6 @@ class MainViewModel private constructor(
     // 当前显示的屏幕
     val currentScreen: Screen
         get() = screenManager.currentScreen
-    
-    // 获取刷新key，用于强制组件重新创建
-    val refreshKey: Int
-        get() = refreshManager.refreshKey
     
     // 获取相册列表 - 使用可观察的状态变量
     var mainAlbums: List<Album> by mutableStateOf(emptyList())
