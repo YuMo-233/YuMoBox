@@ -1046,348 +1046,40 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         startupCoordinator.initialize()
     }
 
-    /**
-     * 后台保存缓存 + 预热渲染
-     */
-    private suspend fun saveCacheAndWarmup() {
-        try {
-            val allAlbums = mediaContentManager.albums
-            val allImages = mediaContentManager.allImages
-            val allVideos = mediaContentManager.allVideos
-            com.example.yumoflatimagemanager.startup.StartupCacheManager.saveAlbumsCache(allAlbums)
-            com.example.yumoflatimagemanager.startup.StartupCacheManager.saveImagesCache(allImages + allVideos)
-            updateAllTagStatistics()
-        } catch (e: Exception) {
-            android.util.Log.e("MainViewModel", "保存缓存失败: ${e.message}")
-        }
-    }
-    
-    
-    /**
-     * 从缓存更新相册数据到UI
-     */
-    private fun updateAlbumsFromCache(cachedAlbums: List<Album>) {
-        // 主要相册包含 MAIN 和 GROUPED 类型（分类相册不应被过滤掉）
-        val mainAlbumsList = cachedAlbums.filter {
-            it.type == com.example.yumoflatimagemanager.data.AlbumType.MAIN ||
-            it.type == com.example.yumoflatimagemanager.data.AlbumType.GROUPED
-        }
-        val customAlbumsList = cachedAlbums.filter { it.type == com.example.yumoflatimagemanager.data.AlbumType.CUSTOM }
+    // ==================== 相册数据加载（委托到 albumLoadManager，见 ADR 0022 ⑤2） ====================
 
-        // 更新相册管理器中的数据
-        albumManager.setAlbumsData(mainAlbumsList, customAlbumsList, cachedAlbums)
-        
-        // 更新可观察的状态变量，触发UI重新渲染
-        mainAlbums = mainAlbumsList
-        customAlbums = customAlbumsList
-        
-        android.util.Log.d("MainViewModel", "相册数据已更新到UI，共${cachedAlbums.size}个相册，主要相册${mainAlbumsList.size}个，自定义相册${customAlbumsList.size}个")
-        android.util.Log.d("MainViewModel", "状态变量更新 - mainAlbums: ${mainAlbums.size}, customAlbums: ${customAlbums.size}")
-    }
-    
-    /**
-     * 异步加载最新数据（不更新UI，用于有缓存的情况）
-     */
-    private suspend fun loadLatestDataAsyncWithoutUIUpdate() {
-        try {
-            // 在后台加载最新数据
-            val allAlbums = mediaContentManager.albums
-            val allImages = mediaContentManager.allImages
-            val allVideos = mediaContentManager.allVideos
-            
-            // 分离主要相册和自定义相册
-            val mainAlbumsList = allAlbums.filter { it.type == com.example.yumoflatimagemanager.data.AlbumType.MAIN }
-            val customAlbumsList = allAlbums.filter { it.type == com.example.yumoflatimagemanager.data.AlbumType.CUSTOM }
+    private val albumLoadManager =
+        com.example.yumoflatimagemanager.feature.album.manager.AlbumLoadManager(
+            context = context,
+            scope = viewModelScope,
+            mediaContentManager = mediaContentManager,
+            albumManager = albumManager,
+            pendingOperationImageIdsProvider = { _pendingOperationImageIds },
+            onMainAlbumsChanged = { albums -> mainAlbums = albums },
+            onCustomAlbumsChanged = { albums -> customAlbums = albums },
+            onImagesChanged = { list -> images = list },
+            onUpdateAllTagStatistics = { updateAllTagStatistics() },
+            onUpdateGridColumnCount = { album -> updateGridColumnCountForOrientation(album) },
+            onTriggerFilterUpdate = { triggerFilterUpdate() },
+            onLoadTagAlbumImages = { album -> loadTagAlbumImages(album) }
+        )
 
-            // 主要相册应用主要相册排序配置
-            val mainAlbumsSortConfig = ConfigManager.readAlbumConfig().mainAlbumsSortConfig
-            val sortedMainAlbums = sortAlbums(mainAlbumsList, mainAlbumsSortConfig)
+    private suspend fun saveCacheAndWarmup() = albumLoadManager.saveCacheAndWarmup()
 
-            // 自定义相册应用用户选择的排序配置
-            val sortConfig = ConfigManager.readAlbumConfig().albumsSortConfig
-            val sortedCustomAlbums = sortAlbums(customAlbumsList, sortConfig)
+    private fun updateAlbumsFromCache(cachedAlbums: List<Album>) = albumLoadManager.updateAlbumsFromCache(cachedAlbums)
 
-            // 合并排序后的相册列表
-            val sortedAlbums = sortedMainAlbums + sortedCustomAlbums
-            
-            // 只更新内部数据，不更新UI状态
-            albumManager.setAlbumsData(sortedMainAlbums, sortedCustomAlbums, sortedAlbums)
-            
-            // 保存到缓存
-            com.example.yumoflatimagemanager.startup.StartupCacheManager.saveAlbumsCache(sortedAlbums)
-            com.example.yumoflatimagemanager.startup.StartupCacheManager.saveImagesCache(allImages + allVideos)
-            
-            // 更新标签统计
-            updateAllTagStatistics()
-            
-            android.util.Log.d("MainViewModel", "最新数据加载完成（无UI更新）")
-            
-        } catch (e: Exception) {
-            android.util.Log.e("MainViewModel", "加载最新数据失败: ${e.message}")
-        }
-    }
+    private suspend fun loadLatestDataAsyncWithoutUIUpdate() = albumLoadManager.loadLatestDataAsyncWithoutUIUpdate()
 
-    /**
-     * 异步加载最新数据
-     */
-    private suspend fun loadLatestDataAsync() {
-        try {
-            // 在后台加载最新数据
-            val allAlbums = mediaContentManager.albums
-            val allImages = mediaContentManager.allImages
-            val allVideos = mediaContentManager.allVideos
-            
-            // 分离主要相册和自定义相册
-            val mainAlbumsList = allAlbums.filter { it.type == com.example.yumoflatimagemanager.data.AlbumType.MAIN }
-            val customAlbumsList = allAlbums.filter { it.type == com.example.yumoflatimagemanager.data.AlbumType.CUSTOM }
+    private suspend fun loadLatestDataAsync() = albumLoadManager.loadLatestDataAsync()
 
-            // 主要相册应用主要相册排序配置
-            val mainAlbumsSortConfig = ConfigManager.readAlbumConfig().mainAlbumsSortConfig
-            val sortedMainAlbums = sortAlbums(mainAlbumsList, mainAlbumsSortConfig)
+    private fun sortAlbums(albums: List<Album>, sortConfig: SortConfig): List<Album> =
+        albumLoadManager.sortAlbums(albums, sortConfig)
 
-            // 自定义相册应用用户选择的排序配置
-            val sortConfig = ConfigManager.readAlbumConfig().albumsSortConfig
-            val sortedCustomAlbums = sortAlbums(customAlbumsList, sortConfig)
+    private fun loadAlbumData() = albumLoadManager.loadAlbumData()
 
-            // 合并排序后的相册列表
-            val sortedAlbums = sortedMainAlbums + sortedCustomAlbums
-            
-            // 更新UI
-            withContext(Dispatchers.Main) {
-                updateAlbumsFromCache(sortedAlbums)
-            }
-            
-            // 保存到缓存
-            com.example.yumoflatimagemanager.startup.StartupCacheManager.saveAlbumsCache(sortedAlbums)
-            com.example.yumoflatimagemanager.startup.StartupCacheManager.saveImagesCache(allImages + allVideos)
-            
-            // 更新标签统计
-            updateAllTagStatistics()
-            
-            android.util.Log.d("MainViewModel", "最新数据加载完成")
-            
-        } catch (e: Exception) {
-            android.util.Log.e("MainViewModel", "加载最新数据失败: ${e.message}")
-        }
-    }
+    fun loadAllDataAsync() = albumLoadManager.loadAllDataAsync()
 
-    /**
-     * 对相册列表进行排序
-     */
-    private fun sortAlbums(albums: List<Album>, sortConfig: SortConfig): List<Album> {
-        return albums.sortedWith(Comparator<Album> { album1, album2 ->
-            val comparison = when (sortConfig.type) {
-                SortType.NAME -> {
-                    val name1 = album1.name ?: ""
-                    val name2 = album2.name ?: ""
-                    naturalCompare(name1, name2)
-                }
-                SortType.MODIFY_TIME -> {
-                    // 对于相册，我们使用相册的修改时间（这里简化为按名称排序）
-                    val name1 = album1.name ?: ""
-                    val name2 = album2.name ?: ""
-                    naturalCompare(name1, name2)
-                }
-                SortType.IMAGE_COUNT -> {
-                    album1.count.compareTo(album2.count)
-                }
-                else -> {
-                    val name1 = album1.name ?: ""
-                    val name2 = album2.name ?: ""
-                    naturalCompare(name1, name2)
-                }
-            }
-            
-            // 根据排序方向调整比较结果
-            if (sortConfig.direction == SortDirection.DESCENDING) -comparison else comparison
-        })
-    }
-
-    /**
-     * 加载相册数据
-     */
-    private fun loadAlbumData() {
-        // 先加载私密相册内容
-        val privateIds = com.example.yumoflatimagemanager.secure.SecureModeManager.getPrivateAlbumIds(context)
-        if (privateIds.isNotEmpty()) {
-            mediaContentManager.loadPrivateContent(context, privateIds)
-        } else if (mediaContentManager.privateAlbums.isNotEmpty()) {
-            mediaContentManager.loadPrivateContent(context, emptyList())
-        }
-        // 刷新系统相册计数，包含私密相册项目
-        mediaContentManager.refreshSystemAlbumCounts()
-
-        // 获取所有相册（包含刚加载的私密相册）
-        val allAlbums = mediaContentManager.albums + mediaContentManager.privateAlbums
-
-        // 防御：媒体数据尚未加载完成时不创建错误状态
-        if (allAlbums.isEmpty()) {
-            android.util.Log.w("MainViewModel", "loadAlbumData: 相册列表为空，跳过本次更新")
-            return
-        }
-
-        // 分离主要相册和自定义相册
-        val mainAlbumsList = allAlbums.filter { it.type == com.example.yumoflatimagemanager.data.AlbumType.MAIN }
-        val customAlbumsList = allAlbums.filter { it.type == com.example.yumoflatimagemanager.data.AlbumType.CUSTOM }
-
-        // 主要相册应用用户选择的排序配置
-        val mainAlbumsSortConfig = ConfigManager.readAlbumConfig().mainAlbumsSortConfig
-        val sortedMainAlbums = sortAlbums(mainAlbumsList, mainAlbumsSortConfig).toMutableList()
-
-        // 插入分类相册到主要相册列表，参与统一排序
-        val groupedAlbumName = "分类相册"
-        val config = ConfigManager.readAlbumConfig()
-        val childIds = config.groupedAlbumChildIds
-        val childAlbums = allAlbums.filter { it.id in childIds }
-        val totalCount = mediaContentManager.getImagesByAlbumIds(childIds, com.example.yumoflatimagemanager.data.SortConfig()).size
-        val firstChildCover = childAlbums.firstOrNull()?.coverUri
-
-        val existingGrouped = sortedMainAlbums.find { it.type == AlbumType.GROUPED }
-        if (existingGrouped == null) {
-            val groupedAlbum = Album(
-                id = "grouped",
-                name = groupedAlbumName,
-                coverImage = R.drawable.ic_launcher_foreground,
-                coverUri = firstChildCover,
-                count = totalCount,
-                type = AlbumType.GROUPED,
-                sortConfig = SortConfig()
-            )
-            sortedMainAlbums.add(groupedAlbum)
-        }
-        // 加入分类相册后重新排序
-        val reSortedMainAlbums = sortAlbums(sortedMainAlbums, mainAlbumsSortConfig).toMutableList()
-
-        // 自定义相册应用用户选择的排序配置
-        val sortConfig = ConfigManager.readAlbumConfig().albumsSortConfig
-        val sortedCustomAlbums = sortAlbums(customAlbumsList, sortConfig)
-
-        // 合并排序后的相册列表
-        val sortedAlbums = reSortedMainAlbums + sortedCustomAlbums
-
-        // 更新相册管理器中的数据
-        albumManager.setAlbumsData(reSortedMainAlbums, sortedCustomAlbums, sortedAlbums)
-
-        // 更新UI状态变量，触发UI重新渲染
-        mainAlbums = reSortedMainAlbums
-        customAlbums = sortedCustomAlbums
-        
-        android.util.Log.d("MainViewModel", "loadAlbumData完成 - mainAlbums: ${mainAlbums.size}, customAlbums: ${customAlbums.size}")
-        android.util.Log.d("MainViewModel", "主要相册保持默认排序，自定义相册应用用户排序配置")
-
-        // 如果当前有选中的相册，重新加载该相册的图片
-        selectedAlbum?.let {
-            loadAlbumImages(it)
-        }
-    }
-
-    /**
-     * 异步加载所有媒体内容和相册数据
-     */
-    fun loadAllDataAsync() {
-        viewModelScope.launch {
-            // 在IO线程中异步加载媒体内容和私密相册内容
-            withContext(Dispatchers.IO) {
-                mediaContentManager.loadAllMedia()
-                // 在IO线程预加载私密相册内容，避免loadAlbumData在主线程执行文件I/O
-                val privateIds = com.example.yumoflatimagemanager.secure.SecureModeManager.getPrivateAlbumIds(context)
-                if (privateIds.isNotEmpty()) {
-                    mediaContentManager.loadPrivateContent(context, privateIds)
-                } else if (mediaContentManager.privateAlbums.isNotEmpty()) {
-                    mediaContentManager.loadPrivateContent(context, emptyList())
-                }
-            }
-
-            // 在主线程中更新UI数据（loadPrivateContent缓存已命中，不阻塞）
-            withContext(Dispatchers.Main) {
-                loadAlbumData()
-            }
-        }
-    }
-    
-    /**
-     * 加载指定相册的图片
-     */
-    fun loadAlbumImages(album: Album) {
-        if (album.id.startsWith("tag_")) {
-            loadTagAlbumImages(album)
-            return
-        }
-        if (album.type == AlbumType.GROUPED) {
-            loadGroupedAlbumImages(album)
-            return
-        }
-        // 同化检查（切换相册时触发，防抖内部处理）
-        com.example.yumoflatimagemanager.secure.SecureModeManager.requestAssimilation(context)
-        val savedSortConfig = ConfigManager.readAlbumConfig().sortConfigs[album.id] ?: SortConfig()
-        val sortConfig = if (savedSortConfig.type == SortType.RANDOM) {
-            val globalRandomConfig = ConfigManager.readAlbumConfig().randomConfig ?: com.example.yumoflatimagemanager.data.RandomConfig()
-            val albumRandomConfig = savedSortConfig.randomConfig ?: com.example.yumoflatimagemanager.data.RandomConfig()
-            // 随机模式已改为全局配置（设置页），重新进入相册时整体同步，避免相册快照残留旧模式
-            val mergedRandomConfig = albumRandomConfig.copy(
-                mode = globalRandomConfig.mode,
-                timeWindowHours = globalRandomConfig.timeWindowHours,
-                similarityThreshold = globalRandomConfig.similarityThreshold,
-                newImagePosition = globalRandomConfig.newImagePosition
-            )
-            savedSortConfig.copy(randomConfig = mergedRandomConfig)
-        } else {
-            savedSortConfig
-        }
-        
-        // 根据当前屏幕方向获取该相册的网格列数配置
-        updateGridColumnCountForOrientation(album)
-        
-        // 使用媒体内容管理器获取相册中的图片
-        images = mediaContentManager.getImagesByAlbumId(album.id, sortConfig)
-            .filter { it.id !in _pendingOperationImageIds }
-        
-        // 同步 selectedAlbum.sortConfig，确保 UI 排序菜单显示正确状态
-        if (albumManager.selectedAlbum?.id == album.id) {
-            albumManager.switchToAlbum(album.copy(sortConfig = sortConfig))
-        }
-        
-        // 触发过滤更新，确保标签过滤状态应用到新相册的图片上
-        triggerFilterUpdate()
-    }
-
-    /**
-     * 加载分类相册的合并图片
-     */
-    private fun loadGroupedAlbumImages(album: Album) {
-        val config = ConfigManager.readAlbumConfig()
-        val childIds = config.groupedAlbumChildIds
-        val savedSortConfig = config.sortConfigs[album.id] ?: SortConfig()
-        val sortConfig = if (savedSortConfig.type == SortType.RANDOM) {
-            val globalRandomConfig = config.randomConfig ?: com.example.yumoflatimagemanager.data.RandomConfig()
-            val albumRandomConfig = savedSortConfig.randomConfig ?: com.example.yumoflatimagemanager.data.RandomConfig()
-            // 随机模式已改为全局配置（设置页），重新进入相册时整体同步，避免相册快照残留旧模式
-            val mergedRandomConfig = albumRandomConfig.copy(
-                mode = globalRandomConfig.mode,
-                timeWindowHours = globalRandomConfig.timeWindowHours,
-                similarityThreshold = globalRandomConfig.similarityThreshold,
-                newImagePosition = globalRandomConfig.newImagePosition
-            )
-            savedSortConfig.copy(randomConfig = mergedRandomConfig)
-        } else {
-            savedSortConfig
-        }
-
-        updateGridColumnCountForOrientation(album)
-
-        images = if (childIds.isEmpty()) {
-            emptyList()
-        } else {
-            mediaContentManager.getImagesByAlbumIds(childIds, sortConfig)
-                .filter { it.id !in _pendingOperationImageIds }
-        }
-
-        if (albumManager.selectedAlbum?.id == album.id) {
-            albumManager.switchToAlbum(album.copy(sortConfig = sortConfig))
-        }
-
-        triggerFilterUpdate()
-    }
+    fun loadAlbumImages(album: Album) = albumLoadManager.loadAlbumImages(album)
 
     /**
      * 触发随机排序的种子刷新（用户点击设置中的"重新随机排序"按钮时调用）
