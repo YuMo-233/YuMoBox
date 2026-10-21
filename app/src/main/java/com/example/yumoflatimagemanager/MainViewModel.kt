@@ -68,21 +68,24 @@ import androidx.core.content.FileProvider
 import android.widget.Toast
 import java.io.File
 
-
 /**
  * MainViewModel 用于管理应用的主要状态和逻辑
  */
-class MainViewModel(private val context: Context, isColdStart: Boolean = false) : ViewModel() {
+class MainViewModel private constructor(
+    private val context: Context,
+    isColdStart: Boolean,
+    tagActions: com.example.yumoflatimagemanager.feature.tag.TagActions
+) : ViewModel(), com.example.yumoflatimagemanager.feature.tag.TagActions by tagActions {
     /*
      * ── 文件导航（按关键词 grep 比数行号可靠）────────────────────────────
      * 已委托给 feature 包的部分：
-     *   水印 → watermarkOps            复制移动 → copyMoveOps      删除 → deleteOps
-     *   排序 → tagSortOps              筛选引擎 → filterEngine      相册加载 → albumLoadManager
-     *   元数据 → albumMetaManager      隐私 → albumPrivacyManager  分享 → shareActions
-     *   时间 → mediaTimeManager        导航 → navCoordinator       启动 → startupCoordinator
-     *   封面 → tagCoverManager         结构缓存 → tagStructureCache
-     * 尚未抽出、仍散落本文件的三个域（见 ADR 0023 抽取计划）：
-     *   [A] 标签施加/筛选/引用   [B] 媒体刷新/权限/网格/滚动   [C] 点击与选择分发
+     *   标签施加 → tagActions         水印 → watermarkOps            复制移动 → copyMoveOps
+     *   删除 → deleteOps              排序 → tagSortOps              筛选引擎 → filterEngine
+     *   相册加载 → albumLoadManager   元数据 → albumMetaManager      隐私 → albumPrivacyManager
+     *   分享 → shareActions           时间 → mediaTimeManager        导航 → navCoordinator
+     *   启动 → startupCoordinator     封面 → tagCoverManager         结构缓存 → tagStructureCache
+     * 尚未抽出、仍散落本文件的域（见 ADR 0023 抽取计划）：
+     *   [B] 媒体刷新/权限/网格/滚动   [C] 点击与选择分发
      * ─────────────────────────────────────────────────────────────────────
      */
 
@@ -273,8 +276,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         get() = mediaOpState.deleteConfirmMessage
         set(v) { mediaOpState.deleteConfirmMessage = v }
 
-    
-    
     // 标签展开状态与滚动位置持久化key
     private val PREF_ACTIVE_TAGS = PrefKeys.ACTIVE_TAGS
     private val PREF_EXCLUDED_TAGS = PrefKeys.EXCLUDED_TAGS
@@ -314,124 +315,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     val filteredImages: List<ImageItem>
         get() = _filteredImagesFlow.value
 
-    // ==================== [A] 标签施加 · 筛选 · 引用（散落本文件，待抽为 TagActions） ====================
-
-    // 添加标签到选中图片（委托）
-    fun addTagToSelected(tagId: Long) {
-        if (selectedImages.isEmpty()) return
-        _tagViewModel.addTagToSelectedImages(selectedImages, tagId)
-    }
-
-    fun removeTagFromSelected(tagId: Long) {
-        if (selectedImages.isEmpty()) return
-        _tagViewModel.removeTagFromSelectedImages(selectedImages, tagId)
-    }
-    
-    // 批量添加标签到媒体（分批处理）
-    // 批量移除标签（分批处理）
-    
-    /**
-     * 根据标签组ID获取标签列表
-     * @param tagGroupId 标签组ID
-     * @param allTags 所有标签列表
-     * @return 该标签组下的标签列表
-     */
-    suspend fun getTagsByTagGroupId(tagGroupId: Long, allTags: List<com.example.yumoflatimagemanager.data.local.TagWithChildren>): List<com.example.yumoflatimagemanager.data.local.TagWithChildren> {
-        return try {
-            if (tagGroupId == 1L) {
-                // 未分组标签组的特殊处理：显示所有不在任何标签组中的标签
-                
-                // 获取所有标签组
-                val allTagGroups = tagViewModel.tagGroupsFlow.first()
-                
-                // 获取所有标签组的标签ID集合
-                val allTagsInAnyGroup = mutableSetOf<Long>()
-                for (tagGroup in allTagGroups) {
-                    if (tagGroup.id != 1L) { // 排除未分组自身
-                        val tagIdsInGroup = tagViewModel.getTagsByTagGroupId(tagGroup.id).map { it.id }
-                        allTagsInAnyGroup.addAll(tagIdsInGroup)
-                    }
-                }
-                
-                // 找出所有标签中不在任何标签组中的标签
-                allTags.filter { !allTagsInAnyGroup.contains(it.tag.id) }
-            } else {
-                // 普通标签组：显示该组下的标签
-                val tagIdsInGroup = tagViewModel.getTagsByTagGroupId(tagGroupId).map { it.id }.toSet()
-                allTags.filter { tagIdsInGroup.contains(it.tag.id) }
-            }
-        } catch (e: Exception) {
-            Log.e("MainViewModel", "获取标签组下的标签失败: $tagGroupId", e)
-            allTags // 发生错误时返回所有标签
-        }
-    }
-
-    // 过滤：切换标签（委托给 TagViewModelNew + 保留被动迁移）
-    fun toggleTagFilter(tagId: Long) {
-        // 先委托给 TagViewModelNew 处理状态更新
-        _tagViewModel.toggleTagFilter(tagId)
-        clearFilterCache()
-
-        // === 被动迁移触发器 ===
-        // 当启用标签过滤时，检查是否需要迁移
-        if (_tagViewModel.activeTagFilterIds.contains(tagId)) {
-            triggerPassiveMigration(tagId)
-        }
-    }
-    
-    /**
-     * 触发被动迁移
-     * 当用户访问（启用过滤）标签时，检查并迁移旧数据
-     */
-    private fun triggerPassiveMigration(tagId: Long) {
-        Log.d("MainViewModel", "=== 开始触发被动迁移 tagId=$tagId ===")
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                // 1. 获取标签数据
-                val tagData = com.example.yumoflatimagemanager.data.model.TagFileManager.readTag(tagId)
-                    ?: run {
-                        Log.e("MainViewModel", "读取标签失败：tagId=$tagId, 文件不存在")
-                        return@launch
-                    }
-                
-                Log.d("MainViewModel", "读取标签成功：tagId=$tagId, name=${tagData.name}, mediaPaths 大小=${tagData.mediaPaths.size}, imageHashes 大小=${tagData.imageHashes.size}, needsMigration=${tagData.needsMigration}")
-                
-                // 2. 检查是否需要迁移
-                val needsMigration = tagData.checkNeedsMigration()
-                Log.d("MainViewModel", "checkNeedsMigration 结果=$needsMigration")
-                
-                if (!needsMigration) {
-                    Log.d("MainViewModel", "标签不需要迁移：tagId=$tagId")
-                    return@launch
-                }
-                
-                Log.d("MainViewModel", "触发被动迁移：tagId=$tagId, name=${tagData.name}")
-                
-                // 3. 执行迁移（不阻塞 UI）
-                Log.d("MainViewModel", "开始调用 migrateTagFromPathsToHashes...")
-                val result = com.example.yumoflatimagemanager.data.model.TagDataMigration.migrateTagFromPathsToHashes(context, tagId)
-                
-                Log.d("MainViewModel", "迁移返回：success=${result.success}, message=${result.message}, migratedCount=${result.migratedCount}")
-                
-                withContext(Dispatchers.Main) {
-                    if (result.success) {
-                        Log.d("MainViewModel", "被动迁移成功：tagId=$tagId")
-                    } else {
-                        Log.w("MainViewModel", "被动迁移失败：tagId=$tagId, message=${result.message}")
-                    }
-                }
-            } catch (e: Exception) {
-                Log.e("MainViewModel", "被动迁移异常：tagId=$tagId", e)
-            }
-        }
-    }
-    
-    // 切换标签排除模式（委托）
-    fun toggleTagExclusion(tagId: Long) {
-        _tagViewModel.toggleTagExclusion(tagId)
-        clearFilterCache()
-    }
-    
     // 清理过滤缓存并触发重新过滤（委托到 filterEngine，见 ADR 0022）
     private fun clearFilterCache() = filterEngine.clearFilterCache()
 
@@ -439,98 +322,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
      * 异步触发过滤更新 - 在后台线程执行，不阻塞主线程（委托到 filterEngine）
      */
     private fun triggerFilterUpdate() = filterEngine.triggerFilterUpdate()
-    
-    // 清除所有排除模式（委托）
-    fun clearTagExclusions() {
-        _tagViewModel.clearTagExclusions()
-        clearFilterCache()
-    }
-    
-    // 添加标签引用（多对多关系）
-    fun addTagReference(parentTagId: Long, childTagId: Long) {
-        viewModelScope.launch {
-            val success = tagRepo.addTagReference(parentTagId, childTagId)
-            if (!success) {
-                withContext(Dispatchers.Main) {
-                    android.widget.Toast.makeText(
-                        context,
-                        "添加引用失败：检测到自循环/祖先-子孙循环",
-                        android.widget.Toast.LENGTH_SHORT
-                    ).show()
-                }
-            } else {
-                // 触发引用刷新
-                _tagViewModel.triggerTagReferenceRefresh()
-                // 更新相关标签的统计信息
-                updateTagStatistics(parentTagId)
-                updateTagStatistics(childTagId)
-                
-                // 检查父标签是否需要切换到有引用组
-                val allTags = tagsFlow.first()
-                val parentTag = allTags.find { it.tag.id == parentTagId }
-                if (parentTag != null && parentTag.referencedTags.isEmpty()) {
-                    // 父标签之前没有引用，现在有了，需要切换到有引用组
-                    handleTagGroupSwitch(parentTagId, true)
-                }
-            }
-        }
-    }
-    
-    // 移除标签引用
-    fun removeTagReference(parentTagId: Long, childTagId: Long) {
-        viewModelScope.launch {
-            tagRepo.removeTagReference(parentTagId, childTagId)
-            // 触发引用刷新
-            _tagViewModel.triggerTagReferenceRefresh()
-            // 统计刷新由 tagChanges 事件驱动（ADR 0014），无需手动失效
-
-            // 检查父标签是否需要切换到普通组
-            val allTags = tagsFlow.first()
-            val parentTag = allTags.find { it.tag.id == parentTagId }
-            if (parentTag != null && parentTag.referencedTags.isEmpty()) {
-                // 父标签现在没有引用了，需要切换到普通组
-                handleTagGroupSwitch(parentTagId, false)
-            }
-        }
-    }
-    
-    // 删除标签（同步 filter 状态 + 委托）
-    fun deleteTag() {
-        _tagViewModel.tagToDelete?.let { tag ->
-            if (_tagViewModel.activeTagFilterIds.contains(tag.id)) {
-                _tagViewModel.toggleTagFilter(tag.id)
-                clearFilterCache()
-            }
-            viewModelScope.launch {
-                tagRepo.deleteTag(tag.id)
-                removeTagCoverPersistence(tag.id)
-                updateTagStatistics(tag.id)
-                if (tag.parentId != null) updateTagStatistics(tag.parentId)
-            }
-        }
-        _tagViewModel.hideDeleteTagDialog()
-    }
-    
-    // 左滑删除标签（带撤回功能 - 委托）
-    fun deleteTagWithUndo(tag: com.example.yumoflatimagemanager.data.local.TagEntity) {
-        if (_tagViewModel.activeTagFilterIds.contains(tag.id)) {
-            _tagViewModel.toggleTagFilter(tag.id)
-            clearFilterCache()
-        }
-        removeTagCoverPersistence(tag.id)
-        _tagViewModel.deleteTagWithUndo(tag)
-        viewModelScope.launch {
-            updateTagStatistics(tag.id)
-            if (tag.parentId != null) updateTagStatistics(tag.parentId)
-        }
-    }
-    
-    // 撤回删除（委托）
-    // 统计刷新由 TagCrudManager.undoDeleteTag 的回调以"恢复后的新 id"触发（ADR 0014）；
-    // 这里不再用撤回前的旧 id 更新统计——旧 id 已不存在，更新它只会留下永不刷新的僵尸数字。
-    fun undoDeleteTag() {
-        _tagViewModel.undoDeleteTag()
-    }
     
     // ============ 标签统计（ADR 0014：统一收敛到 TagStatisticsManager，事件驱动失效） ============
     // 唯一实现与唯一缓存在 TagStatisticsManager（经 TagViewModelNew 代理）；
@@ -542,45 +333,7 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
 
     fun updateTagStatisticsBatchIfNeeded(tagIds: List<Long>) = _tagViewModel.updateTagStatisticsBatchIfNeeded(tagIds)
 
-    fun updateAllTagStatistics() {
-        // 媒体地址校准：地址只是可重建的缓存，内置节流（ADR 0006）；
-        // 惰性回收检查与统计重算本体由 TagStatisticsManager.updateAllTagStatistics 负责。
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                com.example.yumoflatimagemanager.feature.tag.manager.TagAddressReconciler.reconcileIfDue(
-                    context = context,
-                    media = mediaContentManager.allImages + mediaContentManager.allVideos + mediaContentManager.allPrivateImages
-                )
-            }
-        }
-        _tagViewModel.updateAllTagStatistics()
-    }
-
     fun clearTagStatisticsCache() = _tagViewModel.clearTagStatisticsCache()
-
-    /**
-     * 根据标签ID获取标签名称
-     */
-    suspend fun getTagNameById(tagId: Long): String? {
-        return try {
-            tagRepo.getTagById(tagId)?.name
-        } catch (e: Exception) {
-            e.printStackTrace()
-            null
-        }
-    }
-
-    /**
-     * 获取所有标签及其子标签信息
-     */
-    suspend fun getAllTagsWithChildren(): List<com.example.yumoflatimagemanager.data.local.TagWithChildren> {
-        return try {
-            tagRepo.observeRootTags().first()
-        } catch (e: Exception) {
-            e.printStackTrace()
-            emptyList()
-        }
-    }
 
     // ============ 标签结构缓存 + 封面（委托到 TagStructureCache / TagCoverManager，见 ADR 0022） ============
 
@@ -633,82 +386,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     // 校验持久化封面 URI 是否仍指向当前媒体池中的有效条目
     fun isTagCoverUriValid(uri: Uri): Boolean = tagCoverManager.isTagCoverUriValid(uri)
 
-    // 批量添加/移除标签（委托给 TagViewModelNew）
-    fun addSelectedTagsToImages() {
-        if (_tagViewModel.selectedTagIdsForOperation.isEmpty() || selectedImages.isEmpty()) return
-        val targets = selectedImages
-        val tagIds = _tagViewModel.selectedTagIdsForOperation.filter { it != -1L }
-        viewModelScope.launch {
-            val result = _tagViewModel.addTagsToSelectedImagesBatch(tagIds, targets)
-            withContext(Dispatchers.Main) {
-                setTagFlash(result.greenUris, result.redUris)
-                val addedCount = result.greenUris.size
-                val skippedCount = result.redUris.size
-                val names = result.tagNames.joinToString("、")
-                val message = when {
-                    result.failureCount > 0 && addedCount > 0 -> "已添加${addedCount}张图片到${names}，${skippedCount}张已存在，${result.failureCount}张失败"
-                    result.failureCount > 0 -> "添加失败：${names}"
-                    addedCount > 0 && skippedCount > 0 -> "已添加${addedCount}张图片到${names}，${skippedCount}张已存在"
-                    addedCount > 0 -> "已添加${addedCount}张图片到${names}"
-                    else -> "选中的图片都已有标签 ${names}"
-                }
-                Toast.makeText(context, message, if (result.failureCount > 0) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
-            }
-            _tagViewModel.clearTagSelection()
-            _tagViewModel.hideTagSelectionDialog()
-            // 4.2 秒后清除边框闪烁（比淡出时长 4 秒稍长，保证动画播完）
-            launch {
-                kotlinx.coroutines.delay(4200)
-                clearTagFlash()
-            }
-        }
-    }
-    
-    fun removeSelectedTagsFromImages() {
-        if (_tagViewModel.selectedTagIdsForOperation.isEmpty() || selectedImages.isEmpty()) return
-        // 使用 TagViewModelNew 的 removeTagFromSelectedImages
-        viewModelScope.launch {
-            _tagViewModel.selectedTagIdsForOperation.forEach { tagId ->
-                if (tagId != -1L) {
-                    _tagViewModel.removeTagFromSelectedImages(selectedImages, tagId)
-                }
-            }
-            _tagViewModel.clearTagSelection()
-            _tagViewModel.hideTagSelectionDialog()
-        }
-    }
-    
-    // 为选中的图片添加标签（委托）
-    fun addTagToSelectedImages(tagId: Long) {
-        if (tagId == -1L || selectedImages.isEmpty()) return
-        _tagViewModel.addTagToSelectedImages(selectedImages, tagId)
-        _tagViewModel.hideTagSelectionDialog()
-    }
-    
-    // 从选中的图片中移除标签（委托）
-    fun removeTagFromSelectedImages(tagId: Long) {
-        if (tagId == -1L || selectedImages.isEmpty()) return
-        _tagViewModel.removeTagFromSelectedImages(selectedImages, tagId)
-        _tagViewModel.hideTagSelectionDialog()
-    }
-    
-    // 获取标签的完整图片路径（包含所有引用标签和引用标签）
-    fun getTagMediaPaths(tagId: Long): List<String> {
-        return runBlocking {
-            val descendantIds = tagRepo.getDescendantTagIds(tagId)
-            val allTagIds = listOf(tagId) + descendantIds
-            tagRepo.getMediaPathsByAnyTag(allTagIds)
-        }
-    }
-
-    fun clearTagFilters() { 
-        _tagViewModel.clearAllTagFilters()
-        // 持久化清除的标签状态，确保在页面切换或重启后也生效
-        _tagViewModel.saveCurrentTagState()
-        // 清理过滤缓存并触发过滤更新，避免视觉与实际过滤不一致
-        clearFilterCache()
-    }
-    
     // ==================== [B] 滚动位置 · 媒体刷新 · 权限 · 网格列数（散落本文件，待抽为 MediaActions） ====================
 
     // 保存/恢复网格滚动位置
@@ -746,26 +423,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
      */
     fun clearScrollPositionOnAppRestart() {
         clearSavedScrollPosition()
-    }
-    
-    /**
-     * 检查标签是否已应用到选中的图片上
-     * 在选择模式下，只有当所有选中的图片都包含该标签时才返回true
-     */
-    fun isTagAppliedToSelected(tagId: Long): Boolean {
-        if (selectedImages.isEmpty()) return false
-        
-        // 使用tagRepo来检查所有选中的图片是否都包含该标签
-        // 由于这是在UI线程上调用的，我们需要在协程中执行异步操作
-        var result = false
-        val job = viewModelScope.launch(Dispatchers.IO) {
-            val mediaPaths = selectedImages.map { it.uri.toString() }
-            result = tagRepo.areAllMediaTagged(mediaPaths, tagId)
-        }
-        // 等待协程完成
-        runBlocking { job.join() }
-        
-        return result
     }
     
     // 当前选中的相册
@@ -978,15 +635,11 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     private var _tagFlashRed by mutableStateOf<Set<String>>(emptySet())
     val tagFlashGreen: Set<String> get() = _tagFlashGreen
     val tagFlashRed: Set<String> get() = _tagFlashRed
-    
-    fun setTagFlash(green: Set<String>, red: Set<String>) {
+
+    /** 供 [com.example.yumoflatimagemanager.feature.tag.manager.TagActionsImpl] 写入闪烁状态 */
+    private fun applyTagFlashState(green: Set<String>, red: Set<String>) {
         _tagFlashGreen = green
         _tagFlashRed = red
-    }
-    
-    fun clearTagFlash() {
-        _tagFlashGreen = emptySet()
-        _tagFlashRed = emptySet()
     }
     
     // 创建相册对话框是否显示
@@ -1442,13 +1095,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     fun updateSelectedModifyTimeToNow(orderedTargets: List<ImageItem>) =
         mediaTimeManager.updateSelectedModifyTimeToNow(orderedTargets)
     
-    // ==================== [A] 标签筛选重置（零引用的遗留方法，见 ADR 0023 待删） ====================
-    
-    fun resetAllTagFilters() {
-        _tagViewModel.resetAllTagStates()
-        clearFilterCache()
-    }
-    
     // ==================== 分享与临时展示（委托到 shareActions，见 ADR 0022 ⑤6） ====================
 
     private val shareActions = com.example.yumoflatimagemanager.feature.share.manager.ShareActions(
@@ -1479,14 +1125,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     fun handleTagGroupSwitch(tagId: Long, hasReferences: Boolean) = tagSortOps.handleTagGroupSwitch(tagId, hasReferences)
     fun setNewTagDefaultPosition(tagId: Long) = tagSortOps.setNewTagDefaultPosition(tagId)
     
-    /**
-     * 选择标签
-     */
-    fun selectTag(tagId: Long) {
-        // 这里可以添加选择标签的逻辑，比如更新UI状态
-        println("DEBUG: 选择标签 $tagId")
-    }
-    
     // ==================== 文件操作相关方法（委托到 copyMoveOps） ====================
 
     fun showAlbumSelection() = copyMoveOps.showAlbumSelection()
@@ -1515,6 +1153,42 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     fun shareWatermarkPreset(preset: com.example.yumoflatimagemanager.data.WatermarkPreset) =
         watermarkOps.shareWatermarkPreset(preset)
     fun importWatermarkPreset(uri: android.net.Uri) = watermarkOps.importWatermarkPreset(uri)
-    
+
+    companion object {
+        /**
+         * 构造入口。保持 `MainViewModel(context, isColdStart)` 的调用签名不变，
+         * 同时把各域契约实现作为委托对象注入（Kotlin 的 `by` 要求委托出现在构造参数里）。
+         *
+         * 各 impl 的 provider lambda 捕获 [VmSelfRef.vm]，**只在构造完成之后才会被调用**；
+         * 启动初始化也已从 `init` 块移到 [start]。这两点共同保证 provider 不会在
+         * 实例尚未就绪时被解引用（ADR 0023）。
+         */
+        operator fun invoke(context: Context, isColdStart: Boolean = false): MainViewModel {
+            val ref = VmSelfRef()
+            val tagActions = com.example.yumoflatimagemanager.feature.tag.manager.TagActionsImpl(
+                contextProvider = { ref.vm.context },
+                scopeProvider = { ref.vm.viewModelScope },
+                tagViewModelProvider = { ref.vm.tagViewModel },
+                tagRepoProvider = { ref.vm.tagRepo },
+                selectedImagesProvider = { ref.vm.selectedImages },
+                tagsFlowProvider = { ref.vm.tagsFlow },
+                mediaContentManagerProvider = { ref.vm.mediaContentManager },
+                onApplyTagFlash = { green, red -> ref.vm.applyTagFlashState(green, red) },
+                onInvalidateFilterCache = { ref.vm.filterEngine.clearFilterCache() },
+                onRemoveTagCover = { tagId -> ref.vm.removeTagCoverPersistence(tagId) },
+                onTagGroupSwitch = { tagId, hasRefs -> ref.vm.handleTagGroupSwitch(tagId, hasRefs) }
+            )
+            ref.vm = MainViewModel(context, isColdStart, tagActions)
+            return ref.vm
+        }
+    }
+}
+
+/**
+ * 构造期自引用持有者：companion 里先建 impl（其 provider 只捕获引用、不立即求值），
+ * 再把构造好的实例塞进来，从而绕开"impl 需要宿主、宿主需要 impl"的构造循环。
+ */
+private class VmSelfRef {
+    lateinit var vm: MainViewModel
 }
 
