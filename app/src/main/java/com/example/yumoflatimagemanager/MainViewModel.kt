@@ -75,10 +75,12 @@ class MainViewModel private constructor(
     private val context: Context,
     isColdStart: Boolean,
     tagActions: com.example.yumoflatimagemanager.feature.tag.TagActions,
-    mediaActions: com.example.yumoflatimagemanager.feature.media.manager.MediaActionsImpl
+    mediaActions: com.example.yumoflatimagemanager.feature.media.manager.MediaActionsImpl,
+    selectionActions: com.example.yumoflatimagemanager.feature.selection.manager.SelectionActionsImpl
 ) : ViewModel(),
     com.example.yumoflatimagemanager.feature.tag.TagActions by tagActions,
-    com.example.yumoflatimagemanager.feature.media.MediaActions by mediaActions {
+    com.example.yumoflatimagemanager.feature.media.MediaActions by mediaActions,
+    com.example.yumoflatimagemanager.feature.selection.SelectionActions by selectionActions {
     /*
      * ── 文件导航（按关键词 grep 比数行号可靠）────────────────────────────
      * 已委托给 feature 包的部分：
@@ -427,39 +429,6 @@ class MainViewModel private constructor(
     val albums: List<Album>
         get() = mergedAlbums
     
-    // ==================== [C] 屏幕导航 · 点击与选择分发（散落本文件，待抽为 SelectionActions） ====================
-
-    // 导航到相册列表
-    fun navigateToAlbums() {
-        // 清空移动图片标记
-        clearMovedImages()
-        // 只刷新选择模式状态，不刷新所有UI状态
-        refreshManager.refreshSelectionMode()
-        screenManager.navigateToAlbums()
-        // 同化检查（返回主页面时触发）
-        com.example.yumoflatimagemanager.secure.SecureModeManager.requestAssimilation(context)
-    }
-
-    // 导航到设置页面
-    fun navigateToSettings() {
-        // 进入设置时也刷新选择模式状态
-        refreshManager.refreshSelectionMode()
-        screenManager.navigateToSettings()
-    }
-
-    // 导航到关于页面
-    fun navigateToAbout() {
-        // 进入关于页时也刷新选择模式状态
-        refreshManager.refreshSelectionMode()
-        screenManager.navigateToAbout()
-    }
-    
-    // 导航到分类相册编辑页面
-    fun navigateToAlbumEdit() {
-        refreshManager.refreshSelectionMode()
-        screenManager.navigateToAlbumEdit()
-    }
-    
     /**
      * 刷新UI状态
      */
@@ -572,32 +541,6 @@ class MainViewModel private constructor(
 
     fun loadAlbumImages(album: Album) = albumLoadManager.loadAlbumImages(album)
 
-    /**
-     * 处理相册点击
-     */
-    fun onAlbumClick(album: Album) {
-        // 分类相册：首次无配置时进入编辑页
-        if (album.type == AlbumType.GROUPED) {
-            val childIds = ConfigManager.readAlbumConfig().groupedAlbumChildIds
-            if (childIds.isEmpty()) {
-                screenManager.navigateToAlbumEdit()
-                return
-            }
-        }
-
-        // 只刷新选择模式状态，不刷新所有UI状态
-        refreshManager.refreshSelectionMode()
-        
-        // 切换到相册详情屏幕
-        screenManager.navigateToAlbumDetail()
-        
-        // 选中该相册
-        albumManager.switchToAlbum(album)
-        
-        // 加载该相册的图片
-        loadAlbumImages(album)
-    }
-
     // ==================== 标签虚拟相册（委托到 tagAlbumProvider，见 ADR 0022 ⑤4） ====================
 
     private val tagAlbumProvider =
@@ -625,109 +568,11 @@ class MainViewModel private constructor(
     ): List<ImageItem> = tagAlbumProvider.getTagAlbumImages(tagId, sortConfig)
 
     /**
-     * 处理图片点击
-     */
-    fun onImageClick(image: ImageItem) {
-        if (isSelectionMode) {
-            // 选择模式下，点击图片切换选择状态
-            selectionManager.selectImage(image)
-        } else {
-            // 非选择模式下，图片查看功能已移至UI层处理
-        }
-    }
-    
-    /**
-     * 处理图片长按
-     */
-    fun onImageLongClick(image: ImageItem): Boolean {
-        if (!isSelectionMode) {
-            // 非选择模式下，长按图片进入选择模式并选中当前项
-            selectionManager.toggleSelectionMode()
-            // 立即选中当前项，作为锚点
-            selectionManager.selectImage(image)
-        }
-        return true
-    }
-    
-    /**
-     * 处理图片滑动选择
-     */
-    fun onImageDragSelect(imagesToSelect: List<ImageItem>) {
-        // 直接同步选中列表到外部的SelectionManager，避免调用selectImages的复杂逻辑
-        // 这样可以确保单击操作的结果正确同步，不会被selectImages的条件判断干扰
-        if (isSelectionMode) {
-            // 直接设置选中列表，不通过selectImages方法
-            val currentSelected = selectionManager.selectedImages.toMutableList()
-            currentSelected.clear()
-            currentSelected.addAll(imagesToSelect)
-            selectionManager.selectedImages = currentSelected
-        }
-    }
-    
-    /**
-     * 切换选择模式
-     */
-    fun toggleSelectionMode() {
-        selectionManager.toggleSelectionMode()
-    }
-    
-    /**
-     * 全选或取消全选图片
-     */
-    fun selectAllImages() {
-        selectionManager.selectAllImages(filteredImages)
-    }
-    
-    /**
-     * 处理相册点击
-     */
-    fun onAlbumSelect(album: Album) {
-        if (isSelectionMode) {
-            // 选择模式下，点击相册切换选择状态
-            selectionManager.selectAlbum(album)
-        }
-    }
-    
-    /**
-     * 处理相册长按
-     */
-    fun onAlbumLongClick(album: Album): Boolean {
-        if (!isSelectionMode) {
-            // 非选择模式下，长按相册进入选择模式
-            selectionManager.toggleSelectionMode()
-            selectionManager.selectAlbum(album)
-        }
-        return true
-    }
-    
-    /**
-     * 全选或取消全选相册
-     */
-    fun selectAllAlbums() {
-        val allAlbums = mergedAlbums
-        selectionManager.selectAllAlbums(allAlbums)
-    }
-    
-    /**
-     * 检查相册是否被选中
-     */
-    fun isAlbumSelected(album: Album): Boolean {
-        return selectionManager.isAlbumSelected(album)
-    }
-    
-    /**
      * 获取选中的相册列表
      */
     val selectedAlbums: List<Album>
         get() = selectionManager.selectedAlbums
         
-    /**
-     * 获取选中的相册列表（用于AlbumsScreen）
-     */
-    fun getSelectedAlbumsList(): List<Album> {
-        return selectedAlbums
-    }
-    
     // ==================== 相册隐私切换（委托到 albumPrivacyManager，见 ADR 0022 ⑤5） ====================
 
     private val albumPrivacyManager =
@@ -837,13 +682,6 @@ class MainViewModel private constructor(
     fun handleBackPress() = navCoordinator.handleBackPress()
     
     // 此处的对话框显示/隐藏方法已在文件上方提供，不再重复定义
-    
-    /**
-     * 检查图片是否被选中
-     */
-    fun isImageSelected(image: ImageItem): Boolean {
-        return selectionManager.isImageSelected(image)
-    }
     
     /**
      * 释放资源
@@ -973,7 +811,20 @@ class MainViewModel private constructor(
                 onLaunchPermissions = { perms -> ref.vm.permissionLauncher.launch(perms) },
                 onRestoreTagStates = { ref.vm.tagViewModel.restoreAllTagStates() }
             )
-            ref.vm = MainViewModel(context, isColdStart, tagActions, mediaActions)
+            val selectionActions = com.example.yumoflatimagemanager.feature.selection.manager.SelectionActionsImpl(
+                contextProvider = { ref.vm.context },
+                selectionManagerProvider = { ref.vm.selectionManager },
+                screenManagerProvider = { ref.vm.screenManager },
+                refreshManagerProvider = { ref.vm.refreshManager },
+                albumManagerProvider = { ref.vm.albumManager },
+                isSelectionModeProvider = { ref.vm.isSelectionMode },
+                filteredImagesProvider = { ref.vm.filteredImages },
+                mergedAlbumsProvider = { ref.vm.mergedAlbums },
+                selectedAlbumsProvider = { ref.vm.selectedAlbums },
+                onLoadAlbumImages = { album -> ref.vm.loadAlbumImages(album) },
+                onClearMovedImages = { mediaActions.clearMovedImages() }
+            )
+            ref.vm = MainViewModel(context, isColdStart, tagActions, mediaActions, selectionActions)
             return ref.vm
         }
     }
