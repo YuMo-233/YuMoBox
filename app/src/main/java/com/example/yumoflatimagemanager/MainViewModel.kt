@@ -611,210 +611,56 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         }
     }
 
-    // ============ 标签结构缓存（聚焦优化：秒开标签网格） ============
-    // 内存态结构缓存：key=tagId -> TagWithChildren。量级=标签数，有界且不随图片数增长。
-    // 失效由 tagsFlow(Drop后)流驱动：任何标签增删改/引用/移动/refresh 都会让 DB 发新数据 → 自动失效，避免脏读。
+    // ============ 标签结构缓存 + 封面（委托到 TagStructureCache / TagCoverManager，见 ADR 0022） ============
+
     private val tagStructureCache =
-        mutableMapOf<Long, com.example.yumoflatimagemanager.data.local.TagWithChildren?>()
+        com.example.yumoflatimagemanager.feature.tag.manager.TagStructureCache(tagRepo)
 
-    // 封面回写去抖：网格首开批量算出缺省封面后统一落盘，避免逐卡片整份写 album.json
-    private val pendingTagCovers = mutableMapOf<Long, Uri?>()
-    private var tagCoverFlushJob: Job? = null
+    private val tagCoverManager = com.example.yumoflatimagemanager.feature.tag.manager.TagCoverManager(
+        tagRepo = tagRepo,
+        scope = viewModelScope,
+        tagCoverUrisProvider = { tagCoverUris },
+        onTagCoverUrisChanged = { uris -> tagCoverUris = uris },
+        mediaPoolProvider = {
+            mediaContentManager.allImages + mediaContentManager.allVideos + mediaContentManager.allPrivateImages
+        },
+        mediaUriSetProvider = { mediaContentManager.mediaUriSet }
+    )
 
-    // 失效结构缓存（结构变化时整体失效，保持简单）
-    private fun invalidateTagStructureCache() {
-        tagStructureCache.clear()
-    }
+    // 失效结构缓存（结构变化时整体失效）
+    private fun invalidateTagStructureCache() = tagStructureCache.invalidate()
 
     // 为 UI 加载任意标签的 TagWithChildren（含直接引用标签与直接引用）
-    // 已做内存缓存 + 内部并行：避免每次打开网格都串行 N 次 DB 查询
-    suspend fun getTagWithChildrenForUi(tagId: Long): com.example.yumoflatimagemanager.data.local.TagWithChildren? {
-        if (tagStructureCache.containsKey(tagId)) {
-            return tagStructureCache[tagId]
-        }
-        val result = withContext(Dispatchers.IO) {
-            coroutineScope {
-                // 三个数据源并行取，显著降低单个标签的串行延迟
-                val tagDeferred = async { tagRepo.getTagById(tagId) }
-                val childrenDeferred = async { tagRepo.getTagsByParentId(tagId) }
-                val refsDeferred = async { tagRepo.getTagReferences(tagId) }
-                val tag = tagDeferred.await() ?: return@coroutineScope null
-                com.example.yumoflatimagemanager.data.local.TagWithChildren(
-                    tag,
-                    childrenDeferred.await(),
-                    refsDeferred.await().map { ref ->
-                        com.example.yumoflatimagemanager.data.local.TagReferenceEntity(
-                            parentTagId = tagId,
-                            childTagId = ref.tag.id,
-                            sortOrder = ref.referenceSortOrder
-                        )
-                    }
-                )
-            }
-        }
-        tagStructureCache[tagId] = result
-        return result
-    }
+    suspend fun getTagWithChildrenForUi(tagId: Long) =
+        tagStructureCache.getTagWithChildrenForUi(tagId)
 
-    // 获取某父标签下「子标签网格」需要的全部卡片数据（直接子标签 + 引用标签合并去重，并补齐每个子标签的完整结构）
-    // 逐卡片交由 getTagWithChildrenForUi 的内存缓存兜底，整体用 coroutineScope 并行，标签再多也不再串行等待
-    suspend fun getTagGridChildren(parentTagId: Long): List<com.example.yumoflatimagemanager.data.local.TagWithChildren> =
-        withContext(Dispatchers.IO) {
-            val parent = getTagWithChildrenForUi(parentTagId) ?: return@withContext emptyList()
-            val refChildren = parent.referencedTags.mapNotNull { ref ->
-                getTagWithChildrenForUi(ref.childTagId)?.tag
-            }
-            val allChildren = (parent.children + refChildren).distinctBy { it.id }
-            coroutineScope {
-                allChildren.map { child ->
-                    async {
-                        getTagWithChildrenForUi(child.id) ?: com.example.yumoflatimagemanager.data.local.TagWithChildren(
-                            tag = child,
-                            children = emptyList(),
-                            referencedTags = emptyList()
-                        )
-                    }
-                }.map { it.await() }
-            }
-        }
+    // 获取某父标签下「子标签网格」需要的全部卡片数据
+    suspend fun getTagGridChildren(parentTagId: Long) =
+        tagStructureCache.getTagGridChildren(parentTagId)
 
-    // 封面回写入队：卡片算出缺省封面后调用，去抖合并为一次 album.json 全量写
-    fun queueTagCoverPersist(tagId: Long, uri: Uri?) {
-        if (uri == null) return
-        pendingTagCovers[tagId] = uri
-        tagCoverFlushJob?.cancel()
-        tagCoverFlushJob = viewModelScope.launch {
-            delay(400) // 去抖窗口：合并首开的多张缺省封面为单次落盘
-            flushPendingTagCovers()
-        }
-    }
+    // 封面回写入队（去抖合并落盘）
+    fun queueTagCoverPersist(tagId: Long, uri: Uri?) = tagCoverManager.queueTagCoverPersist(tagId, uri)
 
     // 一次性把待持久化封面写入 tagCoverUris（内存态 + album.json）
-    private fun flushPendingTagCovers() {
-        if (pendingTagCovers.isEmpty()) return
-        val cfg = ConfigManager.readAlbumConfig()
-        var dirty = false
-        pendingTagCovers.forEach { (tagId, uri) ->
-            val key = "tag_$tagId"
-            val value = uri.toString()
-            if (cfg.tagCoverUris[key] != value) {
-                cfg.tagCoverUris[key] = value
-                dirty = true
-            }
-            // 同步内存响应式封面，驱动 UI 立即更新
-            tagCoverUris = tagCoverUris + (tagId to uri)
-        }
-        pendingTagCovers.clear()
-        if (dirty) ConfigManager.writeAlbumConfig(cfg)
-    }
+    private fun flushPendingTagCovers() = tagCoverManager.flushPendingTagCovers()
 
-    // 清理残留封面 key：删除/合并标签时联动移除，启动时扫一次兜底，防止 tagCoverUris 无界堆积
-    private fun removeTagCoverPersistence(tagId: Long) {
-        val cfg = ConfigManager.readAlbumConfig()
-        val key = "tag_$tagId"
-        if (cfg.tagCoverUris.remove(key) != null) {
-            ConfigManager.writeAlbumConfig(cfg)
-        }
-    }
+    // 清理残留封面 key（删除/合并标签时联动移除）
+    private fun removeTagCoverPersistence(tagId: Long) = tagCoverManager.removeTagCoverPersistence(tagId)
 
-    private suspend fun pruneStaleTagCovers() {
-        try {
-            val cfg = ConfigManager.readAlbumConfig()
-            if (cfg.tagCoverUris.isEmpty()) return
-            // 标签表可能尚未迁移完成，为空时跳过清理，避免误删
-            val tags = tagRepo.getAllTagsList().map { it.id }.toSet()
-            if (tags.isEmpty()) return
-            val toRemove = cfg.tagCoverUris.keys.filter { key ->
-                key.removePrefix("tag_").toLongOrNull()?.let { it !in tags } ?: true
-            }
-            if (toRemove.isNotEmpty()) {
-                toRemove.forEach { cfg.tagCoverUris.remove(it) }
-                ConfigManager.writeAlbumConfig(cfg)
-            }
-        } catch (e: Exception) {
-            android.util.Log.e("MainViewModel", "清理过期标签封面失败: ${e.message}")
-        }
-    }
+    // 启动时扫一次兜底，防止 tagCoverUris 无界堆积
+    private suspend fun pruneStaleTagCovers() = tagCoverManager.pruneStaleTagCovers()
 
     // 获取标签的第一张图片路径（用于标签相册封面）
-    suspend fun getFirstMediaPathForTag(tagId: Long): String? {
-        // 1. 先查 media_tag_cross_ref（最快）
-        val paths = tagRepo.getMediaPathsByAnyTag(listOf(tagId))
-        if (paths.isNotEmpty()) return paths.first()
-        // 2. 查 TagEntity.hashToPathMap
-        try {
-            val tag = tagRepo.getTagById(tagId) ?: return null
-            if (tag.hashToPathMap.isNotBlank() && tag.hashToPathMap != "{}") {
-                val map = com.google.gson.Gson().fromJson(tag.hashToPathMap, Map::class.java)
-                if (map is Map<*, *> && map.isNotEmpty()) {
-                    val first = map.values.firstOrNull()?.toString()
-                    if (first != null) return first
-                }
-            }
-        } catch (e: Exception) { Log.e("MainViewModel", "获取标签封面路径(JSON解析)失败", e) }
-        // 3. 查文件存储的 TagData
-        try {
-            val tagData = com.example.yumoflatimagemanager.data.model.TagFileManager.readTag(tagId)
-            if (tagData != null) {
-                if (tagData.hashToPathMap.isNotEmpty()) {
-                    return tagData.hashToPathMap.values.first()
-                }
-                if (tagData.hashToFilePathMap.isNotEmpty()) {
-                    return tagData.hashToFilePathMap.values.first()
-                }
-                if (tagData.mediaPaths.isNotEmpty()) {
-                    return tagData.mediaPaths.first()
-                }
-            }
-        } catch (e: Exception) { Log.e("MainViewModel", "获取标签封面路径(TagFile)失败", e) }
-        // 4. 回退：查后代标签（子标签有图片则用子标签的图片做封面）
-        try {
-            val descendantIds = tagRepo.getDescendantTagIds(tagId).filter { it != tagId }
-            if (descendantIds.isNotEmpty()) {
-                val descendantPaths = tagRepo.getMediaPathsByAnyTag(descendantIds)
-                if (descendantPaths.isNotEmpty()) return descendantPaths.first()
-            }
-        } catch (e: Exception) { Log.e("MainViewModel", "获取标签封面路径(后代标签)失败", e) }
-        return null
-    }
+    suspend fun getFirstMediaPathForTag(tagId: Long) = tagCoverManager.getFirstMediaPathForTag(tagId)
 
-    /**
-     * 获取标签相册排序后的第一张图片URI（用于封面）
-     * 根据标签的sortConfig排序后取第一张
-     */
-    suspend fun getFirstMediaUriForTag(tagId: Long, sortConfig: com.example.yumoflatimagemanager.data.SortConfig): Uri? {
-        return withContext(Dispatchers.IO) {
-            val descendantIds = tagRepo.getDescendantTagIds(tagId)
-            val allIds = listOf(tagId) + descendantIds
-            val mediaPaths = tagRepo.getMediaPathsByAnyTag(allIds)
-            val pathSet = mediaPaths.toHashSet()
+    // 获取标签相册排序后的第一张图片URI（用于封面）
+    suspend fun getFirstMediaUriForTag(
+        tagId: Long,
+        sortConfig: com.example.yumoflatimagemanager.data.SortConfig
+    ) = tagCoverManager.getFirstMediaUriForTag(tagId, sortConfig)
 
-            // 封面池并入私密图：安全模式下纯私密标签的封面不再必然空白
-            // （保持纯地址匹配——封面是逐标签调用的高频轻量操作，不走身份计算）
-            val allMedia = mediaContentManager.allImages + mediaContentManager.allVideos +
-                mediaContentManager.allPrivateImages
-            val filtered = allMedia.filter { it.uri.toString() in pathSet }
-            val sorted = com.example.yumoflatimagemanager.media.MediaManager.sortImages(filtered, sortConfig)
-
-            // 取第一张非视频图片作为封面
-            for (item in sorted) {
-                if (!item.isVideo) return@withContext item.uri
-            }
-            sorted.firstOrNull()?.uri
-        }
-    }
-
-    /**
-     * 校验持久化封面 URI 是否仍指向当前媒体池中的有效条目。
-     * 安全模式改名目录（如 Twitter → .Twitter）+ .nomedia 后，旧的 content:// URI 会被
-     * MediaStore 逐出、旧 file:// 路径失效，若继续信任持久化封面就会出现纯白封面；
-     * 因此封面卡片在使用持久化值前先对媒体池做一次成员校验，失效则重算。
-     */
-    fun isTagCoverUriValid(uri: Uri): Boolean {
-        // 媒体池 URI 集合是 O(1) 查询（见 MediaContentManager.mediaUriSet），
-        // 不再为每张卡片遍历全部媒体做强转字符串比较
-        return uri.toString() in mediaContentManager.mediaUriSet
-    }
+    // 校验持久化封面 URI 是否仍指向当前媒体池中的有效条目
+    fun isTagCoverUriValid(uri: Uri): Boolean = tagCoverManager.isTagCoverUriValid(uri)
 
     // 批量添加/移除标签（委托给 TagViewModelNew）
     fun addSelectedTagsToImages() {
@@ -1176,105 +1022,28 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     val showCreateAlbumDialog: Boolean
         get() = uiStateManager.isCreateAlbumDialogVisible
     
-    // 初始化
+    // 初始化（启动编排委托到 StartupCoordinator，见 ADR 0022 ⑤1）
+    private val startupCoordinator = com.example.yumoflatimagemanager.startup.StartupCoordinator(
+        context = context,
+        scope = viewModelScope,
+        mediaContentManager = mediaContentManager,
+        isColdStart = isColdStart,
+        tagsFlow = tagsFlow,
+        host = object : com.example.yumoflatimagemanager.startup.StartupCoordinator.StartupHost {
+            override fun clearScrollPositionOnAppRestart() = this@MainViewModel.clearScrollPositionOnAppRestart()
+            override fun restoreTagStates() { _tagViewModel.restoreAllTagStates() }
+            override fun updateGridColumnCountForOrientation() = this@MainViewModel.updateAlbumsGridColumnCountForOrientation()
+            override fun loadWatermarkPresets() = watermarkOps.loadWatermarkPresets()
+            override fun invalidateTagStructureCache() = this@MainViewModel.invalidateTagStructureCache()
+            override suspend fun pruneStaleTagCovers() = this@MainViewModel.pruneStaleTagCovers()
+            override fun updateAlbumsFromCache(albums: List<Album>) = this@MainViewModel.updateAlbumsFromCache(albums)
+            override fun loadAlbumData() = this@MainViewModel.loadAlbumData()
+            override suspend fun saveCacheAndWarmup() = this@MainViewModel.saveCacheAndWarmup()
+        }
+    )
+
     init {
-        com.example.yumoflatimagemanager.startup.StartupPerformanceMonitor.startStage("MainViewModel初始化")
-        
-        // 初始化启动缓存管理器
-        com.example.yumoflatimagemanager.startup.StartupCacheManager.initialize(context)
-        
-        // 冷启动时清除滚动位置，热启动时保持
-        if (isColdStart) {
-            clearScrollPositionOnAppRestart()
-        }
-        
-        // 恢复所有标签状态
-        _tagViewModel.restoreAllTagStates()
-        
-        // 初始化主页面网格列数
-        updateAlbumsGridColumnCountForOrientation()
-        
-        // 初始化水印功能
-        watermarkOps.loadWatermarkPresets()
-        
-        // 设置媒体变化监听器
-        mediaContentManager.setMediaChangeListener(object : MediaContentManager.MediaChangeListener {
-            override fun onMediaChanged() {
-                // 媒体内容变化时，在IO线程预加载私密内容再在主线程刷新相册数据
-                viewModelScope.launch {
-                    withContext(Dispatchers.IO) {
-                        val privateIds = com.example.yumoflatimagemanager.secure.SecureModeManager.getPrivateAlbumIds(context)
-                        if (privateIds.isNotEmpty()) {
-                            mediaContentManager.loadPrivateContent(context, privateIds)
-                        } else if (mediaContentManager.privateAlbums.isNotEmpty()) {
-                            mediaContentManager.loadPrivateContent(context, emptyList())
-                        }
-                    }
-                    withContext(Dispatchers.Main) {
-                        loadAlbumData()
-                    }
-                }
-            }
-        })
-        
-        // 标签结构变化即失效结构缓存（DB 层 flow：任何增删改/引用/移动/refresh 自动触发，保证不脏读）
-        viewModelScope.launch {
-            try {
-                tagsFlow.drop(1).collect { invalidateTagStructureCache() }
-            } catch (e: Exception) {
-                android.util.Log.e("MainViewModel", "标签结构监听失效异常: ${e.message}")
-            }
-        }
-
-        // 启动后稍等标签就绪，扫一次清理残留封面 key（防 tagCoverUris 堆积）
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                delay(3000)
-                pruneStaleTagCovers()
-            } catch (e: Exception) {
-                android.util.Log.e("MainViewModel", "启动清理过期标签封面异常: ${e.message}")
-            }
-        }
-
-        // 异步初始化：串行执行 加载缓存 → 初始化媒体 → 更新UI
-        // 消除原来 loadCacheDataSync 和 initialize 并行导致的竞态条件
-        viewModelScope.launch(Dispatchers.IO) {
-            // 第一步：加载缓存（快速显示）
-            try {
-                val cachedAlbums = com.example.yumoflatimagemanager.startup.StartupCacheManager.loadAlbumsCache()
-                if (cachedAlbums != null && cachedAlbums.isNotEmpty()) {
-                    withContext(Dispatchers.Main) {
-                        updateAlbumsFromCache(cachedAlbums)
-                    }
-                    android.util.Log.d("MainViewModel", "缓存加载并显示成功，共${cachedAlbums.size}个相册")
-                } else {
-                    android.util.Log.d("MainViewModel", "没有可用的缓存数据")
-                }
-            } catch (e: Exception) {
-                android.util.Log.e("MainViewModel", "加载缓存失败: ${e.message}")
-            }
-
-            // 第二步：保证初始化媒体管理器
-            try {
-                mediaContentManager.initialize()
-                android.util.Log.d("MainViewModel", "媒体管理器初始化完成")
-            } catch (e: Exception) {
-                android.util.Log.e("MainViewModel", "媒体管理器初始化失败: ${e.message}")
-            }
-
-            // 第三步：始终用最新数据更新UI（覆盖缓存，消除竞态）
-            withContext(Dispatchers.Main) {
-                android.util.Log.d("MainViewModel", "加载最新相册数据到UI")
-                loadAlbumData()
-
-                // 后台保存缓存 + 预热
-                viewModelScope.launch(Dispatchers.IO) {
-                    saveCacheAndWarmup()
-                }
-            }
-        }
-        
-        com.example.yumoflatimagemanager.startup.StartupPerformanceMonitor.endStage("MainViewModel初始化")
+        startupCoordinator.initialize()
     }
 
     /**
