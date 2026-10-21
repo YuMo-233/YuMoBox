@@ -1921,411 +1921,51 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         uiStateManager.showMoveDialog()
     }
     
-    /**
-     * 删除选中的相册
-     */
-    fun deleteSelectedAlbums() {
-        // 获取选中的相册
-        val selectedAlbums = selectionManager.selectedAlbums
-        
-        // 删除每个选中的相册
-        selectedAlbums.forEach {
-            albumManager.deleteAlbum(it)
-        }
-        
-        // 清除选中状态
-        selectionManager.clearSelection()
-        selectionManager.toggleSelectionMode()
-        
-        // 刷新相册列表
-        loadAlbumData()
-    }
-    
-    /**
-     * 创建新相册
-     */
-    fun createNewAlbum(name: String) {
-        albumManager.createAlbum(name)
-        uiStateManager.hideCreateAlbumDialog()
-    }
-    
-    /**
-     * 检查是否可以重命名选中的相册
-     * 条件：只选中了一个相册，且不是主要相册
-     */
-    fun canRenameSelectedAlbum(): Boolean {
-        val selectedAlbums = selectionManager.selectedAlbums
-        // 只选中了一个相册，且不是主要相册
-        return selectedAlbums.size == 1 && selectedAlbums[0].type == com.example.yumoflatimagemanager.data.AlbumType.CUSTOM
-    }
-    
-    /**
-     * 获取选中的自定义相册（如果有且只有一个）
-     */
-    fun getSingleSelectedCustomAlbum(): Album? {
-        val selectedAlbums = selectionManager.selectedAlbums
-        if (selectedAlbums.size == 1 && selectedAlbums[0].type == com.example.yumoflatimagemanager.data.AlbumType.CUSTOM) {
-            return selectedAlbums[0]
-        }
-        return null
-    }
+    // ==================== 相册元数据与配置（委托到 albumMetaManager，见 ADR 0022 ⑤3a） ====================
 
-    /**
-     * 获取相册在系统中的实际详细路径
-     * @param albumId 相册ID，通常是文件夹名称或路径
-     * @return 相册的实际系统路径，如果无法获取则返回null
-     */
-    fun getAlbumRealPath(albumId: String): String? {
-        return AlbumPathManager.getAlbumRealPath(context, albumId)
-    }
+    private val albumMetaManager =
+        com.example.yumoflatimagemanager.feature.album.manager.AlbumMetadataManager(
+            context = context,
+            scope = viewModelScope,
+            mediaContentManager = mediaContentManager,
+            albumManager = albumManager,
+            selectionManager = selectionManager,
+            uiStateManager = uiStateManager,
+            ensurePermissionForFileOps = { ensureManageAllFilesPermissionForFileOps() },
+            orientationProvider = { getCurrentOrientation() },
+            onLoadAlbumData = { loadAlbumData() },
+            onLoadAlbumImages = { album -> loadAlbumImages(album) },
+            onInvalidateFilterCache = { filterEngine.invalidateCache() },
+            onGetFirstMediaUriForTag = { tagId, sortConfig -> getFirstMediaUriForTag(tagId, sortConfig) },
+            mainAlbumsProvider = { mainAlbums },
+            onMainAlbumsChanged = { albums -> mainAlbums = albums },
+            customAlbumsProvider = { customAlbums },
+            onCustomAlbumsChanged = { albums -> customAlbums = albums },
+            tagCoverUrisProvider = { tagCoverUris },
+            onTagCoverUrisChanged = { uris -> tagCoverUris = uris },
+            onGridColumnCountChanged = { value -> gridColumnCount = value },
+            onAlbumsGridColumnCountChanged = { value -> albumsGridColumnCount = value }
+        )
 
-    /**
-     * 验证相册路径是否有效
-     * @param path 要验证的路径
-     * @return 路径是否有效
-     */
-    fun isValidAlbumPath(path: String?): Boolean {
-        return AlbumPathManager.isValidAlbumPath(path)
-    }
-
-    /**
-     * 格式化相册路径，确保路径格式一致
-     * @param path 要格式化的路径
-     * @return 格式化后的路径
-     */
-    fun formatAlbumPath(path: String?): String? {
-        return AlbumPathManager.formatAlbumPath(path)
-    }
-
-    /**
-     * 从路径中提取相册的显示名称
-     * @param path 相册路径
-     * @return 相册的显示名称
-     */
-    fun getAlbumDisplayNameFromPath(path: String?): String {
-        return AlbumPathManager.getAlbumDisplayNameFromPath(path)
-    }
-    
-    /**
-     * 重命名相册
-     * @param album 要重命名的相册
-     * @param newName 新的相册名称
-     * @return 是否重命名成功
-     */
-    fun renameAlbum(album: Album, newName: String): Boolean {
-        if (album.type != com.example.yumoflatimagemanager.data.AlbumType.CUSTOM) {
-            return false
-        }
-        
-        if (!ensureManageAllFilesPermissionForFileOps()) {
-            return false
-        }
-
-        // 获取相册的实际文件系统路径
-        val albumPath = getAlbumRealPath(album.id)
-
-        // 如果无法获取相册路径，无法执行实际重命名
-        if (albumPath == null) {
-            return false
-        }
-
-        // 保存原始相册名称，用于可能的恢复操作
-        val originalName = album.name
-        val originalId = album.id
-
-        // 立即更新UI - 先显示新名称，提高用户体验
-        val appRenamed = albumManager.renameAlbum(album, newName)
-
-        if (appRenamed) {
-            // 清除选中状态
-            selectionManager.clearSelection()
-            selectionManager.toggleSelectionMode()
-
-            // 在后台线程执行文件系统重命名和媒体库扫描
-            viewModelScope.launch {
-                try {
-                    // 执行实际的文件系统重命名操作
-                    val fileSystemRenamed = FileRenameManager.renameFolder(context, albumPath, newName)
-
-                    if (!fileSystemRenamed) {
-                        // 文件系统重命名失败，恢复原来的相册名称
-                        withContext(Dispatchers.Main) {
-                            // 创建一个临时相册对象用于恢复名称
-                            val tempAlbum = Album(
-                                id = originalId,
-                                name = originalName,
-                                coverImage = album.coverImage,
-                                coverUri = album.coverUri,
-                                count = album.count,
-                                type = album.type,
-                                sortConfig = album.sortConfig
-                            )
-                            albumManager.renameAlbum(tempAlbum, originalName) // 恢复原来的名称
-                            loadAlbumData() // 重新加载相册数据
-                        }
-                    } else {
-                        // 文件系统重命名成功，使用防抖异步更新媒体内容
-                        withContext(Dispatchers.Main) {
-                            mediaContentManager.loadAllMediaAsync()
-                        }
-                    }
-                } catch (e: Exception) {
-                    // 处理可能的异常，恢复原来的相册名称
-                    withContext(Dispatchers.Main) {
-                        // 创建一个临时相册对象用于恢复名称
-                        val tempAlbum = Album(
-                            id = originalId,
-                            name = originalName,
-                            coverImage = album.coverImage,
-                            coverUri = album.coverUri,
-                            count = album.count,
-                            type = album.type,
-                            sortConfig = album.sortConfig
-                        )
-                        albumManager.renameAlbum(tempAlbum, originalName) // 恢复原来的名称
-                        loadAlbumData() // 重新加载相册数据
-                    }
-                }
-            }
-        }
-
-        return appRenamed
-    }
-    
-    /**
-     * 检查是否可以编辑选中的相册（选中单个分类相册）
-     */
-    fun canEditSelectedAlbum(): Boolean {
-        val selectedAlbums = selectionManager.selectedAlbums
-        return selectedAlbums.size == 1 && selectedAlbums[0].type == AlbumType.GROUPED
-    }
-
-    /**
-     * 保存分类相册的子相册ID列表
-     */
-    fun saveGroupedAlbumChildIds(ids: List<String>) {
-        val config = ConfigManager.readAlbumConfig()
-        config.groupedAlbumChildIds.clear()
-        config.groupedAlbumChildIds.addAll(ids)
-        ConfigManager.writeAlbumConfig(config)
-        loadAlbumData()
-        android.widget.Toast.makeText(context, "分类相册已保存", android.widget.Toast.LENGTH_SHORT).show()
-    }
-
-    /**
-     * 读取分类相册的子相册ID列表
-     */
-    fun getGroupedAlbumChildIds(): List<String> {
-        return ConfigManager.readAlbumConfig().groupedAlbumChildIds.toList()
-    }
-
-    /**
-     * 更新相册排序配置
-     */
-    fun updateAlbumSortConfig(album: Album, sortConfig: SortConfig) {
-        // 更新相册的排序配置
-        val updatedAlbum = albumManager.updateAlbumSortConfig(album, sortConfig)
-        
-        // 从配置文件读取当前相册配置
-        val albumConfig = ConfigManager.readAlbumConfig()
-        // 更新相册排序配置
-        albumConfig.sortConfigs[album.id] = sortConfig
-        // 保存回配置文件
-        ConfigManager.writeAlbumConfig(albumConfig)
-        
-        // 清除过滤缓存，确保排序变更后重新计算
-        filterEngine.invalidateCache()
-        
-        // 重新加载相册图片
-        loadAlbumImages(updatedAlbum)
-
-        // 排序变更后，重新计算相册封面并更新主界面
-        recomputeAlbumCover(album, sortConfig)
-    }
-
-    /**
-     * 排序变更时重新计算相册封面并更新主界面
-     */
-    private fun recomputeAlbumCover(album: Album, sortConfig: SortConfig) {
-        viewModelScope.launch {
-            val newCoverUri = withContext(Dispatchers.IO) {
-                try {
-                    when {
-                        album.id.startsWith("tag_") -> {
-                            val tagId = album.id.removePrefix("tag_").toLongOrNull()
-                            if (tagId != null) getFirstMediaUriForTag(tagId, sortConfig) else null
-                        }
-                        album.type == AlbumType.GROUPED -> {
-                            val config = ConfigManager.readAlbumConfig()
-                            val childIds = config.groupedAlbumChildIds
-                            val childAlbums = mediaContentManager.albums.filter { it.id in childIds }
-                            val allChildMedia = mutableListOf<com.example.yumoflatimagemanager.data.ImageItem>()
-                            for (child in childAlbums) {
-                                allChildMedia.addAll(mediaContentManager.getImagesByAlbumId(child.id, sortConfig))
-                            }
-                            com.example.yumoflatimagemanager.media.MediaCoverHelper.getBestCoverFromMediaList(
-                                context, allChildMedia, sortConfig
-                            ).first
-                        }
-                        else -> {
-                            val images = mediaContentManager.getImagesByAlbumId(album.id, sortConfig)
-                            com.example.yumoflatimagemanager.media.MediaCoverHelper.getBestCoverFromMediaList(
-                                context, images, sortConfig
-                            ).first
-                        }
-                    }
-                } catch (e: Exception) {
-                    null
-                }
-            }
-
-            if (newCoverUri != null) {
-                if (album.id.startsWith("tag_")) {
-                    val tagId = album.id.removePrefix("tag_").toLongOrNull()
-                    if (tagId != null) {
-                        tagCoverUris = tagCoverUris + (tagId to newCoverUri)
-                        val cfg = ConfigManager.readAlbumConfig()
-                        cfg.tagCoverUris[album.id] = newCoverUri.toString()
-                        ConfigManager.writeAlbumConfig(cfg)
-                    }
-                } else {
-                    when (album.type) {
-                        AlbumType.MAIN, AlbumType.GROUPED -> {
-                            mainAlbums = mainAlbums.map {
-                                if (it.id == album.id) it.copy(coverUri = newCoverUri) else it
-                            }
-                        }
-                        else -> {
-                            customAlbums = customAlbums.map {
-                                if (it.id == album.id) it.copy(coverUri = newCoverUri) else it
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /**
-     * 更新虚拟相册（标签相册）的排序封面缓存
-     * 供 TagVirtualAlbumScreen 排序变更时调用
-     */
-    fun updateVirtualAlbumCover(tagId: Long, sortConfig: SortConfig) {
-        viewModelScope.launch {
-            val newCoverUri = withContext(Dispatchers.IO) {
-                try {
-                    getFirstMediaUriForTag(tagId, sortConfig)
-                } catch (e: Exception) { null }
-            }
-            if (newCoverUri != null) {
-                tagCoverUris = tagCoverUris + (tagId to newCoverUri)
-                val albumConfig = ConfigManager.readAlbumConfig()
-                albumConfig.tagCoverUris["tag_$tagId"] = newCoverUri.toString()
-                ConfigManager.writeAlbumConfig(albumConfig)
-            }
-        }
-    }
-
-    /**
-     * 设置相册列表的排序配置
-     */
-    fun setAlbumsSortConfig(sortConfig: SortConfig) {
-        // 从配置文件读取当前相册配置
-        val albumConfig = ConfigManager.readAlbumConfig()
-        // 更新相册列表排序配置
-        albumConfig.albumsSortConfig = sortConfig
-        // 保存回配置文件
-        ConfigManager.writeAlbumConfig(albumConfig)
-        
-        // 重新加载相册数据以应用排序
-        loadAlbumData()
-    }
-    
-    /**
-     * 更新主要相册排序配置
-     */
-    fun updateMainAlbumsSortConfig(sortConfig: SortConfig) {
-        // 从配置文件读取当前相册配置
-        val albumConfig = ConfigManager.readAlbumConfig()
-        // 更新主要相册排序配置
-        albumConfig.mainAlbumsSortConfig = sortConfig
-        // 保存回配置文件
-        ConfigManager.writeAlbumConfig(albumConfig)
-        
-        // 重新加载相册数据以应用排序
-        loadAlbumData()
-    }
-    
-    /**
-     * 更新我的相册排序配置
-     */
-    fun updateAlbumsSortConfig(sortConfig: SortConfig) {
-        setAlbumsSortConfig(sortConfig)
-    }
-    
-    /**
-     * 更新相册网格列数配置
-     */
-    fun updateAlbumGridColumns(album: Album, columns: Int) {
-        // 确保列数在有效范围内
-        val validColumns = columns.coerceIn(2, 8)
-        
-        // 更新当前网格列数
-        gridColumnCount = validColumns
-        
-        // 从配置文件读取当前相册配置
-        val albumConfig = ConfigManager.readAlbumConfig()
-        // 获取或创建该相册的网格列数配置
-        val currentGridColumns = albumConfig.gridColumns[album.id] 
-            ?: com.example.yumoflatimagemanager.data.OrientationGridColumns()
-        
-        // 根据当前屏幕方向更新对应的列数
-        val orientation = getCurrentOrientation()
-        when (orientation) {
-            android.content.res.Configuration.ORIENTATION_LANDSCAPE -> {
-                currentGridColumns.landscape = validColumns
-            }
-            else -> {
-                currentGridColumns.portrait = validColumns
-            }
-        }
-        
-        // 更新相册网格列数配置
-        albumConfig.gridColumns[album.id] = currentGridColumns
-        // 保存回配置文件
-        ConfigManager.writeAlbumConfig(albumConfig)
-        
-        // 强制重新加载相册图片，以适应新的网格列数
-        loadAlbumImages(album)
-    }
-    
-    /**
-     * 更新主页面相册列表网格列数配置
-     */
-    fun updateAlbumsGridColumns(columns: Int) {
-        // 确保列数在有效范围内
-        val validColumns = columns.coerceIn(2, 8)
-        
-        // 更新当前主页面网格列数
-        albumsGridColumnCount = validColumns
-        
-        // 从配置文件读取当前相册配置
-        val albumConfig = ConfigManager.readAlbumConfig()
-        
-        // 根据当前屏幕方向更新对应的列数
-        val orientation = getCurrentOrientation()
-        when (orientation) {
-            android.content.res.Configuration.ORIENTATION_LANDSCAPE -> {
-                albumConfig.albumsGridColumns.landscape = validColumns
-            }
-            else -> {
-                albumConfig.albumsGridColumns.portrait = validColumns
-            }
-        }
-        
-        // 保存回配置文件
-        ConfigManager.writeAlbumConfig(albumConfig)
-    }
+    fun deleteSelectedAlbums() = albumMetaManager.deleteSelectedAlbums()
+    fun createNewAlbum(name: String) = albumMetaManager.createNewAlbum(name)
+    fun canRenameSelectedAlbum(): Boolean = albumMetaManager.canRenameSelectedAlbum()
+    fun getSingleSelectedCustomAlbum(): Album? = albumMetaManager.getSingleSelectedCustomAlbum()
+    fun canEditSelectedAlbum(): Boolean = albumMetaManager.canEditSelectedAlbum()
+    fun getAlbumRealPath(albumId: String): String? = albumMetaManager.getAlbumRealPath(albumId)
+    fun isValidAlbumPath(path: String?): Boolean = albumMetaManager.isValidAlbumPath(path)
+    fun formatAlbumPath(path: String?): String? = albumMetaManager.formatAlbumPath(path)
+    fun getAlbumDisplayNameFromPath(path: String?): String = albumMetaManager.getAlbumDisplayNameFromPath(path)
+    fun renameAlbum(album: Album, newName: String): Boolean = albumMetaManager.renameAlbum(album, newName)
+    fun saveGroupedAlbumChildIds(ids: List<String>) = albumMetaManager.saveGroupedAlbumChildIds(ids)
+    fun getGroupedAlbumChildIds(): List<String> = albumMetaManager.getGroupedAlbumChildIds()
+    fun updateAlbumSortConfig(album: Album, sortConfig: SortConfig) = albumMetaManager.updateAlbumSortConfig(album, sortConfig)
+    fun updateVirtualAlbumCover(tagId: Long, sortConfig: SortConfig) = albumMetaManager.updateVirtualAlbumCover(tagId, sortConfig)
+    fun setAlbumsSortConfig(sortConfig: SortConfig) = albumMetaManager.setAlbumsSortConfig(sortConfig)
+    fun updateMainAlbumsSortConfig(sortConfig: SortConfig) = albumMetaManager.updateMainAlbumsSortConfig(sortConfig)
+    fun updateAlbumsSortConfig(sortConfig: SortConfig) = albumMetaManager.updateAlbumsSortConfig(sortConfig)
+    fun updateAlbumGridColumns(album: Album, columns: Int) = albumMetaManager.updateAlbumGridColumns(album, columns)
+    fun updateAlbumsGridColumns(columns: Int) = albumMetaManager.updateAlbumsGridColumns(columns)
     
     /**
      * 处理返回按钮点击
