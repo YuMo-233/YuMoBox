@@ -16,7 +16,7 @@ import net.sourceforge.pinyin4j.PinyinHelper
  *
  * 搜索能力（沿用旧评分矩阵）：
  * - 拼音全拼（"zhongwen" → "中文"）、前缀、子串
- * - 首字母缩写（"zw" → "中文"）
+ * - 首字母缩写（"zw" → "中文"），且三档排序：紧邻 > 隔分隔符相邻 > 跳字（ADR 0021）
  * - 部分拼音模糊匹配（"zhonw" → "中文"）
  * - 多关键词 OR 匹配 + 按词序编码的排序
  *
@@ -25,11 +25,36 @@ import net.sourceforge.pinyin4j.PinyinHelper
 object PinyinUtils {
 
     private const val SCORE_NO_MATCH = 0
-    private const val SCORE_FIRST_LETTER = 100
+    // 首字母三档（ADR 0021）：连词 > 跨分隔符连词 > 跳字。三档各自带"档内扣分上限"，
+    // 保证档位永远压得住档内位置——否则一个超长标签名里靠后的紧邻命中会被短名字的跳字命中反超。
+    private const val SCORE_LETTER_ADJACENT = 100 // 首字母紧邻（不含分隔符）
+    private const val SCORE_LETTER_ACROSS_SEPARATOR = 70 // 首字母之间夹着分隔符（/ ； | 等）
+    private const val SCORE_LETTER_SCATTERED = 50 // 首字母跳字（中间空过了别的字）
+    private const val SCORE_LETTER_FLOOR = 20 // 跳字档下限，永不跌破（0 是"不匹配"）
+    private const val MAX_PENALTY_ADJACENT = SCORE_LETTER_ADJACENT - SCORE_LETTER_ACROSS_SEPARATOR - 1
+    private const val MAX_PENALTY_ACROSS = SCORE_LETTER_ACROSS_SEPARATOR - SCORE_LETTER_SCATTERED - 1
     private const val SCORE_PARTIAL_PINYIN = 500
     private const val SCORE_FULL_PINYIN_PREFIX = 1000
     private const val SCORE_EXACT_PINYIN = 2000
     private const val TERM_GROUP_WEIGHT = 10000
+
+    /**
+     * 分隔符白名单（ADR 0021）：标签名里起切段作用、本身不承担读音的符号。
+     * 只收"看上去就在分段"的四族，按符号逐个人工收录——不按"是否为标点"泛化：
+     * 连接符（- _ ~ + &）、括号（【】「」()）、句读问叹（。？！）、# 与装饰图形（★☆♥）、
+     * 以及全部 emoji 一律**不算**分隔符，它们按普通格子参与"跳字"判定。
+     * 空白也不在白名单里：标签名本身禁止空白（TagCrudManager.validateTagName）。
+     */
+    private val TAG_SEPARATORS: Set<Char> = setOf(
+        // 斜杠竖线
+        '/', '\\', '／', '＼', '｜', '|', '丨', '¦',
+        // 分号冒号
+        ';', '；', ':', '：',
+        // 逗号顿号
+        ',', '，', '、',
+        // 间隔号
+        '·', '・', '‧'
+    )
 
     // ============ HanLP 引擎就绪状态（后台预热后置 true，未就绪自动退回 pinyin4j） ============
 
@@ -61,24 +86,63 @@ object PinyinUtils {
 
     /**
      * 一个文本的两种拼音变体：hanlp（上下文消歧，可为 null）与 pinyin4j 单读音兜底。
-     * 每个变体是"与原文本逐字符对齐"的拼音数组，保证后续首字母/子串/混合匹配逻辑一致。
+     * 每个变体预先压成 [PinyinForm]（全拼串 + 首字母链），搜索时只剩字符串扫描。
      */
-    private data class PinyinVariants(
+    private class PinyinVariants(
         val hanlp: Array<String>?,
         val fallback: Array<String>
     ) {
-        // 数组相等用 contentEquals 而非 equals，避免缓存 key 误判
-        override fun equals(other: Any?): Boolean {
-            if (this === other) return true
-            if (other !is PinyinVariants) return false
-            return (hanlp?.contentEquals(other.hanlp) ?: (other.hanlp == null)) &&
-                fallback.contentEquals(other.fallback)
-        }
+        val hanlpForm: PinyinForm? = hanlp?.let { PinyinForm.of(it) }
+        val fallbackForm: PinyinForm = PinyinForm.of(fallback)
+    }
 
-        override fun hashCode(): Int {
-            var result = hanlp?.contentHashCode() ?: 0
-            result = 31 * result + fallback.contentHashCode()
-            return result
+    /**
+     * 首字母链（ADR 0021）：把"逐字符对齐的拼音数组"压成只含有读音格子的序列，
+     * **分隔符不占坑**——`布料/褶皱` 的链是 `blzz` 而不是 `bl/zz`。
+     * `slots[i]` 是第 i 个字母在原始数组里的下标，用来回算"两个字母之间夹了几个分隔符"，
+     * 从而把"紧邻 / 隔符号相邻 / 跳字"分成三档而不重复计账。
+     */
+    private class LetterChain(
+        val letters: String,
+        private val slots: IntArray,
+        private val separatorSlots: BooleanArray
+    ) {
+        /** 第 [from] 个与第 [to] 个字母之间（不含两端）夹着的分隔符个数。 */
+        fun crossedSeparators(from: Int, to: Int): Int {
+            if (to <= from) return 0
+            var count = 0
+            for (i in slots[from] + 1 until slots[to]) {
+                if (separatorSlots[i]) count++
+            }
+            return count
+        }
+    }
+
+    /** 一个拼音变体的搜索形态：全拼串（含分隔符，全拼匹配不允许跨分隔符）+ 首字母链。 */
+    private class PinyinForm(
+        val full: String,
+        val chain: LetterChain
+    ) {
+        companion object {
+            fun of(chars: Array<String>): PinyinForm {
+                val letters = StringBuilder(chars.size)
+                val slots = IntArray(chars.size)
+                val separatorSlots = BooleanArray(chars.size)
+                var letterCount = 0
+                chars.forEachIndexed { index, syllable ->
+                    val isSeparator = syllable.length == 1 && syllable[0] in TAG_SEPARATORS
+                    separatorSlots[index] = isSeparator
+                    if (!isSeparator) {
+                        // 逐字符小写化（不用整串 lowercase）以保证 slots 下标仍与 chars 一一对应
+                        letters.append(syllable[0].lowercaseChar())
+                        slots[letterCount++] = index
+                    }
+                }
+                return PinyinForm(
+                    full = chars.joinToString("").lowercase(),
+                    chain = LetterChain(letters.toString(), slots.copyOf(letterCount), separatorSlots)
+                )
+            }
         }
     }
 
@@ -115,24 +179,19 @@ object PinyinUtils {
 
         val variants = getVariants(text)
         var best: PinyinMatchResult? = null
-        val hanlpFull = variants.hanlp?.let { chars ->
-            val full = chars.joinToString("").lowercase()
-            val first = chars.map { it.first() }.joinToString("").lowercase()
-            full to first
-        }
-        val fallbackFull = variants.fallback.joinToString("").lowercase()
-        val fallbackLetters = variants.fallback.map { it.first() }.joinToString("").lowercase()
+        val hanlpForm = variants.hanlpForm
+        val fallbackForm = variants.fallbackForm
 
         // 2. HanLP 语境读音变体（如果有）：走完整评分矩阵。
         //    语境读音唯一且正确，前缀/子串/首字母/混合都不引入歧义噪声，全部放行。
-        if (hanlpFull != null) {
-            best = scoreVariant(hanlpFull.first, hanlpFull.second, queryLower)
+        if (hanlpForm != null) {
+            best = scoreVariant(hanlpForm, queryLower)
         }
 
-        if (hanlpFull == null) {
+        if (hanlpForm == null) {
             // 3a. HanLP 无语境变体（引擎未就绪 / 含它读不出的生僻字）：
             //     整串没有"正确读音"可依，退回 pinyin4j 完整矩阵 = 旧行为，保证搜索能力不回退
-            val r = scoreVariant(fallbackFull, fallbackLetters, queryLower)
+            val r = scoreVariant(fallbackForm, queryLower)
             if (r != null && (best == null || r.score > best.score)) best = r
         } else {
             // 3b. HanLP 能定音时，pinyin4j 兑底只放行一条不会串词的通道：精确全拼。
@@ -140,7 +199,7 @@ object PinyinUtils {
             //     首字母缩写只认语境读音（HanLP 变体里已放行，如 重庆→cq），绝不认 pinyin4j 那套
             //     （重庆→zq、银行→yx 不命中）；前缀/子串/混合同理禁用——否则"行"的 xing 读音会
             //     以子串形式把"银行"(语境 yinhang) 带入 xing / x 查询，违背语境消歧意图。
-            if (fallbackFull == queryLower) {
+            if (fallbackForm.full == queryLower) {
                 best = PinyinMatchResult(true, SCORE_EXACT_PINYIN, 0)
             }
         }
@@ -209,7 +268,8 @@ object PinyinUtils {
     // ============ 内部实现 ============
 
     /** 沿用旧评分矩阵的各级匹配，返回命中结果；全不命中返回 null。 */
-    private fun scoreVariant(fullPinyin: String, firstLetters: String, queryLower: String): PinyinMatchResult? {
+    private fun scoreVariant(form: PinyinForm, queryLower: String): PinyinMatchResult? {
+        val fullPinyin = form.full
         // 完全匹配拼音
         if (fullPinyin == queryLower) {
             return PinyinMatchResult(true, SCORE_EXACT_PINYIN, 0)
@@ -218,22 +278,58 @@ object PinyinUtils {
         if (fullPinyin.startsWith(queryLower)) {
             return PinyinMatchResult(true, SCORE_FULL_PINYIN_PREFIX, 0)
         }
-        // 拼音子串匹配
+        // 拼音子串匹配（全拼串里分隔符自身占位，因此子串天然不可能跨分隔符）
         val pinyinPos = fullPinyin.indexOf(queryLower)
         if (pinyinPos >= 0) {
             return PinyinMatchResult(true, SCORE_PARTIAL_PINYIN - pinyinPos, pinyinPos)
         }
-        // 首字母缩写匹配
-        val letterPos = fuzzyMatch(firstLetters, queryLower)
-        if (letterPos >= 0) {
-            return PinyinMatchResult(true, SCORE_FIRST_LETTER - letterPos, letterPos)
-        }
+        // 首字母缩写匹配（三档：紧邻 / 隔符号相邻 / 跳字）
+        lettersHit(form.chain, queryLower)?.let { return it }
         // 混合匹配（拼音前缀 + 剩余首字母）
-        val mixedScore = mixedPinyinMatch(fullPinyin, firstLetters, queryLower)
+        val mixedScore = mixedPinyinMatch(fullPinyin, form.chain.letters, queryLower)
         if (mixedScore > 0) {
             return PinyinMatchResult(true, mixedScore, 0)
         }
         return null
+    }
+
+    /**
+     * 首字母命中打分（ADR 0021：连词优先于分隔，分隔优先于跳字）。
+     *
+     * 1. **紧邻**：字母在链里逐个挨着、中间无分隔符 → [SCORE_LETTER_ADJACENT]，按位置扣分（上限 29）
+     * 2. **隔符号相邻**：字母挨着但中间夹着分隔符 → [SCORE_LETTER_ACROSS_SEPARATOR]，按位置 + 跨符号数扣分（上限 19）
+     * 3. **跳字**：字母作为子序列命中但不相邻 → [SCORE_LETTER_SCATTERED]，按位置 + 2×跨度扣分，下限 20
+     *
+     * 搜索 `bz` 时"抱枕"(bz 紧邻) 落在第 1 档、"布料/褶皱"(blzz 跳过 l) 落在第 3 档，
+     * 从而不再像旧实现那样并列 100 分、退化成列表原始顺序。
+     */
+    private fun lettersHit(chain: LetterChain, query: String): PinyinMatchResult? {
+        val letters = chain.letters
+        var best: PinyinMatchResult? = null
+
+        // 第 1/2 档：连续命中。同一查询可能在名字里出现多次，取"档更高、位置更前"的那一次。
+        var from = 0
+        while (true) {
+            val pos = letters.indexOf(query, from)
+            if (pos < 0) break
+            val crossed = chain.crossedSeparators(pos, pos + query.length - 1)
+            val score = if (crossed == 0) {
+                SCORE_LETTER_ADJACENT - pos.coerceAtMost(MAX_PENALTY_ADJACENT)
+            } else {
+                SCORE_LETTER_ACROSS_SEPARATOR - (pos + crossed).coerceAtMost(MAX_PENALTY_ACROSS)
+            }
+            val hit = PinyinMatchResult(true, score, pos)
+            if (best == null || hit.score > best.score) best = hit
+            from = pos + 1
+        }
+        if (best != null) return best
+
+        // 第 3 档：跳字命中（子序列），跨度越大扣得越狠
+        val span = subsequenceSpan(letters, query) ?: return null
+        val gap = span.last - span.first + 1 - query.length
+        val penalty = (span.first + 2 * gap)
+            .coerceAtMost(SCORE_LETTER_SCATTERED - SCORE_LETTER_FLOOR)
+        return PinyinMatchResult(true, SCORE_LETTER_SCATTERED - penalty, span.first)
     }
 
     private fun getVariants(text: String): PinyinVariants {
@@ -251,7 +347,7 @@ object PinyinUtils {
         val effective = if (variants.hanlp != null &&
             variants.hanlp.contentEquals(variants.fallback)
         ) {
-            variants.copy(hanlp = null)
+            PinyinVariants(hanlp = null, fallback = variants.fallback)
         } else {
             variants
         }
@@ -328,16 +424,24 @@ object PinyinUtils {
         return result.toTypedArray()
     }
 
-    private fun fuzzyMatch(target: String, query: String): Int {
+    /**
+     * 子序列匹配：按顺序逐个找字符，返回"首个命中位置 ~ 末个命中位置"。
+     * 不命中返回 null。跨度（last - first + 1）是"跳字档"扣分的依据。
+     */
+    private class Span(val first: Int, val last: Int)
+
+    private fun subsequenceSpan(target: String, query: String): Span? {
         var targetIdx = 0
         var firstPos = -1
+        var lastPos = -1
         for (qChar in query) {
             val pos = target.indexOf(qChar, targetIdx)
-            if (pos < 0) return -1
+            if (pos < 0) return null
             if (firstPos < 0) firstPos = pos
+            lastPos = pos
             targetIdx = pos + 1
         }
-        return firstPos
+        return Span(firstPos, lastPos)
     }
 
     private fun mixedPinyinMatch(fullPinyin: String, firstLetters: String, query: String): Int {
@@ -351,7 +455,7 @@ object PinyinUtils {
                 if (remaining.isEmpty()) {
                     return SCORE_PARTIAL_PINYIN - pinyinPos
                 }
-                val letterMatchPos = fuzzyMatch(firstLetters, remaining)
+                val letterMatchPos = subsequenceSpan(firstLetters, remaining)?.first ?: -1
                 if (letterMatchPos >= 0) {
                     return SCORE_PARTIAL_PINYIN - pinyinPos - letterMatchPos
                 }
