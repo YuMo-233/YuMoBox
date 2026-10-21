@@ -969,10 +969,6 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
         _tagFlashRed = emptySet()
     }
     
-    // 移动对话框是否显示
-    val showMoveDialog: Boolean
-        get() = uiStateManager.isMoveDialogVisible
-    
     // 创建相册对话框是否显示
     val showCreateAlbumDialog: Boolean
         get() = uiStateManager.isCreateAlbumDialogVisible
@@ -1617,29 +1613,23 @@ class MainViewModel(private val context: Context, isColdStart: Boolean = false) 
     /**
      * 处理返回按钮点击
      */
-    fun handleBackPress() {
-        if (isSelectionMode) {
-            // 如果处于选择模式，清除选择并退出选择模式
-            selectionManager.clearSelection()
-            selectionManager.toggleSelectionMode()
-        } else if (showMoveDialog) {
-            // 如果移动对话框显示，关闭对话框
-            uiStateManager.hideMoveDialog()
-        } else if (showCreateAlbumDialog) {
-            // 如果创建相册对话框显示，关闭对话框
-            uiStateManager.hideCreateAlbumDialog()
-        } else {
-            // 其他情况，执行屏幕返回
-            val wasInAlbumDetail = currentScreen is Screen.AlbumDetail
-            
-            // 在返回操作之前只刷新选择模式状态，避免不必要的UI刷新
-            if (wasInAlbumDetail) {
-                refreshManager.refreshSelectionMode()
+    // 返回键编排（委托到 navCoordinator，见 ADR 0022 ⑤4）
+    private val navCoordinator = com.example.yumoflatimagemanager.feature.nav.NavigationCoordinator(
+        host = object : com.example.yumoflatimagemanager.feature.nav.NavigationCoordinator.NavigationHost {
+            override fun isSelectionMode(): Boolean = this@MainViewModel.isSelectionMode
+            override fun clearSelectionAndExitSelectionMode() {
+                selectionManager.clearSelection()
+                selectionManager.toggleSelectionMode()
             }
-            
-            screenManager.handleBackPress()
+            override fun isCreateAlbumDialogVisible(): Boolean = this@MainViewModel.showCreateAlbumDialog
+            override fun hideCreateAlbumDialog() { uiStateManager.hideCreateAlbumDialog() }
+            override fun isInAlbumDetail(): Boolean = this@MainViewModel.currentScreen is Screen.AlbumDetail
+            override fun refreshSelectionMode() { refreshManager.refreshSelectionMode() }
+            override fun screenBack() { screenManager.handleBackPress() }
         }
-    }
+    )
+
+    fun handleBackPress() = navCoordinator.handleBackPress()
     
     // 此处的对话框显示/隐藏方法已在文件上方提供，不再重复定义
     
