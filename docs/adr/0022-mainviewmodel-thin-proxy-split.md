@@ -85,3 +85,28 @@
 ### 工程教训
 
 **按行号区间做手术会误伤邻座**：删除 `moveSelectedImages` 时，区间末尾一并吞掉了紧随其后的 `showPrivateAlbumConfirmDialog` / `hidePrivateAlbumConfirmDialog`（它们在原始布局里正好夹在删除方法与 `showMoveDialog()` 之间）。编译立刻报 `Unresolved reference`，已原样恢复。结论：**区间手术的边界断言要断言"切除后下一个锚点是什么"，而不是只断言区间首尾**；或者在每次 splice 后立即编译。
+
+### ⑤4 执行记录：选择/导航（2026-10-21 续）
+
+二次侦查结论推翻了"⑤4 有 300 行要搬"的预估：**选择与导航半边早已被 `SelectionManager` / `ScreenManager` 收编**，`onImageClick`/`onAlbumLongClick`/`selectAllImages`/`navigateTo*` 全是 1–4 行转发，搬走只会制造没有逻辑的空壳。故只迁有实质的 96 行。
+
+| 批次 | 产出 | 验证 | commit |
+|---|---|---|---|
+| ⑤4a 标签相册 | `feature/tag/manager/TagAlbumProvider.kt`（`openTagAsAlbum` / `loadTagAlbumImages` / `getTagAlbumImages`） | 自造测试图打标签 → 虚拟相册正确显示该图 | `ddd29ed` |
+| ⑤4b 返回键 | `feature/nav/NavigationCoordinator.kt`（四级链 → 三级链，宿主接口收口） | 选中态返回 → 留在相册；再返回 → 回列表 | `1ef639e` |
+
+**MainViewModel：1992 → 1926 行。**
+
+**保留不搬的判断**：`onImageClick`、`onAlbumSelect`、`isAlbumSelected`、`navigateToAlbums` 等一行转发留在 ViewModel。理由：拆分的目的是"逻辑待在正确的模块"，而不是"行数越少越好"；三行转发既不乱也不难读，硬搬只会让调用方多跳一层。
+
+**死代码清理（Q4=A）**：`showMoveDialog` 属性 + `handleBackPress` 里的移动对话框分支一并删除。`b822d71` 删掉唯一写入口后该分支永不可达，保留会让读者误以为移动对话框仍存在。
+
+**新发现的死代码（未删，留收尾批次）**：`openTagAsAlbum` 全仓零调用（`TagVirtualAlbumScreen` 走的是 `DrawerController.openSubTagAlbum` → `openVirtualAlbum`，与它无关）。而 `loadTagAlbumImages` 仅被 `AlbumLoadManager.loadAlbumImages` 的 `tag_` 前缀分支调用，该分支的入参只可能来自 `openTagAsAlbum`。也就是说这条链是**互为依据的死回路**——但删除需要同时改 ⑤2 的回调（`onLoadTagAlbumImages`），跨片改动，故只登记不执行。
+
+### ⑤4 冒烟中最值钱的一课
+
+模拟器上的标签档案来自真机，**档案里的图片在模拟器根本不存在**——点开任意子标签虚拟相册都是"暂无图片"。第一次做差分验证时（网格筛选同一标签也输出 0 条）才排除"是我改坏了"：`getTagAlbumImages` 与网格筛选走同一套三段式，两边同为 0 即证明是数据缺口而非代码回归。
+
+真正的验证只能自造数据：推一张 1×1 JPEG → 媒体扫描 → 在 App 里给它打上 `drone` 标签 → 打开 drone 虚拟相册，图片出现、抽屉计数 158→159，父标签 `胶胶` 449→450、引用标签 `Xp` 573→574 同步传播。收尾时把标签关联（`tag_12.json` 的 4 个映射）与删除产生的 `tags_recycle/tag_12_recycle.json` 一并清除，计数精确回到 158/449/573、档案仍 173。
+
+**教训**：用真机档案在模拟器上做功能验证，先确认"数据是否存在"，否则会把"没图"误判成"迁移坏了"；反之，看到 0 结果时最省时的动作是**换另一条同源路径做差分**，而不是回滚代码。
