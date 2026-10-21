@@ -74,8 +74,11 @@ import java.io.File
 class MainViewModel private constructor(
     private val context: Context,
     isColdStart: Boolean,
-    tagActions: com.example.yumoflatimagemanager.feature.tag.TagActions
-) : ViewModel(), com.example.yumoflatimagemanager.feature.tag.TagActions by tagActions {
+    tagActions: com.example.yumoflatimagemanager.feature.tag.TagActions,
+    mediaActions: com.example.yumoflatimagemanager.feature.media.manager.MediaActionsImpl
+) : ViewModel(),
+    com.example.yumoflatimagemanager.feature.tag.TagActions by tagActions,
+    com.example.yumoflatimagemanager.feature.media.MediaActions by mediaActions {
     /*
      * ── 文件导航（按关键词 grep 比数行号可靠）────────────────────────────
      * 已委托给 feature 包的部分：
@@ -162,12 +165,12 @@ class MainViewModel private constructor(
         scope = viewModelScope,
         selectionManager = selectionManager,
         mediaOpState = mediaOpState,
-        ensurePermissionForFileOps = { ensureManageAllFilesPermissionForFileOps() },
-        onRemoveImagesFromView = { ids -> removeImagesFromView(ids) },
+        ensurePermissionForFileOps = { mediaActions.ensureManageAllFilesPermissionForFileOps() },
+        onRemoveImagesFromView = { ids -> mediaActions.removeImagesFromView(ids) },
         onAddMovedImageName = { name -> addMovedImageName(name) },
-        onAddPendingOperationImageIds = { ids -> addPendingOperationImageIds(ids) },
-        onRemovePendingOperationImageIds = { ids -> removePendingOperationImageIds(ids) },
-        onRefreshMedia = { onDone -> refreshMedia(onDone) }
+        onAddPendingOperationImageIds = { ids -> mediaActions.addPendingOperationImageIds(ids) },
+        onRemovePendingOperationImageIds = { ids -> mediaActions.removePendingOperationImageIds(ids) },
+        onRefreshMedia = { onDone -> mediaActions.refreshMedia(onDone) }
     )
 
     // 删除图片时的标签回收站建档（标签域，见 ADR 0022 ⑤3b）
@@ -187,7 +190,7 @@ class MainViewModel private constructor(
         onImagesChanged = { list -> images = list },
         onArchiveDeletedImages = { imagesToDelete -> tagRecycleArchiver.archiveDeletedImages(imagesToDelete) },
         onTriggerFilterUpdate = { triggerFilterUpdate() },
-        onRefreshMedia = { refreshMedia() },
+        onRefreshMedia = { mediaActions.refreshMedia() },
         onUpdateAllTagStatistics = { updateAllTagStatistics() }
     )
 
@@ -238,7 +241,7 @@ class MainViewModel private constructor(
         scope = viewModelScope,
         selectionManager = selectionManager,
         images = { images },
-        onRefreshMedia = { refreshMedia() },
+        onRefreshMedia = { mediaActions.refreshMedia() },
         showProgressDialog = { showOperationProgressDialog = it },
         setOperationProgress = { operationProgress = it },
         setOperationTotal = { operationTotal = it },
@@ -386,45 +389,6 @@ class MainViewModel private constructor(
     // 校验持久化封面 URI 是否仍指向当前媒体池中的有效条目
     fun isTagCoverUriValid(uri: Uri): Boolean = tagCoverManager.isTagCoverUriValid(uri)
 
-    // ==================== [B] 滚动位置 · 媒体刷新 · 权限 · 网格列数（散落本文件，待抽为 MediaActions） ====================
-
-    // 保存/恢复网格滚动位置
-    fun saveGridScroll(firstIndex: Int, firstOffset: Int) {
-        // 从配置文件读取当前相册配置
-        val albumConfig = ConfigManager.readAlbumConfig()
-        // 更新默认相册的滚动位置
-        albumConfig.gridScrollPositions["default"] = ScrollPosition(firstIndex, firstOffset)
-        // 保存回配置文件
-        ConfigManager.writeAlbumConfig(albumConfig)
-    }
-    
-    fun loadGridScroll(): Pair<Int, Int> {
-        // 从配置文件读取当前相册配置
-        val albumConfig = ConfigManager.readAlbumConfig()
-        // 获取默认相册的滚动位置
-        val scrollPosition = albumConfig.gridScrollPositions["default"] ?: ScrollPosition()
-        return scrollPosition.index to scrollPosition.offset
-    }
-    
-    /**
-     * 清除已保存的滚动位置数据
-     */
-    fun clearSavedScrollPosition() {
-        // 从配置文件读取当前相册配置
-        val albumConfig = ConfigManager.readAlbumConfig()
-        // 清除默认相册的滚动位置
-        albumConfig.gridScrollPositions.remove("default")
-        // 保存回配置文件
-        ConfigManager.writeAlbumConfig(albumConfig)
-    }
-    
-    /**
-     * 应用重启时清除滚动位置（在Application中调用）
-     */
-    fun clearScrollPositionOnAppRestart() {
-        clearSavedScrollPosition()
-    }
-    
     // 当前选中的相册
     val selectedAlbum: Album?
         get() = albumManager.selectedAlbum
@@ -496,53 +460,11 @@ class MainViewModel private constructor(
         screenManager.navigateToAlbumEdit()
     }
     
-    // 更新滚动位置
-    fun updateScrollPosition(isNearTop: Boolean) {
-        uiStateManager.updateScrollPosition(isNearTop)
-    }
-    
-    // 刷新媒体内容
-    fun refreshMedia(onDone: (() -> Unit)? = null) {
-        // 先异步加载所有媒体内容，然后再加载相册数据
-        viewModelScope.launch {
-            // 在IO线程中异步加载媒体内容和私密相册内容
-            withContext(Dispatchers.IO) {
-                mediaContentManager.loadAllMedia()
-                // 在IO线程预加载私密相册内容，避免loadAlbumData在主线程执行文件I/O
-                val privateIds = com.example.yumoflatimagemanager.secure.SecureModeManager.getPrivateAlbumIds(context)
-                if (privateIds.isNotEmpty()) {
-                    mediaContentManager.loadPrivateContent(context, privateIds)
-                } else if (mediaContentManager.privateAlbums.isNotEmpty()) {
-                    mediaContentManager.loadPrivateContent(context, emptyList())
-                }
-            }
-
-            // 在主线程中更新UI数据（loadPrivateContent缓存已命中，不阻塞）
-            withContext(Dispatchers.Main) {
-                loadAlbumData()
-                // 刷新标签统计信息
-                updateAllTagStatistics()
-                onDone?.invoke()
-            }
-        }
-    }
-    
     /**
      * 刷新UI状态
      */
     fun refreshUI() {
         refreshManager.refreshAll()
-    }
-    
-    /**
-     * 从当前视图立即移除指定 ID 的图片，不等 refreshMedia。
-     * 适用于删除、移动等操作后，用户即时看到变化。
-     */
-    private fun removeImagesFromView(imageIds: Set<String>) {
-        viewModelScope.launch(Dispatchers.Main) {
-            images = images.filter { it.id !in imageIds }
-            _filteredImagesFlow.value = _filteredImagesFlow.value.filter { it.id !in imageIds }
-        }
     }
     
     // 当前相册的网格列数
@@ -551,53 +473,6 @@ class MainViewModel private constructor(
     // 主页面相册列表的网格列数
     var albumsGridColumnCount by mutableStateOf(4)
 
-    private fun hasStoragePermission(): Boolean {
-        return PermissionsManager.hasRequiredPermissions(context)
-    }
-    
-    /**
-     * 获取当前屏幕方向
-     * @return Configuration.ORIENTATION_PORTRAIT 或 Configuration.ORIENTATION_LANDSCAPE
-     */
-    private fun getCurrentOrientation(): Int {
-        return context.resources.configuration.orientation
-    }
-    
-    /**
-     * 根据屏幕方向更新主页面网格列数
-     */
-    fun updateAlbumsGridColumnCountForOrientation() {
-        if (!hasStoragePermission()) return
-        val orientation = getCurrentOrientation()
-        val albumConfig = ConfigManager.readAlbumConfig()
-        albumsGridColumnCount = when (orientation) {
-            android.content.res.Configuration.ORIENTATION_LANDSCAPE -> {
-                albumConfig.albumsGridColumns.landscape
-            }
-            else -> {
-                albumConfig.albumsGridColumns.portrait
-            }
-        }
-    }
-    
-    /**
-     * 根据屏幕方向更新当前相册网格列数
-     */
-    private fun updateGridColumnCountForOrientation(album: Album) {
-        if (!hasStoragePermission()) return
-        val orientation = getCurrentOrientation()
-        val albumConfig = ConfigManager.readAlbumConfig()
-        val gridColumns = albumConfig.gridColumns[album.id]
-        gridColumnCount = when (orientation) {
-            android.content.res.Configuration.ORIENTATION_LANDSCAPE -> {
-                gridColumns?.landscape ?: 6
-            }
-            else -> {
-                gridColumns?.portrait ?: 4
-            }
-        }
-    }
-    
     // 相册中的图片列表
     var images: List<ImageItem> by mutableStateOf(emptyList())
         private set
@@ -610,25 +485,9 @@ class MainViewModel private constructor(
     private var _movedImageNames by mutableStateOf<Set<String>>(emptySet())
     val movedImageNames: Set<String> get() = _movedImageNames
     
-    fun addMovedImageName(name: String) {
-        _movedImageNames = _movedImageNames + name
-    }
-    
-    fun clearMovedImages() {
-        _movedImageNames = emptySet()
-    }
-    
     // 进行中的移动/复制操作涉及的图片 id（乐观更新期间防止缓存闪回）
     private var _pendingOperationImageIds by mutableStateOf<Set<String>>(emptySet())
     val pendingOperationImageIds: Set<String> get() = _pendingOperationImageIds
-    
-    private fun addPendingOperationImageIds(ids: Set<String>) {
-        _pendingOperationImageIds = _pendingOperationImageIds + ids
-    }
-    
-    private fun removePendingOperationImageIds(ids: Set<String>) {
-        _pendingOperationImageIds = _pendingOperationImageIds - ids
-    }
     
     // 打标签后的边框闪烁状态（绿=新增，红=已存在重复）
     private var _tagFlashGreen by mutableStateOf<Set<String>>(emptySet())
@@ -654,9 +513,9 @@ class MainViewModel private constructor(
         isColdStart = isColdStart,
         tagsFlow = tagsFlow,
         host = object : com.example.yumoflatimagemanager.startup.StartupCoordinator.StartupHost {
-            override fun clearScrollPositionOnAppRestart() = this@MainViewModel.clearScrollPositionOnAppRestart()
+            override fun clearScrollPositionOnAppRestart() = mediaActions.clearScrollPositionOnAppRestart()
             override fun restoreTagStates() { _tagViewModel.restoreAllTagStates() }
-            override fun updateGridColumnCountForOrientation() = this@MainViewModel.updateAlbumsGridColumnCountForOrientation()
+            override fun updateGridColumnCountForOrientation() = mediaActions.updateAlbumsGridColumnCountForOrientation()
             override fun loadWatermarkPresets() = watermarkOps.loadWatermarkPresets()
             override fun invalidateTagStructureCache() = this@MainViewModel.invalidateTagStructureCache()
             override suspend fun pruneStaleTagCovers() = this@MainViewModel.pruneStaleTagCovers()
@@ -691,7 +550,7 @@ class MainViewModel private constructor(
             onCustomAlbumsChanged = { albums -> customAlbums = albums },
             onImagesChanged = { list -> images = list },
             onUpdateAllTagStatistics = { updateAllTagStatistics() },
-            onUpdateGridColumnCount = { album -> updateGridColumnCountForOrientation(album) },
+            onUpdateGridColumnCount = { album -> mediaActions.updateGridColumnCountForOrientation(album) },
             onTriggerFilterUpdate = { triggerFilterUpdate() },
             onLoadTagAlbumImages = { album -> loadTagAlbumImages(album) }
         )
@@ -713,92 +572,6 @@ class MainViewModel private constructor(
 
     fun loadAlbumImages(album: Album) = albumLoadManager.loadAlbumImages(album)
 
-    /**
-     * 触发随机排序的种子刷新（用户点击设置中的"重新随机排序"按钮时调用）
-     */
-    fun triggerRandomRefresh() {
-        com.example.yumoflatimagemanager.media.MediaManager.triggerManualRefresh()
-        selectedAlbum?.let { album ->
-            val globalRandomConfig = ConfigManager.readAlbumConfig().randomConfig ?: com.example.yumoflatimagemanager.data.RandomConfig()
-            val currentRandomConfig = album.sortConfig.randomConfig ?: com.example.yumoflatimagemanager.data.RandomConfig()
-            // 随机模式已改为全局配置（设置页），刷新时整体同步，避免相册快照残留旧模式
-            val mergedRandomConfig = currentRandomConfig.copy(
-                mode = globalRandomConfig.mode,
-                timeWindowHours = globalRandomConfig.timeWindowHours,
-                similarityThreshold = globalRandomConfig.similarityThreshold,
-                newImagePosition = globalRandomConfig.newImagePosition
-            )
-            val updatedConfig = album.sortConfig.copy(randomConfig = mergedRandomConfig)
-            updateAlbumSortConfig(album, updatedConfig)
-        }
-        Toast.makeText(context, "已刷新随机排序", Toast.LENGTH_SHORT).show()
-    }
-
-    /**
-     * 确保存储权限（特别是“管理所有文件”）满足文件操作需求
-     */
-    private fun ensureManageAllFilesPermissionForFileOps(): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !PermissionsManager.isManageAllFilesGranted()) {
-            viewModelScope.launch(Dispatchers.Main) {
-                Toast.makeText(
-                    context,
-                    "需要“管理所有文件”权限才能执行此操作，请在设置中授权",
-                    Toast.LENGTH_LONG
-                ).show()
-                PermissionsManager.openManageAllFilesPermissionSettings(context)
-            }
-            return false
-        }
-        
-        if (!PermissionsManager.hasRequiredPermissions(context)) {
-            viewModelScope.launch(Dispatchers.Main) {
-                Toast.makeText(
-                    context,
-                    "存储权限不足，请授予后重试",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-            return false
-        }
-        
-        return true
-    }
-    
-    /**
-     * 检查是否拥有所有必要的权限
-     */
-    fun hasRequiredPermissions(): Boolean {
-        return PermissionsManager.hasRequiredPermissions(context)
-    }
-    
-    /**
-     * 请求媒体权限
-     */
-    fun requestPermission() {
-        val permissions = PermissionsManager.getPermissionsToRequest(context)
-        permissionLauncher.launch(permissions)
-    }
-
-    /**
-     * 存储权限授予后的回调
-     * 重新加载配置，避免默认值覆盖磁盘数据
-     */
-    fun onStoragePermissionGranted() {
-        ConfigManager.clearCache()
-        // 重新加载标签与网格配置到内存
-        _tagViewModel.restoreAllTagStates()
-        updateAlbumsGridColumnCountForOrientation()
-        selectedAlbum?.let { updateGridColumnCountForOrientation(it) }
-    }
-    
-    /**
-     * 加载媒体数据
-     */
-    fun loadMediaData() {
-        // 使用异步方式重新加载所有媒体内容，确保权限变更后能获取最新数据
-        refreshMedia()
-    }
-    
     /**
      * 处理相册点击
      */
@@ -839,7 +612,7 @@ class MainViewModel private constructor(
             clearAllTagFilters = { _tagViewModel.clearAllTagFilters() },
             imagesProvider = { images },
             onImagesChanged = { list -> images = list },
-            onUpdateGridColumnCount = { album -> updateGridColumnCountForOrientation(album) },
+            onUpdateGridColumnCount = { album -> mediaActions.updateGridColumnCountForOrientation(album) },
             pendingOperationImageIdsProvider = { _pendingOperationImageIds }
         )
 
@@ -1006,8 +779,8 @@ class MainViewModel private constructor(
             albumManager = albumManager,
             selectionManager = selectionManager,
             uiStateManager = uiStateManager,
-            ensurePermissionForFileOps = { ensureManageAllFilesPermissionForFileOps() },
-            orientationProvider = { getCurrentOrientation() },
+            ensurePermissionForFileOps = { mediaActions.ensureManageAllFilesPermissionForFileOps() },
+            orientationProvider = { mediaActions.getCurrentOrientation() },
             onLoadAlbumData = { loadAlbumData() },
             onLoadAlbumImages = { album -> loadAlbumImages(album) },
             onInvalidateFilterCache = { filterEngine.invalidateCache() },
@@ -1085,7 +858,7 @@ class MainViewModel private constructor(
         context = context,
         scope = viewModelScope,
         selectionManager = selectionManager,
-        onRefreshMedia = { refreshMedia() }
+        onRefreshMedia = { mediaActions.refreshMedia() }
     )
 
     // 时间属性更新入口：对选中图片批量更新拍摄或修改时间
@@ -1178,7 +951,29 @@ class MainViewModel private constructor(
                 onRemoveTagCover = { tagId -> ref.vm.removeTagCoverPersistence(tagId) },
                 onTagGroupSwitch = { tagId, hasRefs -> ref.vm.handleTagGroupSwitch(tagId, hasRefs) }
             )
-            ref.vm = MainViewModel(context, isColdStart, tagActions)
+            val mediaActions = com.example.yumoflatimagemanager.feature.media.manager.MediaActionsImpl(
+                contextProvider = { ref.vm.context },
+                scopeProvider = { ref.vm.viewModelScope },
+                mediaContentManagerProvider = { ref.vm.mediaContentManager },
+                uiStateManagerProvider = { ref.vm.uiStateManager },
+                selectedAlbumProvider = { ref.vm.selectedAlbum },
+                imagesProvider = { ref.vm.images },
+                onImagesChanged = { list -> ref.vm.images = list },
+                filteredImagesProvider = { ref.vm._filteredImagesFlow.value },
+                onFilteredImagesChanged = { list -> ref.vm._filteredImagesFlow.value = list },
+                onAlbumsGridColumnCountChanged = { n -> ref.vm.albumsGridColumnCount = n },
+                onGridColumnCountChanged = { n -> ref.vm.gridColumnCount = n },
+                movedImageNamesProvider = { ref.vm.movedImageNames },
+                onMovedImageNamesChanged = { names -> ref.vm._movedImageNames = names },
+                pendingOperationIdsProvider = { ref.vm._pendingOperationImageIds },
+                onPendingOperationIdsChanged = { ids -> ref.vm._pendingOperationImageIds = ids },
+                onLoadAlbumData = { ref.vm.loadAlbumData() },
+                onUpdateAllTagStatistics = { ref.vm.updateAllTagStatistics() },
+                onUpdateAlbumSortConfig = { album, cfg -> ref.vm.updateAlbumSortConfig(album, cfg) },
+                onLaunchPermissions = { perms -> ref.vm.permissionLauncher.launch(perms) },
+                onRestoreTagStates = { ref.vm.tagViewModel.restoreAllTagStates() }
+            )
+            ref.vm = MainViewModel(context, isColdStart, tagActions, mediaActions)
             return ref.vm
         }
     }
@@ -1191,4 +986,3 @@ class MainViewModel private constructor(
 private class VmSelfRef {
     lateinit var vm: MainViewModel
 }
-
