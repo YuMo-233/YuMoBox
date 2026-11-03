@@ -9,6 +9,7 @@
 | 迁移名 | 引入版本 | 判定条件 | 兼容分支位置 | 可删条件 |
 |---|---|---|---|---|
 | `tag-identity-v4-consolidation` | 0.6.4 (versionCode 45) | 标签 JSON 含 `imageHashes` / `hashToPathMap` / `hashToFilePathMap` / `hashToFileSizeMap` 任一 | `TagFileManager.parseTagData` + `LEGACY_MARKERS` + `flushLegacyUpgrade`；`TagData.mergeLegacy`；`data/model/TagData.kt` 的 `LegacyTagIdentity` | ≥2 个版本后 + 升级日志（`TagFileManager` "已从旧格式懒迁移"）计数为 0 + 确认无回滚需求 |
+| `cloud-sync-progress-key` | 0.6.4 (versionCode 45) | 云同步进度 `config/tag_cloud_sync.json` 里出现**纯文件名** key（没有 `dir/` 前缀） | `CloudUploader.lookupRecord` 的旧 key 回退 + `migrateLegacyRecord` | ≥2 个版本后 + 用户进度文件里纯文件名 key 计数为 0（跳过路径会自动迁移，一般一两轮上传即清空） |
 
 ---
 
@@ -27,3 +28,20 @@
 2. `TagFileManager.kt`：`legacyAdapter`、`LEGACY_MARKERS`、`legacyPending`、`upgradeLocks`、`flushLegacyUpgrade`，以及 `readTag` 与 `writeTag` 里的相关调用。
 3. `proguard-rules.pro`：`-keepclassmembers ... LegacyTagIdentity`。
 4. 本表此行。
+
+---
+
+## cloud-sync-progress-key
+
+**背景**：ADR 0027。云同步进度 map 的 key 从 `file.name`（纯文件名，如 `tag_1.json`）改为 `dirName/fileName` 相对路径（如 `tags/tag_1.json`），避免多目标跨目录同名互覆盖。
+
+**行为**：
+- `lookupRecord` 先查新 key，未命中时对 tags 目标回退旧纯文件名 key。
+- 跳过分支命中旧 key 时调 `migrateLegacyRecord` 把记录搬到新 key 并删旧（**进度文件自愈**）。
+- 上传成功后若 tags 目标有旧 key，也会被清掉。
+
+**为什么可删**：一旦用户的 `tag_cloud_sync.json` 里不再有纯文件名 key（自愈完成），回退逻辑就是死代码，会导致将来删它时全量重传——所以在确认清空后应主动删。
+
+**删除兼容分支时一并清理**：
+1. `CloudUploader.kt`：`lookupRecord` 里的 `if (target.dirName == "tags") return config.uploadedFiles[file.name]` 回退分支；`migrateLegacyRecord` 及其调用；上传成功后 `remove(file.name)` 那行。
+2. 本表此行。

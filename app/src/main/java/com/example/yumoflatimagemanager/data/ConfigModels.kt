@@ -111,3 +111,24 @@ data class MigrationConfig(
     // 标签地址回填（为已有身份补文件大小/文件路径槽）是否已完成，避免重复跑
     var isTagAddressBackfillCompleted: Boolean = false
 )
+
+/**
+ * 设置云端镜像的同步进度（ADR 0027，前身 ADR 0026 的 TagCloudSyncConfig）。
+ * 用来支持断点续传：已上传文件的指纹记录在此，重跑时指纹未变即跳过。
+ * 磁盘文件名保持 `tag_cloud_sync.json` 不变（改名会丢老进度）。
+ */
+@JsonClass(generateAdapter = true)
+data class CloudSyncConfig(
+    // 上一次完整跑完的时间戳（毫秒）
+    var lastCompletedAt: Long = 0,
+    // 相对路径（如 "tags/tag_1.json"）→ 上传时的指纹；老进度里是纯文件名，读取时回退兼容
+    var uploadedFiles: MutableMap<String, UploadedFileRecord> = mutableMapOf()
+)
+
+/** 单个已上传文件的指纹：以本地大小 + 修改时间判定"没变过"。 */
+@JsonClass(generateAdapter = true)
+data class UploadedFileRecord(
+    var size: Long = 0,
+    var lastModified: Long = 0,
+    var uploadedAt: Long = 0
+)

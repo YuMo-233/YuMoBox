@@ -1,19 +1,23 @@
 package com.example.yumoflatimagemanager.graph
 
 import android.util.Log
+import com.squareup.moshi.Moshi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.log10
 import kotlin.math.pow
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.TimeUnit
 
 /**
  * Graph Client Manager - 管理 Microsoft Graph API 客户端和请求
  */
 object GraphClientManager {
     private const val TAG = "GraphClientManager"
-    
+
     // Microsoft Graph API 端点
     private const val GRAPH_API_ENDPOINT = "https://graph.microsoft.com/v1.0"
     private const val GRAPH_API_BETA_ENDPOINT = "https://graph.microsoft.com/beta"
@@ -21,6 +25,136 @@ object GraphClientManager {
     private const val USER_PHOTO_ENDPOINT = "$GRAPH_API_BETA_ENDPOINT/me/photo" // 个人账户需要使用beta端点
     private const val USER_PHOTO_VALUE_ENDPOINT = "$GRAPH_API_BETA_ENDPOINT/me/photo/%40microsoft.graph.downloadUrl"
     private const val USER_ENDPOINT = "$GRAPH_API_ENDPOINT/me"
+
+    // 文件操作共享客户端：连接池复用，避免每次请求 new 一个（既有只读方法暂不改）
+    private val fileHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val graphMoshi: Moshi by lazy { Moshi.Builder().build() }
+    private val driveItemAdapter by lazy { graphMoshi.adapter(DriveItemDto::class.java) }
+    private val driveChildrenAdapter by lazy { graphMoshi.adapter(DriveChildrenDto::class.java) }
+    private val createFolderAdapter by lazy { graphMoshi.adapter(CreateFolderRequest::class.java) }
+
+    private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+    private val OCTET_MEDIA = "application/octet-stream".toMediaType()
+
+    /** HTTP 状态码是否值得重试：429 限流、5xx 服务端、网络异常（code=0）。 */
+    private fun isRetryable(code: Int): Boolean = code == 0 || code == 429 || code >= 500
+
+    /**
+     * 确保目录存在。
+     * @param parentPath 父路径（相对驱动器根，如 "" 表示根，"YuMoBox" 表示其下）；传空串时用根 children。
+     * @param name 目录名。
+     * 201 = 新建成功；409 = 已存在（目录名固定，视为就绪）。
+     */
+    suspend fun ensureFolder(token: String, parentPath: String, name: String): GraphResult<Unit> =
+        withContext(Dispatchers.IO) {
+            val url = if (parentPath.isBlank()) {
+                "$GRAPH_API_ENDPOINT/me/drive/root/children"
+            } else {
+                "$GRAPH_API_ENDPOINT/me/drive/root:/$parentPath:/children"
+            }
+            val body = createFolderAdapter.toJson(CreateFolderRequest(name = name)).toRequestBody(JSON_MEDIA)
+            val request = Request.Builder()
+                .url(url)
+                .addHeader("Authorization", "Bearer $token")
+                .post(body)
+                .build()
+            try {
+                fileHttpClient.newCall(request).execute().use { response ->
+                    when {
+                        response.isSuccessful -> GraphResult.Ok(Unit)
+                        response.code == 409 -> GraphResult.Ok(Unit) // 已存在即就绪
+                        else -> GraphResult.Err(
+                            response.code,
+                            "建目录失败 ${response.code}: ${response.message}",
+                            isRetryable(response.code)
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                GraphResult.Err(0, "建目录网络异常: ${e.message}", true)
+            }
+        }
+
+    /**
+     * 上传小文件（<4MB）到指定远端路径，走简单 PUT。
+     * @param remotePath 相对驱动器根的完整路径，如 "YuMoBox/tags/tag_1.json"。
+     */
+    suspend fun uploadSmallFile(
+        token: String,
+        remotePath: String,
+        bytes: ByteArray
+    ): GraphResult<DriveItemDto> = withContext(Dispatchers.IO) {
+        val url = "$GRAPH_API_ENDPOINT/me/drive/root:/$remotePath:/content"
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("Authorization", "Bearer $token")
+            .put(bytes.toRequestBody(OCTET_MEDIA))
+            .build()
+        try {
+            fileHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext GraphResult.Err(
+                        response.code,
+                        "上传失败 ${response.code}: ${response.message}",
+                        isRetryable(response.code)
+                    )
+                }
+                val body = response.body?.string()
+                val item = body?.let { driveItemAdapter.fromJson(it) }
+                    ?: return@withContext GraphResult.Err(0, "上传响应无法解析", false)
+                GraphResult.Ok(item)
+            }
+        } catch (e: Exception) {
+            GraphResult.Err(0, "上传网络异常: ${e.message}", true)
+        }
+    }
+
+    /**
+     * 列出目录下全部子项（自动跟随 @odata.nextLink 分页）。
+     * @param folderPath 相对驱动器根的目录路径，如 "YuMoBox/tags"。
+     */
+    suspend fun listChildren(token: String, folderPath: String): GraphResult<List<DriveItemDto>> =
+        withContext(Dispatchers.IO) {
+            val firstUrl = "$GRAPH_API_ENDPOINT/me/drive/root:/$folderPath:/children" +
+                "?\$select=name,size,eTag,lastModifiedDateTime,id&\$top=200"
+            val collected = mutableListOf<DriveItemDto>()
+            var nextUrl: String? = firstUrl
+            try {
+                while (nextUrl != null) {
+                    val request = Request.Builder()
+                        .url(nextUrl)
+                        .addHeader("Authorization", "Bearer $token")
+                        .get()
+                        .build()
+                    val outcome = fileHttpClient.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) {
+                            return@withContext GraphResult.Err(
+                                response.code,
+                                "列目录失败 ${response.code}: ${response.message}",
+                                isRetryable(response.code)
+                            )
+                        }
+                        val raw = response.body?.string()
+                            ?: return@withContext GraphResult.Err(0, "列目录响应为空", false)
+                        driveChildrenAdapter.fromJson(raw)
+                            ?: return@withContext GraphResult.Err(0, "列目录响应无法解析", false)
+                    }
+                    outcome.value?.let { collected.addAll(it) }
+                    // nextLink 是绝对 URL，直接请求，不再拼前缀
+                    nextUrl = outcome.nextLink
+                }
+                GraphResult.Ok(collected)
+            } catch (e: Exception) {
+                GraphResult.Err(0, "列目录网络异常: ${e.message}", true)
+            }
+        }
 
     /**
      * 获取 OneDrive 存储容量信息

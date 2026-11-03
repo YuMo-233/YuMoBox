@@ -5,8 +5,12 @@ import android.util.Log
 import com.example.yumoflatimagemanager.R
 import com.microsoft.identity.client.*
 import com.microsoft.identity.client.exception.MsalException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 
 /**
  * MSAL Authentication Manager - 处理 Microsoft 身份验证相关操作
@@ -17,17 +21,22 @@ object MsalAuthManager {
     private const val TAG = "MsalAuthManager"
     
     // 作用域 - 根据应用需求调整
+    // 注意 1：不要手动加 offline_access。MSAL 会自动请求并管理刷新令牌；手动加入时服务器
+    //   会以 declined_scope_error 拒绝它（declinedScopes=[offline_access]），连带整次登录失败。
+    // 注意 2：不要加 User.ReadBasic.All——它只对组织（工作/学校）账户开放，个人微软账户（MSA）不支持。
     private val SCOPES = arrayOf(
         "User.Read",
-        "Files.ReadWrite.All",
-        "openid",
-        "profile",
-        "offline_access",
-        "User.ReadBasic.All"
+        "Files.ReadWrite.All"
     )
     
     private var mSingleAccountApp: ISingleAccountPublicClientApplication? = null
-    
+
+    /**
+     * 客户端就绪信号：initialize() 是异步建客户端的，调用方可能在其完成前就来取 token。
+     * 完成值为 true（创建成功）/ false（创建失败）。重复 initialize 只会完成一次。
+     */
+    private val clientReady = CompletableDeferred<Boolean>()
+
     // 用于监听身份验证结果的通道
     private val authResultChannel = Channel<AuthResultWrapper>(Channel.UNLIMITED)
     val authResultFlow = authResultChannel.receiveAsFlow()
@@ -45,6 +54,8 @@ object MsalAuthManager {
      * 初始化 MSAL 客户端
      */
     fun initialize(context: Context) {
+        // 已初始化过（或正在初始化）就不再重复创建；clientReady 只会完成一次
+        if (clientReady.isCompleted || mSingleAccountApp != null) return
         try {
             // 使用单账户模式初始化 MSAL - 从配置文件读取设置
             PublicClientApplication.createSingleAccountPublicClientApplication(
@@ -53,10 +64,12 @@ object MsalAuthManager {
                 object : IPublicClientApplication.ISingleAccountApplicationCreatedListener {
                     override fun onCreated(application: ISingleAccountPublicClientApplication) {
                         mSingleAccountApp = application
+                        clientReady.complete(true)
                         Log.d(TAG, "MSAL 单账户应用实例创建成功")
                     }
-                    
+
                     override fun onError(exception: MsalException) {
+                        clientReady.complete(false)
                         Log.e(TAG, "MSAL 应用实例创建失败: ${exception.message}")
                         Log.e(TAG, "MSAL 错误代码: ${exception.errorCode}")
                         Log.e(TAG, "MSAL 错误详情: ${exception.toString()}")
@@ -65,10 +78,31 @@ object MsalAuthManager {
                 }
             )
         } catch (e: Exception) {
+            clientReady.complete(false)
             Log.e(TAG, "MSAL 初始化异常: ${e.message}")
             Log.e(TAG, "异常详情: ${e.toString()}")
             if (e is MsalException) {
                 authResultChannel.trySend(AuthResultWrapper.Error(e))
+            }
+        }
+    }
+
+    /**
+     * 等待 MSAL 客户端就绪（冷启动竞态保护）。
+     * @return 客户端可用返回 true；超时或创建失败返回 false。不抛异常。
+     */
+    suspend fun awaitClient(timeoutMs: Long = 5_000): Boolean =
+        withTimeoutOrNull(timeoutMs) { clientReady.await() } ?: false
+
+    /**
+     * 静默获取访问令牌的协程版本：把回调式 [acquireTokenSilent] 桥接成 suspend。
+     * 客户端未就绪（或等待超时）时直接返回 null。
+     */
+    suspend fun acquireTokenSilentSuspend(): String? {
+        if (!awaitClient()) return null
+        return suspendCancellableCoroutine { continuation ->
+            acquireTokenSilent { token ->
+                if (continuation.isActive) continuation.resume(token)
             }
         }
     }
@@ -97,19 +131,25 @@ object MsalAuthManager {
                         Log.d(TAG, "令牌过期时间: ${authenticationResult.expiresOn}")
                         Log.d(TAG, "登录账户: ${authenticationResult.account}")
                         Log.d(TAG, "身份验证结果: ${authenticationResult}")
+                        println("MSAL[signIn] 登录成功 account=${authenticationResult.account.username}")
                         authResultChannel.trySend(AuthResultWrapper.Success(authenticationResult))
                     }
-                    
+
                     override fun onError(exception: MsalException) {
                         Log.e(TAG, "登录失败: ${exception.message}")
                         Log.e(TAG, "错误代码: ${exception.errorCode}")
                         Log.e(TAG, "错误详情: ${exception.toString()}")
                         Log.e(TAG, "错误原因: ${exception.cause}")
+                        if (exception is com.microsoft.identity.client.exception.MsalDeclinedScopeException) {
+                            println("MSAL[signIn] declinedScopes=${exception.declinedScopes} grantedScopes=${exception.grantedScopes}")
+                        }
+                        println("MSAL[signIn] 失败 code=${exception.errorCode} msg=${exception.message}")
                         authResultChannel.trySend(AuthResultWrapper.Error(exception))
                     }
-                    
+
                     override fun onCancel() {
                         Log.d(TAG, "登录已取消")
+                        println("MSAL[signIn] 用户取消")
                         authResultChannel.trySend(AuthResultWrapper.Cancelled)
                     }
                 }

@@ -41,6 +41,7 @@ import com.example.yumoflatimagemanager.data.RandomMode
 import com.example.yumoflatimagemanager.data.ThemePresets
 import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.DriveQuotaInfo
+import com.example.yumoflatimagemanager.sync.CloudUploader
 import com.microsoft.identity.client.IAccount
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -84,6 +85,8 @@ fun SettingsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
                     .verticalScroll(rememberScrollState())
             ) {
                 MicrosoftAuthSection()
+
+                CloudSyncSection()
 
                 ThemeSection(viewModel)
 
@@ -753,6 +756,113 @@ private fun MicrosoftAuthSection() {
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * 设置云端镜像（ADR 0027）：把本地标签、标签组、回收站、水印、核心配置
+ * 手动、单向上传到 OneDrive 的 YuMoBox/。
+ * 状态订阅 Uploader 的 StateFlow，不放在本页的 remember 里——上传长于页面停留，
+ * rememberCoroutineScope 会在离开设置页时取消任务，与断点续传矛盾。
+ */
+@Composable
+private fun CloudSyncSection() {
+    val state by CloudUploader.state.collectAsState()
+    val isBusy = state is CloudUploader.UploadState.Running || state is CloudUploader.UploadState.Preparing
+
+    Column(modifier = Modifier.padding(16.dp).fillMaxWidth()) {
+        Text(
+            text = "设置云端镜像",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "把本地标签、标签组、回收站、水印、核心配置上传到 OneDrive 的 YuMoBox/。本地始终是权威，云端只做镜像。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Button(
+            onClick = { CloudUploader.start(force = false) },
+            enabled = !isBusy,
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.medium
+        ) {
+            val label = when (state) {
+                is CloudUploader.UploadState.Preparing -> "准备中…"
+                is CloudUploader.UploadState.Running -> "上传中…"
+                else -> "上传设置到云端"
+            }
+            Text(text = label)
+        }
+
+        when (val s = state) {
+            is CloudUploader.UploadState.Preparing -> {
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "正在连接 OneDrive…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            is CloudUploader.UploadState.Running -> {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "第 ${s.done}/${s.total}，${s.currentFile ?: ""}（跳过 ${s.skipped}，失败 ${s.failed}）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                LinearProgressIndicator(
+                    progress = if (s.total > 0) s.done.toFloat() / s.total else 0f,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            is CloudUploader.UploadState.Finished -> {
+                Spacer(modifier = Modifier.height(8.dp))
+                val r = s.result
+                Text(
+                    text = "完成：本地 ${r.localCount} / 云端 ${r.remoteCount}，" +
+                        "缺失 ${r.missingOnRemote.size}，大小不符 ${r.sizeMismatch.size}；" +
+                        "本次跳过 ${s.skipped}，失败 ${s.failed}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (s.oversize.isNotEmpty()) {
+                    Text(
+                        text = "${s.oversize.size} 个文件超过 4MB 未上传：${s.oversize.take(3).joinToString("、")}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                if (s.targetErrors.isNotEmpty()) {
+                    Text(
+                        text = "${s.targetErrors.size} 个目录出错：${s.targetErrors.take(3).joinToString("；")}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+            is CloudUploader.UploadState.Failed -> {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = s.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+            CloudUploader.UploadState.Idle -> Unit
         }
     }
 }

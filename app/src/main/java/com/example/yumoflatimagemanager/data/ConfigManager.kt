@@ -30,6 +30,7 @@ object ConfigManager {
     private const val FILE_NAME_WATERMARK = "watermark.json"
     private const val FILE_NAME_MIGRATION = "migration.json"
     private const val FILE_NAME_THEME = "theme.json"
+    private const val FILE_NAME_TAG_CLOUD_SYNC = "tag_cloud_sync.json"
 
     private enum class LoadState {
         UNINITIALIZED,
@@ -305,6 +306,23 @@ object ConfigManager {
      */
     fun writeMigrationConfig(config: MigrationConfig): Boolean {
         return writeConfig(FILE_NAME_MIGRATION, config)
+    }
+
+    /**
+     * 读取设置云端镜像的同步进度（ADR 0027）。不走 ConfigUnit 缓存，直接读盘，
+     * 因为上传过程会频繁更新且需与磁盘保持即时一致。
+     */
+    fun readCloudSyncConfig(): CloudSyncConfig {
+        return readConfig(FILE_NAME_TAG_CLOUD_SYNC, CloudSyncConfig::class.java)
+            ?: CloudSyncConfig()
+    }
+
+    /**
+     * 写入设置云端镜像的同步进度。
+     * @return 是否写入成功
+     */
+    fun writeCloudSyncConfig(config: CloudSyncConfig): Boolean {
+        return writeConfig(FILE_NAME_TAG_CLOUD_SYNC, config)
     }
 
     /**
