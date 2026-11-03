@@ -285,7 +285,15 @@ fun TagSelectionScreen(
                     Pair(a, b)
                 }
 
-                // 过滤：无搜索时按当前分组过滤；有搜索时跨组搜索并优先当前分组
+                // 过滤：无搜索时按当前分组过滤并分区；有搜索时纯相似度单列表（不分有/无引用）
+                val isSearching = searchQuery.isNotBlank()
+                val searchResults = if (!isSearching) emptyList() else {
+                    // 只匹配本体标签名，与标签抽屉一致，避免子标签干扰排序
+                    tags.mapNotNull { twc ->
+                        val result = PinyinUtils.matchMultiTerm(listOf(twc.tag.name), searchQuery)
+                        if (result.matched) twc to result.score else null
+                    }.sortedByDescending { it.second }.map { it.first }
+                }
                 val (filteredWithRefs, filteredWithoutRefs) = remember(
                     withRefs, withoutRefs, searchQuery, selectedTagGroupId, currentGroupTagIds
                 ) {
@@ -295,17 +303,7 @@ fun TagSelectionScreen(
                         }
                         splitByRefs(filtered)
                     } else {
-                        // 拼音搜索，按相似度排序（只匹配本体标签名，与标签抽屉一致，避免子标签干扰排序）
-                        val scored = tags.mapNotNull { twc ->
-                            val result = PinyinUtils.matchMultiTerm(listOf(twc.tag.name), searchQuery)
-                            if (result.matched) twc to result.score else null
-                        }
-                        val inGroupIds = if (selectedTagGroupId == null) emptySet<Long>() else currentGroupTagIds
-                        val sorted = scored.sortedWith(
-                            compareByDescending<Pair<TagWithChildren, Int>> { it.second }
-                                .thenBy { !inGroupIds.contains(it.first.tag.id) }
-                        ).map { it.first }
-                        splitByRefs(sorted, keepSearchOrder = true)
+                        Pair(emptyList(), emptyList())
                     }
                 }
 
@@ -321,26 +319,13 @@ fun TagSelectionScreen(
                     state = listState,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
                 ) {
-                    // 上半部分：有引用标签的标签（这些标签本身引用了其他标签）
-                    // 例如：标签B引用了标签C，那么标签B作为本体标签出现在这里
-                    if (filteredWithRefs.isNotEmpty()) {
-                        item {
-                            Text(
-                                text = "有引用标签的本体标签",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 6.dp)
-                            )
-                        }
-                        
-                        items(filteredWithRefs) { tagWithChildren ->
+                    if (isSearching) {
+                        // 搜索态：相似度排名的单列表，无分区标题、无分隔线
+                        items(searchResults, key = { it.tag.id }) { tagWithChildren ->
                             TagSelectionTreeItem(
                                 tagWithChildren = tagWithChildren,
                                 isSelected = tagWithChildren.tag.id in selectedTagIds,
                                 onSelect = onToggleTag,
-                                // 本体标签使用本体展开状态，与标签抽屉保持一致
                                 expandedTagIds = baseExpandedTagIds,
                                 onToggleExpand = { tagId ->
                                     viewModel?.tagViewModel?.toggleTagExpanded(tagId)
@@ -351,47 +336,79 @@ fun TagSelectionScreen(
                                 onOpenGrid = openGrid
                             )
                         }
-                    }
+                    } else {
+                        // 上半部分：有引用标签的标签（这些标签本身引用了其他标签）
+                        // 例如：标签B引用了标签C，那么标签B作为本体标签出现在这里
+                        if (filteredWithRefs.isNotEmpty()) {
+                            item {
+                                Text(
+                                    text = "有引用标签的本体标签",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp)
+                                )
+                            }
 
-                    // 分隔线
-                    if (filteredWithRefs.isNotEmpty() && filteredWithoutRefs.isNotEmpty()) {
-                        item {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(vertical = 8.dp),
-                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
-                            )
+                            items(filteredWithRefs) { tagWithChildren ->
+                                TagSelectionTreeItem(
+                                    tagWithChildren = tagWithChildren,
+                                    isSelected = tagWithChildren.tag.id in selectedTagIds,
+                                    onSelect = onToggleTag,
+                                    // 本体标签使用本体展开状态，与标签抽屉保持一致
+                                    expandedTagIds = baseExpandedTagIds,
+                                    onToggleExpand = { tagId ->
+                                        viewModel?.tagViewModel?.toggleTagExpanded(tagId)
+                                    },
+                                    level = 0,
+                                    viewModel = viewModel,
+                                    selectedTagIds = selectedTagIds,
+                                    onOpenGrid = openGrid
+                                )
+                            }
                         }
-                    }
 
-                    // 下半部分：没有引用标签的标签（这些标签没有引用任何其他标签）
-                    // 例如：标签C没有引用其他标签，那么标签C作为本体标签出现在这里
-                    if (filteredWithoutRefs.isNotEmpty()) {
-                        item {
-                            Text(
-                                text = "无引用标签的本体标签",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 6.dp)
-                            )
+                        // 分隔线
+                        if (filteredWithRefs.isNotEmpty() && filteredWithoutRefs.isNotEmpty()) {
+                            item {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                                )
+                            }
                         }
-                        
-                        items(filteredWithoutRefs) { tagWithChildren ->
-                            TagSelectionTreeItem(
-                                tagWithChildren = tagWithChildren,
-                                isSelected = tagWithChildren.tag.id in selectedTagIds,
-                                onSelect = onToggleTag,
-                                // 本体标签使用本体展开状态，与标签抽屉保持一致
-                                expandedTagIds = baseExpandedTagIds,
-                                onToggleExpand = { tagId ->
-                                    viewModel?.tagViewModel?.toggleTagExpanded(tagId)
-                                },
-                                level = 0,
-                                viewModel = viewModel,
-                                selectedTagIds = selectedTagIds,
-                                onOpenGrid = openGrid
-                            )
+
+                        // 下半部分：没有引用标签的标签（这些标签没有引用任何其他标签）
+                        // 例如：标签C没有引用其他标签，那么标签C作为本体标签出现在这里
+                        if (filteredWithoutRefs.isNotEmpty()) {
+                            item {
+                                Text(
+                                    text = "无引用标签的本体标签",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp)
+                                )
+                            }
+
+                            items(filteredWithoutRefs) { tagWithChildren ->
+                                TagSelectionTreeItem(
+                                    tagWithChildren = tagWithChildren,
+                                    isSelected = tagWithChildren.tag.id in selectedTagIds,
+                                    onSelect = onToggleTag,
+                                    // 本体标签使用本体展开状态，与标签抽屉保持一致
+                                    expandedTagIds = baseExpandedTagIds,
+                                    onToggleExpand = { tagId ->
+                                        viewModel?.tagViewModel?.toggleTagExpanded(tagId)
+                                    },
+                                    level = 0,
+                                    viewModel = viewModel,
+                                    selectedTagIds = selectedTagIds,
+                                    onOpenGrid = openGrid
+                                )
+                            }
                         }
                     }
                 }

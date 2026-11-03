@@ -272,22 +272,11 @@ private fun TagManagerContent(
                     return@derivedStateOf tagGroupFilteredTags
                 }
 
-                // 搜索时基于所有标签，使用拼音匹配 + 相似度排序
-                val scored = tags.mapNotNull { tagWithChildren ->
+                // 搜索时基于所有标签，使用拼音匹配 + 相似度排序（纯相似度，不掺标签组权重）
+                tags.mapNotNull { tagWithChildren ->
                     val result = PinyinUtils.matchMultiTerm(listOf(tagWithChildren.tag.name), searchQuery)
                     if (result.matched) tagWithChildren to result.score else null
-                }
-
-                val inGroupIds = if (selectedTagGroupId == null) {
-                    emptySet<Long>()
-                } else {
-                    tagGroupFilteredTags.map { it.tag.id }.toSet()
-                }
-
-                scored.sortedWith(
-                    compareByDescending<Pair<TagWithChildren, Int>> { it.second }
-                        .thenBy { !inGroupIds.contains(it.first.tag.id) }
-                ).map { it.first }
+                }.sortedByDescending { it.second }.map { it.first }
             }
         }
         
@@ -354,6 +343,7 @@ private fun TagManagerContent(
                 viewModel = viewModel,
                 filteredTags = filteredTags,
                 modifier = Modifier.weight(1f),
+                searchActive = searchQuery.isNotBlank(),
                 onOpenSubTagAlbum = if (showSubTagAlbumButton) { { tagId ->
                     val tagName = findTagNameRecursive(tags, tagId)
                     drawerController.openSubTagAlbum(tagId, tagName ?: "标签相册")

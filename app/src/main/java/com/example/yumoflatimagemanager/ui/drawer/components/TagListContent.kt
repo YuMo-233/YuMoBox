@@ -31,8 +31,20 @@ fun TagListContent(
     viewModel: MainViewModel,
     filteredTags: List<TagWithChildren>,
     modifier: Modifier = Modifier,
+    searchActive: Boolean = false,
     onOpenSubTagAlbum: ((Long) -> Unit)? = null
 ) {
+    // 搜索态：结果是相似度排名，与"有引用/无引用"分区无关，也不允许拖拽（拖拽会改写持久化排序）
+    if (searchActive) {
+        SearchResultTagList(
+            viewModel = viewModel,
+            tags = filteredTags,
+            modifier = modifier,
+            onOpenSubTagAlbum = onOpenSubTagAlbum
+        )
+        return
+    }
+
     // 分组显示有引用标签和无引用标签的标签
     val tagsWithReferences = remember(filteredTags) {
         filteredTags.filter { it.referencedTags.isNotEmpty() }
@@ -40,7 +52,7 @@ fun TagListContent(
     val tagsWithoutReferences = remember(filteredTags) {
         filteredTags.filter { it.referencedTags.isEmpty() }
     }
-    
+
     // 单一纵向滚动容器，内含上下两个分区（有引用 / 无引用）
     ReorderableSectionedTagList(
         viewModel = viewModel,
@@ -49,6 +61,47 @@ fun TagListContent(
         tagsWithoutReferences = tagsWithoutReferences,
         onOpenSubTagAlbum = onOpenSubTagAlbum
     )
+}
+
+/**
+ * 搜索态的单列表：无分区标题、无分隔线、无拖拽。
+ * 独立分支而非在 ReorderableSectionedTagList 里加开关，避免与拖拽状态共享索引。
+ */
+@Composable
+private fun SearchResultTagList(
+    viewModel: MainViewModel,
+    tags: List<TagWithChildren>,
+    modifier: Modifier = Modifier,
+    onOpenSubTagAlbum: ((Long) -> Unit)? = null
+) {
+    if (tags.isEmpty()) {
+        Text(
+            text = "暂无匹配标签",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = modifier.padding(8.dp)
+        )
+        return
+    }
+    LazyColumn(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        contentPadding = PaddingValues(vertical = 8.dp)
+    ) {
+        items(
+            items = tags,
+            key = { it.tag.id }
+        ) { tagWithChildren ->
+            SwipeToDeleteTagItem(
+                tagWithChildren = tagWithChildren,
+                viewModel = viewModel,
+                onDelete = { tag -> viewModel.deleteTagWithUndo(tag) },
+                useReferencedTagExpansion = false,
+                isDragging = false,
+                reorderableScope = null,
+                onOpenSubTagAlbum = onOpenSubTagAlbum
+            )
+        }
+    }
 }
 
 @Composable
