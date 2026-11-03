@@ -126,6 +126,26 @@ class AlbumMembershipTest {
         assertEquals("我的相册", AlbumMembership.folderNameOf("/storage/emulated/0/Pictures/我的相册"))
     }
 
+    // ==================== targetFolderNameOf（乐观更新免查询算目标目录名） ====================
+    // 必须与 folderNameOf(getAlbumPhysicalPath(albumName)) 恒等，否则转圈/移除会判错。
+
+    @Test
+    fun `系统相册名映射到真实目录名`() {
+        assertEquals("Camera", AlbumMembership.targetFolderNameOf("相机"))
+        assertEquals("Screenshots", AlbumMembership.targetFolderNameOf("截图"))
+        assertEquals("Camera", AlbumMembership.targetFolderNameOf("视频"))
+    }
+
+    @Test
+    fun `普通相册名就是目录名`() {
+        assertEquals("我的相册", AlbumMembership.targetFolderNameOf("我的相册"))
+    }
+
+    @Test
+    fun `私密相册名去掉点前缀`() {
+        assertEquals("我的相册", AlbumMembership.targetFolderNameOf(".我的相册"))
+    }
+
     // ==================== belongsTo（补回移动中条目的归属确认） ====================
 
     @Test

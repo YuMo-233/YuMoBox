@@ -124,49 +124,43 @@ class CopyMoveOperations(
         // 立即退出多选：避免用户连点时两次调用都读到同一批选中项
         selectionManager.toggleSelectionMode()
 
-        // 目标目录决定"移动后是否仍属于当前相册"，必须在乐观更新前算出；
-        // 解析路径要查 MediaStore，放到 IO，算完回 Main 再更新界面。
-        scope.launch {
-            val targetPath = withContext(Dispatchers.IO) {
-                com.example.yumoflatimagemanager.media.FileOperationManager
-                    .getAlbumPhysicalPath(context, targetAlbum.name, targetAlbum.isPrivate)
-            }
-            val targetFolderName = com.example.yumoflatimagemanager.media.AlbumMembership
-                .folderNameOf(targetPath)
-            val currentAlbum = currentAlbumProvider()
-            val groupedChildIds = groupedChildIdsProvider()
+        // 乐观更新必须立即发生，否则转圈前会先卡一次 MediaStore 查询。
+        // 目标目录名由相册名直接折叠得到，与实际解析出的路径 basename 恒等，无需查询。
+        val targetFolderName = com.example.yumoflatimagemanager.media.AlbumMembership
+            .targetFolderNameOf(targetAlbum.name)
+        val currentAlbum = currentAlbumProvider()
+        val groupedChildIds = groupedChildIdsProvider()
 
-            // ★ 按成员关系拆分：仍属于当前相册的留在原位（转圈），真正离开的才立即移除
-            val inPlaceImages = if (currentAlbum == null) emptyList() else {
-                snapshotImages.filter { image ->
-                    com.example.yumoflatimagemanager.media.AlbumMembership.staysInAlbum(
-                        currentAlbum, image.albumId, targetFolderName, groupedChildIds
-                    )
-                }
+        // ★ 按成员关系拆分：仍属于当前相册的留在原位（转圈），真正离开的才立即移除
+        val inPlaceImages = if (currentAlbum == null) emptyList() else {
+            snapshotImages.filter { image ->
+                com.example.yumoflatimagemanager.media.AlbumMembership.staysInAlbum(
+                    currentAlbum, image.albumId, targetFolderName, groupedChildIds
+                )
             }
-            val leavingImages = snapshotImages - inPlaceImages.toSet()
-            val leavingIds = leavingImages.map { it.id }.toSet()
-            val inPlaceIds = inPlaceImages.map { it.id }.toSet()
+        }
+        val leavingImages = snapshotImages - inPlaceImages.toSet()
+        val leavingIds = leavingImages.map { it.id }.toSet()
+        val inPlaceIds = inPlaceImages.map { it.id }.toSet()
 
-            if (leavingIds.isNotEmpty()) {
-                onRemoveImagesFromView(leavingIds)
-                onAddPendingOperationImageIds(leavingIds)
-            }
-            if (inPlaceIds.isNotEmpty()) {
-                onAddMovingInPlaceImageIds(inPlaceIds)
-            }
+        if (leavingIds.isNotEmpty()) {
+            onRemoveImagesFromView(leavingIds)
+            onAddPendingOperationImageIds(leavingIds)
+        }
+        if (inPlaceIds.isNotEmpty()) {
+            onAddMovingInPlaceImageIds(inPlaceIds)
+        }
 
-            val isQueued = operationInProgress.get() && operationQueue.isNotEmpty()
-            android.widget.Toast.makeText(
-                context,
-                if (isQueued) "已排队移动${snapshotImages.size}张图片到${targetAlbum.name}…"
-                else "正在移动${snapshotImages.size}张图片到${targetAlbum.name}…",
-                android.widget.Toast.LENGTH_SHORT
-            ).show()
+        val isQueued = operationInProgress.get() && operationQueue.isNotEmpty()
+        android.widget.Toast.makeText(
+            context,
+            if (isQueued) "已排队移动${snapshotImages.size}张图片到${targetAlbum.name}…"
+            else "正在移动${snapshotImages.size}张图片到${targetAlbum.name}…",
+            android.widget.Toast.LENGTH_SHORT
+        ).show()
 
-            enqueueOperation {
-                executeMoveOperation(targetAlbum, snapshotImages, leavingIds, inPlaceIds, targetPath)
-            }
+        enqueueOperation {
+            executeMoveOperation(targetAlbum, snapshotImages, leavingIds, inPlaceIds)
         }
     }
 
@@ -174,12 +168,14 @@ class CopyMoveOperations(
         targetAlbum: Album,
         snapshotImages: List<ImageItem>,
         leavingIds: Set<String>,
-        inPlaceIds: Set<String>,
-        targetPath: String
+        inPlaceIds: Set<String>
     ) {
         currentOperationJob?.cancel()
         currentOperationJob = scope.launch(Dispatchers.IO) {
             try {
+                // 实际搬文件前才解析目标路径（要查 MediaStore）；乐观更新已先行，不受此处阻塞影响
+                val targetPath = com.example.yumoflatimagemanager.media.FileOperationManager
+                    .getAlbumPhysicalPath(context, targetAlbum.name, targetAlbum.isPrivate)
                 android.util.Log.d("MainViewModel", "移动操作目标路径: $targetPath, 相册: ${targetAlbum.name}, isPrivate: ${targetAlbum.isPrivate}")
 
                 val result = com.example.yumoflatimagemanager.media.FileOperationManager.moveFilesToAlbum(

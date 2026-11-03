@@ -27,6 +27,23 @@ object AlbumMembership {
         File(targetAlbumPath).name.removePrefix(".")
 
     /**
+     * 目标相册名 → 目标目录名，用于在**不查 MediaStore** 的前提下算出 [staysInAlbum] 所需的
+     * `targetFolderName`（乐观更新要立即发生，不能先等一次数据库查询）。
+     *
+     * 结果与 `folderNameOf(FileOperationManager.getAlbumPhysicalPath(context, albumName, isPrivate))`
+     * 恒等。不能用 [Album.id] 代替：新建空相册 id 是 `custom_<时间戳>`、重命名只改 name 不改 id，
+     * 只有 name 是稳定口径（见 ADR 0024）。
+     *
+     * ⚠ 若 FileOperationManager.getAlbumPhysicalPath 的系统名映射变动，此处必须同步。
+     */
+    fun targetFolderNameOf(albumName: String): String = when (albumName) {
+        "相机" -> "Camera"
+        "截图" -> "Screenshots"
+        "视频" -> "Camera"
+        else -> albumName.removePrefix(".")
+    }
+
+    /**
      * 移动后该图片是否仍属于 [currentAlbum]。
      *
      * @param imageAlbumId 图片所属文件夹名（[ImageItem.albumId]）

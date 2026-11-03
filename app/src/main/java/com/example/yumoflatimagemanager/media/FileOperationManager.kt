@@ -35,8 +35,9 @@ object FileOperationManager {
      * 为什么必须等：移动的调用方随后会整库重扫并替换列表，扫描没完成时新记录还不存在，
      * 列表会短暂缺图。等待上限 [SCAN_CALLBACK_TIMEOUT_MS]，超时按"已尽力"继续，绝不无限阻塞。
      *
-     * 调用前提：源记录已被删除（见 [removeSourceMediaRecord]）。否则同名同大小的新记录会被
-     * 后续按名字删除的清理逻辑当成旧记录删掉。
+     * 调用前提：源记录已不存在或已指向新位置。若是 rename 成功后的 Q+ 场景，源记录由 FUSE
+     * 自动跟到新位置，此处 scanFile 命中同一行只刷新时间戳；复制回退（方法2/3）则源记录已被
+     * [removeSourceMediaRecord] 删除。切勿在 rename 成功后删源记录——那会连新文件一起删。
      */
     private suspend fun updateMediaStore(
         context: Context, file: File, mimeType: String = "image/jpeg",
@@ -96,6 +97,10 @@ object FileOperationManager {
      * 为什么不能用"DISPLAY_NAME + SIZE"删：同名同大小的新记录刚被写入时会被一并删掉。
      * 这里优先用源 uri 精确删除；只有拿不到 content uri（私密文件的 file://）时才退化为
      * "按路径查 _ID 再删"，且查不到就跳过（私密文件本来就没有 MediaStore 记录）。
+     *
+     * ⚠ 只有在源文件确实已从旧位置消失、该记录不会指向任何现存文件时才安全。
+     * Q+ 上 rename 之后，源记录已被 FUSE 跟到新位置，此时调它是**危险**的（会删新文件），
+     * 故 rename 成功分支禁止调用；仅复制回退（方法2/3）与 ≤P 场景使用。
      */
     private suspend fun removeSourceMediaRecord(context: Context, sourceUri: Uri, sourcePath: String?) {
         withContext(Dispatchers.IO) {
@@ -170,8 +175,14 @@ object FileOperationManager {
                     if (sourceFile.exists()) {
                         // 方法1: 尝试使用File.renameTo()（最简单且通常保留元数据）
                         if (sourceFile.renameTo(targetFile)) {
-                            // 先删源记录再扫描：否则同名同大小的新记录会被当成旧记录
-                            removeSourceMediaRecord(context, sourceUri, resolvedSourcePath)
+                            // Q+：rename 经 FUSE 会把该 MediaStore 行（同一 _ID）跟到新路径，这里的 sourceUri
+                            // 已指向刚搬过去的新文件，删它会连新文件一起删（MediaProvider delete 会 file.delete()）——绝不删。
+                            // 随后 scanFile 命中同一行、只刷新时间戳，不产生重复。
+                            // ≤P：无 FUSE 跟随，旧记录仍指向旧路径，scanFile 会另插新行 → 不删就在「全部相册」留幽灵。
+                            // 删的是指向已消失旧路径的悬空行，安全。
+                            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) {
+                                removeSourceMediaRecord(context, sourceUri, resolvedSourcePath)
+                            }
                             updateMediaStore(context, targetFile, originalDateAdded = originalDateAdded, originalDateModified = originalDateModified, originalDateTaken = originalDateTaken)
                             Log.d(TAG, "成功移动文件（使用renameTo，保留元数据和时间）: ${targetFile.name}")
                             return@withContext true
