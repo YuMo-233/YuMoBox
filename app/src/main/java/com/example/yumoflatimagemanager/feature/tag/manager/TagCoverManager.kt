@@ -110,12 +110,10 @@ class TagCoverManager(
         try {
             val tagData = com.example.yumoflatimagemanager.data.model.TagFileManager.readTag(tagId)
             if (tagData != null) {
-                if (tagData.hashToPathMap.isNotEmpty()) {
-                    return tagData.hashToPathMap.values.first()
-                }
-                if (tagData.hashToFilePathMap.isNotEmpty()) {
-                    return tagData.hashToFilePathMap.values.first()
-                }
+                // 保持旧优先级：任意卡的媒体ID槽优先，其次任意卡的文件路径槽
+                tagData.images.values.firstNotNullOfOrNull { it.uri }?.let { return it }
+                tagData.images.values.firstNotNullOfOrNull { it.path }?.let { return it }
+                @Suppress("DEPRECATION")
                 if (tagData.mediaPaths.isNotEmpty()) {
                     return tagData.mediaPaths.first()
                 }

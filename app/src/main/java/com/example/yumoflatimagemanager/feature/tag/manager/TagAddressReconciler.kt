@@ -92,7 +92,8 @@ object TagAddressReconciler {
         for (tagData in allTags) {
             var changed = false
             for (hash in tagData.imageHashes.toList()) {
-                val size = tagData.hashToFileSizeMap[hash]
+                val identity = tagData.images.getOrPut(hash) { TagData.ImageIdentity() }
+                val size = identity.size
                 val currentAddresses = tagData.addressesOf(hash)
                 val alive = currentAddresses.filter { isAlive(it, uriToSize, ::mediaIdOf) }
 
@@ -104,12 +105,12 @@ object TagAddressReconciler {
                             identityOf(context, Uri.parse(normalize(it)), hash) == hash
                         } ?: continue // 身份对不上活地址：地址疑似易主，保守不动，交给删除档案线
                         val realSize = sizeOf(confirmed, uriToSize, ::mediaIdOf) ?: continue
-                        if (tagData.hashToFileSizeMap[hash] != realSize) {
-                            tagData.hashToFileSizeMap[hash] = realSize
+                        if (identity.size != realSize) {
+                            identity.size = realSize
                             sizesFixed++
                             changed = true
                         }
-                        if (refreshSlots(context, tagData, hash, alive, uriToSize, ::mediaIdOf)) {
+                        if (refreshSlots(context, identity, alive, uriToSize, ::mediaIdOf)) {
                             slotsRefreshed++
                             changed = true
                         }
@@ -117,7 +118,7 @@ object TagAddressReconciler {
                     } else {
                         // ── 路径1：健康顺检 → 补缺失槽、换死槽 ──
                         claimed.addAll(alive)
-                        if (refreshSlots(context, tagData, hash, alive, uriToSize, ::mediaIdOf)) {
+                        if (refreshSlots(context, identity, alive, uriToSize, ::mediaIdOf)) {
                             slotsRefreshed++
                             changed = true
                         }
@@ -143,7 +144,7 @@ object TagAddressReconciler {
                 if (target != null) {
                     val targetUri = target.uri.toString()
                     tagData.recordAddress(hash, targetUri)
-                    if (refreshSlots(context, tagData, hash, listOf(targetUri), uriToSize, ::mediaIdOf)) slotsRefreshed++
+                    if (refreshSlots(context, identity, listOf(targetUri), uriToSize, ::mediaIdOf)) slotsRefreshed++
                     claimed.add(targetUri)
                     claimedAddresses++
                     changed = true
@@ -208,8 +209,7 @@ object TagAddressReconciler {
      */
     private fun refreshSlots(
         context: Context,
-        tagData: TagData,
-        hash: String,
+        identity: TagData.ImageIdentity,
         confirmedAlive: List<String>,
         uriToSize: Map<String, Long>,
         mediaIdOf: (String) -> String?
@@ -224,23 +224,23 @@ object TagAddressReconciler {
         var changed = false
 
         // ── 媒体ID槽：缺失或死槽 → 换新 ──
-        val curMediaId = tagData.hashToPathMap[hash]
+        val curMediaId = identity.uri
         if (mediaIdAddr != null && (curMediaId == null || !uriToSize.containsKey(curMediaId))) {
             if (curMediaId != mediaIdAddr) {
-                tagData.hashToPathMap[hash] = mediaIdAddr
+                identity.uri = mediaIdAddr
                 changed = true
             }
         }
 
         // ── 文件路径槽：缺失或死槽 → 换新 ──
-        val curFilePath = tagData.hashToFilePathMap[hash]
+        val curFilePath = identity.path
         val curAlive = curFilePath != null && (
             uriToSize.containsKey(curFilePath) ||
                 uriToSize.containsKey("file://$curFilePath") ||
                 mediaIdOf(curFilePath)?.let { uriToSize.containsKey(it) } == true
             )
         if (!curAlive && filePathAddr != null && filePathAddr != curFilePath) {
-            tagData.hashToFilePathMap[hash] = filePathAddr
+            identity.path = filePathAddr
             changed = true
         }
         return changed

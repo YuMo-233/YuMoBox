@@ -17,8 +17,7 @@ class FilterEngineTest {
         hashes: List<String> = emptyList(),
         sizes: Map<String, Long> = emptyMap()
     ) = TagData(id = id, name = "t$id").apply {
-        imageHashes = hashes.toMutableSet()
-        hashToFileSizeMap = sizes.toMutableMap()
+        images = hashes.associateWith { TagData.ImageIdentity(size = sizes[it]) }.toMutableMap()
     }
 
     private val imageHash = "a".repeat(64)     // 图片：64 位 SHA-256

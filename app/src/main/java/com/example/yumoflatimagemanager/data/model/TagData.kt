@@ -24,14 +24,16 @@ data class TagData(
     var totalImageCount: Int = 0,   // 包含所有引用标签的图片总数
     var referencedCount: Int = 0,    // 被其他标签引用的次数
     
-    // === SHA-256 哈希匹配相关字段 ===
-    
+    // === 图片身份（内容哈希 → 身份卡） ===
+
     /**
-     * 图片 SHA-256 哈希集合（新方式）
-     * 替代 mediaPaths 用于图片匹配
+     * 图片身份卡：哈希 → 身份卡（内容哈希 + 两个地址槽 + 文件大小），hash 即键。
+     *
+     * 取代原先并列的 imageHashes / hashToPathMap / hashToFilePathMap / hashToFileSizeMap 四本账，
+     * 让"一张图"在标签档案里只有一处记录（见 ADR 0025）。hash 作 key 保持 O(1) 查询。
      */
-    var imageHashes: MutableSet<String> = mutableSetOf(),
-    
+    var images: MutableMap<String, ImageIdentity> = mutableMapOf(),
+
     /**
      * 是否需要迁移（如果存在 mediaPaths 则为 true）
      */
@@ -41,35 +43,33 @@ data class TagData(
      * 迁移状态
      */
     var migrationStatus: MigrationStatus = MigrationStatus.NOT_STARTED,
-    
-    /**
-     * 媒体ID 地址槽：哈希 → 媒体地址（content:// 形态）
-     * 与 hashToFilePathMap 共同构成"两个地址槽"：判定时命中任一即视为地址可用。
-     * 地址只是缓存，可随时由"媒体地址校准"重建。
-     */
-    var hashToPathMap: MutableMap<String, String> = mutableMapOf(),
 
-    /**
-     * 文件地址槽：哈希 → 文件路径（/storage/... 或 file:// 形态）
-     * 私密相册（安全模式）与被批量移动过的图片主要走这一形态。
-     */
-    var hashToFilePathMap: MutableMap<String, String> = mutableMapOf(),
-
-    /**
-     * 哈希 → 文件大小。用于地址校验与"按大小找回地址"（大小只作预过滤，不作裁决）。
-     */
-    var hashToFileSizeMap: MutableMap<String, Long> = mutableMapOf(),
-    
     /**
      * 直接关联的媒体文件路径列表（旧方式，保留用于向后兼容和迁移）
-     * @deprecated 使用 imageHashes 替代
+     *
+     * 现存内容全部是"算不出内容哈希的视频"的 content:// 地址：它们没有 hash，塞不进 images。
+     * 等视频封面帧 dHash 回填后自然清空。
+     * @deprecated 使用 images 替代
      */
-    @Deprecated("Use imageHashes instead", level = DeprecationLevel.WARNING)
+    @Deprecated("Use images instead", level = DeprecationLevel.WARNING)
     var mediaPaths: MutableList<String> = mutableListOf(),
-    
+
     var referencedTags: MutableList<ReferencedTag> = mutableListOf(),  // 该标签引用的其他标签
     var parentReferences: MutableList<ParentReference> = mutableListOf()  // 引用该标签的其他标签
 ) {
+    /**
+     * 图片身份卡：一张图在标签档案里的唯一记录。
+     *
+     * uri = 媒体ID 地址槽（content:// 形态），path = 文件路径槽（/storage 或 file:// 形态），
+     * size = 文件字节大小。三个字段都可缺失：缺失即"未知"，由媒体地址校准后续补全。
+     */
+    @JsonClass(generateAdapter = true)
+    data class ImageIdentity(
+        var uri: String? = null,
+        var path: String? = null,
+        var size: Long? = null
+    )
+
     /**
      * 引用标签信息
      */
@@ -120,76 +120,127 @@ data class TagData(
      * 解析后归一：把"JSON 里没有、于是在 release(R8) 构建下被留成 null"的集合/Map 字段补成空集合。
      *
      * 背景（见 ADR 0009）：R8 开启时，Moshi 反射适配器遇到"文件里缺失的字段"不会走 Kotlin 默认值，
-     * 而是留成 null。老标签文件缺 hashToFilePathMap / hashToFileSizeMap 时，统计与取址代码的
-     * `.values` 会直接抛 NPE——release 专属，debug 与关闭 R8 都不复现。
+     * 而是留成 null。老标签文件缺 images 时，取址代码的 `.values` 会直接抛 NPE——release 专属，
+     * debug 与关闭 R8 都不复现。
      *
      * 注意：这里用 `as Any?` 中转，避免编译器把"非空类型 == null"判成恒假而把兜底优化掉。
      */
     fun normalizeAfterParse(): TagData {
-        if ((imageHashes as Any?) == null) imageHashes = mutableSetOf()
-        if ((hashToPathMap as Any?) == null) hashToPathMap = mutableMapOf()
-        if ((hashToFilePathMap as Any?) == null) hashToFilePathMap = mutableMapOf()
-        if ((hashToFileSizeMap as Any?) == null) hashToFileSizeMap = mutableMapOf()
+        if ((images as Any?) == null) images = mutableMapOf()
         @Suppress("DEPRECATION")
         if ((mediaPaths as Any?) == null) mediaPaths = mutableListOf()
         if ((referencedTags as Any?) == null) referencedTags = mutableListOf()
         if ((parentReferences as Any?) == null) parentReferences = mutableListOf()
         return this
     }
-    
+
     /**
-     * 添加图片哈希到标签
-     * @param hash SHA-256 哈希值
-     * @param path 可选的文件路径（用于反向映射）
-     */
-    /**
-     * 添加图片哈希到标签
-     * @param hash SHA-256 哈希值
-     * @param address 可选地址，按形态写入对应槽位（content:// → 媒体ID槽，其余 → 文件路径槽）
+     * 添加图片身份（已存在则补字段，不覆盖已有值）
+     * @param hash 内容哈希（图片 SHA-256 / 视频封面帧 dHash）
+     * @param address 可选地址，按形态写入对应槽位（content:// → uri 槽，其余 → path 槽）
      * @param size 可选文件大小，用于后续地址校验与按大小找回
      */
     fun addImageHash(hash: String, address: String? = null, size: Long? = null) {
-        imageHashes.add(hash)
+        val identity = images.getOrPut(hash) { ImageIdentity() }
         if (address != null) {
             recordAddress(hash, address)
         }
         if (size != null && size > 0) {
-            hashToFileSizeMap[hash] = size
+            identity.size = size
         }
     }
 
     /**
-     * 按地址形态写入对应槽位（不改动 imageHashes）
+     * 按地址形态写入对应槽位（不改动哈希键集合）
      */
     fun recordAddress(hash: String, address: String) {
+        val identity = images.getOrPut(hash) { ImageIdentity() }
         if (address.startsWith("content://")) {
-            hashToPathMap[hash] = address
+            identity.uri = address
         } else {
-            hashToFilePathMap[hash] = address
+            identity.path = address
         }
     }
 
     /**
      * 该身份当前已知的全部地址（两个槽，可能为空或一条）
      */
-    fun addressesOf(hash: String): List<String> {
-        val result = mutableListOf<String>()
-        hashToPathMap[hash]?.let { result.add(it) }
-        hashToFilePathMap[hash]?.let { result.add(it) }
-        return result
+    fun addressesOf(hash: String): List<String> =
+        images[hash]?.let { listOfNotNull(it.uri, it.path) } ?: emptyList()
+
+    /**
+     * 全部身份的地址扁平化（媒体ID槽 + 文件路径槽），供取址方复用。
+     */
+    fun allAddresses(): List<String> =
+        images.values.flatMap { listOfNotNull(it.uri, it.path) }
+
+    /**
+     * 移除图片身份（整张卡一起走）
+     * @param hash 内容哈希
+     */
+    fun removeImageHash(hash: String) {
+        images.remove(hash)
     }
 
     /**
-     * 移除图片哈希（连同它的地址与大小一起清理）
-     * @param hash SHA-256 哈希值
+     * 合并旧格式（四个并列字段）到 images：纯函数、幂等。
+     *
+     * 四个来源取键并集，逐 hash **只补缺失字段、不覆盖已有值**——半升级文件里 images 是较新的
+     * 事实，不能被旧键回冲。size <= 0 视为未知落 null。
+     *
+     * 非线程安全：调用方须保证同一实例不被并发合并（生产路径只在新建对象上调用，见 TagFileManager.parseTagData）。
+     * @return 是否发生了实际新增/补全（供"是否需要写回磁盘"判定）
      */
-    fun removeImageHash(hash: String) {
-        imageHashes.remove(hash)
-        hashToPathMap.remove(hash)
-        hashToFilePathMap.remove(hash)
-        hashToFileSizeMap.remove(hash)
+    fun mergeLegacy(legacy: LegacyTagIdentity?): Boolean {
+        if (legacy == null) return false
+        var changed = false
+        val hashes = LinkedHashSet<String>()
+        legacy.imageHashes?.let { hashes.addAll(it) }
+        legacy.hashToPathMap?.keys?.let { hashes.addAll(it) }
+        legacy.hashToFilePathMap?.keys?.let { hashes.addAll(it) }
+        legacy.hashToFileSizeMap?.keys?.let { hashes.addAll(it) }
+
+        for (hash in hashes) {
+            val existing = images[hash]
+            val identity = existing ?: ImageIdentity().also { images[hash] = it; changed = true }
+
+            val uri = legacy.hashToPathMap?.get(hash)
+            if (uri != null && identity.uri == null) {
+                identity.uri = uri
+                changed = true
+            }
+            val path = legacy.hashToFilePathMap?.get(hash)
+            if (path != null && identity.path == null) {
+                identity.path = path
+                changed = true
+            }
+            val size = legacy.hashToFileSizeMap?.get(hash)
+            if (size != null && size > 0 && identity.size == null) {
+                identity.size = size
+                changed = true
+            }
+        }
+        return changed
     }
+
+    /**
+     * 只读视图：内容哈希集合 = images.keys。不参与序列化。
+     * 保留旧名以缩小读方改动面；写操作走 addImageHash / recordAddress / removeImageHash。
+     */
+    val imageHashes: Set<String> get() = images.keys
 }
+
+/**
+ * 旧标签文件里的四个并列身份字段，只在懒迁移时读取，绝不写回。
+ * 字段全部可空：老文件可能只有其中一部分（见 docs/MIGRATIONS.md）。
+ */
+@JsonClass(generateAdapter = true)
+data class LegacyTagIdentity(
+    val imageHashes: List<String>? = null,
+    val hashToPathMap: Map<String, String>? = null,
+    val hashToFilePathMap: Map<String, String>? = null,
+    val hashToFileSizeMap: Map<String, Long>? = null
+)
 
 /**
  * 标签迁移状态枚举

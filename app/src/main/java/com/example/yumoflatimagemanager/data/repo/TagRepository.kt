@@ -717,8 +717,7 @@ class FileTagRepositoryImpl(
             
             // 优先使用哈希匹配移除
             if (hash != null && tagData.imageHashes.contains(hash)) {
-                tagData.imageHashes.remove(hash)
-                tagData.hashToPathMap.remove(hash)
+                tagData.removeImageHash(hash)
                 isModified = true
             }
             
@@ -768,10 +767,9 @@ class FileTagRepositoryImpl(
             
             // 优先使用哈希匹配更新
             if (oldHash != null && tagData.imageHashes.contains(oldHash)) {
-                // 移除旧哈?
-                tagData.imageHashes.remove(oldHash)
-                tagData.hashToPathMap.remove(oldHash)
-                
+                // 移除旧哈?（整卡移除，不留 path/size 孤儿）
+                tagData.removeImageHash(oldHash)
+
                 // 添加新哈?
                 if (newHash != null) {
                     val newSize = com.example.yumoflatimagemanager.utils.MediaAddressUtils
@@ -871,9 +869,8 @@ class FileTagRepositoryImpl(
             val tagData = allTags.find { it.id == tagId }
             if (tagData != null) {
                 // 地址有两个槽（媒体ID / 文件路径），取址时两者都要算上
-                allMediaPaths.addAll(tagData.hashToPathMap.values)
-                allMediaPaths.addAll(tagData.hashToFilePathMap.values)
-                
+                allMediaPaths.addAll(tagData.allAddresses())
+
                 // 同时保留旧方法作为补充（向后兼容?
                 @Suppress("DEPRECATION", "kotlin:S1874")
                 allMediaPaths.addAll(tagData.mediaPaths)
@@ -1010,8 +1007,7 @@ class FileTagRepositoryImpl(
         
         for (tagData in allTags) {
             // 地址有两个槽（媒体ID / 文件路径），取址时两者都要算上
-            allMediaPaths.addAll(tagData.hashToPathMap.values)
-            allMediaPaths.addAll(tagData.hashToFilePathMap.values)
+            allMediaPaths.addAll(tagData.allAddresses())
             // 同时保留旧方法作为补?
             @Suppress("DEPRECATION", "kotlin:S1874")
             allMediaPaths.addAll(tagData.mediaPaths)
@@ -1209,8 +1205,6 @@ class FileTagRepositoryImpl(
                 val descendantTagData = tagsById[tagIdToProcess]
                 if (descendantTagData != null) {
                     allHashes.addAll(descendantTagData.imageHashes)
-                    allHashes.addAll(descendantTagData.hashToPathMap.keys)
-                    allHashes.addAll(descendantTagData.hashToFilePathMap.keys)
                 }
             }
 
@@ -1326,12 +1320,11 @@ class FileTagRepositoryImpl(
         }
         
         // 3. 注意：这里不直接遍历所有图片匹配哈希（性能考虑?
-        // 而是返回标签中存储的 hashToPathMap 中的路径
+        // 而是返回标签中存储的身份卡里的地址
         // 真正的哈希匹配在图片加载时进?
         for (tagId in tagIds) {
             val tagData = allTags.find { it.id == tagId }
-            tagData?.hashToPathMap?.values?.let { allImagePaths.addAll(it) }
-            tagData?.hashToFilePathMap?.values?.let { allImagePaths.addAll(it) }
+            tagData?.allAddresses()?.let { allImagePaths.addAll(it) }
         }
         
         allImagePaths.toList()

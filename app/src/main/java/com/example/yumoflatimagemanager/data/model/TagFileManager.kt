@@ -35,12 +35,53 @@ object TagFileManager {
     // TagData 适配器（复用单例，避免每次解析都新建）
     private val tagDataAdapter: JsonAdapter<TagData> by lazy { moshi.adapter(TagData::class.java) }
 
+    // 旧格式适配器：只在懒迁移时读取四个并列身份字段（见 docs/MIGRATIONS.md）
+    private val legacyAdapter: JsonAdapter<LegacyTagIdentity> by lazy { moshi.adapter(LegacyTagIdentity::class.java) }
+
+    // 旧格式标志键：命中任一即认为该文件仍是旧格式，需要合并
+    private val LEGACY_MARKERS = listOf(
+        "\"imageHashes\"", "\"hashToPathMap\"", "\"hashToFilePathMap\"", "\"hashToFileSizeMap\""
+    )
+
+    // 已在内存中合并、但尚未写回磁盘的标签 id（懒迁移的"待写回"集合）
+    private val legacyPending: MutableSet<Long> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    // 单标签升级写回的锁：避免并发读同一 tag 时重复截断写
+    private val upgradeLocks: ConcurrentHashMap<Long, Any> = ConcurrentHashMap()
+
     /**
      * 统一的 TagData 解析入口：所有反序列化都必须走这里，不要再直接写 moshi.adapter(...).fromJson。
      * 解析后立即归一，把"JSON 中缺失字段在 release(R8) 下为 null"的情况就地吸收（见 ADR 0009）。
+     *
+     * 懒迁移：若文件仍是旧格式（含四个并列字段之一），就地合并进 images 并登记待写回。
+     * 判旧用"任一旧键存在"而非"缺 images"，可兜住 `images:{}` 的半升级文件。
      */
-    private fun parseTagData(jsonString: String): TagData? =
-        tagDataAdapter.fromJson(jsonString)?.normalizeAfterParse()
+    private fun parseTagData(jsonString: String): TagData? {
+        val tagData = tagDataAdapter.fromJson(jsonString)?.normalizeAfterParse() ?: return null
+        if (LEGACY_MARKERS.any { jsonString.contains(it) }) {
+            val merged = tagData.mergeLegacy(legacyAdapter.fromJson(jsonString))
+            if (merged) legacyPending.add(tagData.id)
+        }
+        return tagData
+    }
+
+    /**
+     * 若该标签此前被懒迁移合并过且尚未写回，就把它升格到磁盘。
+     * 只由单标签读路径调用；批量路径（getAllTagsPaged 等）只合并不写，
+     * 避免启动期对全部标签文件做无谓改写。
+     */
+    private fun flushLegacyUpgrade(tagData: TagData) {
+        if (!legacyPending.remove(tagData.id)) return
+        val lock = upgradeLocks.getOrPut(tagData.id) { Any() }
+        synchronized(lock) {
+            if (writeTag(tagData, notifyChange = false)) {
+                Log.i(TAG, "标签 ${tagData.id} 已从旧格式懒迁移到 images 结构")
+            } else {
+                // 写失败：重新登记，下次读到时再试
+                legacyPending.add(tagData.id)
+            }
+        }
+    }
     
     // 标签数据缓存
     private val tagCache: ConcurrentHashMap<Long, TagData> = ConcurrentHashMap()
@@ -124,8 +165,10 @@ object TagFileManager {
         val lastUpdateTime = cacheUpdateTimes[tagId]
         val currentTime = System.currentTimeMillis()
         
-        if (cachedData != null && !forceRefresh && lastUpdateTime != null && 
+        if (cachedData != null && !forceRefresh && lastUpdateTime != null &&
             (currentTime - lastUpdateTime) < CACHE_EXPIRY_TIME) {
+            // 批量路径（getAllTags 等）可能已就地合并旧格式但未写盘：单标签读到这里时补写回
+            flushLegacyUpgrade(cachedData)
             return cachedData
         }
         
@@ -143,6 +186,8 @@ object TagFileManager {
             tagData?.let {
                 tagCache[tagId] = it
                 cacheUpdateTimes[tagId] = currentTime
+                // 单标签读路径：命中懒迁移的标签在此写回磁盘
+                flushLegacyUpgrade(it)
             }
             tagData
         } catch (e: IOException) {
@@ -160,16 +205,18 @@ object TagFileManager {
     /**
      * 写入标签数据
      * @param tagData 标签数据
+     * @param notifyChange 是否作废快照并广播标签变化。懒迁移的格式升级传 false——
+     *   格式变化不是内容变化，若广播会让 174 次升级反复击穿筛选/统计缓存。
      * @return 是否写入成功
      */
-    fun writeTag(tagData: TagData): Boolean {
+    fun writeTag(tagData: TagData, notifyChange: Boolean = true): Boolean {
         val tagFile = getTagFile(tagData.id)
         return try {
             val adapter: JsonAdapter<TagData> = tagDataAdapter
             val jsonString = adapter.toJson(tagData)
             
             // 调试日志：输出 JSON 内容的前 200 个字符
-            Log.d(TAG, "写入标签数据：id=${tagData.id}, JSON 长度=${jsonString.length}, imageHashes 大小=${tagData.imageHashes.size}, hashToPathMap 大小=${tagData.hashToPathMap.size}")
+            Log.d(TAG, "写入标签数据：id=${tagData.id}, JSON 长度=${jsonString.length}, images 大小=${tagData.images.size}")
             if (jsonString.length < 500) {
                 Log.d(TAG, "完整 JSON: $jsonString")
             } else {
@@ -180,10 +227,14 @@ object TagFileManager {
             // 更新缓存和缓存时间
             tagCache[tagData.id] = tagData
             cacheUpdateTimes[tagData.id] = System.currentTimeMillis()
-            // 内容变了：快照作废，并发送标签变化通知
-            invalidateSnapshot()
-            _tagChanges.tryEmit(Unit)
-            
+            if (notifyChange) {
+                // 内容变了：快照作废，并发送标签变化通知
+                invalidateSnapshot()
+                _tagChanges.tryEmit(Unit)
+            }
+            // 任何成功写入后磁盘上都是新格式，懒迁移标记随之作废
+            legacyPending.remove(tagData.id)
+
             Log.d(TAG, "写入标签文件成功：${tagFile.absolutePath}, 文件大小=${tagFile.length()}")
             true
         } catch (e: IOException) {

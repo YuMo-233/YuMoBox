@@ -426,11 +426,10 @@ class FilterEngine(
         if (tags.isEmpty()) return emptyMap()
         val map = HashMap<String, Long>()
         for (tagData in tags) {
-            for ((hash, address) in tagData.hashToPathMap) {
-                tagData.hashToFileSizeMap[hash]?.let { map[address] = it }
-            }
-            for ((hash, address) in tagData.hashToFilePathMap) {
-                tagData.hashToFileSizeMap[hash]?.let { map[address] = it }
+            for (identity in tagData.images.values) {
+                val size = identity.size ?: continue
+                identity.uri?.let { map[it] = size }
+                identity.path?.let { map[it] = size }
             }
         }
         return map
@@ -472,7 +471,7 @@ class FilterEngine(
             for (tag in allTags) {
                 if (tag.id !in tagIds) continue
                 for (hash in tag.imageHashes) {
-                    val size = tag.hashToFileSizeMap[hash]
+                    val size = tag.images[hash]?.size
                     if (size == null || size <= 0) {
                         incomplete++
                         continue
@@ -489,7 +488,7 @@ class FilterEngine(
         internal fun identityHitsTag(tagData: TagData, identity: String, itemSize: Long): Boolean {
             if (!tagData.imageHashes.contains(identity)) return false
             if (!VideoIdentityUtils.isVideoIdentity(identity)) return true
-            val recorded = tagData.hashToFileSizeMap[identity] ?: return true
+            val recorded = tagData.images[identity]?.size ?: return true
             return itemSize <= 0 || recorded == itemSize
         }
     }

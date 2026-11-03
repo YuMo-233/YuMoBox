@@ -45,6 +45,10 @@
 -keep class **JsonAdapter { <init>(...); }
 -keepnames @com.squareup.moshi.JsonClass class *
 
+# 图片身份卡与懒迁移 DTO（ADR 0025）：字段名即 JSON 键，成员不得被裁剪
+-keepclassmembers class com.example.yumoflatimagemanager.data.model.TagData$ImageIdentity { *; }
+-keepclassmembers class com.example.yumoflatimagemanager.data.model.LegacyTagIdentity { *; }
+
 # Keep enums used by Moshi (avoid missing enum constants after obfuscation)
 -keep class com.example.yumoflatimagemanager.data.SortType { *; }
 -keepclassmembers enum com.example.yumoflatimagemanager.data.SortType { *; }

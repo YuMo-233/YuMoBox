@@ -506,7 +506,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                     val hash = com.example.yumoflatimagemanager.utils.ImageHashCalculator.calculateImageHash(this@PhotoViewerActivity, uri)
                     if (hash != null) {
                         val hashMatchedTags = allTags.filter { tag ->
-                            tag.imageHashes.contains(hash) || tag.hashToPathMap.containsKey(hash)
+                            tag.images.containsKey(hash)
                         }
                         if (hashMatchedTags.isNotEmpty()) {
                             hashMatchedTags.map { it.name }

@@ -87,14 +87,13 @@ class TagRecycleArchiver(
         /**
          * 地址是否命中任意标签。
          *
-         * 三种地址形态都要看：hashToPathMap（媒体ID槽）、hashToFilePathMap（文件路径槽，安全模式等）、
+         * 三种地址形态都要看：身份卡的 uri 槽（媒体ID）、path 槽（文件路径，安全模式等）、
          * mediaPaths（旧形态，视频等仍只在这里）。与取址方法保持一致。
          */
         fun addressHitsAnyTag(uriString: String, allTags: List<TagData>): Boolean {
             @Suppress("DEPRECATION", "kotlin:S1874")
             return allTags.any { tagData ->
-                tagData.hashToPathMap.values.any { it == uriString } ||
-                    tagData.hashToFilePathMap.values.any { it == uriString } ||
+                tagData.images.values.any { it.uri == uriString || it.path == uriString } ||
                     tagData.mediaPaths.any { it == uriString }
             }
         }
