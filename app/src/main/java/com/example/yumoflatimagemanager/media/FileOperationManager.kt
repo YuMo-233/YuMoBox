@@ -23,13 +23,22 @@ import kotlinx.coroutines.*
 object FileOperationManager {
     private const val TAG = "FileOperationManager"
     
+    /** 等待 MediaStore 扫描回调的上限。OEM 的扫描器偶尔不回回调，超时即放行。 */
+    private const val SCAN_CALLBACK_TIMEOUT_MS = 2000L
+
     /**
      * 更新MediaStore，使文件在系统相册中可见，并尽力保留原始时间戳。
      * 1. 先设置 file.lastModified 确保 DATE_MODIFIED 正确（scanFile 依赖它）
-     * 2. scanFile 将文件加入 MediaStore
-     * 3. Android Q+ 通过 scanFile 回调拿到 URI 后，再 update 修正 DATE_ADDED / DATE_TAKEN
+     * 2. scanFile 将文件加入 MediaStore，**等待回调**
+     * 3. Android Q+ 通过回调拿到 URI 后，再 update 修正 DATE_ADDED / DATE_TAKEN
+     *
+     * 为什么必须等：移动的调用方随后会整库重扫并替换列表，扫描没完成时新记录还不存在，
+     * 列表会短暂缺图。等待上限 [SCAN_CALLBACK_TIMEOUT_MS]，超时按"已尽力"继续，绝不无限阻塞。
+     *
+     * 调用前提：源记录已被删除（见 [removeSourceMediaRecord]）。否则同名同大小的新记录会被
+     * 后续按名字删除的清理逻辑当成旧记录删掉。
      */
-    private fun updateMediaStore(
+    private suspend fun updateMediaStore(
         context: Context, file: File, mimeType: String = "image/jpeg",
         originalDateAdded: Long? = null, originalDateModified: Long? = null, originalDateTaken: Long? = null
     ) {
@@ -39,54 +48,109 @@ object FileOperationManager {
                 file.setLastModified(originalDateModified * 1000L)
             }
 
-            // 低版本 API 只能 scanFile，加上 callback 在高版本上做修正
+            val scannedUri = CompletableDeferred<Uri?>()
             android.media.MediaScannerConnection.scanFile(
                 context,
                 arrayOf(file.absolutePath),
                 arrayOf(mimeType),
-                android.media.MediaScannerConnection.OnScanCompletedListener { path, uri ->
-                    if (uri != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                        try {
-                            val cv = ContentValues()
-                            var changed = false
-                            if (originalDateAdded != null) {
-                                cv.put(MediaStore.Images.Media.DATE_ADDED, originalDateAdded)
-                                changed = true
-                            }
-                            if (originalDateTaken != null && originalDateTaken > 0) {
-                                cv.put(MediaStore.Images.Media.DATE_TAKEN, originalDateTaken)
-                                changed = true
-                            }
-                            if (changed) {
-                                context.contentResolver.update(uri, cv, null, null)
-                                Log.d(TAG, "修正时间戳: $path (added=$originalDateAdded, taken=$originalDateTaken)")
-                            }
-                        } catch (e: Exception) {
-                            Log.w(TAG, "修正时间戳失败: ${e.message}")
-                        }
-                    }
+                android.media.MediaScannerConnection.OnScanCompletedListener { _, uri ->
+                    scannedUri.complete(uri)
                 }
             )
+            val uri = withTimeoutOrNull(SCAN_CALLBACK_TIMEOUT_MS) { scannedUri.await() }
+            if (uri == null) {
+                Log.w(TAG, "扫描回调超时或未返回 URI: ${file.name}")
+                return
+            }
+
+            // 修正时间戳（Q+ 才有 DATE_ADDED / DATE_TAKEN）
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                try {
+                    val cv = ContentValues()
+                    var changed = false
+                    if (originalDateAdded != null) {
+                        cv.put(MediaStore.Images.Media.DATE_ADDED, originalDateAdded)
+                        changed = true
+                    }
+                    if (originalDateTaken != null && originalDateTaken > 0) {
+                        cv.put(MediaStore.Images.Media.DATE_TAKEN, originalDateTaken)
+                        changed = true
+                    }
+                    if (changed) {
+                        context.contentResolver.update(uri, cv, null, null)
+                        Log.d(TAG, "修正时间戳: ${file.absolutePath} (added=$originalDateAdded, taken=$originalDateTaken)")
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "修正时间戳失败: ${e.message}")
+                }
+            }
             Log.d(TAG, "已扫描文件到MediaStore: ${file.name}")
         } catch (e: Exception) {
             Log.e(TAG, "扫描MediaStore失败: ${e.message}")
         }
     }
-    
-    private fun removeFromMediaStore(context: Context, file: File) {
-        try {
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                val selection = "${MediaStore.Images.Media.DISPLAY_NAME} = ? AND ${MediaStore.Images.Media.SIZE} = ?"
-                val selectionArgs = arrayOf(file.name, file.length().toString())
-                context.contentResolver.delete(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, selection, selectionArgs)
-            } else {
-                val selection = "${MediaStore.Images.Media.DATA} = ?"
-                val selectionArgs = arrayOf(file.absolutePath)
-                context.contentResolver.delete(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, selection, selectionArgs)
+
+    /**
+     * 精确删除源文件的 MediaStore 记录。
+     *
+     * 为什么不能用"DISPLAY_NAME + SIZE"删：同名同大小的新记录刚被写入时会被一并删掉。
+     * 这里优先用源 uri 精确删除；只有拿不到 content uri（私密文件的 file://）时才退化为
+     * "按路径查 _ID 再删"，且查不到就跳过（私密文件本来就没有 MediaStore 记录）。
+     */
+    private suspend fun removeSourceMediaRecord(context: Context, sourceUri: Uri, sourcePath: String?) {
+        withContext(Dispatchers.IO) {
+            try {
+                if (sourceUri.scheme == "content") {
+                    val deleted = context.contentResolver.delete(sourceUri, null, null)
+                    Log.d(TAG, "已按源 uri 删除 MediaStore 记录: $sourceUri (rows=$deleted)")
+                    return@withContext
+                }
+
+                val path = sourcePath ?: sourceUri.path
+                if (path.isNullOrBlank()) return@withContext
+
+                val collections = listOf(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                )
+                for (collection in collections) {
+                    val id = queryMediaIdByPath(context, collection, path) ?: continue
+                    val uri = android.content.ContentUris.withAppendedId(collection, id)
+                    val deleted = context.contentResolver.delete(uri, null, null)
+                    Log.d(TAG, "已按路径删除 MediaStore 记录: $path (rows=$deleted)")
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "删除源 MediaStore 记录失败: ${e.message}")
             }
-            Log.d(TAG, "已从MediaStore删除: ${file.name}")
+        }
+    }
+
+    /** 按文件路径查 MediaStore 记录 id；Q+ 用 RELATIVE_PATH + DISPLAY_NAME，低版本用 DATA。 */
+    private fun queryMediaIdByPath(context: Context, collection: Uri, path: String): Long? {
+        val file = File(path)
+        val (selection, args) = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            val relative = path.substringBeforeLast('/', "")
+                .substringAfter("storage/emulated/0", "")
+                .trimStart('/')
+                .let { if (it.isEmpty()) "" else "$it/" }
+            "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.DISPLAY_NAME} = ?" to
+                arrayOf(relative, file.name)
+        } else {
+            "${MediaStore.MediaColumns.DATA} = ?" to arrayOf(path)
+        }
+        return try {
+            context.contentResolver.query(
+                collection,
+                arrayOf("_id"),
+                selection,
+                args,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getLong(0) else null
+            }
         } catch (e: Exception) {
-            Log.e(TAG, "从MediaStore删除失败: ${e.message}")
+            Log.w(TAG, "查询 MediaStore id 失败: ${e.message}")
+            null
         }
     }
     
@@ -106,26 +170,22 @@ object FileOperationManager {
                     if (sourceFile.exists()) {
                         // 方法1: 尝试使用File.renameTo()（最简单且通常保留元数据）
                         if (sourceFile.renameTo(targetFile)) {
-                            // 更新MediaStore，使用原始时间信息
+                            // 先删源记录再扫描：否则同名同大小的新记录会被当成旧记录
+                            removeSourceMediaRecord(context, sourceUri, resolvedSourcePath)
                             updateMediaStore(context, targetFile, originalDateAdded = originalDateAdded, originalDateModified = originalDateModified, originalDateTaken = originalDateTaken)
-                            // 从MediaStore删除原文件记录
-                            removeFromMediaStore(context, sourceFile)
                             Log.d(TAG, "成功移动文件（使用renameTo，保留元数据和时间）: ${targetFile.name}")
                             return@withContext true
                         }
-                        
+
                         // 方法2: 如果renameTo失败，尝试使用FileOperator库的copyFile方法
                         Log.w(TAG, "renameTo失败，尝试使用FileOperator复制: ${sourceFile.name}")
                         val copyResult = FileUtils.copyFile(sourceFile, targetFile.parent ?: "", targetFile.name)
                         if (copyResult != null) {
-                            // 更新MediaStore，使用原始时间信息
-                            updateMediaStore(context, targetFile, originalDateAdded = originalDateAdded, originalDateModified = originalDateModified, originalDateTaken = originalDateTaken)
-                            
                             // 复制成功后删除原文件
                             val deleteResult = FileUtils.deleteFile(sourceFile)
                             if (deleteResult > 0) {
-                                // 从MediaStore删除原文件记录
-                                removeFromMediaStore(context, sourceFile)
+                                removeSourceMediaRecord(context, sourceUri, resolvedSourcePath)
+                                updateMediaStore(context, targetFile, originalDateAdded = originalDateAdded, originalDateModified = originalDateModified, originalDateTaken = originalDateTaken)
                                 Log.d(TAG, "成功移动文件（使用FileOperator，保留元数据和时间）: ${targetFile.name}")
                                 return@withContext true
                             } else {
@@ -155,17 +215,16 @@ object FileOperationManager {
                     }
                 }
                 
-                // 更新MediaStore，使用原始时间信息
+                // 先删源记录（原文件读流前已写好目标文件），再扫描新文件
+                removeSourceMediaRecord(context, sourceUri, resolvedSourcePath)
                 updateMediaStore(context, targetFile, originalDateAdded = originalDateAdded, originalDateModified = originalDateModified, originalDateTaken = originalDateTaken)
-                
+
                 // 尝试删除原文件（如果可能的话）
                 if (resolvedSourcePath != null) {
                     val sourceFile = File(resolvedSourcePath)
                     if (sourceFile.exists()) {
                         val deleteResult = FileUtils.deleteFile(sourceFile)
                         if (deleteResult > 0) {
-                            // 从MediaStore删除原文件记录
-                            removeFromMediaStore(context, sourceFile)
                             Log.d(TAG, "成功移动文件（字节流复制，保留时间）: ${targetFile.name}")
                         } else {
                             Log.w(TAG, "复制成功但无法删除原文件: ${sourceFile.name}")
@@ -412,7 +471,7 @@ object FileOperationManager {
                         val trashResult = moveToTrashDirectory(context, sourceFile)
                         if (trashResult) {
                             // 从MediaStore删除记录并发送广播
-                            removeFromMediaStore(context, sourceFile)
+                            removeSourceMediaRecord(context, uri, filePath)
                             sendMediaStoreBroadcast(context, uri)
                             Log.d(TAG, "移动文件到回收站成功: $fileName")
                             return@withContext true
@@ -493,7 +552,9 @@ object FileOperationManager {
         val message: String,
         val successCount: Int = 0,
         val totalCount: Int = 0,
-        val failedFiles: List<String> = emptyList()
+        val failedFiles: List<String> = emptyList(),
+        /** 移动后的实际文件名：key = 原 image.id，value = 最终文件名（重名时会是 name(1) 形式）。 */
+        val finalNames: Map<String, String> = emptyMap()
     )
     
     /**
@@ -575,56 +636,58 @@ object FileOperationManager {
                             // 检查是否为同文件移动（A到A），直接跳过
                             if (sourceFile.absolutePath == targetPath) {
                                 callback.onProgress(index + 1, images.size, fileName)
-                                return@async Pair(true, null)
+                                return@async Triple(true, null, fileName)
                             }
-                            
+
                             // 检查文件是否已在目标目录，跳过移动
                             val sourceDir = sourceFile.parentFile
                             if (sourceDir != null && sourceDir.absolutePath == targetDir.absolutePath) {
                                 callback.onProgress(index + 1, images.size, fileName)
-                                return@async Pair(true, null)
+                                return@async Triple(true, null, fileName)
                             }
                         }
-                        
+
                         val targetFile = File(targetDir, fileName)
-                        
+
                         // 如果目标文件已存在，生成新名称
                         val finalTargetFile = if (targetFile.exists()) {
                             generateUniqueFileName(targetDir, fileName)
                         } else {
                             targetFile
                         }
-                        
+
                         // 使用FileOperator库的移动方法（保留元数据）
                         val moveSuccess = moveFileWithMetadata(context, image.uri, finalTargetFile, sourcePath)
-                        
+
                         // 更新进度
                         callback.onProgress(index + 1, images.size, image.name ?: "未知文件")
-                        
+
                         if (moveSuccess) {
-                            Pair(true, null)
+                            Triple(true, null, finalTargetFile.name)
                         } else {
-                            Pair(false, "${image.name ?: "未知文件"}: 移动文件失败")
+                            Triple(false, "${image.name ?: "未知文件"}: 移动文件失败", null)
                         }
-                        
+
                     } catch (e: Exception) {
                         Log.e(TAG, "移动文件失败: ${image.name}, 错误: ${e.message}")
                         callback.onProgress(index + 1, images.size, image.name ?: "未知文件")
-                        Pair(false, "${image.name}: ${e.message}")
+                        Triple(false, "${image.name}: ${e.message}", null)
                     }
                 }
             }
-            
+
             // 等待所有移动操作完成
-            moveJobs.forEach { job ->
-                val (success, errorMessage) = job.await()
+            val finalNames = mutableMapOf<String, String>()
+            images.forEachIndexed { index, image ->
+                val (success, errorMessage, finalName) = moveJobs[index].await()
                 if (success) {
                     successCount++
+                    if (finalName != null) finalNames[image.id] = finalName
                 } else {
                     errorMessage?.let { failedFiles.add(it) }
                 }
             }
-            
+
             val result = OperationResult(
                 success = successCount > 0,
                 message = if (successCount == images.size) {
@@ -634,7 +697,8 @@ object FileOperationManager {
                 },
                 successCount = successCount,
                 totalCount = images.size,
-                failedFiles = failedFiles
+                failedFiles = failedFiles,
+                finalNames = finalNames
             )
             
             callback.onCompleted(result)

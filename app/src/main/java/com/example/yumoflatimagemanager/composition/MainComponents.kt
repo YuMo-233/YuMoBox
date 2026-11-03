@@ -107,10 +107,14 @@ internal class MainComponents(
         selectionManager = vm.selectionManager,
         mediaOpState = vm.mediaOpState,
         ensurePermissionForFileOps = { mediaActions.ensureManageAllFilesPermissionForFileOps() },
+        currentAlbumProvider = { vm.selectedAlbum },
+        groupedChildIdsProvider = { vm.getGroupedAlbumChildIds() },
         onRemoveImagesFromView = { ids -> mediaActions.removeImagesFromView(ids) },
         onAddMovedImageName = { name -> vm.addMovedImageName(name) },
         onAddPendingOperationImageIds = { ids -> mediaActions.addPendingOperationImageIds(ids) },
         onRemovePendingOperationImageIds = { ids -> mediaActions.removePendingOperationImageIds(ids) },
+        onAddMovingInPlaceImageIds = { ids -> vm._movingInPlaceImageIds = vm._movingInPlaceImageIds + ids },
+        onRemoveMovingInPlaceImageIds = { ids -> vm._movingInPlaceImageIds = vm._movingInPlaceImageIds - ids },
         onRefreshMedia = { onDone -> mediaActions.refreshMedia(onDone) }
     )
 
@@ -135,6 +139,8 @@ internal class MainComponents(
         mediaContentManager = vm.mediaContentManager,
         albumManager = vm.albumManager,
         pendingOperationImageIdsProvider = { vm._pendingOperationImageIds },
+        movingInPlaceImageIdsProvider = { vm._movingInPlaceImageIds },
+        previousImagesProvider = { vm.images },
         onMainAlbumsChanged = { albums -> vm.mainAlbums = albums },
         onCustomAlbumsChanged = { albums -> vm.customAlbums = albums },
         onImagesChanged = { list -> vm.images = list },

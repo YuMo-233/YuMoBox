@@ -113,6 +113,7 @@ fun SimplifiedImageCard(
     releaseStaggerMs: Int = 0, // 从 HOLD 恢复时的交错延迟(ms)，让铺满渐次出现
     onPreviewClick: ((ImageItem) -> Unit)? = null, // 预览按钮点击回调
     showMovedBadge: Boolean = false, // 显示移动角标
+    showMovingSpinner: Boolean = false, // 显示"移动中"旋转圈（原地移动期间）
     flashColor: Color? = null, // 边框闪烁颜色（绿=新增，红=已存在）
     modifier: Modifier = Modifier
 ) {
@@ -312,6 +313,27 @@ fun SimplifiedImageCard(
             )
         }
         
+        // 移动中旋转圈 - 与移动角标同位置；二者互斥（移动完成后才显示角标）
+        if (showMovingSpinner && !showMovedBadge) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .size(20.dp)
+                    .background(
+                        color = Color.Black.copy(alpha = 0.6f),
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(12.dp),
+                    color = Color.White,
+                    strokeWidth = 1.5.dp
+                )
+            }
+        }
+
         // 移动标记角标 - 右上角，回车箭头图标
         if (showMovedBadge) {
             val animatedAlpha by animateFloatAsState(

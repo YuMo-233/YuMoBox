@@ -341,6 +341,10 @@ class MainViewModel private constructor(
     // 进行中的移动/复制操作涉及的图片 id（乐观更新期间防止缓存闪回）
     internal var _pendingOperationImageIds by mutableStateOf<Set<String>>(emptySet())
     val pendingOperationImageIds: Set<String> get() = _pendingOperationImageIds
+
+    // 移动后仍属于当前相册、因而原地保留的图片 id（界面显示"移动中"旋转圈）
+    internal var _movingInPlaceImageIds by mutableStateOf<Set<String>>(emptySet())
+    val movingInPlaceImageIds: Set<String> get() = _movingInPlaceImageIds
     
     // 打标签后的边框闪烁状态（绿=新增，红=已存在重复）
     private var _tagFlashGreen by mutableStateOf<Set<String>>(emptySet())

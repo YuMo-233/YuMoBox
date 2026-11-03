@@ -73,6 +73,7 @@ fun AlbumDetailGrid(
     onClearTagFilters: () -> Unit = {},
     onShowResetConfirmation: () -> Unit = {}, // 显示重置确认对话框回调
     movedImageNames: Set<String> = emptySet(), // 已移动图片的文件名集合
+    movingInPlaceImageIds: Set<String> = emptySet(), // 原地移动中的图片 id（显示旋转圈）
     tagFlashGreen: Set<String> = emptySet(), // 绿闪（新增）
     tagFlashRed: Set<String> = emptySet() // 红闪（已存在重复）
 ) {
@@ -268,6 +269,7 @@ fun AlbumDetailGrid(
                         }
                     },
                     showMovedBadge = movedImageNames.contains(image.name),
+                    showMovingSpinner = movingInPlaceImageIds.contains(image.id),
                     flashColor = when {
                         tagFlashGreen.contains(image.uri.toString()) -> Color(0xFF4CAF50)
                         tagFlashRed.contains(image.uri.toString()) -> Color(0xFFF44336)
@@ -345,6 +347,7 @@ fun AlbumDetailGrid(
                     }
                 },
                 showMovedBadge = movedImageNames.contains(image.name),
+                showMovingSpinner = movingInPlaceImageIds.contains(image.id),
                 flashColor = when {
                     tagFlashGreen.contains(image.uri.toString()) -> Color(0xFF4CAF50)
                     tagFlashRed.contains(image.uri.toString()) -> Color(0xFFF44336)

@@ -38,10 +38,14 @@ class CopyMoveOperations(
     private val selectionManager: SelectionManager,
     private val mediaOpState: MediaOperationStateManager,
     private val ensurePermissionForFileOps: () -> Boolean,
+    private val currentAlbumProvider: () -> Album?,
+    private val groupedChildIdsProvider: () -> List<String>,
     private val onRemoveImagesFromView: (Set<String>) -> Unit,
     private val onAddMovedImageName: (String) -> Unit,
     private val onAddPendingOperationImageIds: (Set<String>) -> Unit,
     private val onRemovePendingOperationImageIds: (Set<String>) -> Unit,
+    private val onAddMovingInPlaceImageIds: (Set<String>) -> Unit,
+    private val onRemoveMovingInPlaceImageIds: (Set<String>) -> Unit,
     private val onRefreshMedia: (onDone: (() -> Unit)?) -> Unit
 ) {
     // 相册选择屏幕的退出动画类型
@@ -117,35 +121,65 @@ class CopyMoveOperations(
             return
         }
         mediaOpState.showMoveCopyDialog = false
-
-        val imageIds = snapshotImages.map { it.id }.toSet()
-
-        // ★ 乐观更新：立即反馈，不等文件处理完（排队时也立即生效）
+        // 立即退出多选：避免用户连点时两次调用都读到同一批选中项
         selectionManager.toggleSelectionMode()
-        onRemoveImagesFromView(imageIds)
-        onAddPendingOperationImageIds(imageIds)
-        val isQueued = operationInProgress.get() && operationQueue.isNotEmpty()
-        android.widget.Toast.makeText(
-            context,
-            if (isQueued) "已排队移动${snapshotImages.size}张图片到${targetAlbum.name}…"
-            else "正在移动${snapshotImages.size}张图片到${targetAlbum.name}…",
-            android.widget.Toast.LENGTH_SHORT
-        ).show()
 
-        enqueueOperation {
-            executeMoveOperation(targetAlbum, snapshotImages, imageIds)
+        // 目标目录决定"移动后是否仍属于当前相册"，必须在乐观更新前算出；
+        // 解析路径要查 MediaStore，放到 IO，算完回 Main 再更新界面。
+        scope.launch {
+            val targetPath = withContext(Dispatchers.IO) {
+                com.example.yumoflatimagemanager.media.FileOperationManager
+                    .getAlbumPhysicalPath(context, targetAlbum.name, targetAlbum.isPrivate)
+            }
+            val targetFolderName = com.example.yumoflatimagemanager.media.AlbumMembership
+                .folderNameOf(targetPath)
+            val currentAlbum = currentAlbumProvider()
+            val groupedChildIds = groupedChildIdsProvider()
+
+            // ★ 按成员关系拆分：仍属于当前相册的留在原位（转圈），真正离开的才立即移除
+            val inPlaceImages = if (currentAlbum == null) emptyList() else {
+                snapshotImages.filter { image ->
+                    com.example.yumoflatimagemanager.media.AlbumMembership.staysInAlbum(
+                        currentAlbum, image.albumId, targetFolderName, groupedChildIds
+                    )
+                }
+            }
+            val leavingImages = snapshotImages - inPlaceImages.toSet()
+            val leavingIds = leavingImages.map { it.id }.toSet()
+            val inPlaceIds = inPlaceImages.map { it.id }.toSet()
+
+            if (leavingIds.isNotEmpty()) {
+                onRemoveImagesFromView(leavingIds)
+                onAddPendingOperationImageIds(leavingIds)
+            }
+            if (inPlaceIds.isNotEmpty()) {
+                onAddMovingInPlaceImageIds(inPlaceIds)
+            }
+
+            val isQueued = operationInProgress.get() && operationQueue.isNotEmpty()
+            android.widget.Toast.makeText(
+                context,
+                if (isQueued) "已排队移动${snapshotImages.size}张图片到${targetAlbum.name}…"
+                else "正在移动${snapshotImages.size}张图片到${targetAlbum.name}…",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+
+            enqueueOperation {
+                executeMoveOperation(targetAlbum, snapshotImages, leavingIds, inPlaceIds, targetPath)
+            }
         }
     }
 
     private fun executeMoveOperation(
         targetAlbum: Album,
         snapshotImages: List<ImageItem>,
-        imageIds: Set<String>
+        leavingIds: Set<String>,
+        inPlaceIds: Set<String>,
+        targetPath: String
     ) {
         currentOperationJob?.cancel()
         currentOperationJob = scope.launch(Dispatchers.IO) {
             try {
-                val targetPath = com.example.yumoflatimagemanager.media.FileOperationManager.getAlbumPhysicalPath(context, targetAlbum.name, targetAlbum.isPrivate)
                 android.util.Log.d("MainViewModel", "移动操作目标路径: $targetPath, 相册: ${targetAlbum.name}, isPrivate: ${targetAlbum.isPrivate}")
 
                 val result = com.example.yumoflatimagemanager.media.FileOperationManager.moveFilesToAlbum(
@@ -159,19 +193,26 @@ class CopyMoveOperations(
                             // ★ 通过 Main 协程更新 UI（回调非挂起函数）
                             scope.launch(Dispatchers.Main) {
                                 if (result.success) {
+                                    // 角标按文件名匹配，原文件名与最终文件名都登记（重名时实际写入的是 name(1)）
                                     snapshotImages.forEach { image ->
-                                        onAddMovedImageName(image.name ?: "")
+                                        val originalName = image.name ?: ""
+                                        onAddMovedImageName(originalName)
+                                        result.finalNames[image.id]?.let { onAddMovedImageName(it) }
                                     }
-                                    // 刷新完成后才移除 pending，避免中途缓存闪回
-                                    onRefreshMedia { onRemovePendingOperationImageIds(imageIds) }
+                                    // 先解除原地标记再刷新：否则 carryOverMovingInPlace 会把 uri 已失效的旧条目补回列表
+                                    if (leavingIds.isNotEmpty()) onRemovePendingOperationImageIds(leavingIds)
+                                    if (inPlaceIds.isNotEmpty()) onRemoveMovingInPlaceImageIds(inPlaceIds)
+                                    onRefreshMedia(null)
                                     android.widget.Toast.makeText(
                                         context,
                                         "已移动${snapshotImages.size}张图片到${targetAlbum.name}",
                                         android.widget.Toast.LENGTH_SHORT
                                     ).show()
                                 } else {
-                                    // 失败：重新加载，恢复被乐观移除的图片
-                                    onRefreshMedia { onRemovePendingOperationImageIds(imageIds) }
+                                    // 失败：先解除标记再刷新，让重扫把图片按真实状态恢复
+                                    if (leavingIds.isNotEmpty()) onRemovePendingOperationImageIds(leavingIds)
+                                    if (inPlaceIds.isNotEmpty()) onRemoveMovingInPlaceImageIds(inPlaceIds)
+                                    onRefreshMedia(null)
                                     android.widget.Toast.makeText(
                                         context,
                                         "移动操作失败: ${result.message}",
@@ -184,7 +225,9 @@ class CopyMoveOperations(
                 )
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
-                    onRefreshMedia { onRemovePendingOperationImageIds(imageIds) }
+                    if (leavingIds.isNotEmpty()) onRemovePendingOperationImageIds(leavingIds)
+                    if (inPlaceIds.isNotEmpty()) onRemoveMovingInPlaceImageIds(inPlaceIds)
+                    onRefreshMedia(null)
                     android.widget.Toast.makeText(
                         context,
                         "移动操作失败: ${e.message}",

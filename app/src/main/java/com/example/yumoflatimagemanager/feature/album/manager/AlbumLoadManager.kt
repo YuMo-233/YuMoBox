@@ -11,6 +11,7 @@ import com.example.yumoflatimagemanager.data.RandomConfig
 import com.example.yumoflatimagemanager.data.SortConfig
 import com.example.yumoflatimagemanager.data.SortDirection
 import com.example.yumoflatimagemanager.data.SortType
+import com.example.yumoflatimagemanager.media.AlbumMembership
 import com.example.yumoflatimagemanager.media.MediaContentManager
 import com.example.yumoflatimagemanager.secure.SecureModeManager
 import com.example.yumoflatimagemanager.startup.StartupCacheManager
@@ -36,6 +37,8 @@ class AlbumLoadManager(
     private val mediaContentManager: MediaContentManager,
     private val albumManager: AlbumManager,
     private val pendingOperationImageIdsProvider: () -> Set<String>,
+    private val movingInPlaceImageIdsProvider: () -> Set<String>,
+    private val previousImagesProvider: () -> List<ImageItem>,
     private val onMainAlbumsChanged: (List<Album>) -> Unit,
     private val onCustomAlbumsChanged: (List<Album>) -> Unit,
     private val onImagesChanged: (List<ImageItem>) -> Unit,
@@ -299,8 +302,10 @@ class AlbumLoadManager(
         // 使用媒体内容管理器获取相册中的图片
         val pending = pendingOperationImageIdsProvider()
         onImagesChanged(
-            mediaContentManager.getImagesByAlbumId(album.id, sortConfig)
-                .filter { it.id !in pending }
+            carryOverMovingInPlace(
+                mediaContentManager.getImagesByAlbumId(album.id, sortConfig)
+                    .filter { it.id !in pending }
+            )
         )
 
         // 同步 selectedAlbum.sortConfig，确保 UI 排序菜单显示正确状态
@@ -310,6 +315,38 @@ class AlbumLoadManager(
 
         // 触发过滤更新，确保标签过滤状态应用到新相册的图片上
         onTriggerFilterUpdate()
+    }
+
+    /**
+     * 移动中途的重扫可能还没拿到新记录（MediaStore 扫描是异步的），
+     * 若直接把新列表替换上去，正在原地移动的图会掉一下再回来。
+     * 这里把"上一版里存在、新版里缺失"的原地移动图片补回去，等移动完成后的刷新再换成新记录。
+     */
+    private fun carryOverMovingInPlace(fresh: List<ImageItem>): List<ImageItem> {
+        val movingIds = movingInPlaceImageIdsProvider()
+        if (movingIds.isEmpty()) return fresh
+        val previous = previousImagesProvider()
+        val freshIds = fresh.map { it.id }.toHashSet()
+        // 移动会重建 MediaStore 记录：id/uri 都变，但文件本身（名字、大小）不变。
+        // 若新列表已出现同一文件的新记录，就不要再补回旧的，否则会短暂重复。
+        val freshFileKeys = fresh.map { it.name to it.size }.toHashSet()
+        val currentAlbum = albumManager.selectedAlbum ?: return fresh
+        val groupedChildIds = ConfigManager.readAlbumConfig().groupedAlbumChildIds
+        // 收集待补回项及其在原列表中的位置，避免补到末尾导致网格跳位
+        val carried = previous.withIndex()
+            .filter { (_, item) ->
+                item.id in movingIds && item.id !in freshIds &&
+                    (item.name to item.size) !in freshFileKeys &&
+                    AlbumMembership.belongsTo(currentAlbum, item.albumId, groupedChildIds)
+            }
+        if (carried.isEmpty()) return fresh
+
+        // 按原索引降序插入：先插后面的位置，前面插入时不会打乱已插入项的下标
+        val result = fresh.toMutableList()
+        carried.sortedByDescending { it.index }.forEach { (prevIndex, item) ->
+            result.add(prevIndex.coerceIn(0, result.size), item)
+        }
+        return result
     }
 
     /**
@@ -325,12 +362,14 @@ class AlbumLoadManager(
 
         val pending = pendingOperationImageIdsProvider()
         onImagesChanged(
-            if (childIds.isEmpty()) {
-                emptyList()
-            } else {
-                mediaContentManager.getImagesByAlbumIds(childIds, sortConfig)
-                    .filter { it.id !in pending }
-            }
+            carryOverMovingInPlace(
+                if (childIds.isEmpty()) {
+                    emptyList()
+                } else {
+                    mediaContentManager.getImagesByAlbumIds(childIds, sortConfig)
+                        .filter { it.id !in pending }
+                }
+            )
         )
 
         if (albumManager.selectedAlbum?.id == album.id) {

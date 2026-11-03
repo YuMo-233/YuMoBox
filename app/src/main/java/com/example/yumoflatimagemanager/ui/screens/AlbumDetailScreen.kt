@@ -245,6 +245,7 @@ fun AlbumDetailScreen(
                                 viewModel.tagViewModel.showResetConfirmationDialog()
                             },
                             movedImageNames = viewModel.movedImageNames,
+                            movingInPlaceImageIds = viewModel.movingInPlaceImageIds,
                             tagFlashGreen = viewModel.tagFlashGreen,
                             tagFlashRed = viewModel.tagFlashRed
                         )
