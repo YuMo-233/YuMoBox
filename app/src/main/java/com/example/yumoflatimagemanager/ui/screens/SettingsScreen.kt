@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -486,7 +487,6 @@ private fun MicrosoftAuthSection() {
     }
     val userPhoto = remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     val displayName = remember { mutableStateOf(prefs.getCachedDisplayName()) }
-    val isLoadingData = remember { mutableStateOf(false) }
     val quotaError = remember { mutableStateOf<String?>(null) }
 
     // 缓存头像：从 Base64 解回 Bitmap（解码放 IO，脏数据静默忽略）
@@ -537,7 +537,6 @@ private fun MicrosoftAuthSection() {
     // 再次进入会重新组合）。网络返回后写缓存，下次进页面首帧就是这份数据。
     LaunchedEffect(accessToken.value) {
         val token = accessToken.value ?: return@LaunchedEffect
-        isLoadingData.value = true
         quotaError.value = null
 
         try {
@@ -573,8 +572,6 @@ private fun MicrosoftAuthSection() {
         } catch (e: Exception) {
             quotaError.value = "获取数据失败"
             println("获取数据失败: ${e.message}")
-        } finally {
-            isLoadingData.value = false
         }
     }
     
@@ -699,33 +696,41 @@ private fun MicrosoftAuthSection() {
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium
                             )
-                            if (isLoadingData.value) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp
-                                )
-                            } else quotaError.value?.let {
-                                Text(
-                                    text = it,
+                            // 有数字就一直显示数字（缓存或已加载），网络回来淡入替换；全程不转圈。
+                            // 拉取失败但有旧数字时保留数字，只用一个小图标提示。
+                            val quotaValue = driveQuota.value
+                            when {
+                                quotaValue != null -> Row(
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AnimatedContent(
+                                        targetState = "${GraphClientManager.formatBytes(quotaValue.usedBytes)} / " +
+                                            GraphClientManager.formatBytes(quotaValue.totalBytes),
+                                        transitionSpec = { fadeIn(tween(500)) togetherWith fadeOut(tween(500)) },
+                                        label = "quotaText"
+                                    ) { text ->
+                                        Text(
+                                            text = text,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (quotaError.value != null) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Icon(
+                                            imageVector = Icons.Filled.Warning,
+                                            contentDescription = "刷新失败",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                                quotaError.value != null -> Text(
+                                    text = quotaError.value!!,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.error
                                 )
-                            } ?: driveQuota.value?.let {
-                                // 缓存值先直显，网络回来的真实值淡入过渡
-                                AnimatedContent(
-                                    targetState = "${GraphClientManager.formatBytes(it.usedBytes)} / " +
-                                        GraphClientManager.formatBytes(it.totalBytes),
-                                    transitionSpec = { fadeIn(tween(500)) togetherWith fadeOut(tween(500)) },
-                                    label = "quotaText"
-                                ) { text ->
-                                    Text(
-                                        text = text,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            } ?: run {
-                                Text(
+                                else -> Text(
                                     text = "—",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
