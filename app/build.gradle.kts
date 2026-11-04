@@ -85,7 +85,40 @@ android {
     lint {
         checkReleaseBuilds = false
     }
-    
+
+    // ===== 单元测试（ADR 0029）=====
+    testOptions {
+        unitTests {
+            // Robolectric 需要读取合并后的清单与资源，否则 @Config/资源查找失败
+            isIncludeAndroidResources = true
+            all {
+                // Robolectric 运行期按需下载 android-all 框架 jar，指向阿里云镜像（与项目仓库策略一致）
+                it.systemProperty("robolectric.dependency.repo.url", "https://maven.aliyun.com/repository/central")
+                it.systemProperty("robolectric.dependency.repo.id", "aliyun")
+                it.maxHeapSize = "2g"
+                // JDK 17+ 跑 Robolectric 必须开放这些 JDK 内部包（官方要求，缺一即失败）
+                it.jvmArgs(
+                    "--add-opens=java.base/java.lang=ALL-UNNAMED",
+                    "--add-opens=java.base/java.lang.invoke=ALL-UNNAMED",
+                    "--add-opens=java.base/java.lang.reflect=ALL-UNNAMED",
+                    "--add-opens=java.base/java.io=ALL-UNNAMED",
+                    "--add-opens=java.base/java.net=ALL-UNNAMED",
+                    "--add-opens=java.base/java.nio=ALL-UNNAMED",
+                    "--add-opens=java.base/java.text=ALL-UNNAMED",
+                    "--add-opens=java.base/java.util=ALL-UNNAMED",
+                    "--add-opens=java.base/java.util.concurrent=ALL-UNNAMED",
+                    "--add-opens=java.base/java.util.concurrent.atomic=ALL-UNNAMED",
+                    "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED",
+                    "--add-opens=java.base/sun.nio.cs=ALL-UNNAMED",
+                    "--add-opens=java.base/sun.security.action=ALL-UNNAMED",
+                    "--add-opens=java.base/sun.util.calendar=ALL-UNNAMED",
+                    "--add-opens=java.base/jdk.internal.access=ALL-UNNAMED",
+                    "--add-opens=java.desktop/java.awt.font=ALL-UNNAMED"
+                )
+            }
+        }
+    }
+
     // 打包选项
     packaging {
         resources {
@@ -101,6 +134,11 @@ android {
             excludes += "/META-INF/*.kotlin_module"
         }
     }
+
+    // 把已导出的 Room schema 挂进 debug 变体 assets：MigrationTestHelper 从 assets 读 1..13.json。
+    // 注意不能用 test 源集——AGP 8.13 的单元测试不合并 test 源集 assets（generateDebugUnitTestAssets 是空任务），
+    // 它只读对应变体的合并 assets（mergeDebugAssets）。挂 debug 源集即可被单元测试读到，且不进 release 包。
+    sourceSets.getByName("debug").assets.srcDir("$projectDir/schemas")
 
 }
 
@@ -166,6 +204,24 @@ dependencies {
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
+    // ==== 单元测试框架（ADR 0029）====
+    // 注意：Roborazzi 刻意不装 Gradle 插件（会注入任务/systemProperty，触碰配置缓存红线），
+    // 录制/校验由测试侧读环境变量 ROBORAZZI_RECORD 决定，见 run-tests.bat。
+    testImplementation(libs.androidx.junit)
+    testImplementation(libs.androidx.test.core.ktx)
+    testImplementation(libs.androidx.test.ext.junit.ktx)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.mockk)
+    testImplementation(libs.truth)
+    testImplementation(libs.turbine)
+    testImplementation(libs.androidx.room.testing)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    testImplementation(libs.androidx.compose.ui.test.manifest)
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
+    testImplementation(libs.roborazzi.junit.rule)
     implementation(libs.coil.compose)
     implementation(libs.coil)
     implementation("com.github.bumptech.glide:glide:4.16.0")

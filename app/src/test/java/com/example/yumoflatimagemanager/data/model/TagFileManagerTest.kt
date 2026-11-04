@@ -1,0 +1,179 @@
+package com.example.yumoflatimagemanager.data.model
+
+import androidx.test.core.app.ApplicationProvider
+import com.example.yumoflatimagemanager.testutil.SingletonResetRule
+import com.example.yumoflatimagemanager.testutil.TempExternalStorageRule
+import com.google.common.truth.Truth.assertThat
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+/**
+ * TagFileManager 文件持久化测试（ADR 0029）。
+ *
+ * 标签的真实存储是 JSON 文件（不是 Room）。这里锁定：写读往返、缓存、按父索引、
+ * 以及**旧格式懒迁移**（旧四字段文件读进来要合并成 images 并写回）。
+ *
+ * 隔离：外部存储指到临时目录；object 缓存用 SingletonResetRule 清。
+ */
+@RunWith(RobolectricTestRunner::class)
+class TagFileManagerTest {
+
+    @get:Rule
+    val storage = TempExternalStorageRule()
+
+    @get:Rule
+    val singletons = SingletonResetRule()
+
+    @Before
+    fun setUp() {
+        ApplicationProvider.getApplicationContext<android.content.Context>()
+        TagFileManager.createTagsDirectory()
+    }
+
+    private fun tag(id: Long, name: String, parentId: Long? = null) =
+        TagData(id = id, name = name, parentId = parentId)
+
+    // ==================== 写读往返 ====================
+
+    @Test
+    fun `写入后可读回相同标签`() {
+        val original = tag(1, "旅行")
+        assertThat(TagFileManager.writeTag(original)).isTrue()
+
+        TagFileManager.clearTagCache(1)
+        val loaded = TagFileManager.readTag(1)!!
+        assertThat(loaded.name).isEqualTo("旅行")
+        assertThat(loaded.id).isEqualTo(1)
+    }
+
+    @Test
+    fun `标签文件落在 tags 目录`() {
+        TagFileManager.writeTag(tag(42, "x"))
+        val file = TagFileManager.getTagFile(42)
+        assertThat(file.exists()).isTrue()
+        assertThat(file.parentFile?.name).isEqualTo("tags")
+    }
+
+    @Test
+    fun `不存在的标签返回 null`() {
+        assertThat(TagFileManager.readTag(999)).isNull()
+    }
+
+    @Test
+    fun `删除后读不到`() {
+        TagFileManager.writeTag(tag(5, "待删"))
+        assertThat(TagFileManager.deleteTag(5)).isTrue()
+        assertThat(TagFileManager.readTag(5, forceRefresh = true)).isNull()
+    }
+
+    @Test
+    fun `更新已有标签覆盖旧内容`() {
+        TagFileManager.writeTag(tag(1, "旧名"))
+        TagFileManager.writeTag(tag(1, "新名"))
+        assertThat(TagFileManager.readTag(1, forceRefresh = true)?.name).isEqualTo("新名")
+    }
+
+    // ==================== 缓存 ====================
+
+    @Test
+    fun `读一次后命中内存缓存`() {
+        TagFileManager.writeTag(tag(1, "缓存内"))
+        val first = TagFileManager.readTag(1)
+        // 直接删掉磁盘文件，若不强制刷新仍应从缓存读到
+        TagFileManager.getTagFile(1).delete()
+        val fromCache = TagFileManager.readTag(1, forceRefresh = false)
+        assertThat(fromCache?.name).isEqualTo(first?.name)
+    }
+
+    @Test
+    fun `forceRefresh 绕过缓存重新读盘`() {
+        TagFileManager.writeTag(tag(1, "原名"))
+        TagFileManager.readTag(1) // 填充缓存
+        TagFileManager.getTagFile(1).delete()
+        assertThat(TagFileManager.readTag(1, forceRefresh = true)).isNull()
+    }
+
+    // ==================== 列表与索引 ====================
+
+    @Test
+    fun `getAllTags 返回全部标签`() {
+        TagFileManager.writeTag(tag(1, "A"))
+        TagFileManager.writeTag(tag(2, "B"))
+        assertThat(TagFileManager.getAllTags().map { it.name }).containsExactly("A", "B")
+    }
+
+    @Test
+    fun `getAllTagsById 以 id 为键`() {
+        TagFileManager.writeTag(tag(1, "A"))
+        TagFileManager.writeTag(tag(2, "B"))
+        val map = TagFileManager.getAllTagsById()
+        assertThat(map.keys).containsExactly(1L, 2L)
+        assertThat(map[2L]?.name).isEqualTo("B")
+    }
+
+    @Test
+    fun `getTagsByParentIndex 按父聚合`() {
+        TagFileManager.writeTag(tag(1, "根"))
+        TagFileManager.writeTag(tag(2, "子1", parentId = 1))
+        TagFileManager.writeTag(tag(3, "子2", parentId = 1))
+        val byParent = TagFileManager.getTagsByParentIndex()
+        assertThat(byParent[1L]?.map { it.name }).containsExactly("子1", "子2")
+    }
+
+    @Test
+    fun `getRootTagsOnly 只返回根标签`() {
+        TagFileManager.writeTag(tag(1, "根"))
+        TagFileManager.writeTag(tag(2, "子", parentId = 1))
+        assertThat(TagFileManager.getRootTagsOnly().map { it.name }).containsExactly("根")
+    }
+
+    @Test
+    fun `findTagByName 命中`() {
+        TagFileManager.writeTag(tag(1, "找得到"))
+        assertThat(TagFileManager.findTagByName("找得到")?.id).isEqualTo(1)
+        assertThat(TagFileManager.findTagByName("找不到")).isNull()
+    }
+
+    @Test
+    fun `deleteAllTags 清空目录`() {
+        TagFileManager.writeTag(tag(1, "A"))
+        TagFileManager.writeTag(tag(2, "B"))
+        assertThat(TagFileManager.deleteAllTags()).isTrue()
+        assertThat(TagFileManager.getAllTags()).isEmpty()
+    }
+
+    // ==================== 旧格式懒迁移 ====================
+
+    @Test
+    fun `旧四字段文件读取时合并进 images 并写回`() {
+        // 手工造一个旧格式文件：含 imageHashes / hashToPathMap，不含 images
+        TagFileManager.createTagsDirectory()
+        val legacyJson = """
+            {
+              "id": 7,
+              "name": "旧格式",
+              "imageHashes": ["hashA", "hashB"],
+              "hashToPathMap": {"hashA": "content://media/1", "hashB": "content://media/2"},
+              "hashToFilePathMap": {"hashA": "/storage/a.jpg"},
+              "hashToFileSizeMap": {"hashA": 1234}
+            }
+        """.trimIndent()
+        TagFileManager.getTagFile(7).writeText(legacyJson)
+
+        // 读取触发放懒迁移
+        val migrated = TagFileManager.readTag(7, forceRefresh = true)!!
+        assertThat(migrated.images.keys).containsExactly("hashA", "hashB")
+        assertThat(migrated.images["hashA"]?.uri).isEqualTo("content://media/1")
+        assertThat(migrated.images["hashA"]?.path).isEqualTo("/storage/a.jpg")
+        assertThat(migrated.images["hashA"]?.size).isEqualTo(1234L)
+        assertThat(migrated.images["hashB"]?.uri).isEqualTo("content://media/2")
+
+        // 写回后磁盘上应是新格式（不再含旧键）
+        val diskJson = TagFileManager.getTagFile(7).readText()
+        assertThat(diskJson).contains("images")
+        assertThat(diskJson).doesNotContain("\"imageHashes\"")
+    }
+}

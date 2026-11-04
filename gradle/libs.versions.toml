@@ -4,8 +4,18 @@ kotlin = "2.0.21"
 ksp = "2.0.21-1.0.28"
 coreKtx = "1.10.1"
 junit = "4.13.2"
-junitVersion = "1.1.5"
+junitVersion = "1.2.1"
 espressoCore = "3.5.1"
+# ==== 测试框架（ADR 0029）====
+robolectric = "4.17"
+androidxTestCore = "1.6.1"
+coroutinesTest = "1.9.0"
+mockk = "1.13.13"
+truth = "1.4.4"
+turbine = "1.2.0"
+# Roborazzi 必须用 Kotlin 2.0.x 元数据版本编译：1.60+ 已升到 Kotlin 2.3 元数据，
+# 本项目 Kotlin 2.0.21 读取会报 "incompatible version of Kotlin"。1.59.0 的 kotlin-stdlib 依赖为 2.0.21。
+roborazzi = "1.59.0"
 lifecycleRuntimeKtx = "2.6.1"
 lifecycleViewModelCompose = "2.6.1"
 activityCompose = "1.8.0"
@@ -65,6 +75,18 @@ androidx-security-crypto = { group = "androidx.security", name = "security-crypt
 exo-ui = { group = "com.google.android.exoplayer", name = "exoplayer-ui", version.ref = "exoplayerUi" }
 ms-graph = { group = "com.microsoft.graph", name = "microsoft-graph", version.ref = "msGraph" }
 androidx-exifinterface = { group = "androidx.exifinterface", name = "exifinterface", version.ref = "exifinterface" }
+# ==== 测试框架（ADR 0029）====
+robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
+androidx-test-core-ktx = { group = "androidx.test", name = "core-ktx", version.ref = "androidxTestCore" }
+androidx-test-ext-junit-ktx = { group = "androidx.test.ext", name = "junit-ktx", version.ref = "junitVersion" }
+kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutinesTest" }
+mockk = { group = "io.mockk", name = "mockk", version.ref = "mockk" }
+truth = { group = "com.google.truth", name = "truth", version.ref = "truth" }
+turbine = { group = "app.cash.turbine", name = "turbine", version.ref = "turbine" }
+androidx-room-testing = { group = "androidx.room", name = "room-testing", version.ref = "room" }
+roborazzi = { group = "io.github.takahirom.roborazzi", name = "roborazzi", version.ref = "roborazzi" }
+roborazzi-compose = { group = "io.github.takahirom.roborazzi", name = "roborazzi-compose", version.ref = "roborazzi" }
+roborazzi-junit-rule = { group = "io.github.takahirom.roborazzi", name = "roborazzi-junit-rule", version.ref = "roborazzi" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

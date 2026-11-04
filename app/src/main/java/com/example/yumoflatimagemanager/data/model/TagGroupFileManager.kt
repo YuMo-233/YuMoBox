@@ -50,6 +50,15 @@ object TagGroupFileManager {
     
     // 缓存过期时间（毫秒）
     private const val CACHE_EXPIRY_TIME = 30000 // 30秒
+
+    /**
+     * 测试专用：清空内存缓存（磁盘文件不动）。生产代码永不调用。
+     */
+    @androidx.annotation.VisibleForTesting
+    internal fun resetForTest() {
+        tagGroupCache.clear()
+        cacheUpdateTimes.clear()
+    }
     
     // 标签组变化通知流，用于通知标签组数据变化
     private val _tagGroupChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 1)

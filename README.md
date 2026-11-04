@@ -93,7 +93,8 @@ app/src/main/java/com/example/yumoflatimagemanager/
 
 ### 环境要求
 - Android Studio Hedgehog (2023.1.1) 或更高版本
-- JDK 17 或更高版本
+- JDK 21（编译目标仍是 Java 11，但单元测试用的 Robolectric 跑 Android SDK 36 需要 JDK 21；
+  路径写在 `gradle.properties` 的 `org.gradle.java.home`，换机器时按需修改）
 - Android SDK 26+ (目标 SDK 34)
 - Gradle 8.4+
 
@@ -116,6 +117,32 @@ gradlew.bat assembleDebug
 
 3. 运行应用：
 将生成的 APK 文件安装到 Android 设备上运行。
+
+### 运行测试
+
+项目有三层测试（见 ADR 0029）：纯 JVM 单测、Robolectric 宿主测试（Room/文件/MediaStore/Compose）、
+以及 Roborazzi 回归基线截图。统一用一条命令跑（Windows）：
+
+```bat
+run-tests.bat                                              :: 跑全部单元测试（手动双击用，结束有响铃+弹窗）
+run-tests.bat -Filter TagFileManagerTest                   :: 只跑匹配的测试类
+set ROBORAZZI_RECORD=true && run-tests.bat                 :: 录制/更新截图基线
+set CI=1 && run-tests.bat                                  :: 无头模式（AI / CI 用，无响铃弹窗、直接退出）
+set CI=1 && run-tests.bat -Filter FooTest -Summary         :: 失败时直接列出挂掉的用例
+```
+
+或直接用 Gradle：
+
+```bash
+./gradlew :app:testDebugUnitTest
+```
+
+说明：
+- 首次运行会下载 Robolectric 的 Android 框架包（约 100MB，走阿里云镜像），之后走缓存。
+- 测试报告在 `app/build/reports/tests/testDebugUnitTest/index.html`。
+- 截图基线在 `app/src/test/roborazzi-baselines/`（目录名不可改为 screenshots/，会被 `.gitignore` 吞掉）。
+- **Robolectric 不能替代 release 冒烟**：它跑在 JVM、不走 R8，抓不到 R8 收缩/混淆导致的行为差异
+  （见 ADR 0009/0029）。发布前仍需按老流程手动冒烟 release 包。
 
 ### 签名配置
 应用使用 `app/signature/REDACTED_KEYSTORE_NAME` 进行签名配置（仅发布版本需要）。开发调试时使用默认签名。

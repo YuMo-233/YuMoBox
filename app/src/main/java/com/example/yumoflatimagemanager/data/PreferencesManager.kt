@@ -243,12 +243,21 @@ class PreferencesManager private constructor(context: Context) {
             if (tempInstance != null) {
                 return tempInstance
             }
-            
+
             synchronized(this) {
                 val instance = PreferencesManager(context.applicationContext)
                 INSTANCE = instance
                 return instance
             }
+        }
+
+        /**
+         * 测试专用：丢弃单例，让下一个测试拿到指向干净 SharedPreferences 的新实例。
+         * 生产代码永不调用。
+         */
+        @androidx.annotation.VisibleForTesting
+        internal fun resetForTest() {
+            INSTANCE = null
         }
     }
 }

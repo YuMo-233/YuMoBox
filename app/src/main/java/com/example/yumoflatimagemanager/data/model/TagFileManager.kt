@@ -118,6 +118,26 @@ object TagFileManager {
         contentVersion.incrementAndGet()
     }
 
+    /**
+     * 测试专用：清空所有内存态（缓存、待写回集合、锁、全量快照）。
+     * 磁盘文件不动，只让下一个测试从干净的内存状态开始，避免跨用例串味。
+     * 生产代码永不调用。
+     */
+    @androidx.annotation.VisibleForTesting
+    internal fun resetForTest() {
+        tagCache.clear()
+        cacheUpdateTimes.clear()
+        legacyPending.clear()
+        upgradeLocks.clear()
+        synchronized(snapshotLock) {
+            contentVersion.set(0L)
+            tagsSnapshot = emptyList()
+            tagsByIdSnapshot = emptyMap()
+            tagsByParentSnapshot = emptyMap()
+            tagsSnapshotVersion = -1L
+        }
+    }
+
     // 标签变化通知流，用于通知标签数据变化
     private val _tagChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val tagChanges: SharedFlow<Unit> = _tagChanges
