@@ -175,6 +175,7 @@ dependencies {
     implementation(libs.photo.view)
     implementation(libs.androidx.paging.runtime)
     implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.androidx.lifecycle.process)
     implementation(libs.androidx.room.runtime)
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.room.ktx)

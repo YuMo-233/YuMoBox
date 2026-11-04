@@ -250,6 +250,14 @@ class MainActivity : ComponentActivity() {
         }
         
         com.example.yumoflatimagemanager.startup.StartupPerformanceMonitor.logTotalStartupTime()
+
+        // 按开关落地/取消周期同步（ADR 0028）。放在这里而不是 Application：
+        // Application.onCreate 在 WorkManager 冷启进程时也会执行，会去 UPDATE 正在跑的任务；
+        // 用户真正打开 App 才是纠正开关状态（尤其是"已关闭"要取消任务）的确定时机。
+        com.example.yumoflatimagemanager.sync.OneDriveSyncWorker.apply(
+            this,
+            com.example.yumoflatimagemanager.data.PreferencesManager.getInstance(this).isAutoSyncEnabled()
+        )
     }
     
     fun captureHomeScreenSnapshot() {

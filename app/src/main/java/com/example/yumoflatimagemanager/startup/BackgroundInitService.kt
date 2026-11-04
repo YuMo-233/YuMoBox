@@ -32,10 +32,16 @@ class BackgroundInitService : Service() {
         
         fun start(context: Context) {
             val intent = Intent(context, BackgroundInitService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (e: Exception) {
+                // Android 12+ 从后台（如 WorkManager 冷启进程）启动前台服务会被系统拒绝。
+                // 这是 OS 边界：初始化服务起不来不影响 App，Worker 自行初始化 MSAL。
+                android.util.Log.w("BackgroundInitService", "启动初始化服务被系统拒绝: ${e.message}")
             }
         }
     }

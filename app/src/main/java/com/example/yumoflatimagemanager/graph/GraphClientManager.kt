@@ -23,10 +23,9 @@ object GraphClientManager {
     private const val GRAPH_API_BETA_ENDPOINT = "https://graph.microsoft.com/beta"
     private const val DRIVE_QUOTA_ENDPOINT = "$GRAPH_API_ENDPOINT/me/drive/quota"
     private const val USER_PHOTO_ENDPOINT = "$GRAPH_API_BETA_ENDPOINT/me/photo" // 个人账户需要使用beta端点
-    private const val USER_PHOTO_VALUE_ENDPOINT = "$GRAPH_API_BETA_ENDPOINT/me/photo/%40microsoft.graph.downloadUrl"
     private const val USER_ENDPOINT = "$GRAPH_API_ENDPOINT/me"
 
-    // 文件操作共享客户端：连接池复用，避免每次请求 new 一个（既有只读方法暂不改）
+    // 共享 HTTP 客户端：连接池复用，避免每次请求 new 一个
     private val fileHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -161,52 +160,44 @@ object GraphClientManager {
      */
     suspend fun getDriveQuota(accessToken: String): DriveQuotaInfo? = withContext(Dispatchers.IO) {
         try {
-            // 创建 OkHttpClient
-            val client = OkHttpClient()
-            
-            // 创建请求
             val request = Request.Builder()
                 .url(DRIVE_QUOTA_ENDPOINT)
                 .addHeader("Authorization", "Bearer $accessToken")
                 .addHeader("Accept", "application/json")
                 .build()
-            
-            // 执行请求
-            val response = client.newCall(request).execute()
-            
-            if (!response.isSuccessful) {
-                Log.e(TAG, "获取驱动器配额失败: ${response.code} - ${response.message}")
-                return@withContext null
+
+            fileHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    Log.e(TAG, "获取驱动器配额失败: ${response.code} - ${response.message}")
+                    return@use null
+                }
+
+                val responseBody = response.body?.string()
+                if (responseBody == null) {
+                    Log.e(TAG, "驱动器配额响应为空")
+                    return@use null
+                }
+                Log.d(TAG, "驱动器配额响应: $responseBody")
+
+                // 使用正则表达式解析 JSON
+                val totalRegex = Regex(""""total"\s*:\s*(\d+)""")
+                val usedRegex = Regex(""""used"\s*:\s*(\d+)""")
+                val totalMatch = totalRegex.find(responseBody)
+                val usedMatch = usedRegex.find(responseBody)
+
+                if (totalMatch == null || usedMatch == null) {
+                    Log.e(TAG, "无法解析驱动器配额响应")
+                    return@use null
+                }
+
+                val totalBytes = totalMatch.groupValues[1].toLong()
+                val usedBytes = usedMatch.groupValues[1].toLong()
+                Log.d(TAG, "总容量: $totalBytes 字节, 已用: $usedBytes 字节")
+                DriveQuotaInfo(totalBytes = totalBytes, usedBytes = usedBytes)
             }
-            
-            // 解析响应
-            val responseBody = response.body?.string() ?: return@withContext null
-            Log.d(TAG, "驱动器配额响应: $responseBody")
-            
-            // 使用正则表达式解析 JSON
-            val totalRegex = Regex(""""total"\s*:\s*(\d+)""")
-            val usedRegex = Regex(""""used"\s*:\s*(\d+)""")
-            
-            val totalMatch = totalRegex.find(responseBody)
-            val usedMatch = usedRegex.find(responseBody)
-            
-            if (totalMatch == null || usedMatch == null) {
-                Log.e(TAG, "无法解析驱动器配额响应")
-                return@withContext null
-            }
-            
-            val totalBytes = totalMatch.groupValues[1].toLong()
-            val usedBytes = usedMatch.groupValues[1].toLong()
-            
-            Log.d(TAG, "总容量: $totalBytes 字节, 已用: $usedBytes 字节")
-            
-            return@withContext DriveQuotaInfo(
-                totalBytes = totalBytes,
-                usedBytes = usedBytes
-            )
         } catch (e: Exception) {
             Log.e(TAG, "获取驱动器配额失败: ${e.message}")
-            return@withContext null
+            null
         }
     }
     
@@ -215,47 +206,31 @@ object GraphClientManager {
      */
     suspend fun getUserInfo(accessToken: String): UserInfo? = withContext(Dispatchers.IO) {
         try {
-            // 创建 OkHttpClient
-            val client = OkHttpClient()
-            
-            // 创建请求
             val request = Request.Builder()
                 .url(USER_ENDPOINT)
                 .addHeader("Authorization", "Bearer $accessToken")
                 .addHeader("Accept", "application/json")
                 .build()
-            
-            // 执行请求
-            val response = client.newCall(request).execute()
-            
-            if (!response.isSuccessful) {
-                Log.e(TAG, "获取用户信息失败: ${response.code} - ${response.message}")
-                return@withContext null
+
+            fileHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    Log.e(TAG, "获取用户信息失败: ${response.code} - ${response.message}")
+                    return@use null
+                }
+
+                val responseBody = response.body?.string() ?: return@use null
+                Log.d(TAG, "用户信息响应: $responseBody")
+
+                val displayNameRegex = Regex(""""displayName"\s*:\s*"([^"]+)"""")
+
+                val displayName = displayNameRegex.find(responseBody)?.groupValues?.get(1) ?: ""
+                Log.d(TAG, "用户名: $displayName")
+
+                UserInfo(displayName = displayName)
             }
-            
-            // 解析响应
-            val responseBody = response.body?.string() ?: return@withContext null
-            Log.d(TAG, "用户信息响应: $responseBody")
-            
-            // 使用正则表达式解析 JSON
-            val displayNameRegex = Regex(""""displayName"\s*:\s*"([^"]+)"""")
-            val photoUrlRegex = Regex(""""photo"\s*:\s*\{[^}]*"@odata.mediaContentType"\s*:\s*"([^"]+)"[^}]*"@odata.mediaEtag"\s*:\s*"([^"]+)"[^}]*"height"\s*:\s*(\d+)[^}]*"width"\s*:\s*(\d+)[^}]*"url"\s*:\s*"([^"]+)"[^}]*\}""")
-            
-            val displayNameMatch = displayNameRegex.find(responseBody)
-            val photoUrlMatch = photoUrlRegex.find(responseBody)
-            
-            val displayName = displayNameMatch?.groupValues?.get(1) ?: ""
-            val photoUrl = photoUrlMatch?.groupValues?.get(6) ?: ""
-            
-            Log.d(TAG, "用户名: $displayName, 头像URL: $photoUrl")
-            
-            return@withContext UserInfo(
-                displayName = displayName,
-                photoUrl = photoUrl
-            )
         } catch (e: Exception) {
             Log.e(TAG, "获取用户信息失败: ${e.message}")
-            return@withContext null
+            null
         }
     }
     
@@ -264,32 +239,27 @@ object GraphClientManager {
      */
     suspend fun getUserPhoto(accessToken: String): ByteArray? = withContext(Dispatchers.IO) {
         try {
-            // 创建 OkHttpClient
-            val client = OkHttpClient()
-            
-            // 创建请求 - 使用 /$value 端点获取头像二进制数据
+            // 注意必须是 /photo/$value（含 $）。写成 /photo/value 会被当作一张名为 "value"
+            // 的照片，个人账户直接 404 —— 此前头像一直失败就是这个原因。
             val request = Request.Builder()
-                .url("$USER_PHOTO_ENDPOINT/value")
+                .url("$USER_PHOTO_ENDPOINT/\$value")
                 .addHeader("Authorization", "Bearer $accessToken")
                 .addHeader("Accept", "image/*")
                 .build()
-            
-            // 执行请求
-            val response = client.newCall(request).execute()
-            
-            if (!response.isSuccessful) {
-                Log.e(TAG, "获取用户头像失败: ${response.code} - ${response.message}")
-                return@withContext null
+
+            fileHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    Log.e(TAG, "获取用户头像失败: ${response.code} - ${response.message}")
+                    return@use null
+                }
+
+                val responseBody = response.body?.bytes() ?: return@use null
+                Log.d(TAG, "获取用户头像成功，大小: ${responseBody.size} 字节")
+                responseBody
             }
-            
-            // 读取响应体为字节数组
-            val responseBody = response.body?.bytes() ?: return@withContext null
-            Log.d(TAG, "获取用户头像成功，大小: ${responseBody.size} 字节")
-            
-            return@withContext responseBody
         } catch (e: Exception) {
             Log.e(TAG, "获取用户头像失败: ${e.message}")
-            return@withContext null
+            null
         }
     }
     
@@ -322,9 +292,8 @@ data class DriveQuotaInfo(
 }
 
 /**
- * 用户信息
+ * 用户信息（只保留真实姓名；头像二进制走 [GraphClientManager.getUserPhoto]）
  */
 data class UserInfo(
-    val displayName: String,
-    val photoUrl: String
+    val displayName: String
 )

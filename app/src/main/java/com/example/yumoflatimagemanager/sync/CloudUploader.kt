@@ -67,7 +67,9 @@ object CloudUploader {
             val skipped: Int,
             val failed: Int,
             val oversize: List<String> = emptyList(),
-            val targetErrors: List<String> = emptyList()
+            val targetErrors: List<String> = emptyList(),
+            /** 是否做了列回自检。自动同步为省网络会跳过，此时 result 全为 0，UI 不能当真实结果展示。 */
+            val selfCheckRan: Boolean = true
         ) : UploadState()
         data class Failed(val message: String) : UploadState()
     }
@@ -81,33 +83,59 @@ object CloudUploader {
         val sizeMismatch: List<String>
     )
 
-    /** 启动一次上传（幂等：正在跑时忽略重复点击）。 */
-    fun start(force: Boolean = false) {
+    /**
+     * UI 按钮/前台补跑用：发起后立即返回，进度走 [state]，等待期间显示"准备中"。
+     *
+     * 竞争判定**只由 [runMutex] 一处决定**（在协程里 tryLock）。调用方切到 IO 线程需要
+     * 一个可观察的起点，故这里预置 [UploadState.Preparing]；抢锁失败的一方会把状态回滚，
+     * 不会让按钮卡死。
+     *
+     * @param selfCheck 是否列回自检。手动按钮 = true；自动同步 = false（省 5 次网络请求）。
+     */
+    fun start(force: Boolean = false, selfCheck: Boolean = true) {
         // 同步置 Preparing：点下按钮立刻给 UI 反馈，不等协程调度。
         // 取 token + 建 5 个目录要多次网络往返，这段时间状态若停在 Idle 会像"没反应"。
-        val current = _state.value
-        if (current is UploadState.Preparing || current is UploadState.Running) {
-            Log.d(TAG, "已有上传任务在跑，忽略重复触发")
-            return
-        }
+        val captured = _state.value
         _state.value = UploadState.Preparing
-        scope.launch {
-            if (!runMutex.tryLock()) {
-                Log.d(TAG, "已有上传任务在跑（互斥锁），忽略重复触发")
-                return@launch
+        scope.launch { runOnce(force, selfCheck, previousState = captured) }
+    }
+
+    /**
+     * 跑一次并挂起到结束，返回终态；已有任务在跑时返回 null（不排队、不等待）。
+     *
+     * Worker 与 [start] 共用此函数，唯一竞争判定是 [runMutex]：抢不到锁者不改动状态、
+     * 只把 [start] 预置的 Preparing 回滚到 [previousState]。
+     *
+     * @param previousState [start] 预置 Preparing 之前的状态；Worker 直调传 null（无需回滚）。
+     * 约定：[runUpload] 的每条返回路径都必须设置终态（Finished/Failed），本函数末尾据此取值。
+     */
+    suspend fun runOnce(
+        force: Boolean = false,
+        selfCheck: Boolean = true,
+        previousState: UploadState? = null
+    ): UploadState? {
+        if (!runMutex.tryLock()) {
+            Log.d(TAG, "已有上传任务在跑（互斥锁），跳过本次")
+            // 仅当状态仍是自己预置的 Preparing 时才回滚（CAS 原子判断+写，不会覆盖在跑者已写的 Running）；
+            // Worker 直调（previousState 为 null）不改动状态。
+            if (previousState != null) {
+                _state.compareAndSet(UploadState.Preparing, previousState)
             }
-            try {
-                runUpload(force)
-            } catch (e: Exception) {
-                Log.e(TAG, "上传异常: ${e.message}", e)
-                _state.value = UploadState.Failed("上传异常: ${e.message}")
-            } finally {
-                runMutex.unlock()
-            }
+            return null
+        }
+        return try {
+            _state.value = UploadState.Preparing
+            runUpload(force, selfCheck)
+            _state.value
+        } catch (e: Exception) {
+            Log.e(TAG, "上传异常: ${e.message}", e)
+            UploadState.Failed("上传异常: ${e.message}").also { _state.value = it }
+        } finally {
+            runMutex.unlock()
         }
     }
 
-    private suspend fun runUpload(force: Boolean) {
+    private suspend fun runUpload(force: Boolean, selfCheck: Boolean) {
         println("CloudUploader 开始上传 force=$force")
         var token = MsalAuthManager.acquireTokenSilentSuspend()
         if (token == null) {
@@ -144,7 +172,8 @@ object CloudUploader {
         println("CloudUploader 待上传文件数=${plan.size}，目标错误=${targetErrors.size}")
         if (plan.isEmpty()) {
             _state.value = UploadState.Finished(
-                SelfCheckResult(0, 0, emptyList(), emptyList(), emptyList()), 0, 0, emptyList(), targetErrors
+                SelfCheckResult(0, 0, emptyList(), emptyList(), emptyList()),
+                0, 0, emptyList(), targetErrors, selfCheckRan = selfCheck
             )
             return
         }
@@ -222,6 +251,21 @@ object CloudUploader {
 
         syncConfig.lastCompletedAt = System.currentTimeMillis()
         ConfigManager.writeCloudSyncConfig(syncConfig)
+
+        // 自动同步跳过列回自检：结果已确认上传成功，自检只用于手动操作后给人看，
+        // 每 15 分钟多打 5 次列目录请求没有收益。
+        if (!selfCheck) {
+            println("CloudUploader 完成（自动同步，跳过自检）：跳过 $skipped，失败 $failed，超限 ${oversize.size}")
+            _state.value = UploadState.Finished(
+                result = SelfCheckResult(0, 0, emptyList(), emptyList(), emptyList()),
+                skipped = skipped,
+                failed = failed,
+                oversize = oversize,
+                targetErrors = targetErrors,
+                selfCheckRan = false
+            )
+            return
+        }
 
         val result = verifyAll(currentToken, plan, targetErrors)
         if (result != null) {
