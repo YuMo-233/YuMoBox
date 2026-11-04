@@ -86,6 +86,7 @@ Robolectric 运行期下载框架 jar，`testOptions.unitTests.all` 里设
 改为**只加三个库依赖**，录制/校验模式由测试侧读环境变量 `ROBORAZZI_RECORD` 决定，Gradle 侧零新增配置项。
 基线用显式 `File` 指定输出路径，落在 `app/src/test/roborazzi-baselines/`
 （不能是 screenshots 目录——`.gitignore` 的 `screenshot*` 会吞掉它，导致基线不入库、比对恒失败）。
+**同理，截图测试类所在的包也不能叫 `screenshot`**（本 ADR 落地时踩过：测试类放进 `.../screenshot/` 包被 `screenshot*` 连目录忽略，整个测试类没进提交、dv4 少了 2 个用例）；现用包名 `.../visual/`。
 
 ### 7. 边界：Robolectric 不替代 release 冒烟
 

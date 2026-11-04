@@ -14,6 +14,7 @@ import java.io.File
  *
  * 基线目录固定 `app/src/test/roborazzi-baselines/`，不命名为 screenshots 目录：
  * 仓库 .gitignore 的 `screenshot*` 会把它吞掉，导致基线不入库、比对恒失败。
+ * 同理，截图测试类所在的包用 `visual` 而非 `screenshot`（否则整个包被忽略、测试类不入库）。
  *
  * 输出路径用显式 [File]（见 [baselineFile]），不依赖 Roborazzi 的 output.dir 系统属性
  * （那个在类初始化时就被读取，测试里再设已太晚，文件会落到工作目录）。
