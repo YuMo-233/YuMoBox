@@ -33,6 +33,18 @@ class MediaCloudUploader(
     fun attachAlbums(albums: Map<String, List<ImageItem>>, onDone: () -> Unit) {
         if (albums.isEmpty()) return
         Log.i(TAG, "接入开始：${albums.size} 个相册，共 ${albums.values.sumOf { it.size }} 张")
+        // 私密相册接入 = 明文上云（用户已决策，放宽 UploadTargets 的"绝不传私密"红线），明告。
+        val hasPrivate = albums.keys.any { name ->
+            com.example.yumoflatimagemanager.secure.SecureModeManager.getPrivateAlbumIds(context)
+                .any { name == it || name == ".$it" || it == name.removePrefix(".") }
+        }
+        if (hasPrivate) {
+            Toast.makeText(
+                context,
+                "注意：私密相册将明文上传到 OneDrive（云端可读），不做加密",
+                Toast.LENGTH_LONG
+            ).show()
+        }
         scope.launch(Dispatchers.IO) {
             val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
                 withContext(Dispatchers.Main) {
