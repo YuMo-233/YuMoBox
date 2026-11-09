@@ -61,6 +61,7 @@ class CloudSyncProbeActivity : Activity() {
                 when (mode) {
                     "seed" -> seedAlbum()
                     "cleanAlbum" -> cleanAlbum()
+                    "listAlbum" -> listAlbum()
                     else -> runProbe()
                 }
             } catch (e: Exception) {
@@ -99,13 +100,37 @@ class CloudSyncProbeActivity : Activity() {
         Log.i(TAG, "[RESULT] seed=OK album=$ALBUM_NAME years=$years")
     }
 
-    /** 删除播种的云相册。 */
+    /** 列出 {ROOT}/album/ 下每个相册的文件数与首个文件，核对接入结果。 */
+    private suspend fun listAlbum() {
+        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
+            Log.e(TAG, "[RESULT] listAlbum=FAIL 未登录"); return
+        }
+        val root = SyncRoot.ROOT_NAME
+        val folders = when (val r = GraphClientManager.listChildren(token, "$root/album")) {
+            is GraphResult.Ok -> r.value.filter { it.folder != null }
+            is GraphResult.Err -> {
+                Log.e(TAG, "[RESULT] listAlbum=FAIL ${r.code} ${r.message}"); return
+            }
+        }
+        for (f in folders) {
+            val name = f.name ?: "?"
+            val children = when (val r = GraphClientManager.listChildren(token, "$root/album/$name")) {
+                is GraphResult.Ok -> r.value
+                is GraphResult.Err -> emptyList()
+            }
+            Log.i(TAG, "[RESULT] album=$name files=${children.size} first=${children.firstOrNull()?.name}")
+        }
+        Log.i(TAG, "[RESULT] listAlbum=OK folders=${folders.size}")
+    }
+
+    /** 删除播种的云相册（可用 intent 的 name 额外指定，默认 ALBUM_NAME）。 */
     private suspend fun cleanAlbum() {
         val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
             Log.e(TAG, "[RESULT] clean=FAIL 未登录"); return
         }
         val root = SyncRoot.ROOT_NAME
-        val id = listByName(token, "$root/album", ALBUM_NAME)
+        val target = intent.getStringExtra("name") ?: ALBUM_NAME
+        val id = listByName(token, "$root/album", target)
         if (id == null) {
             Log.i(TAG, "[RESULT] clean=OK 无此相册")
             return

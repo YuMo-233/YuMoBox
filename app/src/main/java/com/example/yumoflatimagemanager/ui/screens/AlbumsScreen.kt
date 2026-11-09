@@ -30,12 +30,14 @@ import com.example.yumoflatimagemanager.ui.components.AlbumCard
 import com.example.yumoflatimagemanager.ui.components.CreateAlbumCard
 import com.example.yumoflatimagemanager.ui.components.RenameAlbumDialog
 import com.example.yumoflatimagemanager.ui.components.SelectionBottomBar
+import com.example.yumoflatimagemanager.ui.components.SelectionActionButton
 import com.example.yumoflatimagemanager.ui.components.SelectionMoreOverlay
 import com.example.yumoflatimagemanager.ui.components.PrivacyButtonState
 import com.example.yumoflatimagemanager.ui.components.SelectionPageType
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.ui.text.font.FontWeight
 
 @Composable
@@ -253,7 +255,7 @@ fun AlbumsScreen(
             }
         )
 
-            // “更多”浮层：淡遮罩 + 悬浮于底部操作栏上方的占位面板（预留给后续新增动作）
+            // “更多”浮层：淡遮罩 + 悬浮于底部操作栏上方
             SelectionMoreOverlay(
                 expanded = moreExpanded.value,
                 selectionActive = isSelectionMode,
@@ -266,17 +268,21 @@ fun AlbumsScreen(
                     color = MaterialTheme.colorScheme.surface,
                     shadowElevation = 8.dp
                 ) {
-                    Box(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(56.dp)
+                            .height(64.dp)
                             .padding(horizontal = 16.dp),
-                        contentAlignment = Alignment.Center
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "暂无更多操作",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        SelectionActionButton(
+                            icon = Icons.Default.CloudUpload,
+                            label = "接入云端",
+                            onClick = {
+                                moreExpanded.value = false
+                                viewModel.attachSelectedAlbumsToCloud()
+                            }
                         )
                     }
                 }

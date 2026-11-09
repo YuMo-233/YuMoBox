@@ -95,6 +95,13 @@ data class FileSystemInfo(
     @Json(name = "lastModifiedDateTime") val lastModifiedDateTime: String? = null
 )
 
+/** upload session 创建响应：含分片上传用的绝对 URL（带临时鉴权，会上传前有效）。 */
+@JsonClass(generateAdapter = true)
+data class UploadSessionDto(
+    @Json(name = "uploadUrl") val uploadUrl: String? = null,
+    @Json(name = "expirationDateTime") val expirationDateTime: String? = null
+)
+
 /** 子项列表响应，带分页链接。 */
 @JsonClass(generateAdapter = true)
 data class DriveChildrenDto(

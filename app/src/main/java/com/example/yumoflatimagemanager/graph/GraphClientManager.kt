@@ -52,6 +52,9 @@ object GraphClientManager {
         "?\$select=name,size,eTag,cTag,lastModifiedDateTime,id,file,folder,fileSystemInfo" +
             "&\$expand=thumbnails&\$top=200"
 
+    /** upload session 分片大小：320 KiB 的整数倍（取 5 MiB），单片 < 60 MiB。 */
+    private const val CHUNK_SIZE = 5 * 1024 * 1024
+
     /** HTTP 状态码是否值得重试：429 限流、5xx 服务端、网络异常（code=0）。 */
     private fun isRetryable(code: Int): Boolean = code == 0 || code == 429 || code >= 500
 
@@ -238,6 +241,89 @@ object GraphClientManager {
         } catch (e: Exception) {
             tmp.delete()
             GraphResult.Err(0, "缩略图网络异常: ${e.message}", true)
+        }
+    }
+
+    /**
+     * 大文件上传（upload session，照片/视频可超 4MB 简单 PUT 上限）。
+     *
+     * 分片必须为 **320 KiB 的整数倍**（取 5 MiB），单片 < 60 MiB，顺序上传且每片带
+     * `Content-Range`。每片响应延长会话过期时间；失败由调用方整轮重试（残余分片由 OneDrive
+     * 在会话过期后回收）。上传完成返回最终条目。
+     *
+     * @param remotePath 相对驱动器根的完整路径，如 "YuMoBox/album/旅行/a.jpg"。
+     * @param file 本地源文件。
+     */
+    suspend fun uploadLargeFile(
+        token: String,
+        remotePath: String,
+        file: java.io.File
+    ): GraphResult<DriveItemDto> = withContext(Dispatchers.IO) {
+        val total = file.length()
+        if (total == 0L) return@withContext uploadSmallFile(token, remotePath, ByteArray(0))
+
+        // 1) 建上传会话
+        val sessionUrl = "$GRAPH_API_ENDPOINT/me/drive/root:/$remotePath:/createUploadSession"
+        val createBody = """{"item":{"@microsoft.graph.conflictBehavior":"replace","name":"${file.name}"}}"""
+        val sessionRequest = Request.Builder()
+            .url(sessionUrl)
+            .addHeader("Authorization", "Bearer $token")
+            .post(createBody.toRequestBody(JSON_MEDIA))
+            .build()
+        val uploadUrl: String = try {
+            fileHttpClient.newCall(sessionRequest).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    return@withContext GraphResult.Err(
+                        resp.code, "创建上传会话失败 ${resp.code}: ${resp.message}", isRetryable(resp.code)
+                    )
+                }
+                val raw = resp.body?.string()
+                    ?: return@withContext GraphResult.Err(0, "上传会话响应为空", false)
+                val adapter = graphMoshi.adapter(UploadSessionDto::class.java)
+                adapter.fromJson(raw)?.uploadUrl
+                    ?: return@withContext GraphResult.Err(0, "上传会话响应无法解析", false)
+            }
+        } catch (e: Exception) {
+            return@withContext GraphResult.Err(0, "创建上传会话网络异常: ${e.message}", true)
+        }
+
+        // 2) 分片顺序上传
+        var offset = 0L
+        try {
+            file.inputStream().use { input ->
+                val buffer = ByteArray(CHUNK_SIZE)
+                while (offset < total) {
+                    val read = input.readNBytes(buffer, 0, CHUNK_SIZE)
+                    if (read <= 0) break
+                    val end = offset + read - 1
+                    val chunk = if (read == buffer.size) buffer else buffer.copyOf(read)
+                    val req = Request.Builder()
+                        .url(uploadUrl)
+                        .put(chunk.toRequestBody(OCTET_MEDIA))
+                        .addHeader("Content-Range", "bytes $offset-$end/$total")
+                        .build()
+                    val result = fileHttpClient.newCall(req).execute().use { resp ->
+                        when {
+                            resp.code == 200 || resp.code == 201 -> {
+                                val raw = resp.body?.string()
+                                val adapter = graphMoshi.adapter(DriveItemDto::class.java)
+                                raw?.let { adapter.fromJson(it) }
+                                    ?: return@withContext GraphResult.Err(0, "上传完成响应无法解析", false)
+                            }
+                            resp.code == 202 -> null // 已接受，继续下一片
+                            else -> return@withContext GraphResult.Err(
+                                resp.code, "分片上传失败 ${resp.code}: ${resp.message}", isRetryable(resp.code)
+                            )
+                        }
+                    }
+                    offset = end + 1
+                    // 200/201 表示最后一片已完成，直接返回最终条目
+                    if (result != null) return@withContext GraphResult.Ok(result)
+                }
+            }
+            GraphResult.Err(0, "上传未返回最终条目", false)
+        } catch (e: Exception) {
+            GraphResult.Err(0, "分片上传网络异常: ${e.message}", true)
         }
     }
 

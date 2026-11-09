@@ -514,6 +514,30 @@ class MainViewModel private constructor(
     fun downloadSelectedCloudImages(orderedItems: List<ImageItem>) =
         mediaCloudDownloader.downloadSelected(orderedItems) { refreshMedia() }
 
+    // ==================== 本地相册接入云端（阶段二 P2a） ====================
+
+    private val mediaCloudUploader get() = components.mediaCloudUploader
+
+    /** 把选中的本地相册接入云端：上传其全部图片，完成后刷新云相册清单。 */
+    fun attachSelectedAlbumsToCloud() {
+        val selected = getSelectedAlbumsList()
+            .filterNot { it.type == com.example.yumoflatimagemanager.data.AlbumType.MAIN }
+            .filterNot { it.isCloudOnly }
+        android.util.Log.i("MainViewModel", "接入云端：选中 ${getSelectedAlbumsList().size} 个，可接入 ${selected.size} 个")
+        if (selected.isEmpty()) {
+            android.widget.Toast.makeText(
+                context, "请选择本地相册（云相册无需重复接入）", android.widget.Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        val albums = selected.associate { album ->
+            album.name to mediaContentManager.getImagesByAlbumId(album.id, com.example.yumoflatimagemanager.data.SortConfig())
+        }
+        mediaCloudUploader.attachAlbums(albums) {
+            loadAlbumData()
+        }
+    }
+
     // ==================== 标签排序/分组（委托到 tagSortOps，见 ADR 0022） ====================
 
     fun moveTag(fromIndex: Int, toIndex: Int) = tagSortOps.moveTag(fromIndex, toIndex)

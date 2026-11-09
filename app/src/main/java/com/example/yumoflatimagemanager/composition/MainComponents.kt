@@ -139,6 +139,12 @@ internal class MainComponents(
         mediaContentManager = vm.mediaContentManager
     )
 
+    // 本地相册接入云端（阶段二 P2a）
+    val mediaCloudUploader = com.example.yumoflatimagemanager.sync.media.MediaCloudUploader(
+        context = vm.context,
+        scope = vm.viewModelScope
+    )
+
     // 相册数据加载（ADR 0022 ⑤2）
     val albumLoadManager = AlbumLoadManager(
         context = vm.context,
