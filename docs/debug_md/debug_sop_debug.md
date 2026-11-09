@@ -6,7 +6,11 @@
 
 ---
 
-## 1. 全局前提（决定怎么做自动化）
+## 1. 界面入口与锚点元素
+
+本模块是**跨模块调试方法**，没有独立业务界面。它的“入口”是 adb 命令，“锚点”是每次 dump 的三元组。
+
+### 1.1 全局前提（决定怎么做自动化）
 
 | 事实 | 后果 |
 |---|---|
@@ -16,30 +20,33 @@
 | 只有 PhotoViewer/WatermarkPreview/ImagePicker 有真 `R.id.*` | 那几屏可用 resource-id |
 | 无登录门禁/onboarding/splash | 绝大多数界面无需登录态 |
 | `MANAGE_EXTERNAL_STORAGE` 缺失时 MainActivity 每次 RESUMED 跳系统设置页 | **必须 appops 静默授权** |
-| appops 不跨模拟器重启持久 | 每次重启重跑 §3 |
+| appops 不跨模拟器重启持久 | 每次重启重跑 §3.1 |
 | debug 包名带 `.debug`，Activity canonical name 不带 | `am start -n <pkg>/com.example.yumoflatimagemanager.MainActivity` |
 
+### 1.2 锚点取法
+- dump 命令：`adb shell uiautomator dump /sdcard/ui.xml && adb shell cat /sdcard/ui.xml`
+- 每个节点取 `text=` / `content-desc=` / `bounds=` 三元组，点击用 bounds 中心点。
+- debug 底部状态条是全局上下文锚点：`页面 | 选中N | 相册M | 覆盖层`。
+
 ---
 
-## 2. MCP 语义工具 → adb 等价命令
+## 2. 相关测试框架 / Gradle task / 已有用例路径
 
-| MCP 动作 | adb 命令 |
+本模块本身不含用例，测试框架全景见 `test_framework_debug.md`。与本 SOP 直接相关的最小命令：
+
+| 用途 | 命令 |
 |---|---|
-| screenshot | `adb exec-out screencap -p > shot.png`（**别用 PowerShell `>`，会损坏 PNG**） |
-| describe_ui / dump_ui | `adb shell uiautomator dump /sdcard/ui.xml && adb shell cat /sdcard/ui.xml` |
-| get_app_state | `adb shell dumpsys window \| grep mCurrentFocus`（+ `dumpsys activity activities \| grep -m1 mResumedActivity`） |
-| logcat | `adb logcat -d -t 200`；崩溃 `\| grep -E "FATAL\|ANR in"` |
-| list_elements_on_screen | 解析 dump：取 `text=` / `content-desc=` / `bounds=` 三元组 |
-| click | `adb shell input tap X Y`（X,Y = bounds 中心点） |
-| swipe | `adb shell input swipe X1 Y1 X2 Y2 300` |
-| launch_app | `adb shell am start -W -n $PKG/com.example.yumoflatimagemanager.MainActivity` |
-| terminate_app | `adb shell am force-stop $PKG` |
-| press_key | `adb shell input keyevent <KEYCODE>`（BACK=4, ENTER=66, HOME=3） |
-| type_text | `adb shell input text "abc"`（中文有坑，见 §5） |
+| 无头跑全量单测 | `CI=1 ./run-tests.bat` |
+| 只跑某类 | `./gradlew :app:testDebugUnitTest --tests "*Tag*"` |
+| 只编译测试查语法 | `./gradlew :app:compileDebugUnitTestKotlin` |
+| 报告位置 | `app/build/reports/tests/testDebugUnitTest/index.html` |
+| 测试源码根 | `app/src/test/java/com/example/yumoflatimagemanager/` |
 
 ---
 
-## 3. 环境准备（最小可跑集）
+## 3. 无人调试 SOP
+
+### 3.1 环境准备（最小可跑集）
 
 ```bash
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
@@ -71,9 +78,23 @@ $ADB shell am start -W -n $PKG/$ACT
 - 模拟器**必须用 `-gpu swiftshader_indirect`**（`REDACTED_SHORTCUT`）。默认 GPU 模式会自行退出，连带丢 appops 与 /sdcard 数据。
 - 造数据（debug 内置）：首页 FAB desc「生成测试相册」→ 选 `50 张` → 等 8–12s。清理：`$ADB shell rm -rf /sdcard/Pictures/DebugAlbum_*` + 重启 app。
 
----
+### 3.2 MCP 语义工具 → adb 等价命令
 
-## 4. 观察-操作-再观察闭环（不可跳步）
+| MCP 动作 | adb 命令 |
+|---|---|
+| screenshot | `adb exec-out screencap -p > shot.png`（**别用 PowerShell `>`，会损坏 PNG**） |
+| describe_ui / dump_ui | `adb shell uiautomator dump /sdcard/ui.xml && adb shell cat /sdcard/ui.xml` |
+| get_app_state | `adb shell dumpsys window \| grep mCurrentFocus`（+ `dumpsys activity activities \| grep -m1 mResumedActivity`） |
+| logcat | `adb logcat -d -t 200`；崩溃 `\| grep -E "FATAL\|ANR in"` |
+| list_elements_on_screen | 解析 dump：取 `text=` / `content-desc=` / `bounds=` 三元组 |
+| click | `adb shell input tap X Y`（X,Y = bounds 中心点） |
+| swipe | `adb shell input swipe X1 Y1 X2 Y2 300` |
+| launch_app | `adb shell am start -W -n $PKG/com.example.yumoflatimagemanager.MainActivity` |
+| terminate_app | `adb shell am force-stop $PKG` |
+| press_key | `adb shell input keyevent <KEYCODE>`（BACK=4, ENTER=66, HOME=3） |
+| type_text | `adb shell input text "abc"`（中文有坑，见 §3.4） |
+
+### 3.3 观察-操作-再观察闭环（不可跳步）
 
 ```
 dump → 选一个带 content-desc 的节点 → 取 bounds 中心点 → tap
@@ -86,19 +107,19 @@ dump → 选一个带 content-desc 的节点 → 取 bounds 中心点 → tap
 3. 文本匹配用**精确相等**：`排序` 既是顶栏 desc 又是菜单标题；`更多` 顶栏和底栏都有。同时看 bounds 区分区域。
 4. 页面真变了 = 旧屏唯一锚点消失 **且** 新屏唯一锚点出现。
 
-## 5. 卡住判定（命中任一 → 暂停报告，不要硬试）
-
-1. 连续 2 次 dump 完全一致（排除时间/坐标），且点击无效果。
-2. ANR/Crash：`adb logcat -d | grep -E "FATAL EXCEPTION|ANR in|Force finishing"`。
-3. 被弹回登录页/系统设置页/桌面（权限或环境被重置）→ 回 §3 重授权。
-4. 当前 Activity 不是目标：`dumpsys window | grep mCurrentFocus`。
-
-## 6. 输入类坑（实测踩过）
+### 3.4 输入类坑（实测踩过）
 - **拼音劫持**：`input text "demodir"` 会进 Gboard 拼音组合区，未提交时 EditText 为空 → 直接点「确定」得空名/`n`。可靠：`input text` 后补 **`input keyevent 66`** 提交，再点「确定」。备选：长按空格切 Alphabet/QWERTY，或只用 ASCII。
 - **软键盘遮挡**：对话框底部按钮被顶上去 → 先 `input keyevent 4` 收键盘再 dump 取坐标。
 - **dump 可能 stale**：连续三次字节级一致要怀疑，用 `exec-out screencap` 看真实画面裁决。
 
-## 7. debug 版观测红利（善用）
+### 3.5 卡住判定（命中任一 → 暂停报告，不要硬试）
+
+1. 连续 2 次 dump 完全一致（排除时间/坐标），且点击无效果。
+2. ANR/Crash：`adb logcat -d | grep -E "FATAL EXCEPTION|ANR in|Force finishing"`。
+3. 被弹回登录页/系统设置页/桌面（权限或环境被重置）→ 回 §3.1 重授权。
+4. 当前 Activity 不是目标：`dumpsys window | grep mCurrentFocus`。
+
+### 3.6 debug 版观测红利（善用）
 | 设施 | 用法 |
 |---|---|
 | 底部状态条 | 读 `页面 \| 选中N \| 相册M \| 覆盖层` 判当前上下文 |
@@ -108,20 +129,20 @@ dump → 选一个带 content-desc 的节点 → 取 bounds 中心点 → tap
 | Snackbar 常驻 | 删除/标签操作后不自动消失，方便读文案 |
 | 动画 0ms | 截图总是最终态 |
 
-## 8. 黑名单动作（绝对不要点）
+### 3.7 黑名单动作（绝对不要点）
 - 任何**删除**确认按钮：`确认删除`→`删除`、左滑标签 `删除`、`清空全部`。
 - `确认覆盖`（不可撤销改原图）。
 - 系统权限弹窗「允许」、账号登录/注销/支付。
 - 抽屉右上角 desc `重置标签状态`（**直接执行不弹框**）。
 - 没有 content-desc 又不是唯一文本的图标（宁可换路，别猜坐标）。
 
-## 9. 什么时候该写测试、什么时候该手动
+### 3.8 什么时候该写测试、什么时候该手动
 | 现象 | 优先手段 |
 |---|---|
 | 纯函数算错（排序/筛选/拼音/JSON） | 纯 JVM 单测 |
 | Room 迁移、文件持久化 | Robolectric |
 | 单个对话框/小部件交互与状态 | Compose Test + Robolectric |
-| 跨屏流程（列表→详情→多选→移动） | 手动无人调试（§4） |
+| 跨屏流程（列表→详情→多选→移动） | 手动无人调试（§3.3） |
 | 涉及真实 MediaStore/权限/系统弹窗 | 手动无人调试 |
 | 视觉回归 | Roborazzi（限内容确定的叶子组件） |
 

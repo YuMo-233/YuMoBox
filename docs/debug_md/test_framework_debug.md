@@ -6,6 +6,21 @@
 
 ---
 
+## 0. 界面入口与锚点元素
+
+本模块描述**测试基建**，没有业务界面；“入口”是 Gradle/脚本，“锚点”是命令与报告路径。
+
+| 用途 | 入口 | 锚点（判断成功的标志） |
+|---|---|---|
+| 全量单测 | `CI=1 ./run-tests.bat` | 退出码 0 |
+| 单类过滤 | `./gradlew :app:testDebugUnitTest --tests "*X*"` | `BUILD SUCCESSFUL` |
+| 重录截图基线 | `ROBORAZZI_RECORD=true ./gradlew :app:testDebugUnitTest --tests "*StableScreensScreenshotTest"` | 基线 PNG 更新 |
+| 只编译测试 | `./gradlew :app:compileDebugUnitTestKotlin` | `BUILD SUCCESSFUL` |
+| 报告 | `app/build/reports/tests/testDebugUnitTest/index.html` | 用例统计页 |
+| 结果 XML | `app/build/test-results/testDebugUnitTest/*.xml` | 失败条目 |
+
+---
+
 ## 1. 一句话结论
 
 | 项 | 事实 |
@@ -41,7 +56,7 @@
 
 ---
 
-## 4. Gradle 测试入口
+## 4. 相关测试框架 / Gradle task / 已有用例路径
 
 | # | 命令 | 需模拟器 | 说明 |
 |---|---|---|---|
@@ -122,3 +137,14 @@ app/src/androidTest/java/.../ExampleInstrumentedTest.kt   1 占位
 | instrumentation | ❌ 1 占位 | 全部 |
 
 > 判定口诀：**数据层测了 ≠ 界面测了**。ADR 0022：新逻辑优先纯 JVM，只有耦合 Android 框架才用 Robolectric。ADR 0009：Robolectric 不走 R8，不能替代 release 冒烟。
+
+---
+
+## 9. 无人调试 SOP（跑测试的无人化流程）
+
+1. **前置**：确认 JDK 为 21（`gradle.properties` 的 `org.gradle.java.home`）；首次跑会下载 Robolectric android-all jar（走阿里云镜像）。
+2. **无头执行**：`CI=1 ./run-tests.bat`（无弹窗/无声响/无 pause，返回退出码）；只跑某类用 `CI=1 ./run-tests.bat -Filter "*Tag*"`。
+3. **判定**：退出码 0 = 全绿；非 0 时读 `app/build/test-results/testDebugUnitTest/*.xml` 或加 `-Summary` 列失败 case。
+4. **排查**：单个失败加 `--info` 看堆栈；只验证语法先跑 `compileDebugUnitTestKotlin`（秒级）。
+5. **卡住判定**：① 构建卡在下载依赖 → 检查网络/镜像，不要盲重试；② 编译报 `--add-opens` 相关 → 确认 JDK 21 且 16 条 jvmArgs 完整；③ 迁移测试报找不到 schema → 确认跑的是 `testDebugUnitTest`（非 release）。
+6. **黑名单**：不要跑 `./gradlew test` / `testReleaseUnitTest`（schema 不在 release assets，必挂，浪费一轮）。
