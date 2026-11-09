@@ -99,3 +99,11 @@ adb logcat -d -s CloudSyncProbe | grep RESULT
 ### 3.6 黑名单
 - 探针 `seed` / `cleanAlbum`（真实云端写/删），默认不自动化。
 - 任何登录确认（输入账号 / 密码）。
+
+### 3.7 双向 reconcile 验证（本地新增自动上传）
+1. 先接入一个相册（主页长按选中 →「更多」→「接入云端」），等云端出现同名目录。
+2. 往该相册本地目录拷一张新图并触发扫描（`cp` + `am broadcast ... MEDIA_SCANNER_SCAN_FILE`）。
+3. 设置页点「立即同步」→ 日志 `MediaSyncReconciler: 双向 reconcile：上传 1，下载 0`。
+4. 探针 `listAlbum` 复核云端文件数 +1。
+- 释放过的相册（RELEASED）不会自动回拉云端独有图；固定到本机（PINNED）会。
+- 相册详情「更多」只有**已接入**云端时才出现「固定到本机 / 释放空间」。
