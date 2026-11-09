@@ -2,6 +2,10 @@
 
 入口：做任何界面调试前，先读 `common_debug.md`（环境准备 + 观察闭环 + 卡住判定），再打开对应 `{模块}_debug.md`。
 
+> 范围说明：本索引只收录**调试手册**（12 个）。`docs/` 下其余文档经判定不在「流程级调试信息」范围内，不参与清洗：
+> `docs/adr/*.md`（30 篇，架构决策，无 file:line 代码级引用）、`docs/MIGRATIONS.md`（迁移待清理清单）、
+> `docs/onedrive-sync-research.md`（方案调研，不构成代码）、`docs/THIRD_PARTY_NOTICES.md`（法务授权声明）。
+
 ## 跨模块
 
 - [无人调试通用方法](common_debug.md) — 环境准备、MCP→adb 映射、观察闭环、卡住判定、黑名单
