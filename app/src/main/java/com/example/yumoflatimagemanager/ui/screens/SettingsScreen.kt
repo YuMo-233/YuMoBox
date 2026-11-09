@@ -99,6 +99,8 @@ fun SettingsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
 
                 CloudSyncSection()
 
+                CloudMediaSection(viewModel)
+
                 ThemeSection(viewModel)
 
                 RandomSortConfigSection(viewModel)
@@ -108,6 +110,75 @@ fun SettingsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
                 DeletionTtlSection()
 
                 Spacer(modifier = Modifier.height(32.dp))
+            }
+        }
+    }
+}
+
+/**
+ * 云空间占用面板（阶段二 P3）：列出已接入云端的相册，可删除其**云端备份**（= 取消接入，本地保留）。
+ */
+@Composable
+private fun CloudMediaSection(viewModel: MainViewModel) {
+    val cloudAlbums = viewModel.mediaContentManager.cloudAlbums
+    val linkedLocal = viewModel.customAlbums.filter {
+        viewModel.mediaContentManager.isCloudLinked(it) && it.type != com.example.yumoflatimagemanager.data.AlbumType.CLOUD
+    }
+    val entries = (cloudAlbums + linkedLocal).distinctBy { it.name }
+
+    Column(modifier = Modifier.padding(16.dp).fillMaxWidth()) {
+        Text(
+            text = "云媒体",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "已接入云端的相册。删除云端备份会取消该相册的接入，本地文件保留。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        if (entries.isEmpty()) {
+            Text(
+                text = "暂无已接入云端的相册",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            entries.forEach { album ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = album.name, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = "${album.count} 个项目",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    var confirm by remember { mutableStateOf(false) }
+                    TextButton(onClick = { confirm = true }) { Text("删除云端备份") }
+                    if (confirm) {
+                        AlertDialog(
+                            onDismissRequest = { confirm = false },
+                            title = { Text("删除云端备份") },
+                            text = { Text("将删除「${album.name}」的云端备份（取消接入），本地文件保留。确定？") },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    confirm = false
+                                    viewModel.deleteCloudBackup(album)
+                                }) { Text("删除") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { confirm = false }) { Text("取消") }
+                            }
+                        )
+                    }
+                }
             }
         }
     }

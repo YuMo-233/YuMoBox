@@ -1,0 +1,156 @@
+package com.example.yumoflatimagemanager.sync.media
+
+import android.content.Context
+import android.util.Log
+import android.widget.Toast
+import com.example.yumoflatimagemanager.auth.MsalAuthManager
+import com.example.yumoflatimagemanager.data.Album
+import com.example.yumoflatimagemanager.data.ConfigManager
+import com.example.yumoflatimagemanager.data.ImageItem
+import com.example.yumoflatimagemanager.graph.GraphClientManager
+import com.example.yumoflatimagemanager.graph.GraphResult
+import com.example.yumoflatimagemanager.media.MediaContentManager
+import com.example.yumoflatimagemanager.utils.SyncRoot
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * 云媒体动作（阶段二 P2b），三个动作严格区分：
+ *
+ * - **释放空间**：本地删文件、**云端保留**（其他设备照常可见）。落 `localCloudState = RELEASED`。
+ * - **删除**：原有的删除动作，对已接入云端的相册**同时删云端**（所有设备都看不见）。
+ * - **删除云端（取消接入）**：设置页云空间面板里删除某相册的云端备份，本地保留 → 退回纯本地相册。
+ *
+ * **意图层（本类的存在理由）**：`RELEASED` 标记是本机意图的权威记录。未来接自动同步循环（P2c）时，
+ * 除了比"本地有/无、云端有/无"，还要读这个标记——**绝不能**把"本地没了但云端有且标记为 RELEASED"
+ * 判定成"本地删除 → 删云端"。那是数据真丢。配置同步那套"本地没了→删云端"的逻辑在这里**完全不适用**。
+ */
+class MediaCloudActions(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val mediaContentManager: MediaContentManager
+) {
+
+    companion object {
+        const val STATE_RELEASED = "RELEASED"
+        private const val TAG = "MediaCloudActions"
+    }
+
+    /**
+     * 释放空间（相册级）：删除该相册的**本地文件**，云端保留，并标记相册 RELEASED。
+     */
+    fun releaseSpace(album: Album, localImages: List<ImageItem>, onDone: () -> Unit) {
+        val locals = localImages.filterNot { it.isCloudOnly }
+        if (locals.isEmpty()) {
+            Toast.makeText(context, "该相册没有本地文件可释放", Toast.LENGTH_SHORT).show()
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            var deleted = 0
+            for (img in locals) {
+                if (deleteLocal(img)) deleted++
+            }
+            val state = ConfigManager.readMediaSyncState()
+            state.localCloudState[album.cloudDriveId ?: album.name] = STATE_RELEASED
+            ConfigManager.writeMediaSyncState(state)
+
+            withContext(Dispatchers.Main) {
+                Toast.makeText(context, "已释放 $deleted 个本地文件（云端保留）", Toast.LENGTH_LONG).show()
+                onDone()
+            }
+            Log.i(TAG, "释放空间：相册=${album.name} 本地删除=$deleted 云端保留")
+        }
+    }
+
+    /**
+     * 删除云端（取消接入）：删除该相册的**云端目录**（含其内全部文件），本地保留。
+     * 用于设置页云空间面板。
+     */
+    fun deleteCloudAlbum(album: Album, onDone: () -> Unit) {
+        scope.launch(Dispatchers.IO) {
+            val token = MsalAuthManager.acquireTokenSilentSuspend()
+            if (token == null) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "请先登录 Microsoft 账户", Toast.LENGTH_SHORT).show()
+                }
+                return@launch
+            }
+            val driveId = album.cloudDriveId ?: findCloudFolderId(token, album.name)
+            val ok = driveId != null && GraphClientManager.deleteItem(token, driveId) is GraphResult.Ok
+            if (ok) {
+                val state = ConfigManager.readMediaSyncState()
+                state.localCloudState.remove(driveId)
+                state.albums.remove(driveId)
+                ConfigManager.writeMediaSyncState(state)
+            }
+            withContext(Dispatchers.Main) {
+                Toast.makeText(
+                    context,
+                    if (ok) "已删除云端备份（本地保留）" else "删除云端失败",
+                    Toast.LENGTH_LONG
+                ).show()
+                if (ok) onDone()
+            }
+            Log.i(TAG, "删除云端：相册=${album.name} ok=$ok")
+        }
+    }
+
+    /**
+     * 供"删除"动作调用：删除一批本地图片**在云端的对应文件**（按文件名匹配相册云端目录）。
+     * 已接入云端的相册才会命中；纯本地相册无动作。失败不抛出，仅记日志。
+     */
+    suspend fun deleteCloudCounterparts(albumName: String, names: Set<String>) {
+        if (names.isEmpty()) return
+        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: return
+        val folderId = findCloudFolderId(token, albumName) ?: return
+        val children = when (val r = GraphClientManager.listChildren(token, "${SyncRoot.ROOT_NAME}/album/$albumName")) {
+            is GraphResult.Ok -> r.value
+            is GraphResult.Err -> return
+        }
+        for (c in children) {
+            val n = c.name ?: continue
+            if (n in names) {
+                c.id?.let { GraphClientManager.deleteItem(token, it) }
+            }
+        }
+        Log.i(TAG, "删除：云端 $albumName 删了 ${names.size} 个对应文件（folder=$folderId）")
+    }
+
+    /**
+     * 挂起版"删云端备份"，供相册删除流程内联调用（不弹自己的 toast，由上层统一提示）。
+     * @return 是否删掉了云端目录
+     */
+    suspend fun deleteCloudAlbumAwait(album: Album): Boolean = withContext(Dispatchers.IO) {
+        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: return@withContext false
+        val driveId = album.cloudDriveId ?: findCloudFolderId(token, album.name) ?: return@withContext false
+        val ok = GraphClientManager.deleteItem(token, driveId) is GraphResult.Ok
+        if (ok) {
+            val state = ConfigManager.readMediaSyncState()
+            state.localCloudState.remove(driveId)
+            state.albums.remove(driveId)
+            ConfigManager.writeMediaSyncState(state)
+        }
+        Log.i(TAG, "删除（含云端）：相册=${album.name} ok=$ok")
+        ok
+    }
+
+    private suspend fun findCloudFolderId(token: String, name: String): String? =
+        when (val r = GraphClientManager.listChildren(token, "${SyncRoot.ROOT_NAME}/album")) {
+            is GraphResult.Ok -> r.value.firstOrNull { it.name == name && it.folder != null }?.id
+            is GraphResult.Err -> null
+        }
+
+    private fun deleteLocal(img: ImageItem): Boolean {
+        val f = if (img.uri.scheme == "file") img.uri.path?.let { File(it) } else null
+        return try {
+            if (f != null && f.exists()) f.delete()
+            else context.contentResolver.delete(img.uri, null, null) > 0
+        } catch (e: Exception) {
+            Log.w(TAG, "删除本地失败 ${img.uri}: ${e.message}")
+            false
+        }
+    }
+}

@@ -48,6 +48,16 @@
 ### 3.1 前置
 见 `common_debug.md` §2.1；且**必须已登录 OneDrive**（登录流程见 `login_debug.md`）。
 
+### 3.1b 用 PC 上的 OneDrive 镜像核对云端（强推）
+开发机装了 OneDrive 桌面客户端时，云端 `YuMoBox_Debug/` 会镜像到本地
+`C:\Users\<用户>\OneDrive\YuMoBox_Debug\`（含 `album/`、`config/`、`tags/` 等）。
+**可直接用文件管理器看/核验云端长相**，比 adb 截图快得多；甚至可往 `album/<相册名>/`
+里丢文件造测试数据（等价于"倒入一张云图"，App 重新同步后会显示为云相册）。
+注意这是**云端镜像**（写它等于写云端），操作前确认。
+
+### 3.1c 点击坑
+图标按钮的点击坑见 `common_debug.md` §1.2（点 `content-desc` 节点，别点文字标签）。
+
 ### 3.2 端到端验证（播种 → 看 → 清理）
 云端**默认没有** `album/` 目录，直接看主页看不到云相册。用 debug 探针播种一个：
 

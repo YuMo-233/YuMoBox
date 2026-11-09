@@ -518,6 +518,21 @@ class MainViewModel private constructor(
 
     private val mediaCloudUploader get() = components.mediaCloudUploader
 
+    // ==================== 云媒体动作：释放空间 / 删除云端（P2b） ====================
+
+    private val mediaCloudActions get() = components.mediaCloudActions
+
+    /** 释放空间（相册级）：删本地文件、云端保留。 */
+    fun releaseSpaceForAlbum(album: Album) {
+        val locals = mediaContentManager.getImagesByAlbumId(album.id, SortConfig()).filterNot { it.isCloudOnly }
+        mediaCloudActions.releaseSpace(album, locals) { loadAlbumData() }
+    }
+
+    /** 删除云端备份（取消接入），设置页云空间面板用。 */
+    fun deleteCloudBackup(album: Album) {
+        mediaCloudActions.deleteCloudAlbum(album) { loadAlbumData() }
+    }
+
     /** 把选中的本地相册接入云端：上传其全部图片，完成后刷新云相册清单。 */
     fun attachSelectedAlbumsToCloud() {
         val selected = getSelectedAlbumsList()

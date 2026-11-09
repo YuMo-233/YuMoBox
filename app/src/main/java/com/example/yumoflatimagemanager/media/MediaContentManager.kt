@@ -86,6 +86,10 @@ class MediaContentManager(private val context: Context) {
         albums = albums.filterNot { it.type == AlbumType.CLOUD } + merged
     }
 
+    /** 该相册是否与云端有关联（纯云相册，或本地同名相册已被接入过云端）。 */
+    fun isCloudLinked(album: Album): Boolean =
+        album.type == AlbumType.CLOUD || album.name in cloudImagesByName.keys
+
     /** 清空云相册（未登录/关闭同步时）。 */
     fun clearCloudContent() {
         cloudAlbums = emptyList()

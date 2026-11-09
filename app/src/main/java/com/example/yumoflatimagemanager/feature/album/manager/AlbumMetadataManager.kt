@@ -49,7 +49,9 @@ class AlbumMetadataManager(
     private val tagCoverUrisProvider: () -> Map<Long, android.net.Uri?>,
     private val onTagCoverUrisChanged: (Map<Long, android.net.Uri?>) -> Unit,
     private val onGridColumnCountChanged: (Int) -> Unit,
-    private val onAlbumsGridColumnCountChanged: (Int) -> Unit
+    private val onAlbumsGridColumnCountChanged: (Int) -> Unit,
+    /** 相册被删除时，额外删除其云端备份（删=两端都删）。可空：无云能力时跳过。 */
+    private val onDeleteCloudAlbum: (suspend (Album) -> Unit)? = null
 ) {
 
     // ==================== 相册增删改 ====================
@@ -61,6 +63,12 @@ class AlbumMetadataManager(
         val selectedAlbums = selectionManager.selectedAlbums
         selectedAlbums.forEach {
             albumManager.deleteAlbum(it)
+        }
+        // 删除 = 两端都删：已接入云端的相册同时删云端备份（后台，不阻塞 UI）
+        val cloudDelete = onDeleteCloudAlbum
+        if (cloudDelete != null) {
+            selectedAlbums.filter { it.cloudDriveId != null || mediaContentManager.isCloudLinked(it) }
+                .forEach { album -> scope.launch { cloudDelete(album) } }
         }
 
         selectionManager.clearSelection()

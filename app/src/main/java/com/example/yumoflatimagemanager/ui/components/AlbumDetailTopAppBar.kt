@@ -139,9 +139,18 @@ fun AlbumDetailTopAppBar(
                     AppBarMenuHelper.SortMenuButton(viewModel, contentColor)
                     
                     // 使用更多菜单辅助工具（移除标签管理菜单项）
+                    val cloudLinked = selectedAlbum?.let {
+                        viewModel.mediaContentManager.isCloudLinked(it)
+                    } == true
                     AppBarMenuHelper.MoreMenuButton(
                         viewModel,
-                        contentColor
+                        contentColor,
+                        // 已接入云端的相册才显示"释放空间"（本地删、云端保留）
+                        *if (cloudLinked) arrayOf(
+                            AppBarMenuHelper.MenuItem("释放空间") {
+                                selectedAlbum?.let { viewModel.releaseSpaceForAlbum(it) }
+                            }
+                        ) else emptyArray()
                     )
                 }
             }

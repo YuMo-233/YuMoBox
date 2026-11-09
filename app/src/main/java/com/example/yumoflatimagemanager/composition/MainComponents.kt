@@ -145,6 +145,13 @@ internal class MainComponents(
         scope = vm.viewModelScope
     )
 
+    // 云媒体动作：释放空间 / 删除云端（阶段二 P2b）
+    val mediaCloudActions = com.example.yumoflatimagemanager.sync.media.MediaCloudActions(
+        context = vm.context,
+        scope = vm.viewModelScope,
+        mediaContentManager = vm.mediaContentManager
+    )
+
     // 相册数据加载（ADR 0022 ⑤2）
     val albumLoadManager = AlbumLoadManager(
         context = vm.context,
@@ -213,7 +220,9 @@ internal class MainComponents(
         tagCoverUrisProvider = { vm.tagCoverUris },
         onTagCoverUrisChanged = { uris -> vm.tagCoverUris = uris },
         onGridColumnCountChanged = { value -> vm.gridColumnCount = value },
-        onAlbumsGridColumnCountChanged = { value -> vm.albumsGridColumnCount = value }
+        onAlbumsGridColumnCountChanged = { value -> vm.albumsGridColumnCount = value },
+        // 删除相册时同时删云端备份（删=两端都删）；用挂起版本等待云端删除完成
+        onDeleteCloudAlbum = { album -> mediaCloudActions.deleteCloudAlbumAwait(album) }
     )
 
     // 启动编排（ADR 0022 ⑤1）

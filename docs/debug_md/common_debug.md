@@ -26,6 +26,11 @@
 ### 1.2 锚点取法
 - dump：`adb shell uiautomator dump /sdcard/ui.xml && adb shell cat /sdcard/ui.xml`
 - 每个节点取 `text=` / `content-desc=` / `bounds=` 三元组，点击用 bounds 中心点。
+- **图标按钮用 `content-desc` 节点，不要点它的文字标签节点**（坑）：像"接入云端/下载/添加水印"这类
+  底栏按钮是竖排"图标 + 文字标签"，dump 里图标节点带 `content-desc`、文字标签是**另一个节点**且
+  在下方。**点文字标签不触发点击**。判据：`content-desc="X"` 节点在上、`text="X"` 节点在下，
+  可点区域是二者的共同父节点（单击语义合并进父节点）。稳妥做法：直接取带 `content-desc` 的节点
+  bounds 中心，或取可点父节点中心——**别按文字行去估坐标**。
 - 各模块文档里的实测坐标（如 `≈980,1200`）是 0.6.4 采样值，可直接用**加快测试**；换版本或布局变了就按 dump 现取。
 - debug 底部状态条是全局上下文锚点：`页面 | 选中N | 相册M | 覆盖层`。
 
