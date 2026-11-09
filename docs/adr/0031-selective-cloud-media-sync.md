@@ -1,0 +1,100 @@
+# 0031：媒体选择性接入（云同步盘 · 阶段二）：云图表示、保序、与本地意图隔离
+
+**Status: accepted（P0 已实现；P1-P3 待做）**
+
+## 背景
+
+ADR 0026-0030 把「配置类文件」（tags、tag_groups、tags_recycle、watermarks、config）做成了与 OneDrive
+的双向同步，**照片本体一直明确排除在外**。本 ADR 开启阶段二：把 App 做成**同步盘**形态（对齐 OneDrive 桌面端
+Files On-Demand）——本地与云端同级显示，相册可"选择性接入"上云，跨设备可见、按需下载、可释放空间。
+
+三条产品红线：
+1. **排序保真**（核心）：下载回本地后，图片的时间排序必须与接入前完全相同。
+2. **释放空间 ≠ 删除**：释放只在本地删文件、云端保留；删除是两端都删。
+3. **私密相册可接入、明文上云**（放宽 ADR 0027 的"绝不上传私密相册"红线，设置页须明告）。
+
+## 决策
+
+### 1. 云图表示：扩展 `ImageItem` + 合成 uri（方案 A）
+
+云图本机无文件、无 MediaStore `_ID`，而 `ImageItem.uri` 是非空 `Uri`、被 20+ 处下游消费。两种表示方案：
+
+- **方案 A**：`ImageItem` 增 `cloudState`/`remoteId`，`uri` 用合成协议 `yumocloud://<remoteId>`；
+  注册全局 Coil Fetcher 把合成 uri 渲染成云端缩略图；再收口 `requireLocalUri()` 作"必须真文件"的报警器。
+- **方案 B**：独立 `CloudImage` 类型 + 展示层联合类型（`sealed MediaEntry`），编译器守门，但牵动
+  `allImages`/`albums` 等核心列表与 Paging/Serializable 缓存，改动 20+ 文件。
+
+**选 A**。理由：本项目已把"地址"建模为"只是线索、不是身份"（CONTEXT「图片地址」），云图 id 作为**第三个
+地址槽**（与媒体ID、文件路径并列）顺应既有模型，改动最小、不牵动核心列表。A 的唯一风险（漏加守卫静默失败）
+用 `requireLocalUri()`（拿到云图**抛错暴露**）+ `CloudGuard.localOnly`（"先下载/跳过"场景统一剔除）兜住。
+
+### 2. 云图 id 是第三个地址槽
+
+`TagData.ImageIdentity` 增 `cloudId`（`yumocloud://<remoteId>`）。三个槽都只是快车道线索、非权威；
+找不到就退回"字节大小 + 内容哈希"。**关键不变量**：`cloudId` 存储的字符串必须与 `ImageItem.uri.toString()`
+**逐字一致**，否则 `FilterEngine` 的 `uriSet` 匹配落空、云图被静默丢。故 `addressesOf`/`allAddresses`
+对云图槽**原样返回**（不加 `file://` 前缀）。
+
+云图 id 由**上传**时写入（P2）；P0 只建好槽位基础设施（`recordAddress` 识别 `yumocloud://`、FilterEngine
+`buildAddressToSizeMap` 纳入云图槽、`TagAddressReconciler` 排除云图避免合成 uri 污染标签档案）。
+
+### 3. 排序保真：拍摄时间写入云端 `fileSystemInfo.createdDateTime`
+
+排序键 `captureTime = if (DATE_TAKEN>0) DATE_TAKEN else DATE_ADDED*1000`（`MediaManager.kt`）。
+无 EXIF 的图（截图/下载图/微信图）按需下载后 `DATE_ADDED` 会变成"下载时刻"，顺序必乱。而
+`DATE_ADDED` 是系统列、写不回去；`DATE_TAKEN` 可写。
+
+方案：
+- **上传**：把本地 `captureTime`（毫秒）写入云端 `fileSystemInfo.createdDateTime`（Graph 的**客户端**创建时间，
+  与服务的 `driveItem.createdDateTime` 不同）。
+- **下载**：读回 `createdDateTime` → 经 `media/TimeMetadataUpdater.updateTakenTimeWithExif` 写 EXIF
+  `DateTimeOriginal` + 文件 mtime + `MediaScannerConnection` 重扫 → `DATE_TAKEN` 入库、`captureTime` 复原。
+
+**已实测**（`CloudSyncProbeActivity`，真机/模拟器 + 真实账号）：`fileSystemInfo.createdDateTime` 可 PATCH
+写入、`$select` 可读回，**完全一致**。官方文档亦明确其为 read/write，且举例正是"本地创建时间早于上传时间"。
+
+### 4. 身份用 Graph `driveItem.id`，不用名字
+
+云端相册身份 = `driveItem.id`（不可变）。改名走改名接口，同名不算同一相册。若用名字当身份，B 设备会
+误判"旧相册被删"→ 触发本地删文件。界面层相册 id = `cloud_<driveId>`，与本地 bucket 名区分。
+
+### 5. 本机意图标记绝不上传
+
+`media_sync_state.json` 与 `media_sync.json` **不在** `UploadTargets.CONFIG_SYNC_WHITELIST` 内，
+永不上传。`MediaSyncStateFile.localCloudState` 记录每设备独立的"固定/释放"意图——绝不能跨设备传播，
+否则 A 设备"释放空间"会被 B 设备理解成"云端被删"。
+
+### 6. 双引擎并存
+
+配置同步（`sync/engine/SyncEngine`）与媒体同步（`sync/media/MediaCloudRepository`）是两个独立引擎，
+共享 `GraphClientManager`/`MsalAuthManager`/`SyncRoot`，互不干扰。媒体引擎**不复用** `SyncPlanner` 的
+"本地没了 + 基线里有 → 删云端"逻辑——那条逻辑会把"释放空间"误判成"删云端"（**数据真丢**）。媒体引擎需
+独立的**意图/动作层**（P2 实现）。
+
+### 7. P0 范围（本期只读）
+
+数据模型扩展 + 云相册只读显示 + 云缩略图渲染（Coil Fetcher + 磁盘缓存）+ 全下游守卫。
+**不上传、不下载原图、不写云端**。P1（下载+保序写回）、P2（上传+固定/释放/删除+意图层）、P3（私有/冲突闭环）待做。
+
+## Considered Options
+
+- **云图用独立类型（方案 B）**：拒绝。编译器守门更好，但牵动 20+ 文件的核心列表重构，不抵收益。
+- **保序用相册索引小文件旁路**：拒绝。`createdDateTime` 已实测可写，主路径成立，无需旁路。
+- **下载后靠 `DATE_ADDED` 排序**：拒绝。`DATE_ADDED` 系统列不可写，下载回本地必然变成"下载时刻"。
+- **`localCloudState` 随配置同步上云**：拒绝。会让一台设备的"释放"变成另一台的"云端被删"。
+- **私密相册加密后上云**：拒绝。缩略图不可用、多设备需同密码、忘密码即永久丢图；改走"明文上云 + 明告"。
+- **复用 SyncPlanner 的删除逻辑**：拒绝。"释放空间"会被误判成"删云端"，数据真丢。
+
+## 后果
+
+- 主页相册列表 = 本地相册 ∪ 云端 `{ROOT}/album/` 目录；云图在相册详情、主页卡片、聚合视图均可见（缩略图）。
+- 云端 `album/` 下目录即"已接入的相册"；设备 B 首次登录即可见并可固定/下载（无需主动"接入"动作）。
+- 缩略图走 `cacheDir/cloud_thumbnails/`（键 = remoteId+eTag），Coil Fetcher 统一渲染。
+- **风险**：`createdDateTime` 是个人版行为，商业版 SharePoint 可能不同；`thumbnail` 有临时鉴权过期（约 1 小时），
+  长视频/挂起恢复需重取；个人版限流按账号算（降并发 + 遵守 `Retry-After`）。
+- P0 只是只读显示；"接入/上传/下载/释放"的用户操作与状态 UI 在后续期。
+
+## 相关
+
+- 扩展 ADR 0027（云镜像范围），继承 ADR 0030（Debug/正式目录隔离、双引擎并存）。
+- 术语：媒体接入、云相册、固定到本机、释放空间、云图地址槽（见 CONTEXT.md）。

@@ -86,6 +86,7 @@ class MediaCloudRepository(
         CloudThumbCache.trim(context)
 
         applyCached(state)
+        Log.i(TAG, "云端相册刷新完成：${newAlbums.size} 个相册，共 ${newAlbums.values.sumOf { it.images.size }} 张图")
     }
 
     /** 由缓存状态组装云相册与云图，并入 [MediaContentManager]。 */

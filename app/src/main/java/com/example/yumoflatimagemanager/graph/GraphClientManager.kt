@@ -43,9 +43,9 @@ object GraphClientManager {
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private val OCTET_MEDIA = "application/octet-stream".toMediaType()
 
-    /** 默认列目录查询：只取同步需要的元数据。 */
+    /** 默认列目录查询：只取同步需要的元数据（含 folder/file，供分辨目录与文件）。 */
     private const val DEFAULT_SELECT =
-        "?\$select=name,size,eTag,lastModifiedDateTime,id&\$top=200"
+        "?\$select=name,size,eTag,lastModifiedDateTime,id,folder,file&\$top=200"
 
     /** 云媒体列目录查询：额外带缩略图与客户端文件系统时间。 */
     private const val EXPANDED_SELECT =

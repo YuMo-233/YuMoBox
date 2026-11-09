@@ -21,10 +21,11 @@
 - [分类相册编辑](album_edit_debug.md) — AlbumEdit 入口与「放弃更改」确认
 - [相册首页与详情](albums_debug.md) — 首页/详情、排序更多菜单、多选态
 - [云同步与 OneDrive 双向同步](cloud_sync_debug.md) — 双向同步、自动同步、配额、Debug 目录隔离
+- [云媒体（同步盘）](cloud_media_debug.md) — 云相册只读显示、云图缩略图、播种探针
 - [登录注册与鉴权](login_debug.md) — MSAL 登录登出；项目无登录门禁
 - [媒体浏览与图片操作](media_debug.md) — 大图查看、移动复制、更新图片时间
 - [设置页与主题偏好](settings_debug.md) — 设置分区、主题切换、偏好落盘
 - [标签增删改查](tag_debug.md) — 标签抽屉、引用/子标签、标签组管理
 - [水印预设与位置调整](watermark_debug.md) — 水印预设、位置调整、保存方式
 
-共 11 个文件（9 业务模块 + 2 跨模块）。
+共 12 个文件（10 业务模块 + 2 跨模块）。

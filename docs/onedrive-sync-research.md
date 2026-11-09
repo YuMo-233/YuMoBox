@@ -3,7 +3,9 @@
 > **2026-11-09 更新**：本文结论已落地。阶段一（配置类文件双向同步）实现见
 > `docs/adr/0030-debug-isolated-bidirectional-config-sync.md`。选定的路径 = 自研 OkHttp Graph +
 > 全量枚举三方基线比对（**未用 delta**，因阶段一文件量小）、冲突纯时间戳覆盖 + mtime 回写。
-> 媒体同步（下文"阶段三"）仍待做，届时单独引入 delta 与 upload session。
+> **阶段二（媒体选择性接入）P0 已实现**见 `docs/adr/0031-selective-cloud-media-sync.md`：云相册只读显示 +
+> 云缩略图（`thumbnails` 的 `c300x300_crop`，实测可用）+ 拍摄时间写云端 `fileSystemInfo.createdDateTime`
+> （实测可写可读，作保序地基）。上传（upload session）、下载原图、释放空间/意图层待 P1-P3。
 
 调研时点：2026-11-03。项目现状：MSAL for Android 登录 + 手写 OkHttp 调 Graph v1.0，已实现单向手动上传 `YuMoBox/` 下 tags/tag_groups/tags_recycle/watermarks/config 到 OneDrive（ADR 0026、0027）。
 

@@ -72,7 +72,9 @@ class AlbumLoadManager(
         val mainAlbumsList = cachedAlbums.filter {
             it.type == AlbumType.MAIN || it.type == AlbumType.GROUPED
         }
-        val customAlbumsList = cachedAlbums.filter { it.type == AlbumType.CUSTOM }
+        val customAlbumsList = cachedAlbums.filter {
+            it.type == AlbumType.CUSTOM || it.type == AlbumType.CLOUD
+        }
 
         // 更新相册管理器中的数据
         albumManager.setAlbumsData(mainAlbumsList, customAlbumsList, cachedAlbums)
@@ -97,7 +99,9 @@ class AlbumLoadManager(
 
             // 分离主要相册和自定义相册
             val mainAlbumsList = allAlbums.filter { it.type == AlbumType.MAIN }
-            val customAlbumsList = allAlbums.filter { it.type == AlbumType.CUSTOM }
+            val customAlbumsList = allAlbums.filter {
+                it.type == AlbumType.CUSTOM || it.type == AlbumType.CLOUD
+            }
 
             // 主要相册应用主要相册排序配置
             val mainAlbumsSortConfig = ConfigManager.readAlbumConfig().mainAlbumsSortConfig
@@ -139,7 +143,9 @@ class AlbumLoadManager(
 
             // 分离主要相册和自定义相册
             val mainAlbumsList = allAlbums.filter { it.type == AlbumType.MAIN }
-            val customAlbumsList = allAlbums.filter { it.type == AlbumType.CUSTOM }
+            val customAlbumsList = allAlbums.filter {
+                it.type == AlbumType.CUSTOM || it.type == AlbumType.CLOUD
+            }
 
             // 主要相册应用主要相册排序配置
             val mainAlbumsSortConfig = ConfigManager.readAlbumConfig().mainAlbumsSortConfig
@@ -200,9 +206,11 @@ class AlbumLoadManager(
             return
         }
 
-        // 分离主要相册和自定义相册
+        // 分离主要相册和自定义相册（云相册归入"我的相册"区）
         val mainAlbumsList = allAlbums.filter { it.type == AlbumType.MAIN }
-        val customAlbumsList = allAlbums.filter { it.type == AlbumType.CUSTOM }
+        val customAlbumsList = allAlbums.filter {
+            it.type == AlbumType.CUSTOM || it.type == AlbumType.CLOUD
+        }
 
         // 主要相册应用用户选择的排序配置
         val mainAlbumsSortConfig = ConfigManager.readAlbumConfig().mainAlbumsSortConfig
