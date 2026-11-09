@@ -2,7 +2,7 @@
 
 > 模块范围：Albums 首页、AlbumDetail 相册详情、排序/更多顶栏菜单、首页与详情多选态、创建/重命名/删除相册对话框。
 > 基线：debug 0.6.4 (versionCode 44) ｜ AVD API 34 ｜ 实机核实 2026-11-09。
-> 来源：融合 `docs/debug_map.md` §1/§2/§4/§5 与 `docs/testing_handbook.md` §2/§3，并按源码与实机 dump 校正。
+> 来源：由原 `debug_map.md` / `testing_handbook.md` 提炼，并按源码与实机 dump 校正。
 
 ---
 

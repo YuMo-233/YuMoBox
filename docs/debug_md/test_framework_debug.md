@@ -1,7 +1,7 @@
 # 测试框架与运行方式 · 无人调试手册
 
 > 模块范围：跨模块的测试基建 —— 三层测试、Gradle 入口、run-tests.bat、测试规则集、截图基线、已知坑。
-> 基线：debug 0.6.4 (versionCode 44) ｜ 实盘盘点 2026-11-09（与 `docs/testing_handbook.md` 一致）。
+> 基线：debug 0.6.4 (versionCode 44) ｜ 实盘盘点 2026-11-09（源码已升 0.6.5/45，锚点以实机 dump 为准）。
 > 本文件不重复单模块用例，只给全局入口与公共规则。
 
 ---
@@ -136,7 +136,7 @@ app/src/androidTest/java/.../ExampleInstrumentedTest.kt   1 占位
 | 跨界面流程 | ❌ 零 | 全部 |
 | instrumentation | ❌ 1 占位 | 全部 |
 
-> 判定口诀：**数据层测了 ≠ 界面测了**。ADR 0022：新逻辑优先纯 JVM，只有耦合 Android 框架才用 Robolectric。ADR 0009：Robolectric 不走 R8，不能替代 release 冒烟。
+> 判定口诀：**数据层测了 ≠ 界面测了**。ADR 0029（测试分层）：新逻辑优先纯 JVM，只有耦合 Android 框架才用 Robolectric。ADR 0009 的教训：release 开 R8 会改坏 Moshi 反射默认值，而 Robolectric 跑在 JVM、不走 R8，**抓不到这类 release 专属回归** → 不能替代 release 冒烟。
 
 ---
 
@@ -148,3 +148,23 @@ app/src/androidTest/java/.../ExampleInstrumentedTest.kt   1 占位
 4. **排查**：单个失败加 `--info` 看堆栈；只验证语法先跑 `compileDebugUnitTestKotlin`（秒级）。
 5. **卡住判定**：① 构建卡在下载依赖 → 检查网络/镜像，不要盲重试；② 编译报 `--add-opens` 相关 → 确认 JDK 21 且 16 条 jvmArgs 完整；③ 迁移测试报找不到 schema → 确认跑的是 `testDebugUnitTest`（非 release）。
 6. **黑名单**：不要跑 `./gradlew test` / `testReleaseUnitTest`（schema 不在 release assets，必挂，浪费一轮）。
+
+---
+
+## 10. 关键文件索引
+
+| 主题 | 文件 |
+|---|---|
+| 测试依赖 | `app/build.gradle.kts:196-224` |
+| testOptions / add-opens | `app/build.gradle.kts:90-125` |
+| Room schema 挂载 | `app/build.gradle.kts:146` |
+| 版本号 | `app/src/main/AndroidManifest.xml`（ADR 0017 决定不写在 build.gradle.kts） |
+| 测试运行脚本 | `run-tests.bat` |
+| Robolectric 全局配置 | `app/src/test/resources/robolectric.properties` |
+| 测试 Application | `app/src/test/java/.../TestApplication.kt` |
+| 测试规则集 | `app/src/test/java/.../testutil/` |
+| 截图基线 | `app/src/test/roborazzi-baselines/` |
+| Room schema | `app/schemas/*/1..13.json` |
+| 测试分层决策 | `docs/adr/0029-testing-layers-robolectric-host-tests.md` |
+| release 冒烟红线依据 | `docs/adr/0009-json-codegen-and-parse-normalization.md`（R8 专属回归） |
+| 调试手册索引 | `docs/debug_md/INDEX.md` |

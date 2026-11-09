@@ -2,7 +2,7 @@
 
 > 模块范围：标签抽屉、标签增删改查、引用标签、子标签相册、标签虚拟相册、标签选择/子标签网格选择、标签组管理。
 > 基线：debug 0.6.4 (versionCode 44) ｜ AVD API 34 ｜ 实机核实 2026-11-09。
-> 来源：融合 `docs/debug_map.md` §1/§2/§4/§5 与 `docs/testing_handbook.md` §2/§3，按源码与实机 dump 校正。
+> 来源：由原 `debug_map.md` / `testing_handbook.md` 提炼，按源码与实机 dump 校正。
 
 ---
 

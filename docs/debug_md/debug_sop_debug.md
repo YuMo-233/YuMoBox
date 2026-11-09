@@ -147,3 +147,58 @@ dump → 选一个带 content-desc 的节点 → 取 bounds 中心点 → tap
 | 视觉回归 | Roborazzi（限内容确定的叶子组件） |
 
 > 测试入口与框架见 `test_framework_debug.md`。
+
+---
+
+## 4. 冷启动冒烟脚本（可直接跑）
+
+```bash
+#!/usr/bin/env bash
+set -u
+export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
+ADB="$LOCALAPPDATA/Android/Sdk/platform-tools/adb.exe"
+PKG=com.example.yumoflatimagemanager.debug
+ACT=com.example.yumoflatimagemanager.MainActivity
+
+$ADB wait-for-device
+for i in $(seq 1 30); do
+  [ "$($ADB shell getprop sys.boot_completed | tr -d '\r')" = "1" ] && break
+  sleep 5
+done
+
+$ADB install -r app/build/outputs/apk/debug/app-debug.apk
+$ADB shell appops set $PKG MANAGE_EXTERNAL_STORAGE allow
+for p in READ_MEDIA_IMAGES READ_MEDIA_VIDEO READ_MEDIA_VISUAL_USER_SELECTED; do
+  $ADB shell pm grant $PKG android.permission.$p
+done
+$ADB shell settings put system accelerometer_rotation 0
+$ADB shell settings put system user_rotation 0
+$ADB shell cmd uimode night no
+
+$ADB shell am force-stop $PKG
+$ADB shell am start -W -n $PKG/$ACT
+sleep 6
+
+$ADB shell uiautomator dump /sdcard/ui.xml >/dev/null
+$ADB shell cat /sdcard/ui.xml | grep -o 'YuMoBox' | head -1 \
+  && echo "✅ 首页已就绪" || echo "❌ 未到首页，检查权限/崩溃日志"
+```
+
+## 5. 证据基线
+
+> 本手册事实的采样基线。**版本升级后需重采**。
+
+| 项 | 值 |
+|---|---|
+| APK | `app/build/outputs/apk/debug/app-debug.apk` |
+| versionCode / versionName | 探索时的设备/APK：**44 / 0.6.4**；源码 `AndroidManifest.xml` 已升到 **45 / 0.6.5** |
+| applicationId | `com.example.yumoflatimagemanager.debug`（release 无后缀） |
+| namespace | `com.example.yumoflatimagemanager` |
+| compileSdk / minSdk / targetSdk | 36 / 26 / 36 |
+| AVD | `YuMoBox`，`system-images/android-34/google_apis/x86_64`，1080×2340 @440dpi |
+| 探索日期 | 2026-11-09 |
+| 数据 | 1 个测试相册 `DebugAlbum_50_<ts>`（50 张）；2 个标签 `taga`(根)+`childA`(引用) |
+
+> ⚠️ **版本漂移**：源码已是 0.6.5/45，本手册锚点采样自 0.6.4/44 的实机 dump。锚点/坐标若与新版不符，以新版实机 dump 为准。
+
+> 截图：历史探索的 45 张截图已丢失（`docs/debug_shots/` 目录未入 git 且内容被清空）。锚点事实以**实机 dump 为准**，不依赖截图；如需视觉证据请按 §3.3 重新拍摄。
