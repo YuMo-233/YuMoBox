@@ -11,6 +11,7 @@ import ando.file.core.FileUtils
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.media.AlbumPathManager
 import com.example.yumoflatimagemanager.permissions.PermissionsManager
+import com.example.yumoflatimagemanager.utils.SyncRoot
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -1069,7 +1070,7 @@ object SecureModeManager {
                 java.io.File(root, "DCIM/$privateAlbumId"),
                 java.io.File(root, "Pictures/$privateAlbumId"),
                 java.io.File(root, "Download/$privateAlbumId"),
-                java.io.File(root, "YuMoBox/$privateAlbumId")
+                java.io.File(root, "${SyncRoot.ROOT_NAME}/$privateAlbumId")
             )
             for (dir in dirsToCheck) {
                 if (dir.exists() && dir.isDirectory && dir.absolutePath !in results) {

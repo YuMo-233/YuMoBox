@@ -43,7 +43,7 @@ object CloudSyncForegroundTrigger {
                     }
                     // 只在实际触发时才盖时间戳：未登录不占用节流窗口
                     prefs.putLastAutoRunAt(now)
-                    CloudUploader.start(force = false, selfCheck = false)
+                    com.example.yumoflatimagemanager.sync.engine.SyncEngine.start()
                 }
             }
         })

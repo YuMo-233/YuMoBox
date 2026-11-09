@@ -1,6 +1,9 @@
 # OneDrive 同步盘方案调研
 
-调研"给 YuMoBox 实现类似 OneDrive 桌面客户端的后台自动同步（同步盘）"的现成方案与最佳实践。结论用于决定后续实现路径，不构成代码。
+> **2026-11-09 更新**：本文结论已落地。阶段一（配置类文件双向同步）实现见
+> `docs/adr/0030-debug-isolated-bidirectional-config-sync.md`。选定的路径 = 自研 OkHttp Graph +
+> 全量枚举三方基线比对（**未用 delta**，因阶段一文件量小）、冲突纯时间戳覆盖 + mtime 回写。
+> 媒体同步（下文"阶段三"）仍待做，届时单独引入 delta 与 upload session。
 
 调研时点：2026-11-03。项目现状：MSAL for Android 登录 + 手写 OkHttp 调 Graph v1.0，已实现单向手动上传 `YuMoBox/` 下 tags/tag_groups/tags_recycle/watermarks/config 到 OneDrive（ADR 0026、0027）。
 

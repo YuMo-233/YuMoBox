@@ -1,5 +1,6 @@
 package com.example.yumoflatimagemanager.testutil
 
+import com.example.yumoflatimagemanager.utils.SyncRoot
 import org.junit.rules.ExternalResource
 import org.junit.rules.TemporaryFolder
 import org.robolectric.shadows.ShadowEnvironment
@@ -21,8 +22,8 @@ class TempExternalStorageRule : ExternalResource() {
     override fun before() {
         folder.create()
         ShadowEnvironment.setExternalStorageDirectory(folder.root.toPath())
-        // StoragePathCompat.getYuMoBoxDirectory 会在外部存储下建 YuMoBox/
-        folder.newFolder("YuMoBox")
+        // StoragePathCompat.getYuMoBoxDirectory 会在外部存储下建 SyncRoot.ROOT_NAME/（debug 构建为 YuMoBox_Debug）
+        folder.newFolder(SyncRoot.ROOT_NAME)
     }
 
     override fun after() {

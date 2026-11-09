@@ -24,7 +24,6 @@ object TagGroupFileManager {
     private const val TAG = "TagGroupFileManager"
     
     // 目录名称
-    private const val YUMOBOX_DIR_NAME = "YuMoBox"
     private const val TAG_GROUPS_DIR_NAME = "tag_groups"
     
     // Moshi实例

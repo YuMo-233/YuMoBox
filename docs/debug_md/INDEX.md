@@ -20,7 +20,7 @@
 - [关于页](about_debug.md) — 静态只读页，锚点与冒烟断言，低优先
 - [分类相册编辑](album_edit_debug.md) — AlbumEdit 入口与「放弃更改」确认
 - [相册首页与详情](albums_debug.md) — 首页/详情、排序更多菜单、多选态
-- [云同步与 OneDrive 镜像](cloud_sync_debug.md) — 手动上传、自动同步、配额
+- [云同步与 OneDrive 双向同步](cloud_sync_debug.md) — 双向同步、自动同步、配额、Debug 目录隔离
 - [登录注册与鉴权](login_debug.md) — MSAL 登录登出；项目无登录门禁
 - [媒体浏览与图片操作](media_debug.md) — 大图查看、移动复制、更新图片时间
 - [设置页与主题偏好](settings_debug.md) — 设置分区、主题切换、偏好落盘

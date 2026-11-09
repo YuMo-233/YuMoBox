@@ -38,6 +38,7 @@ object GraphClientManager {
     private val driveItemAdapter by lazy { graphMoshi.adapter(DriveItemDto::class.java) }
     private val driveChildrenAdapter by lazy { graphMoshi.adapter(DriveChildrenDto::class.java) }
     private val createFolderAdapter by lazy { graphMoshi.adapter(CreateFolderRequest::class.java) }
+    private val patchItemAdapter by lazy { graphMoshi.adapter(PatchItemRequest::class.java) }
 
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private val OCTET_MEDIA = "application/octet-stream".toMediaType()
@@ -84,16 +85,21 @@ object GraphClientManager {
     /**
      * 上传小文件（<4MB）到指定远端路径，走简单 PUT。
      * @param remotePath 相对驱动器根的完整路径，如 "YuMoBox/tags/tag_1.json"。
+     * @param ifMatch 可选乐观锁：传上一轮的 eTag，若云端已变则返回 412（供上层判定冲突）。
+     *                传 null 表示无条件覆盖（首次上传 / 已判定本地应赢）。
      */
     suspend fun uploadSmallFile(
         token: String,
         remotePath: String,
-        bytes: ByteArray
+        bytes: ByteArray,
+        ifMatch: String? = null
     ): GraphResult<DriveItemDto> = withContext(Dispatchers.IO) {
         val url = "$GRAPH_API_ENDPOINT/me/drive/root:/$remotePath:/content"
-        val request = Request.Builder()
+        val requestBuilder = Request.Builder()
             .url(url)
             .addHeader("Authorization", "Bearer $token")
+        if (ifMatch != null) requestBuilder.addHeader("If-Match", ifMatch)
+        val request = requestBuilder
             .put(bytes.toRequestBody(OCTET_MEDIA))
             .build()
         try {
@@ -154,6 +160,133 @@ object GraphClientManager {
                 GraphResult.Err(0, "列目录网络异常: ${e.message}", true)
             }
         }
+
+    /**
+     * 下载文件到本地 [sink]（先写临时文件再原子替换，避免中断留下半截文件）。
+     * 按 **item id** 而非路径请求：路径可能因重命名/移动失效，id 稳定（同步算法按 id 跟踪）。
+     * @param sink 目标文件；内部先写 `sink.tmp`，成功后 rename。
+     */
+    suspend fun downloadFile(
+        token: String,
+        id: String,
+        sink: java.io.File
+    ): GraphResult<Unit> = withContext(Dispatchers.IO) {
+        val url = "$GRAPH_API_ENDPOINT/me/drive/items/$id/content"
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("Authorization", "Bearer $token")
+            .get()
+            .build()
+        val tmp = java.io.File(sink.parentFile, sink.name + ".tmp")
+        try {
+            fileHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext GraphResult.Err(
+                        response.code,
+                        "下载失败 ${response.code}: ${response.message}",
+                        isRetryable(response.code)
+                    )
+                }
+                val body = response.body
+                    ?: return@withContext GraphResult.Err(0, "下载响应为空", false)
+                sink.parentFile?.mkdirs()
+                body.byteStream().use { input ->
+                    tmp.outputStream().use { output -> input.copyTo(output) }
+                }
+                // 原子替换：Android/Linux 上 rename 是原子的
+                if (sink.exists()) sink.delete()
+                if (!tmp.renameTo(sink)) {
+                    return@withContext GraphResult.Err(0, "下载后重命名失败", false)
+                }
+                GraphResult.Ok(Unit)
+            }
+        } catch (e: Exception) {
+            tmp.delete()
+            GraphResult.Err(0, "下载网络异常: ${e.message}", true)
+        }
+    }
+
+    /**
+     * 删除云端条目（按 id）。404 视为已删除（幂等）。
+     */
+    suspend fun deleteItem(token: String, id: String): GraphResult<Unit> = withContext(Dispatchers.IO) {
+        val url = "$GRAPH_API_ENDPOINT/me/drive/items/$id"
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("Authorization", "Bearer $token")
+            .delete()
+            .build()
+        try {
+            fileHttpClient.newCall(request).execute().use { response ->
+                when {
+                    response.isSuccessful -> GraphResult.Ok(Unit)
+                    response.code == 404 -> GraphResult.Ok(Unit) // 已不存在即达成目标
+                    else -> GraphResult.Err(
+                        response.code,
+                        "删除失败 ${response.code}: ${response.message}",
+                        isRetryable(response.code)
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            GraphResult.Err(0, "删除网络异常: ${e.message}", true)
+        }
+    }
+
+    /**
+     * 回写云端的修改时间（mtime 对表补丁）。
+     *
+     * 为什么要它：OneDrive 上传后会把 lastModifiedDateTime 改成"上传那一刻"，导致云端时间永远比本地新。
+     * 纯时间戳冲突策略若不回写，会**永远让云端覆盖本地**。上传成功后调用本方法把本地真实 mtime 写回云端，
+     * 使两端时间可比。
+     *
+     * @param mtimeMillis 本地文件真实修改时间（毫秒），转成 ISO8601 UTC。
+     * @return 更新后的条目（含新 eTag），供上层写入基线——回写会改变 eTag，不重取会让下轮误判云端变更。
+     */
+    suspend fun patchItemMtime(
+        token: String,
+        id: String,
+        mtimeMillis: Long
+    ): GraphResult<DriveItemDto> = withContext(Dispatchers.IO) {
+        val url = "$GRAPH_API_ENDPOINT/me/drive/items/$id"
+        val iso = mtimeMillisToIso(mtimeMillis)
+        val body = patchItemAdapter
+            .toJson(PatchItemRequest(FileSystemInfo(lastModifiedDateTime = iso)))
+            .toRequestBody(JSON_MEDIA)
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("Authorization", "Bearer $token")
+            .patch(body)
+            .build()
+        try {
+            fileHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext GraphResult.Err(
+                        response.code,
+                        "回写修改时间失败 ${response.code}: ${response.message}",
+                        isRetryable(response.code)
+                    )
+                }
+                val raw = response.body?.string()
+                val item = raw?.let { driveItemAdapter.fromJson(it) }
+                    ?: return@withContext GraphResult.Err(0, "回写响应无法解析", false)
+                GraphResult.Ok(item)
+            }
+        } catch (e: Exception) {
+            GraphResult.Err(0, "回写修改时间网络异常: ${e.message}", true)
+        }
+    }
+
+    /**
+     * 本地毫秒时间戳 → Graph 需要的 ISO8601 UTC 字符串（秒精度）。
+     *
+     * 抽成纯函数便于单测：Graph 的 lastModifiedDateTime 是 UTC ISO8601（如 `2026-11-09T07:00:00Z`），
+     * 传本地时区字符串会错；截到秒是因为 Graph 只到秒精度、多余小数会被拒。
+     */
+    fun mtimeMillisToIso(mtimeMillis: Long): String =
+        java.time.Instant.ofEpochMilli(mtimeMillis)
+            .truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+            .toString()
 
     /**
      * 获取 OneDrive 存储容量信息

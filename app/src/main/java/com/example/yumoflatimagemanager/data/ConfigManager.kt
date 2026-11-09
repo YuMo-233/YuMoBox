@@ -21,7 +21,6 @@ object ConfigManager {
 
     // 配置文件目录
     private const val CONFIG_DIR_NAME = "config"
-    private const val YUMOBOX_DIR_NAME = "YuMoBox"
 
     // 配置文件名
     private const val FILE_NAME_SECURITY = "security.json"
@@ -30,7 +29,7 @@ object ConfigManager {
     private const val FILE_NAME_WATERMARK = "watermark.json"
     private const val FILE_NAME_MIGRATION = "migration.json"
     private const val FILE_NAME_THEME = "theme.json"
-    private const val FILE_NAME_TAG_CLOUD_SYNC = "tag_cloud_sync.json"
+    private const val FILE_NAME_SYNC_STATE = "sync_state.json"
 
     private enum class LoadState {
         UNINITIALIZED,
@@ -309,20 +308,20 @@ object ConfigManager {
     }
 
     /**
-     * 读取设置云端镜像的同步进度（ADR 0027）。不走 ConfigUnit 缓存，直接读盘，
-     * 因为上传过程会频繁更新且需与磁盘保持即时一致。
+     * 读取双向同步的基线状态。直接读盘不缓存（同步过程会频繁更新，需与磁盘即时一致）。
+     * `sync_state.json` 不在 UploadTargets 的 config 白名单内，永不上传。
      */
-    fun readCloudSyncConfig(): CloudSyncConfig {
-        return readConfig(FILE_NAME_TAG_CLOUD_SYNC, CloudSyncConfig::class.java)
-            ?: CloudSyncConfig()
+    fun readSyncState(): SyncStateFile {
+        return readConfig(FILE_NAME_SYNC_STATE, SyncStateFile::class.java)
+            ?: SyncStateFile()
     }
 
     /**
-     * 写入设置云端镜像的同步进度。
+     * 写入双向同步的基线状态。
      * @return 是否写入成功
      */
-    fun writeCloudSyncConfig(config: CloudSyncConfig): Boolean {
-        return writeConfig(FILE_NAME_TAG_CLOUD_SYNC, config)
+    fun writeSyncState(state: SyncStateFile): Boolean {
+        return writeConfig(FILE_NAME_SYNC_STATE, state)
     }
 
     /**

@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
 import android.util.Log
+import com.example.yumoflatimagemanager.utils.SyncRoot
 
 /**
  * "临时展示图片" content:// URI 的进程级索引。
@@ -28,7 +29,7 @@ object TemporaryUriIndex {
 
     /** file:// 直接看路径；content:// 走预查询索引；其余一律 false */
     fun isTemporaryUri(uri: Uri): Boolean = when (uri.scheme) {
-        "file" -> uri.path?.contains("/YuMoBox/temporary/") == true
+        "file" -> uri.path?.contains("/${SyncRoot.ROOT_NAME}/temporary/") == true
         "content" -> uri.toString() in tempContentUris
         else -> false
     }
@@ -58,7 +59,7 @@ object TemporaryUriIndex {
                 collection,
                 arrayOf(MediaStore.MediaColumns._ID),
                 "${MediaStore.MediaColumns.DATA} LIKE ?",
-                arrayOf("%/YuMoBox/temporary/%"),
+                arrayOf("%/${SyncRoot.ROOT_NAME}/temporary/%"),
                 null
             )?.use { cursor ->
                 val idColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)

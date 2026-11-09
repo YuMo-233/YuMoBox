@@ -24,7 +24,6 @@ object TagFileManager {
     private const val TAG = "TagFileManager"
     
     // 目录名称
-    private const val YUMOBOX_DIR_NAME = "YuMoBox"
     private const val TAGS_DIR_NAME = "tags"
     
     // Moshi实例

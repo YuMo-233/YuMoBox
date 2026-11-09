@@ -121,8 +121,7 @@
     public static int d(...);
 }
 
-# Keep Microsoft Graph SDK / MSAL / okhttp / okio（OneDrive 规划 + 运行时代码）
--keep class com.microsoft.graph.** { *; }
+# Keep MSAL / okhttp / okio（运行时代码）
 -keep class com.microsoft.identity.client.** { *; }
 -keep class okhttp3.** { *; }
 -keep class okio.** { *; }

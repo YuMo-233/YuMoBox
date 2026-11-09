@@ -2,6 +2,7 @@ package com.example.yumoflatimagemanager.data
 
 import androidx.test.core.app.ApplicationProvider
 import com.example.yumoflatimagemanager.testutil.TempExternalStorageRule
+import com.example.yumoflatimagemanager.utils.SyncRoot
 import com.google.common.truth.Truth.assertThat
 import org.junit.After
 import org.junit.Before
@@ -39,10 +40,11 @@ class ConfigManagerTest {
     }
 
     @Test
-    fun `配置根目录落在 YuMoBox config 下`() {
+    fun `配置根目录落在同步根 config 下`() {
         val dir = ConfigManager.getConfigRootDirectory()
         assertThat(dir.name).isEqualTo("config")
-        assertThat(dir.parentFile?.name).isEqualTo("YuMoBox")
+        // 断言用 SyncRoot.ROOT_NAME 而非字面 "YuMoBox"：debug 构建下实际目录是 YuMoBox_Debug
+        assertThat(dir.parentFile?.name).isEqualTo(SyncRoot.ROOT_NAME)
     }
 
     @Test
@@ -113,11 +115,11 @@ class ConfigManagerTest {
     }
 
     @Test
-    fun `云端同步进度直接读盘不缓存`() {
-        val cfg = CloudSyncConfig(lastCompletedAt = 999L)
-        assertThat(ConfigManager.writeCloudSyncConfig(cfg)).isTrue()
-        // 不走 ConfigUnit 缓存，改盘后立刻能读到新值
-        assertThat(ConfigManager.readCloudSyncConfig().lastCompletedAt).isEqualTo(999L)
+    fun `同步基线直接读盘不缓存`() {
+        val state = SyncStateFile(lastRunAt = 999L)
+        assertThat(ConfigManager.writeSyncState(state)).isTrue()
+        // 不走 ConfigUnit 缓存，写盘后立刻能读到新值
+        assertThat(ConfigManager.readSyncState().lastRunAt).isEqualTo(999L)
     }
 
     @Test

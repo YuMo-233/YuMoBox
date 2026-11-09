@@ -247,7 +247,6 @@ dependencies {
     // Moshi codegen：把反射适配器换成编译期生成的适配器，消除"R8 下 JSON 缺失字段不走默认值"的问题（见 ADR 0009）
     // 已从 kapt 迁到 KSP：kapt 不支持语言版本 2.0+，会把整模块降级到 1.9（丢掉 K2），且每次改动全量重生成桩
     ksp(libs.moshi.kotlin.codegen)
-    implementation(libs.ms.graph)
     implementation("androidx.paging:paging-compose:3.3.2")
     implementation("sh.calvin.reorderable:reorderable:3.0.0")
     

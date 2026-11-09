@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.util.Log
 import com.example.yumoflatimagemanager.data.cache.ImageHashCache
+import com.example.yumoflatimagemanager.utils.SyncRoot
 import com.example.yumoflatimagemanager.utils.VideoIdentityUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -103,7 +104,7 @@ class IdentityProbeActivity : Activity() {
             rows.add("${file.name},$size,${if (isVideo) "video" else "image"},${identity ?: "FAILED"}")
         }
 
-        val outDir = File(Environment.getExternalStorageDirectory(), "YuMoBox")
+        val outDir = File(Environment.getExternalStorageDirectory(), SyncRoot.ROOT_NAME)
         if (!outDir.exists()) outDir.mkdirs()
         val model = Build.MODEL.replace(Regex("[^A-Za-z0-9_-]"), "_")
         val outFile = File(outDir, "identity_probe_$model.csv")

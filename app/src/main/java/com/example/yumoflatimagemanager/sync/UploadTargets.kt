@@ -7,6 +7,7 @@ import com.example.yumoflatimagemanager.data.model.TagGroupFileManager
 import com.example.yumoflatimagemanager.data.model.TagRecycleManager
 import com.example.yumoflatimagemanager.feature.watermark.WatermarkStore
 import com.example.yumoflatimagemanager.utils.StoragePathCompat
+import com.example.yumoflatimagemanager.utils.SyncRoot
 import java.io.File
 
 /**
@@ -30,22 +31,24 @@ internal data class UploadTarget(
  */
 internal object UploadTargets {
 
-    /** 云端根目录名，布局固定。 */
-    const val REMOTE_ROOT = "YuMoBox"
+    /** 云端根目录名，布局固定。走 SyncRoot：Debug 版 YuMoBox_Debug / 正式版 YuMoBox。 */
+    val REMOTE_ROOT: String get() = SyncRoot.ROOT_NAME
 
     /** Graph 简单 PUT 的上限；超过的文件跳过并报告（分片上传留 TODO）。 */
     const val MAX_SIMPLE_UPLOAD_BYTES = 4L * 1024 * 1024
 
+    /** config 目标的目录名（本地子目录名 = 云端子目录名）。 */
+    const val CONFIG_DIR_NAME = "config"
+
     /**
-     * config 目录上传白名单：只传真实用户设置。
-     * 刻意排除 `tag_cloud_sync.json`（同步进度，传上去会把自己的续传基线也镜像了）、
+     * config 目录白名单：只传真实用户设置。
+     * 刻意排除 `tag_cloud_sync.json`（上传进度）、`sync_state.json`（双向同步基线）、
      * `migration.json`（内部迁移标记）、`collection.json`（历史残留）、`watermark.json`（死配置）
      * 以及未来任何未知文件。
+     *
+     * 上传（[all]）与同步扫描（LocalScanner）共用此集合，保证两处范围逐字一致。
      */
-    private val CONFIG_WHITELIST = setOf("album.json", "tag.json", "theme.json", "security.json")
-
-    /** 显式守卫：即使将来有人误把进度文件加进白名单，也永远不传它。 */
-    private const val SYNC_PROGRESS_FILE = "tag_cloud_sync.json"
+    val CONFIG_SYNC_WHITELIST: Set<String> = setOf("album.json", "tag.json", "theme.json", "security.json")
 
     val all: List<UploadTarget>
         get() = listOf(
@@ -77,14 +80,28 @@ internal object UploadTargets {
                 filter = { it.name.endsWith(WatermarkStore.PACKAGE_EXTENSION) }
             ),
             UploadTarget(
-                dirName = "config",
+                dirName = CONFIG_DIR_NAME,
                 localDir = { ConfigManager.getConfigRootDirectory() },
-                filter = { it.name in CONFIG_WHITELIST && it.name != SYNC_PROGRESS_FILE }
+                filter = { it.name in CONFIG_SYNC_WHITELIST }
             )
         )
 
     /** 云端相对路径：`tags/tag_1.json`。同时用作进度 key 与自检 key。 */
     fun recordKey(dirName: String, fileName: String): String = "$dirName/$fileName"
+
+    /**
+     * 相对路径（`dirName/fileName`）→ 本地文件。[all] 里没有该 dirName 时返回 null。
+     * 供双向同步把计划项落到具体本地路径（下载写入 / 上传读取）。
+     */
+    fun localFileFor(relPath: String): File? {
+        val slash = relPath.indexOf('/')
+        if (slash <= 0) return null
+        val dirName = relPath.substring(0, slash)
+        val fileName = relPath.substring(slash + 1)
+        val target = all.firstOrNull { it.dirName == dirName } ?: return null
+        val dir = target.localDir() ?: return null
+        return File(dir, fileName)
+    }
 
     /**
      * 是否超过简单上传上限。抽成纯函数便于单测。

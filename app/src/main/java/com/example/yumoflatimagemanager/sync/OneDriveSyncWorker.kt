@@ -33,12 +33,12 @@ class OneDriveSyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
             return@withContext Result.success()
         }
 
-        when (val terminal = CloudUploader.runOnce(force = false, selfCheck = false)) {
-            null -> Result.success() // 撞上手动上传，本次已被覆盖
-            is CloudUploader.UploadState.Finished -> Result.success()
-            is CloudUploader.UploadState.Failed -> {
+        when (val terminal = com.example.yumoflatimagemanager.sync.engine.SyncEngine.runOnce()) {
+            null -> Result.success() // 撞上手动同步，本次已被覆盖
+            is com.example.yumoflatimagemanager.sync.engine.SyncState.Finished -> Result.success()
+            is com.example.yumoflatimagemanager.sync.engine.SyncState.Failed -> {
                 Log.w(TAG, "自动同步失败: ${terminal.message}")
-                if (runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.success()
+                if (terminal.retryable && runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.success()
             }
             else -> Result.success()
         }
@@ -46,7 +46,14 @@ class OneDriveSyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
 
     companion object {
         private const val TAG = "OneDriveSyncWorker"
-        private const val UNIQUE_WORK_NAME = "one_drive_sync"
+
+        /**
+         * 唯一工作名带构建类型后缀：debug/release 两个 APK 可共存于同一设备，而 WorkManager 的
+         * 唯一名是全局的（不随 applicationIdSuffix 隔离）。不加后缀时两版会互相抢占/取消同一个
+         * 周期任务，导致自动同步时有时无。
+         */
+        private val UNIQUE_WORK_NAME: String =
+            "one_drive_sync" + if (com.example.yumoflatimagemanager.DebugEnv.isDebug) "_debug" else ""
         private const val INTERVAL_MINUTES = 15L // WorkManager 周期任务的最短间隔
         private const val MAX_ATTEMPTS = 2
 

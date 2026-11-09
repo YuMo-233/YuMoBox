@@ -50,8 +50,9 @@ import com.example.yumoflatimagemanager.data.ThemePresets
 import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.DriveQuotaInfo
 import com.example.yumoflatimagemanager.sync.AvatarCache
-import com.example.yumoflatimagemanager.sync.CloudUploader
 import com.example.yumoflatimagemanager.sync.OneDriveSyncWorker
+import com.example.yumoflatimagemanager.sync.engine.SyncEngine
+import com.example.yumoflatimagemanager.sync.engine.SyncState
 import com.microsoft.identity.client.IAccount
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -782,29 +783,30 @@ private fun MicrosoftAuthSection() {
 }
 
 /**
- * 设置云端镜像（ADR 0027 / 0028）：把本地标签、标签组、回收站、水印、核心配置
- * 单向上传到 OneDrive 的 YuMoBox/。支持手动与后台自动两种触发。
- * 状态订阅 Uploader 的 StateFlow，不放在本页的 remember 里——上传长于页面停留，
- * rememberCoroutineScope 会在离开设置页时取消任务，与断点续传矛盾。
+ * 云端同步（ADR 0030）：把本地标签、标签组、回收站、水印、核心配置与 OneDrive 的
+ * SyncRoot（debug=YuMoBox_Debug / release=YuMoBox）**双向**同步。支持手动与后台自动两种触发。
+ * 状态订阅 [SyncEngine] 的 StateFlow，不放在本页的 remember 里——同步长于页面停留，
+ * rememberCoroutineScope 会在离开设置页时取消任务。
  */
 @Composable
 private fun CloudSyncSection() {
     val context = LocalContext.current
-    val state by CloudUploader.state.collectAsState()
-    val isBusy = state is CloudUploader.UploadState.Running || state is CloudUploader.UploadState.Preparing
+    val state by SyncEngine.state.collectAsState()
+    val isBusy = state is SyncState.Running || state is SyncState.Preparing
     var autoSync by remember {
         mutableStateOf(PreferencesManager.getInstance(context).isAutoSyncEnabled())
     }
 
     Column(modifier = Modifier.padding(16.dp).fillMaxWidth()) {
         Text(
-            text = "设置云端镜像",
+            text = "云端同步",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "把本地标签、标签组、回收站、水印、核心配置上传到 OneDrive 的 YuMoBox/。本地始终是权威，云端只做镜像。",
+            text = "把本地标签、标签组、回收站、水印、核心配置与 OneDrive 双向同步。" +
+                "本地与云端哪边改了就同步哪边；两边都改时以修改时间较新的一方为准。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -822,7 +824,7 @@ private fun CloudSyncSection() {
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "约每 15 分钟自动上传一次，打开 App 时补跑。关闭后仍可手动上传。",
+                    text = "约每 15 分钟自动同步一次，打开 App 时补跑。关闭后仍可手动同步。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -840,21 +842,17 @@ private fun CloudSyncSection() {
         Spacer(modifier = Modifier.height(12.dp))
 
         Button(
-            onClick = { CloudUploader.start(force = false) },
+            onClick = { SyncEngine.start() },
             enabled = !isBusy,
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.medium
         ) {
-            val label = when (state) {
-                is CloudUploader.UploadState.Preparing -> "准备中…"
-                is CloudUploader.UploadState.Running -> "上传中…"
-                else -> "上传设置到云端"
-            }
+            val label = if (isBusy) "同步中…" else "立即同步"
             Text(text = label)
         }
 
         when (val s = state) {
-            is CloudUploader.UploadState.Preparing -> {
+            is SyncState.Preparing -> {
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(
@@ -869,10 +867,11 @@ private fun CloudSyncSection() {
                     )
                 }
             }
-            is CloudUploader.UploadState.Running -> {
+            is SyncState.Running -> {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "第 ${s.done}/${s.total}，${s.currentFile ?: ""}（跳过 ${s.skipped}，失败 ${s.failed}）",
+                    text = "第 ${s.done}/${s.total}，${s.current ?: ""}" +
+                        "（上传 ${s.uploaded}，下载 ${s.downloaded}，删除 ${s.deleted}，失败 ${s.failed}）",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -882,45 +881,50 @@ private fun CloudSyncSection() {
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-            is CloudUploader.UploadState.Finished -> {
+            is SyncState.Finished -> {
                 Spacer(modifier = Modifier.height(8.dp))
-                // 自动同步跳过列回自检，result 全为 0，不能当真实结果展示
                 Text(
-                    text = if (s.selfCheckRan) {
-                        val r = s.result
-                        "完成：本地 ${r.localCount} / 云端 ${r.remoteCount}，" +
-                            "缺失 ${r.missingOnRemote.size}，大小不符 ${r.sizeMismatch.size}；" +
-                            "本次跳过 ${s.skipped}，失败 ${s.failed}"
-                    } else {
-                        "已自动同步：本次跳过 ${s.skipped}，失败 ${s.failed}"
-                    },
+                    text = "已同步：上传 ${s.uploaded}，下载 ${s.downloaded}，删除 ${s.deleted}，" +
+                        "失败 ${s.failed.size}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary
                 )
-                if (s.oversize.isNotEmpty()) {
+                if (s.failed.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "${s.oversize.size} 个文件超过 4MB 未上传：${s.oversize.take(3).joinToString("、")}",
+                        text = "${s.failed.size} 个文件失败：${s.failed.take(3).joinToString("、")}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
                     )
-                }
-                if (s.targetErrors.isNotEmpty()) {
-                    Text(
-                        text = "${s.targetErrors.size} 个目录出错：${s.targetErrors.take(3).joinToString("；")}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { SyncEngine.start(force = true) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.medium
+                    ) {
+                        Text(text = "重试失败项")
+                    }
                 }
             }
-            is CloudUploader.UploadState.Failed -> {
+            is SyncState.Failed -> {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = s.message,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error
                 )
+                if (s.retryable) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { SyncEngine.start(force = true) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.medium
+                    ) {
+                        Text(text = "重试")
+                    }
+                }
             }
-            CloudUploader.UploadState.Idle -> Unit
+            SyncState.Idle -> Unit
         }
     }
 }
