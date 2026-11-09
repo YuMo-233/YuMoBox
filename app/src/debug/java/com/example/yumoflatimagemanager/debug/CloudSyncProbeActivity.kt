@@ -62,6 +62,7 @@ class CloudSyncProbeActivity : Activity() {
                     "seed" -> seedAlbum()
                     "cleanAlbum" -> cleanAlbum()
                     "listAlbum" -> listAlbum()
+                    "renameAlbum" -> renameAlbum()
                     "dumpOrder" -> dumpAlbumOrder()
                     else -> runProbe()
                 }
@@ -99,6 +100,23 @@ class CloudSyncProbeActivity : Activity() {
             Log.i(TAG, "[STAGE] seed $name created=$iso patch=${r.first}")
         }
         Log.i(TAG, "[RESULT] seed=OK album=$ALBUM_NAME years=$years")
+    }
+
+    /** 云端改名：把 {ROOT}/album/<from> 改为 <to>（Graph PATCH name），验证改名接口与传播。 */
+    private suspend fun renameAlbum() {
+        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
+            Log.e(TAG, "[RESULT] rename=FAIL 未登录"); return
+        }
+        val from = intent.getStringExtra("from") ?: return
+        val to = intent.getStringExtra("to") ?: return
+        val root = SyncRoot.ROOT_NAME
+        val id = listByName(token, "$root/album", from) ?: run {
+            Log.e(TAG, "[RESULT] rename=FAIL 未找到 $from"); return
+        }
+        when (val r = GraphClientManager.renameItem(token, id, to)) {
+            is GraphResult.Ok -> Log.i(TAG, "[RESULT] rename=OK $from→$to driveId=${r.value.id}")
+            is GraphResult.Err -> Log.e(TAG, "[RESULT] rename=FAIL ${r.code} ${r.message}")
+        }
     }
 
     /** 打印某相册按 App 排序规则得到的**内存顺序**（逐行文件名），用于与期望序列全量比对。 */
