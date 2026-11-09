@@ -10,6 +10,7 @@ import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.example.yumoflatimagemanager.temp.TemporaryFileCleanupWorker
 import com.example.yumoflatimagemanager.ui.SelectionManager
+import com.example.yumoflatimagemanager.utils.CloudGuard
 import com.example.yumoflatimagemanager.utils.StoragePathCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,13 +43,16 @@ class ShareActions(
             Toast.makeText(context, "请先选择要分享的图片", Toast.LENGTH_SHORT).show()
             return
         }
+        // 云图无本地文件，分享会静默失败：先剔除。
+        val localImages = CloudGuard.localOnly(context, selectedImages, "分享")
+        if (localImages.isEmpty()) return
 
         try {
             val uris = mutableListOf<Uri>()
             val fileProviderAuthority = "${context.packageName}.fileprovider"
 
             // 处理所有文件：私密文件（file://）复制到缓存再通过 FileProvider 暴露
-            selectedImages.forEach { imageItem ->
+            localImages.forEach { imageItem ->
                 val uri = if (imageItem.uri.scheme == "file") {
                     val sourceFile = File(imageItem.uri.path!!)
                     // 复制到 cache/share/ 下，防止 . 前缀文件夹导致目标应用无法读取
@@ -126,11 +130,14 @@ class ShareActions(
 
     /** 临时展示：将选中图片复制到 YuMoBox/temporary/，1 分钟后自动清理 */
     fun temporaryExposeSelectedImages() {
-        val selected = selectionManager.selectedImages
-        if (selected.isEmpty()) {
+        val selectedRaw = selectionManager.selectedImages
+        if (selectedRaw.isEmpty()) {
             Toast.makeText(context, "请先选择图片", Toast.LENGTH_SHORT).show()
             return
         }
+        // 云图无本地文件，复制会静默失败：先剔除。
+        val selected = CloudGuard.localOnly(context, selectedRaw, "临时展示")
+        if (selected.isEmpty()) return
 
         scope.launch(Dispatchers.IO) {
             try {

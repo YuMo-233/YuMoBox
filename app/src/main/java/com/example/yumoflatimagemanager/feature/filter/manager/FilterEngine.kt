@@ -430,6 +430,8 @@ class FilterEngine(
                 val size = identity.size ?: continue
                 identity.uri?.let { map[it] = size }
                 identity.path?.let { map[it] = size }
+                // 云图地址槽：与 ImageItem.uri 的 yumocloud:// 形态逐字一致，用于云图按地址命中复核
+                identity.cloudId?.let { map[it] = size }
             }
         }
         return map

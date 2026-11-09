@@ -1,0 +1,208 @@
+package com.example.yumoflatimagemanager.debug
+
+import android.app.Activity
+import android.graphics.Bitmap
+import android.os.Bundle
+import android.util.Log
+import com.example.yumoflatimagemanager.auth.MsalAuthManager
+import com.example.yumoflatimagemanager.graph.GraphClientManager
+import com.example.yumoflatimagemanager.graph.GraphResult
+import com.example.yumoflatimagemanager.utils.SyncRoot
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.TimeUnit
+
+/**
+ * 云同步地基探针（仅 debug 构建，一次性）。
+ *
+ * 用途：实测「云媒体同步 P0」的三项地基结论，避免方案悬空：
+ * 1. 个人版 OneDrive 的 `fileSystemInfo.createdDateTime` 是否可 PATCH 写入、`$select` 能否读回
+ *    （保序方案的根基：上传写 captureTime 到 createdDateTime，下载读回复原）。
+ * 2. 个人版 `thumbnails` 端点是否可用、`c300x300_crop` 自定义尺寸语法是否成立。
+ * 3. 现有 `GraphClientManager.downloadFile` 对真图片是否可用（间接）。
+ *
+ * 用法：
+ * ```
+ * adb shell am start -n com.example.yumoflatimagemanager.debug/com.example.yumoflatimagemanager.debug.CloudSyncProbeActivity
+ * adb logcat -d -s CloudSyncProbe
+ * ```
+ * 全程在 `{ROOT}/_probe/` 下操作，结束即删；不触碰正式版 `YuMoBox`。
+ * 输出以 `[RESULT]` 前缀给出结论行。
+ */
+class CloudSyncProbeActivity : Activity() {
+
+    private companion object {
+        const val TAG = "CloudSyncProbe"
+        const val TARGET_ISO = "2020-01-02T03:04:05Z"
+        const val FILE_NAME = "probe.png"
+    }
+
+    private val http by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        MsalAuthManager.initialize(this)
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                runProbe()
+            } catch (e: Exception) {
+                Log.e(TAG, "探针异常", e)
+            } finally {
+                finish()
+            }
+        }
+    }
+
+    private suspend fun runProbe() {
+        val token = MsalAuthManager.acquireTokenSilentSuspend()
+        if (token == null) {
+            Log.e(TAG, "[RESULT] token=FAIL 未登录或无法静默取令牌")
+            return
+        }
+        val root = SyncRoot.ROOT_NAME
+        Log.i(TAG, "[STAGE] token=OK root=$root")
+
+        // ── 准备：建 {ROOT}/_probe/ 并上传一张真 PNG ──────────────────────
+        if (GraphClientManager.ensureFolder(token, "", root) !is GraphResult.Ok) {
+            Log.e(TAG, "[RESULT] ensureRoot=FAIL")
+            return
+        }
+        if (GraphClientManager.ensureFolder(token, root, "_probe") !is GraphResult.Ok) {
+            Log.e(TAG, "[RESULT] ensureProbe=FAIL")
+            return
+        }
+
+        val png = tinyPng()
+        val remotePath = "$root/_probe/$FILE_NAME"
+        when (val up = GraphClientManager.uploadSmallFile(token, remotePath, png)) {
+            is GraphResult.Ok -> Log.i(TAG, "[STAGE] upload=OK id=${up.value.id}")
+            is GraphResult.Err -> {
+                Log.e(TAG, "[RESULT] upload=FAIL ${up.code} ${up.message}")
+                return
+            }
+        }
+
+        val itemId = listProbeFileId(token, root) ?: run {
+            Log.e(TAG, "[RESULT] listChildren=FAIL 未找到上传的文件")
+            return
+        }
+        Log.i(TAG, "[STAGE] listed id=$itemId")
+
+        // ── 探针 1：PATCH createdDateTime ────────────────────────────────
+        probe1CreatedDateTime(token, itemId)
+
+        // ── 探针 2：thumbnails ──────────────────────────────────────────
+        probe2Thumbnails(token, itemId)
+
+        // ── 清理：删文件 + 删 _probe 目录 ────────────────────────────────
+        GraphClientManager.deleteItem(token, itemId)
+        listFolderId(token, root, "_probe")?.let { GraphClientManager.deleteItem(token, it) }
+        Log.i(TAG, "[STAGE] cleanup done")
+    }
+
+    private suspend fun probe1CreatedDateTime(token: String, id: String) {
+        val url = "https://graph.microsoft.com/v1.0/me/drive/items/$id"
+        val body = """{"fileSystemInfo":{"createdDateTime":"$TARGET_ISO"}}"""
+        val (patchCode, patchBody) = raw("PATCH", url, token, body)
+        Log.i(TAG, "[STAGE] PATCH createdDateTime → HTTP $patchCode")
+        Log.i(TAG, "[STAGE] PATCH resp: ${patchBody.take(400)}")
+
+        val (getCode, getBody) = raw(
+            "GET",
+            "$url?\$select=id,name,createdDateTime,fileSystemInfo,lastModifiedDateTime",
+            token,
+            null
+        )
+        Log.i(TAG, "[STAGE] GET select → HTTP $getCode")
+        Log.i(TAG, "[STAGE] GET resp: ${getBody.take(600)}")
+
+        val written = getBody.contains(TARGET_ISO)
+        Log.i(TAG, "[RESULT] createdDateTime patch=$patchCode readBack=${if (written) "MATCH" else "MISMATCH"}")
+    }
+
+    private fun probe2Thumbnails(token: String, id: String) {
+        val base = "https://graph.microsoft.com/v1.0/me/drive/items/$id/thumbnails"
+        val (listCode, listBody) = raw("GET", base, token, null)
+        Log.i(TAG, "[STAGE] thumbnails list → HTTP $listCode")
+        Log.i(TAG, "[STAGE] thumbnails list resp: ${listBody.take(600)}")
+
+        val (c300Code, c300Len) = rawBinary("$base/0/c300x300_crop/content", token)
+        Log.i(TAG, "[STAGE] thumbnails c300x300_crop → HTTP $c300Code bytes=$c300Len")
+
+        val (smallCode, smallLen) = rawBinary("$base/0/small/content", token)
+        Log.i(TAG, "[STAGE] thumbnails small → HTTP $smallCode bytes=$smallLen")
+
+        Log.i(TAG, "[RESULT] thumbnails list=$listCode c300=$c300Code($c300Len) small=$smallCode($smallLen)")
+    }
+
+    // ── 工具 ─────────────────────────────────────────────────────────────
+
+    private suspend fun listProbeFileId(token: String, root: String): String? =
+        listByName(token, "$root/_probe", FILE_NAME)
+
+    private suspend fun listFolderId(token: String, root: String, name: String): String? =
+        listByName(token, root, name)
+
+    private suspend fun listByName(token: String, folderPath: String, name: String): String? =
+        when (val r = GraphClientManager.listChildren(token, folderPath)) {
+            is GraphResult.Ok -> r.value.firstOrNull { it.name == name }?.id
+            is GraphResult.Err -> {
+                Log.w(TAG, "列目录失败 $folderPath: ${r.code} ${r.message}")
+                null
+            }
+        }
+
+    /** 原始请求，返回 (HTTP code, 响应体)。code=0 表示网络异常。 */
+    private fun raw(method: String, url: String, token: String, json: String?): Pair<Int, String> {
+        val builder = Request.Builder().url(url).addHeader("Authorization", "Bearer $token")
+        when (method) {
+            "GET" -> builder.get()
+            "PATCH" -> builder.patch((json ?: "").toRequestBody("application/json".toMediaType()))
+            else -> builder.method(method, null)
+        }
+        return try {
+            http.newCall(builder.build()).execute().use { resp ->
+                resp.code to (resp.body?.string() ?: "")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "请求异常 $method $url: ${e.message}")
+            0 to ""
+        }
+    }
+
+    /** 二进制 GET，返回 (HTTP code, 字节数)。 */
+    private fun rawBinary(url: String, token: String): Pair<Int, Int> {
+        val request = Request.Builder().url(url).addHeader("Authorization", "Bearer $token").get().build()
+        return try {
+            http.newCall(request).execute().use { resp ->
+                val len = resp.body?.bytes()?.size ?: 0
+                resp.code to len
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "请求异常 $url: ${e.message}")
+            0 to 0
+        }
+    }
+
+    /** 生成一张 64×64 的真 PNG，确保 OneDrive 能对它产出缩略图。 */
+    private fun tinyPng(): ByteArray {
+        val bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(android.graphics.Color.rgb(30, 144, 255))
+        return ByteArrayOutputStream().use { out ->
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            out.toByteArray()
+        }
+    }
+}

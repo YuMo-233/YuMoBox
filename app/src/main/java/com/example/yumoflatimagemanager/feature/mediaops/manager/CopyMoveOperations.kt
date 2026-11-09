@@ -8,6 +8,7 @@ import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.ui.MediaOperationStateManager
 import com.example.yumoflatimagemanager.ui.SelectionManager
+import com.example.yumoflatimagemanager.utils.CloudGuard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -113,7 +114,8 @@ class CopyMoveOperations(
     fun performMoveOperation() {
         val targetAlbum = mediaOpState.selectedTargetAlbum ?: return
         // ★ 在 Main 上快照选中列表（只需一次）
-        val snapshotImages = selectionManager.selectedImages
+        // 云图无本地文件，移动（文件系统重命名/拷贝）会失败：先剔除。
+        val snapshotImages = CloudGuard.localOnly(context, selectionManager.selectedImages, "移动")
         if (snapshotImages.isEmpty()) return
 
         if (!ensurePermissionForFileOps()) {
@@ -243,7 +245,8 @@ class CopyMoveOperations(
      */
     fun performCopyOperation() {
         val targetAlbum = mediaOpState.selectedTargetAlbum ?: return
-        val snapshotImages = selectionManager.selectedImages
+        // 云图无本地文件，复制（字节拷贝）会失败：先剔除。
+        val snapshotImages = CloudGuard.localOnly(context, selectionManager.selectedImages, "复制")
         if (snapshotImages.isEmpty()) return
 
         if (!ensurePermissionForFileOps()) {

@@ -277,6 +277,7 @@ object MediaManager {
                 AlbumType.GROUPED -> 0
                 AlbumType.SYSTEM -> 1
                 AlbumType.CUSTOM -> 2
+                AlbumType.CLOUD -> 3 // 纯云相册排最后
             }
         })
     }

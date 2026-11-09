@@ -61,12 +61,16 @@ data class TagData(
      * 图片身份卡：一张图在标签档案里的唯一记录。
      *
      * uri = 媒体ID 地址槽（content:// 形态），path = 文件路径槽（/storage 或 file:// 形态），
-     * size = 文件字节大小。三个字段都可缺失：缺失即"未知"，由媒体地址校准后续补全。
+     * cloudId = 云图地址槽（`yumocloud://<remoteId>` 形态，阶段二；本机无文件时代表"这张图在云上"），
+     * size = 文件字节大小。所有字段都可缺失：缺失即"未知"，由媒体地址校准后续补全。
+     *
+     * 三个地址槽都只是"快车道线索、非权威"——找不到就退回"字节大小 + 内容哈希"确认（见 CONTEXT「图片地址」）。
      */
     @JsonClass(generateAdapter = true)
     data class ImageIdentity(
         var uri: String? = null,
         var path: String? = null,
+        var cloudId: String? = null,
         var size: Long? = null
     )
 
@@ -155,24 +159,28 @@ data class TagData(
      */
     fun recordAddress(hash: String, address: String) {
         val identity = images.getOrPut(hash) { ImageIdentity() }
-        if (address.startsWith("content://")) {
-            identity.uri = address
-        } else {
-            identity.path = address
+        when {
+            address.startsWith("yumocloud://") -> identity.cloudId = address
+            address.startsWith("content://") -> identity.uri = address
+            else -> identity.path = address
         }
     }
 
     /**
-     * 该身份当前已知的全部地址（两个槽，可能为空或一条）
+     * 该身份当前已知的全部地址（三个槽，可能为空或多条）。
+     *
+     * 云图槽（`yumocloud://<remoteId>`）**原样返回**：全部取址方（FilterEngine 的 uriSet、
+     * VideoIdentityUtils.identityOf）都以 `Uri.toString()` 作键，而 `ImageItem.uri` 同样是
+     * `yumocloud://<remoteId>`（见 CloudUri），两边字符串逐字一致才能命中。
      */
     fun addressesOf(hash: String): List<String> =
-        images[hash]?.let { listOfNotNull(it.uri, it.path) } ?: emptyList()
+        images[hash]?.let { listOfNotNull(it.uri, it.path, it.cloudId) } ?: emptyList()
 
     /**
-     * 全部身份的地址扁平化（媒体ID槽 + 文件路径槽），供取址方复用。
+     * 全部身份的地址扁平化（媒体ID槽 + 文件路径槽 + 云图槽），供取址方复用。
      */
     fun allAddresses(): List<String> =
-        images.values.flatMap { listOfNotNull(it.uri, it.path) }
+        images.values.flatMap { listOfNotNull(it.uri, it.path, it.cloudId) }
 
     /**
      * 移除图片身份（整张卡一起走）

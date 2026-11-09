@@ -21,7 +21,9 @@ object StartupCacheManager {
     private const val CACHE_DIR = "startup_cache"
     private const val ALBUMS_CACHE_FILE = "albums_cache.dat"
     private const val IMAGES_CACHE_FILE = "images_cache.dat"
-    private const val CACHE_VERSION = 1
+    // 2：ImageItem/Album 新增云同步字段（cloudState/remoteId/cloudDriveId），旧缓存反序列化会
+    //    缺这些字段 → 升版让旧缓存作废重建，避免云图被当成地图片。
+    private const val CACHE_VERSION = 2
     private const val CACHE_EXPIRE_TIME = 5 * 60 * 1000L // 5分钟缓存过期
     
     private var cacheDir: File? = null

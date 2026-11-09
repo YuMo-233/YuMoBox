@@ -13,6 +13,50 @@ class TagDataTest {
 
     private fun tag(id: Long = 1) = TagData(id = id, name = "t$id")
 
+    // ==================== 云图地址槽（阶段二） ====================
+
+    @Test
+    fun `云图地址写入 cloudId 槽而非 uri path`() {
+        val tag = tag()
+        tag.recordAddress("h1", "yumocloud://ABC123")
+        assertNull(tag.images["h1"]?.uri)
+        assertNull(tag.images["h1"]?.path)
+        assertEquals("yumocloud://ABC123", tag.images["h1"]?.cloudId)
+    }
+
+    @Test
+    fun `addressesOf 含云图槽且原样返回`() {
+        val tag = tag()
+        tag.recordAddress("h1", "content://media/1")
+        tag.recordAddress("h1", "yumocloud://ABC123")
+        // 云图槽原样返回（不带 file:// 前缀），与 ImageItem.uri 的 yumocloud:// 形态逐字一致
+        assertEquals(
+            listOf("content://media/1", "yumocloud://ABC123"),
+            tag.addressesOf("h1")
+        )
+    }
+
+    @Test
+    fun `allAddresses 扁平化含云图槽`() {
+        val tag = tag()
+        tag.recordAddress("h1", "/storage/a.jpg")
+        tag.recordAddress("h2", "yumocloud://XYZ")
+        assertEquals(setOf("/storage/a.jpg", "yumocloud://XYZ"), tag.allAddresses().toSet())
+    }
+
+    @Test
+    fun `三个槽互不覆盖`() {
+        val tag = tag()
+        tag.recordAddress("h1", "content://media/1")
+        tag.recordAddress("h1", "/storage/a.jpg")
+        tag.recordAddress("h1", "yumocloud://ABC")
+        val id = tag.images["h1"]!!
+        assertEquals("content://media/1", id.uri)
+        assertEquals("/storage/a.jpg", id.path)
+        assertEquals("yumocloud://ABC", id.cloudId)
+    }
+
+
     // ==================== addImageHash / recordAddress ====================
 
     @Test

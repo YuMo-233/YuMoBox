@@ -6,6 +6,7 @@ import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.media.FileOperationManager
 import com.example.yumoflatimagemanager.ui.MediaOperationStateManager
 import com.example.yumoflatimagemanager.ui.SelectionManager
+import com.example.yumoflatimagemanager.utils.CloudGuard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -57,8 +58,13 @@ class DeleteOperations(
 
         hideDeleteConfirmDialog()
 
+        // 云图无本地文件：删除本地会静默失败，且这里的架构是"删本地文件"。
+        // 云图的"删除"要连云端一起删（走 Graph），属 P2；P0 先剔除并提示。
+        val localOnly = CloudGuard.localOnly(context, selectedImages, "删除")
+        if (localOnly.isEmpty()) return
+
         // 立即退出多选模式并隐藏要删除的图片
-        val imagesToDelete = selectedImages.toList()
+        val imagesToDelete = localOnly.toList()
 
         // 先缓存已删除图片的信息（缩略图 + 哈希 + 标签关联）— 必须在文件删除前完成
         runBlocking(Dispatchers.IO) {

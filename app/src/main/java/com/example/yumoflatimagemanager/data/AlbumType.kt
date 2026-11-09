@@ -22,5 +22,11 @@ enum class AlbumType {
     /**
      * 分类相册（由用户配置包含多个子相册内容的聚合相册）
      */
-    GROUPED
+    GROUPED,
+
+    /**
+     * 云相册（仅云端 `{ROOT}/album/` 下有、本机无对应本地目录的相册；阶段二）。
+     * 纯云相册的封面与内容来自云端缩略图，其 `ImageItem` 为 [CloudState.CLOUD_ONLY]。
+     */
+    CLOUD
 }

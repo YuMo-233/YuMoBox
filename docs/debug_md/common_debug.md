@@ -64,6 +64,8 @@ $ADB shell am start -W -n $PKG/$ACT
 
 - 模拟器**必须用 `-gpu swiftshader_indirect`**（快捷方式 `REDACTED_SHORTCUT`）。默认 GPU 模式会自行退出，连带丢 appops 与 `/sdcard` 数据。
 - 造数据（debug 内置）：首页 FAB desc「生成测试相册」→ 选 `50 张` → 等 8–12s。清理：`$ADB shell rm -rf /sdcard/Pictures/DebugAlbum_*` + 重启 app。
+- **模拟断网/恢复：只用 wifi 开关** `$ADB shell svc wifi disable` / `enable`，**不要用飞行模式命令**（会丢默认路由、wifi 显示已连接却上不了网）。
+- **连通性判据用 TCP 或 DNS，不要用 ping**：模拟器 slirp NAT 本就屏蔽 ICMP。`$ADB shell 'echo | nc -w 5 8.8.8.8 53'` 或 `$ADB shell ping -c1 graph.microsoft.com`（能解析出 IP 即 DNS 通）。
 
 ---
 

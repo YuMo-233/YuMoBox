@@ -138,8 +138,9 @@ class WatermarkOperations(
         val paramsList = imageWatermarkParamsList
         val state = currentWatermarkState ?: return
         val option = selectedWatermarkSaveOption ?: return
-        val images = selectionManager.selectedImages.toList()
-
+        // 云图无本地文件，加水印会静默失败：先剔除。
+        val images = com.example.yumoflatimagemanager.utils.CloudGuard
+            .localOnly(context, selectionManager.selectedImages, "加水印")
         if (images.isEmpty()) return
 
         showProgressDialog(true)

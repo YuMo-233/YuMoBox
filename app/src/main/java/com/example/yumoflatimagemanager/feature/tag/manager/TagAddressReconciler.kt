@@ -59,10 +59,15 @@ object TagAddressReconciler {
         val allTags = TagFileManager.getAllTags()
         if (allTags.isEmpty()) return 0
 
+        // 排除云图：其 uri 是合成协议（yumocloud://），不是可用的媒体地址——若参与校准，
+        // 会被"按大小找候选"认领并写进标签档案，把合成 uri 污染到标签文件里。
+        // 云图与标签的关系另走"云图 id 地址槽"（P1），不在本校准职责内。
+        val localMedia = media.filterNot { it.isCloudOnly }
+
         // 存活地址 → 大小；同时作为"地址是否仍然可用"的判定依据
-        val uriToSize = HashMap<String, Long>(media.size * 2)
+        val uriToSize = HashMap<String, Long>(localMedia.size * 2)
         val sizeIndex = HashMap<Long, MutableList<ImageItem>>()
-        for (item in media) {
+        for (item in localMedia) {
             val uriString = item.uri.toString()
             uriToSize[uriString] = item.size
             if (item.size > 0) {
