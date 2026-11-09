@@ -222,7 +222,9 @@ internal class MainComponents(
         onGridColumnCountChanged = { value -> vm.gridColumnCount = value },
         onAlbumsGridColumnCountChanged = { value -> vm.albumsGridColumnCount = value },
         // 删除相册时同时删云端备份（删=两端都删）；用挂起版本等待云端删除完成
-        onDeleteCloudAlbum = { album -> mediaCloudActions.deleteCloudAlbumAwait(album) }
+        onDeleteCloudAlbum = { album -> mediaCloudActions.deleteCloudAlbumAwait(album) },
+        // 已接入相册改名时同步改云端目录名
+        onRenameCloudAlbum = { album, newName -> mediaCloudActions.renameCloudAlbumAwait(album, newName) }
     )
 
     // 启动编排（ADR 0022 ⑤1）

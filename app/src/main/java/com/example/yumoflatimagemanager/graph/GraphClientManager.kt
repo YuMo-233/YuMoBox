@@ -59,6 +59,18 @@ object GraphClientManager {
     private fun isRetryable(code: Int): Boolean = code == 0 || code == 429 || code >= 500
 
     /**
+     * 解析 429 的 `Retry-After` 头（秒或 HTTP-date），转毫秒；缺省返回 [defaultMillis]。
+     * 上层重试时据此退避，尊重服务端限流窗口（个人版限流按账号算）。
+     */
+    fun retryAfterMillis(responseCode: Int, retryAfterHeader: String?, defaultMillis: Long = 30_000L): Long {
+        if (responseCode != 429 || retryAfterHeader.isNullOrBlank()) return defaultMillis
+        retryAfterHeader.trim().toLongOrNull()?.let { seconds ->
+            return (seconds * 1000L).coerceIn(1_000L, 300_000L)
+        }
+        return defaultMillis
+    }
+
+    /**
      * 确保目录存在。
      * @param parentPath 父路径（相对驱动器根，如 "" 表示根，"YuMoBox" 表示其下）；传空串时用根 children。
      * @param name 目录名。
@@ -470,6 +482,37 @@ object GraphClientManager {
             GraphResult.Err(0, "回写文件时间网络异常: ${e.message}", true)
         }
     }
+
+    /**
+     * 改名云端条目（driveItem 的 PATCH name 接口，**不是**删+建——id 不变、内容不变）。
+     * 用于"已接入相册改名"（ADR 0031）。
+     */
+    suspend fun renameItem(token: String, id: String, newName: String): GraphResult<DriveItemDto> =
+        withContext(Dispatchers.IO) {
+            val url = "$GRAPH_API_ENDPOINT/me/drive/items/$id"
+            val adapter = graphMoshi.adapter(RenameItemRequest::class.java)
+            val body = adapter.toJson(RenameItemRequest(newName)).toRequestBody(JSON_MEDIA)
+            val request = Request.Builder()
+                .url(url)
+                .addHeader("Authorization", "Bearer $token")
+                .patch(body)
+                .build()
+            try {
+                fileHttpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        return@withContext GraphResult.Err(
+                            response.code, "改名失败 ${response.code}: ${response.message}", isRetryable(response.code)
+                        )
+                    }
+                    val raw = response.body?.string()
+                    val item = raw?.let { driveItemAdapter.fromJson(it) }
+                        ?: return@withContext GraphResult.Err(0, "改名响应无法解析", false)
+                    GraphResult.Ok(item)
+                }
+            } catch (e: Exception) {
+                GraphResult.Err(0, "改名网络异常: ${e.message}", true)
+            }
+        }
 
     /**
      * 本地毫秒时间戳 → Graph 需要的 ISO8601 UTC 字符串（秒精度）。

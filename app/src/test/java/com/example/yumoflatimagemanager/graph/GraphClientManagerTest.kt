@@ -32,4 +32,36 @@ class GraphClientManagerTest {
         assertThat(iso).isEqualTo("1970-01-01T00:00:00Z")
         assertThat(iso).endsWith("Z")
     }
+
+    // ==================== 429 Retry-After 退避 ====================
+
+    @Test
+    fun `429 带 Retry-After 秒数按秒退避`() {
+        assertThat(GraphClientManager.retryAfterMillis(429, "12")).isEqualTo(12_000L)
+    }
+
+    @Test
+    fun `429 无 Retry-After 用默认`() {
+        assertThat(GraphClientManager.retryAfterMillis(429, null, defaultMillis = 30_000L))
+            .isEqualTo(30_000L)
+    }
+
+    @Test
+    fun `非 429 一律用默认`() {
+        assertThat(GraphClientManager.retryAfterMillis(500, "5", defaultMillis = 7_000L))
+            .isEqualTo(7_000L)
+    }
+
+    @Test
+    fun `Retry-After 被钳制在合理区间`() {
+        // 过长（> 300s）钳到 300s；过短（< 1s）钳到 1s
+        assertThat(GraphClientManager.retryAfterMillis(429, "9999")).isEqualTo(300_000L)
+        assertThat(GraphClientManager.retryAfterMillis(429, "0")).isEqualTo(1_000L)
+    }
+
+    @Test
+    fun `非数字 Retry-After 回退默认`() {
+        assertThat(GraphClientManager.retryAfterMillis(429, "not-a-number", defaultMillis = 5_000L))
+            .isEqualTo(5_000L)
+    }
 }

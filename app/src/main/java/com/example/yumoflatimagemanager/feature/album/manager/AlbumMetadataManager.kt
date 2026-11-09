@@ -51,7 +51,9 @@ class AlbumMetadataManager(
     private val onGridColumnCountChanged: (Int) -> Unit,
     private val onAlbumsGridColumnCountChanged: (Int) -> Unit,
     /** 相册被删除时，额外删除其云端备份（删=两端都删）。可空：无云能力时跳过。 */
-    private val onDeleteCloudAlbum: (suspend (Album) -> Unit)? = null
+    private val onDeleteCloudAlbum: (suspend (Album) -> Unit)? = null,
+    /** 已接入相册改名时，同步改云端目录名（Graph PATCH name，非删+建）。可空：无云能力时跳过。 */
+    private val onRenameCloudAlbum: (suspend (Album, String) -> Unit)? = null
 ) {
 
     // ==================== 相册增删改 ====================
@@ -182,7 +184,13 @@ class AlbumMetadataManager(
                             onLoadAlbumData() // 重新加载相册数据
                         }
                     } else {
-                        // 文件系统重命名成功，使用防抖异步更新媒体内容
+                        // 文件系统重命名成功：若已接入云端，同步改云端目录名（PATCH name，非删+建）
+                        onRenameCloudAlbum?.let { renameCloud ->
+                            if (album.cloudDriveId != null || mediaContentManager.isCloudLinked(album)) {
+                                try { renameCloud(album, newName) } catch (_: Exception) { }
+                            }
+                        }
+                        // 使用防抖异步更新媒体内容
                         withContext(Dispatchers.Main) {
                             mediaContentManager.loadAllMediaAsync()
                         }

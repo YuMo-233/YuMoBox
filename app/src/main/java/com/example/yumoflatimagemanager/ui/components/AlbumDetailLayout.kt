@@ -77,18 +77,36 @@ fun AlbumDetailLayout(
                         viewModel.tagViewModel.clearAllTagFilters()
                     }
                 },
-                onImageClick = { image -> 
+                onImageClick = { image ->
                     // 在非选择模式下，使用 PhotoViewerActivity 查看图片
                     if (!viewModel.isSelectionMode) {
-                        // 获取当前相册中的所有图片
                         val allImages = displayImages
-                        // 查找被点击图片的位置
                         val position = allImages.indexOf(image)
                         if (position >= 0) {
-                            // 转换为 Uri 列表
-                            val uris = allImages.map { it.uri }
-                            // 启动我们自定义的 PhotoViewerActivity
-                            PhotoViewerActivity.start(activity, uris, position)
+                            if (image.isCloudOnly) {
+                                // 云图（未下载）：先取大档缩略图到缓存，再以本地 uri 打开查看器。
+                                // 列表内其它云图用其已缓存的缩略图（主页显示时已缓存网格档）替换，
+                                // 没有缓存的保留合成 uri（滑到时留空，不崩）。
+                                viewModel.openCloudImage(image) { localUri ->
+                                    if (localUri != null) {
+                                        val uris = allImages.map { item ->
+                                            when {
+                                                item.id == image.id -> localUri
+                                                item.isCloudOnly ->
+                                                    viewModel.cachedCloudThumbUri(item) ?: item.uri
+                                                else -> item.uri
+                                            }
+                                        }
+                                        PhotoViewerActivity.start(activity, uris, position)
+                                    }
+                                }
+                            } else {
+                                val uris = allImages.map { item ->
+                                    if (item.isCloudOnly) viewModel.cachedCloudThumbUri(item) ?: item.uri
+                                    else item.uri
+                                }
+                                PhotoViewerActivity.start(activity, uris, position)
+                            }
                         }
                     } else {
                         viewModel.onImageClick(image)

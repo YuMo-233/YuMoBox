@@ -145,8 +145,11 @@ fun AlbumDetailTopAppBar(
                     AppBarMenuHelper.MoreMenuButton(
                         viewModel,
                         contentColor,
-                        // 已接入云端的相册才显示"释放空间"（本地删、云端保留）
+                        // 已接入云端的相册才显示"固定到本机 / 释放空间"
                         *if (cloudLinked) arrayOf(
+                            AppBarMenuHelper.MenuItem("固定到本机") {
+                                selectedAlbum?.let { viewModel.pinAlbumToDevice(it) }
+                            },
                             AppBarMenuHelper.MenuItem("释放空间") {
                                 selectedAlbum?.let { viewModel.releaseSpaceForAlbum(it) }
                             }

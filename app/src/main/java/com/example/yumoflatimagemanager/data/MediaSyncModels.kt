@@ -69,5 +69,7 @@ data class CloudMediaSyncConfig(
     /** 仅 Wi-Fi 下同步（预算/流量友好）。 */
     var wifiOnly: Boolean = true,
     /** 是否自动上传本机相册（P2 起生效）。 */
-    var autoUpload: Boolean = false
+    var autoUpload: Boolean = false,
+    /** 是否自动下载"云端独有的图"（默认关；固定到本机的相册不受此限制）。 */
+    var autoDownloadCloudOnly: Boolean = false
 )

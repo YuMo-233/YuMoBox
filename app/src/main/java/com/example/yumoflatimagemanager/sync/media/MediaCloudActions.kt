@@ -10,6 +10,7 @@ import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.GraphResult
 import com.example.yumoflatimagemanager.media.MediaContentManager
+import com.example.yumoflatimagemanager.media.TimeMetadataUpdater
 import com.example.yumoflatimagemanager.utils.SyncRoot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +37,8 @@ class MediaCloudActions(
 
     companion object {
         const val STATE_RELEASED = "RELEASED"
+        /** 固定到本机：该相册自动下载云端内容并保持同步。 */
+        const val STATE_PINNED = "PINNED"
         private const val TAG = "MediaCloudActions"
     }
 
@@ -62,6 +65,58 @@ class MediaCloudActions(
                 onDone()
             }
             Log.i(TAG, "释放空间：相册=${album.name} 本地删除=$deleted 云端保留")
+        }
+    }
+
+    /**
+     * 固定到本机（相册级）：标记 PINNED 并立即下载该相册的全部云端图片到本地；之后 reconcile
+     * 会持续把云端新增图下拉到本机。与"释放空间"相反（RELEASED 不回拉，PINNED 一定回拉）。
+     */
+    fun pinAlbum(album: Album, onDone: () -> Unit) {
+        scope.launch(Dispatchers.IO) {
+            val token = MsalAuthManager.acquireTokenSilentSuspend()
+            if (token == null) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "请先登录 Microsoft 账户", Toast.LENGTH_SHORT).show()
+                }
+                return@launch
+            }
+            // 1) 标记 PINNED（reconcile 读它决定回拉）
+            val state = ConfigManager.readMediaSyncState()
+            val key = album.cloudDriveId ?: album.name
+            state.localCloudState[key] = STATE_PINNED
+            ConfigManager.writeMediaSyncState(state)
+
+            // 2) 立即下载该相册全部云图
+            val cached = state.albums[album.cloudDriveId]
+                ?: state.albums.values.firstOrNull { it.name == album.name }
+            var ok = 0
+            if (cached != null) {
+                val dir = File(
+                    com.example.yumoflatimagemanager.media.FileOperationManager
+                        .getAlbumPhysicalPath(context, cached.name, false)
+                ).apply { mkdirs() }
+                for (img in cached.images) {
+                    val sink = File(dir, img.name)
+                    if (sink.exists()) { ok++; continue }
+                    if (GraphClientManager.downloadFile(token, img.remoteId, sink) is GraphResult.Ok) {
+                        if (img.captureMillis > 0) {
+                            TimeMetadataUpdater.updateTakenTimeWithExif(
+                                context, android.net.Uri.fromFile(sink), img.captureMillis
+                            )
+                        }
+                        val s2 = ConfigManager.readMediaSyncState()
+                        s2.downloadedIds.remove(img.remoteId)
+                        ConfigManager.writeMediaSyncState(s2)
+                        ok++
+                    }
+                }
+            }
+            withContext(Dispatchers.Main) {
+                Toast.makeText(context, "已固定到本机，下载 $ok 张云图", Toast.LENGTH_LONG).show()
+                onDone()
+            }
+            Log.i(TAG, "固定到本机：相册=${album.name} 下载=$ok")
         }
     }
 
@@ -117,6 +172,24 @@ class MediaCloudActions(
             }
         }
         Log.i(TAG, "删除：云端 $albumName 删了 ${names.size} 个对应文件（folder=$folderId）")
+    }
+
+    /** 已接入相册改名：走 Graph 改名接口（PATCH name，id 不变），并更新本地缓存的相册名。 */
+    suspend fun renameCloudAlbumAwait(album: Album, newName: String): Boolean = withContext(Dispatchers.IO) {
+        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: return@withContext false
+        val driveId = album.cloudDriveId ?: findCloudFolderId(token, album.name) ?: return@withContext false
+        val ok = GraphClientManager.renameItem(token, driveId, newName) is GraphResult.Ok
+        if (ok) {
+            val state = ConfigManager.readMediaSyncState()
+            state.albums[driveId]?.let { a ->
+                a.name = newName
+                val oldKey = state.localCloudState[driveId]
+                if (oldKey != null) state.localCloudState[driveId] = oldKey // 意图标记随 driveId 保留
+            }
+            ConfigManager.writeMediaSyncState(state)
+        }
+        Log.i(TAG, "云端改名：${album.name} → $newName ok=$ok")
+        ok
     }
 
     /**

@@ -102,6 +102,12 @@ data class UploadSessionDto(
     @Json(name = "expirationDateTime") val expirationDateTime: String? = null
 )
 
+/** PATCH 改名的请求体：`{ "name": "新名" }`（driveItem 改名接口，不删+建）。 */
+@JsonClass(generateAdapter = true)
+data class RenameItemRequest(
+    @Json(name = "name") val name: String
+)
+
 /** 子项列表响应，带分页链接。 */
 @JsonClass(generateAdapter = true)
 data class DriveChildrenDto(

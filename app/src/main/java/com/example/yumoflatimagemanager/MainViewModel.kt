@@ -535,9 +535,52 @@ class MainViewModel private constructor(
         mediaCloudActions.deleteCloudAlbum(album) { loadAlbumData() }
     }
 
-    /** 手动/自动触发一次云媒体清单刷新，完成后重载相册 UI。 */
+    /** 固定到本机（相册级）：下载云端内容并持续保持。 */
+    fun pinAlbumToDevice(album: Album) {
+        mediaCloudActions.pinAlbum(album) { refreshMedia(); loadAlbumData() }
+    }
+
+    /**
+     * 打开未下载的云图：**先取大档缩略图**（秒开），回调其本地 file:// uri；失败回调 null。
+     * 原图仅在放大超过大档时才需要（该放大触发为后续 TODO，不在 2600 行查看器上硬改）。
+     * 供查看器按需展示（P3d）。
+     */
+    /** 云图已缓存缩略图（网格档）的本地 uri；未缓存返回 null。供查看器相邻页填充。 */
+    fun cachedCloudThumbUri(image: ImageItem): android.net.Uri? {
+        val remoteId = image.remoteId ?: return null
+        val eTag = com.example.yumoflatimagemanager.sync.media.CloudThumbIndex.eTagOf(remoteId)
+        val f = com.example.yumoflatimagemanager.sync.media.CloudThumbCache
+            .cached(context, remoteId, eTag, com.example.yumoflatimagemanager.sync.media.CloudThumbCache.SIZE_GRID)
+            ?: return null
+        return android.net.Uri.fromFile(f)
+    }
+
+    fun openCloudImage(image: ImageItem, onReady: (android.net.Uri?) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val remoteId = image.remoteId
+            val eTag = com.example.yumoflatimagemanager.sync.media.CloudThumbIndex.eTagOf(remoteId ?: "")
+            val file = remoteId?.let {
+                com.example.yumoflatimagemanager.sync.media.CloudThumbCache
+                    .ensure(context, it, eTag, com.example.yumoflatimagemanager.sync.media.CloudThumbCache.SIZE_VIEW)
+            }
+            withContext(Dispatchers.Main) {
+                if (file != null) onReady(android.net.Uri.fromFile(
+                    com.example.yumoflatimagemanager.sync.media.CloudThumbCache.file(
+                        context, remoteId ?: "", eTag, com.example.yumoflatimagemanager.sync.media.CloudThumbCache.SIZE_VIEW
+                    )
+                )) else onReady(null)
+            }
+        }
+    }
+
+    /** 手动/自动触发一次云媒体同步：先双向 reconcile（上/下/冲突），再刷新清单到 UI。 */
     fun refreshCloudMedia() {
         viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                com.example.yumoflatimagemanager.sync.media.MediaSyncReconciler(
+                    context, mediaContentManager
+                ).runOnce(mediaContentManager.allImages)
+            }
             com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(
                 context, mediaContentManager
             ).refresh()

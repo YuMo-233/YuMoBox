@@ -27,28 +27,32 @@ object CloudThumbCache {
     /** 网格/封面用固定裁切尺寸；文档实测 `c300x300_crop` 可用（CloudSyncProbeActivity）。 */
     const val SIZE_GRID = "c300x300_crop"
 
+    /** 查看器"大档"缩略图（屏幕级）：秒开用，放大超过它才需要拉原图。 */
+    const val SIZE_VIEW = "c1024x1024"
+
     /**
      * 缓存文件。key = `id`+`etag` 的 md5，避免非法文件名字符。
      * etag 为空（尚未拿到）时退化为只用 id，仍能命中；内容变后 etag 出现会换键重取。
      */
-    fun file(ctx: Context, remoteId: String, eTag: String): File {
+    fun file(ctx: Context, remoteId: String, eTag: String, size: String = SIZE_GRID): File {
         val dir = File(ctx.cacheDir, DIR_NAME)
-        return File(dir, "cloud_${md5("$remoteId|$eTag")}.jpg")
+        return File(dir, "cloud_${md5("$remoteId|$eTag|$size")}.jpg")
     }
 
     /** 已缓存的缩略图；不存在返回 null。 */
-    fun cached(ctx: Context, remoteId: String, eTag: String): File? =
-        file(ctx, remoteId, eTag).takeIf { it.exists() && it.length() > 0 }
+    fun cached(ctx: Context, remoteId: String, eTag: String, size: String = SIZE_GRID): File? =
+        file(ctx, remoteId, eTag, size).takeIf { it.exists() && it.length() > 0 }
 
     /**
      * 确保缩略图落在本地：命中直接返回；未命中则取 token 拉一次并落盘。
+     * @param size 缩略图尺寸语法（网格 = [SIZE_GRID]，查看器大档 = [SIZE_VIEW]）。
      * @return 本地文件；失败返回 null（调用方按"加载失败"处理，不崩）。
      */
-    suspend fun ensure(ctx: Context, remoteId: String, eTag: String): File? {
-        cached(ctx, remoteId, eTag)?.let { return it }
+    suspend fun ensure(ctx: Context, remoteId: String, eTag: String, size: String = SIZE_GRID): File? {
+        cached(ctx, remoteId, eTag, size)?.let { return it }
         val token = MsalAuthManager.acquireTokenSilentSuspend() ?: return null
-        val sink = file(ctx, remoteId, eTag)
-        return when (val r = GraphClientManager.downloadThumbnail(token, remoteId, SIZE_GRID, sink)) {
+        val sink = file(ctx, remoteId, eTag, size)
+        return when (val r = GraphClientManager.downloadThumbnail(token, remoteId, size, sink)) {
             is GraphResult.Ok -> {
                 sink.takeIf { it.exists() && it.length() > 0 }
             }
