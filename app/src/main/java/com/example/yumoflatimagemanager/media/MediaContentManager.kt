@@ -62,23 +62,61 @@ class MediaContentManager(private val context: Context) {
     // 云相册 id → 其云图列表（纯云态，未下载）。仅供相册详情页取用。
     private var cloudImagesByAlbum: Map<String, List<ImageItem>> = emptyMap()
 
+    // 云相册名 → 其云图列表。本地有同名相册时，详情页按本地相册名也能取到云图（混合态）。
+    private var cloudImagesByName: Map<String, List<ImageItem>> = emptyMap()
+
     /**
      * 由 [com.example.yumoflatimagemanager.sync.media.MediaCloudRepository] 在云端清单刷新后调用。
+     *
+     * 合并规则：云端目录名与某本地相册同名时，**不新增云卡片**——本地那张卡即代表"混合态"，
+     * 其详情页按名取到本地 + 云图；否则才新增一张纯云卡片。避免"上传后再看到两张同名相册"。
+     *
      * @param cloudAlbumList 云相册（type = CLOUD，id = "cloud_<driveId>"）
-     * @param imagesByAlbumId 相册 id → 云图列表
+     * @param imagesByAlbumId 相册 id（cloud_<driveId>）→ 云图列表
      */
     fun setCloudContent(cloudAlbumList: List<Album>, imagesByAlbumId: Map<String, List<ImageItem>>) {
-        cloudAlbums = cloudAlbumList
+        val localNames = albums.filterNot { it.type == AlbumType.CLOUD }.map { it.name }.toSet()
+        val merged = cloudAlbumList.filterNot { it.name in localNames }
+        val byName = cloudAlbumList.associate { it.name to (imagesByAlbumId[it.id] ?: emptyList()) }
+
+        cloudAlbums = merged
         cloudImagesByAlbum = imagesByAlbumId
+        cloudImagesByName = byName
         // 云相册并入主页列表（scanAlbums 只在本地媒体变化时跑，不会带上云相册，故此处补充）
-        albums = albums.filterNot { it.type == AlbumType.CLOUD } + cloudAlbums
+        albums = albums.filterNot { it.type == AlbumType.CLOUD } + merged
     }
 
     /** 清空云相册（未登录/关闭同步时）。 */
     fun clearCloudContent() {
         cloudAlbums = emptyList()
         cloudImagesByAlbum = emptyMap()
+        cloudImagesByName = emptyMap()
         albums = albums.filterNot { it.type == AlbumType.CLOUD }
+    }
+
+    /**
+     * 移除某张已下载的云图占位（下载完成后，本地已有真实文件，云占位不应再显示）。
+     * 同步更新对应云相册的计数。
+     */
+    fun removeCloudImage(remoteId: String) {
+        val changed = HashMap<String, List<ImageItem>>(cloudImagesByAlbum)
+        var removedFrom: String? = null
+        for ((albumId, list) in cloudImagesByAlbum) {
+            if (list.any { it.remoteId == remoteId }) {
+                changed[albumId] = list.filterNot { it.remoteId == remoteId }
+                removedFrom = albumId
+                break
+            }
+        }
+        if (removedFrom == null) return
+        cloudImagesByAlbum = changed
+        cloudImagesByName = cloudImagesByName.mapValues { (_, list) ->
+            list.filterNot { it.remoteId == remoteId }
+        }
+        cloudAlbums = cloudAlbums.map { a ->
+            if (a.id == removedFrom) a.copy(count = changed[removedFrom]?.size ?: 0) else a
+        }
+        albums = albums.filterNot { it.type == AlbumType.CLOUD } + cloudAlbums
     }
 
     // 媒体变化监听器
@@ -399,11 +437,12 @@ class MediaContentManager(private val context: Context) {
                 normal + private
             }
             else -> {
-                // 先查常规相册，再查私密相册
+                // 先查常规相册，再查私密相册，最后并入云图（按 id 或按名——同名即混合态）
                 val normalImages = allMediaItems.filter { it.albumId == albumId }
                 val privateImages = allPrivateImages.filter { it.albumId == albumId }
-                val cloudImages = cloudImagesByAlbum[albumId] ?: emptyList()
-                normalImages + privateImages + cloudImages
+                val cloudImages = cloudImagesByAlbum[albumId]
+                    ?: cloudImagesByName[albumId].orEmpty()
+                (normalImages + privateImages + cloudImages).distinctBy { it.uri.toString() }
             }
         }
         

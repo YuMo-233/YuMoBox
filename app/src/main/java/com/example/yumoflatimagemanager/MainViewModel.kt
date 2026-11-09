@@ -506,6 +506,14 @@ class MainViewModel private constructor(
 
     fun temporaryExposeSelectedImages() = shareActions.temporaryExposeSelectedImages()
 
+    // ==================== 云图按需下载（阶段二 P1） ====================
+
+    private val mediaCloudDownloader get() = components.mediaCloudDownloader
+
+    /** 下载选中的云图到本地，完成后刷新媒体（新文件入列、云占位消失）。 */
+    fun downloadSelectedCloudImages(orderedItems: List<ImageItem>) =
+        mediaCloudDownloader.downloadSelected(orderedItems) { refreshMedia() }
+
     // ==================== 标签排序/分组（委托到 tagSortOps，见 ADR 0022） ====================
 
     fun moveTag(fromIndex: Int, toIndex: Int) = tagSortOps.moveTag(fromIndex, toIndex)

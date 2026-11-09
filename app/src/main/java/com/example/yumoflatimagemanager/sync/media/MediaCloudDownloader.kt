@@ -1,0 +1,148 @@
+package com.example.yumoflatimagemanager.sync.media
+
+import android.content.Context
+import android.net.Uri
+import android.util.Log
+import android.widget.Toast
+import com.example.yumoflatimagemanager.auth.MsalAuthManager
+import com.example.yumoflatimagemanager.data.ImageItem
+import com.example.yumoflatimagemanager.graph.GraphClientManager
+import com.example.yumoflatimagemanager.graph.GraphResult
+import com.example.yumoflatimagemanager.media.FileOperationManager
+import com.example.yumoflatimagemanager.media.MediaContentManager
+import com.example.yumoflatimagemanager.media.TimeMetadataUpdater
+import com.example.yumoflatimagemanager.utils.SyncRoot
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * 按需下载云图到本地（阶段二 P1）。
+ *
+ * **核心红线（排序保真）**：下载后不仅要落文件，还要把拍摄时间写回，使本地 `captureTime`
+ * 与接入前完全一致——无 EXIF 的图（截图/下载图/微信图）若不写回，MediaStore 会把
+ * `DATE_ADDED` 记成"下载时刻"，排序必乱。
+ *
+ * 保序链路：下载原图 → 用云端 `fileSystemInfo.createdDateTime`（上传时写入的拍摄时间）
+ * 经 [TimeMetadataUpdater.updateTakenTimeWithExif] 写 EXIF `DateTimeOriginal` + 文件 mtime +
+ * MediaScanner 重扫 → `DATE_TAKEN` 入库 → `captureTime` 复原。
+ */
+class MediaCloudDownloader(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val mediaContentManager: MediaContentManager
+) {
+
+    /**
+     * 下载选中的云图到其所属本地相册目录。
+     * @param orderedItems 当前网格顺序的选中项（保持顺序）
+     * @param onDone 全部完成后回调（刷新媒体/相册，使新文件入列、去掉云图占位）
+     */
+    fun downloadSelected(orderedItems: List<ImageItem>, onDone: () -> Unit) {
+        val cloudItems = orderedItems.filter { it.isCloudOnly && it.remoteId != null }
+        if (cloudItems.isEmpty()) {
+            Toast.makeText(context, "没有可下载的云图", Toast.LENGTH_SHORT).show()
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "请先登录 Microsoft 账户", Toast.LENGTH_SHORT).show()
+                }
+                return@launch
+            }
+            var ok = 0
+            var fail = 0
+            // 相册 → 该相册云端子项（按 id 查文件名与拍摄时间），一次列目录供本相册复用
+            val albumChildrenCache = HashMap<String, Map<String, com.example.yumoflatimagemanager.graph.DriveItemDto>>()
+
+            for (item in cloudItems) {
+                val remoteId = item.remoteId!!
+                val albumName = item.albumId
+                val byId = albumChildrenCache.getOrPut(albumName) {
+                    val r = GraphClientManager.listChildrenExpanded(
+                        token, "${SyncRoot.ROOT_NAME}/album/$albumName"
+                    )
+                    when (r) {
+                        is GraphResult.Ok -> r.value.associateBy { it.id ?: "" }
+                        is GraphResult.Err -> {
+                            Log.w(TAG, "列相册失败 $albumName: ${r.code} ${r.message}")
+                            emptyMap()
+                        }
+                    }
+                }
+                val dto = byId[remoteId]
+                if (dto == null) {
+                    Log.w(TAG, "云端找不到 $remoteId（$albumName）")
+                    fail++
+                    continue
+                }
+                val fileName = dto.name ?: "cloud_$remoteId"
+                val captureMillis = MediaCloudScanner.captureMillisOf(dto)
+
+                val albumDir = File(
+                    FileOperationManager.getAlbumPhysicalPath(context, albumName, false)
+                )
+                albumDir.mkdirs()
+                val sink = uniqueSink(albumDir, fileName)
+
+                when (val dl = GraphClientManager.downloadFile(token, remoteId, sink)) {
+                    is GraphResult.Ok -> {
+                        // 保序写回：写 EXIF + mtime + 重扫，使 DATE_TAKEN 入库、captureTime 复原
+                        if (captureMillis > 0) {
+                            TimeMetadataUpdater.updateTakenTimeWithExif(
+                                context, Uri.fromFile(sink), captureMillis
+                            )
+                        }
+                        mediaContentManager.removeCloudImage(remoteId)
+                        markDownloaded(remoteId)
+                        ok++
+                    }
+                    is GraphResult.Err -> {
+                        Log.w(TAG, "下载失败 $remoteId: ${dl.code} ${dl.message}")
+                        sink.delete()
+                        fail++
+                    }
+                }
+            }
+
+            withContext(Dispatchers.Main) {
+                val msg = when {
+                    fail == 0 -> "已下载 $ok 张云图"
+                    ok == 0 -> "下载失败 $fail 张"
+                    else -> "下载完成 $ok 张，失败 $fail 张"
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                if (ok > 0) onDone()
+            }
+        }
+    }
+
+    /** 记录"该云图已下载到本机"，供后续刷新云清单时跳过、避免与本地文件重复。 */
+    private fun markDownloaded(remoteId: String) {
+        val state = com.example.yumoflatimagemanager.data.ConfigManager.readMediaSyncState()
+        state.downloadedIds.add(remoteId)
+        com.example.yumoflatimagemanager.data.ConfigManager.writeMediaSyncState(state)
+    }
+
+    /** 目标文件名已存在时追加序号，避免覆盖本地同名文件。 */
+    private fun uniqueSink(dir: File, name: String): File {
+        var f = File(dir, name)
+        if (!f.exists()) return f
+        val dot = name.lastIndexOf('.')
+        val base = if (dot > 0) name.substring(0, dot) else name
+        val ext = if (dot > 0) name.substring(dot) else ""
+        var i = 1
+        while (f.exists()) {
+            f = File(dir, "$base ($i)$ext")
+            i++
+        }
+        return f
+    }
+
+    private companion object {
+        const val TAG = "MediaCloudDownloader"
+    }
+}

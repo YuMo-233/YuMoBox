@@ -95,7 +95,10 @@ class MediaCloudRepository(
         val imagesByAlbum = HashMap<String, List<ImageItem>>()
         for (cached in state.albums.values) {
             val albumId = MediaCloudScanner.albumIdOf(cached.cloudDriveId)
-            val images = cached.images.map { MediaCloudScanner.toImageItem(it, cached.name) }
+            // 跳过已按需下载到本机的图：本地已有真实文件，不再显示云占位（避免重复）
+            val images = cached.images
+                .filterNot { it.remoteId in state.downloadedIds }
+                .map { MediaCloudScanner.toImageItem(it, cached.name) }
             imagesByAlbum[albumId] = images
             albums += Album(
                 id = albumId,

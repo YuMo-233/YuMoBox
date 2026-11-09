@@ -6,6 +6,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -68,6 +69,17 @@ fun SelectionSecondaryBottomBar(
                     viewModel.temporaryExposeSelectedImages()
                 }
             )
+            // 云图下载：仅当选中项里含未下载云图时显示
+            if (orderedSelected.any { it.isCloudOnly }) {
+                SelectionActionButton(
+                    icon = Icons.Default.Download,
+                    label = "下载",
+                    onClick = {
+                        onDismiss()
+                        viewModel.downloadSelectedCloudImages(orderedSelected)
+                    }
+                )
+            }
             // 设为当前修改时间按钮（仅在存在图片多选上下文时显示）
             if (orderedImages.isNotEmpty()) {
                 SelectionActionButton(

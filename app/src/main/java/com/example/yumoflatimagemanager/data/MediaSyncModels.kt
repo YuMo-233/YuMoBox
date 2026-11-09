@@ -53,7 +53,12 @@ data class MediaSyncStateFile(
      * 本机对某相册/图片的意图标记（"固定"/"释放"）。**每设备独立、绝不上传**。
      * key = cloudDriveId（相册级）或 remoteId（图片级），value = 标记字符串。
      */
-    var localCloudState: MutableMap<String, String> = mutableMapOf()
+    var localCloudState: MutableMap<String, String> = mutableMapOf(),
+    /**
+     * 已按需下载到本机的云图 id 集合。刷新云清单时跳过它们，避免与本地文件重复出现。
+     * 也是"这个 cloudId 已经落地"的判据（P2 上传去重可复用）。
+     */
+    var downloadedIds: MutableSet<String> = mutableSetOf()
 )
 
 /** 媒体同步的开关配置（持久化到 `media_sync.json`，不进上传白名单）。 */

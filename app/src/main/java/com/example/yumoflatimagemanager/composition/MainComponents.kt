@@ -132,6 +132,13 @@ internal class MainComponents(
         onUpdateAllTagStatistics = { vm.updateAllTagStatistics() }
     )
 
+    // 云图按需下载（阶段二 P1）
+    val mediaCloudDownloader = com.example.yumoflatimagemanager.sync.media.MediaCloudDownloader(
+        context = vm.context,
+        scope = vm.viewModelScope,
+        mediaContentManager = vm.mediaContentManager
+    )
+
     // 相册数据加载（ADR 0022 ⑤2）
     val albumLoadManager = AlbumLoadManager(
         context = vm.context,
