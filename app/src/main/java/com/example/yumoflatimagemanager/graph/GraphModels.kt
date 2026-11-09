@@ -102,6 +102,13 @@ data class UploadSessionDto(
     @Json(name = "expirationDateTime") val expirationDateTime: String? = null
 )
 
+/** 取直链响应：`@microsoft.graph.downloadUrl` 是可直接 GET/Range 的临时地址（约 1h 过期）。 */
+@JsonClass(generateAdapter = true)
+data class DownloadUrlDto(
+    @Json(name = "id") val id: String? = null,
+    @Json(name = "@microsoft.graph.downloadUrl") val downloadUrl: String? = null
+)
+
 /** PATCH 改名的请求体：`{ "name": "新名" }`（driveItem 改名接口，不删+建）。 */
 @JsonClass(generateAdapter = true)
 data class RenameItemRequest(

@@ -57,7 +57,9 @@ object MediaCloudScanner {
                     size = item.size ?: 0,
                     eTag = item.eTag ?: "",
                     captureMillis = captureMillisOf(item)
-                )
+                ).apply {
+                    isVideo = item.file?.mimeType?.startsWith("video/") == true
+                }
             }
 
     /**
@@ -80,7 +82,7 @@ object MediaCloudScanner {
     fun toImageItem(cached: CachedCloudImage, albumName: String): ImageItem = ImageItem(
         id = "cloud_${cached.remoteId}",
         uri = CloudUri.of(cached.remoteId),
-        isVideo = false, // P0 只做图片
+        isVideo = cached.isVideo,
         albumId = albumName,
         name = cached.name,
         captureTime = cached.captureMillis,

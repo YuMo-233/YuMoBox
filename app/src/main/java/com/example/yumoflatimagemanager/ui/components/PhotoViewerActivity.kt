@@ -159,6 +159,17 @@ class PhotoViewerActivity : AppCompatActivity() {
         private var pendingImageUris: List<Uri>? = null
 
         /**
+         * 云图原图解析器（阶段二 P3）：当查看器里显示的是**云图缩略图**（1024 大档）时，
+         * 用户放大进入超限区会触发 [requestDeepDecode]；此时若本解析器能给出该 uri 对应的
+         * **原图本地文件**（阻塞下载/已缓存），就改用原图解码，实现"两档 → 放大超档拉原图"。
+         *
+         * 由调用方（相册详情打开云图时）注入；未注入/返回 null 时退回缩略图解码。
+         * 解析器在后台 Thread 调用，可安全做阻塞网络 IO。
+         */
+        @Volatile
+        var cloudOriginalResolver: ((Uri) -> java.io.File?)? = null
+
+        /**
          * 启动图片查看器
          * @param activity 当前Activity
          * @param uris 图片URI列表（进程内引用，不序列化进 Intent）
@@ -1084,12 +1095,14 @@ class PhotoViewerActivity : AppCompatActivity() {
         private val VIEW_TYPE_GIF = 3
 
         private fun isVideo(uri: Uri): Boolean {
+            // 云端视频直链末段无扩展名：靠打开前登记的"视频"标记判定
+            if (com.example.yumoflatimagemanager.sync.media.CloudViewUriMap.isVideo(uri.toString())) return true
             val type = contentResolver.getType(uri)
             if (type?.startsWith("video") == true) return true
-            // file:// URI → 走扩展名检测
-            if (uri.scheme == "file") {
-                val ext = uri.lastPathSegment?.substringAfterLast('.', "")?.lowercase()
-                return ext in setOf("mp4", "3gp", "webm", "mkv")
+            // file:// 与 http(s)（云端视频直链）→ 走扩展名检测
+            if (uri.scheme == "file" || uri.scheme == "http" || uri.scheme == "https") {
+                val ext = uri.lastPathSegment?.substringAfterLast('.', "")?.lowercase().orEmpty()
+                return ext in setOf("mp4", "3gp", "webm", "mkv", "m4v", "mov", "avi")
             }
             return false
         }
@@ -2539,11 +2552,25 @@ class PhotoViewerActivity : AppCompatActivity() {
 
         Thread {
             try {
-                val decodedBytes = meta.width.toLong() * meta.height.toLong() * 4L
+                // 若是云图缩略图，尝试拿原图（放大超档 = 拉原图的时机）。拿不到就沿用缩略图。
+                val sourceFile = cloudOriginalResolver?.invoke(meta.uri)
+                val sourceUri: Uri = sourceFile?.let { Uri.fromFile(it) } ?: meta.uri
+                // 以原图的真实尺寸重建 SourceMeta（缩略图 meta 尺寸偏小，会误判 sampleSize）
+                val realW: Int
+                val realH: Int
+                if (sourceFile != null) {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    contentResolver.openInputStream(sourceUri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                    realW = if (bounds.outWidth > 0) bounds.outWidth else meta.width
+                    realH = if (bounds.outHeight > 0) bounds.outHeight else meta.height
+                } else {
+                    realW = meta.width; realH = meta.height
+                }
+                val decodedBytes = realW.toLong() * realH.toLong() * 4L
                 val targetSize = if (decodedBytes <= DEEP_DECODE_MAX_BYTES) 0 else 8192
                 var sampleSize = 1
                 if (targetSize > 0) {
-                    val maxDimension = maxOf(meta.width, meta.height)
+                    val maxDimension = maxOf(realW, realH)
                     while (maxDimension / sampleSize > targetSize) {
                         sampleSize *= 2
                     }
@@ -2553,9 +2580,9 @@ class PhotoViewerActivity : AppCompatActivity() {
                     inSampleSize = sampleSize
                     inPreferredConfig = Bitmap.Config.ARGB_8888
                     inDither = true
-                    inScaled = !isPixelArt(minOf(meta.width, meta.height))
+                    inScaled = !isPixelArt(minOf(realW, realH))
                 }
-                val bitmap = contentResolver.openInputStream(meta.uri)?.use { stream ->
+                val bitmap = contentResolver.openInputStream(sourceUri)?.use { stream ->
                     BitmapFactory.decodeStream(stream, null, options)
                 }
                 if (bitmap != null) {

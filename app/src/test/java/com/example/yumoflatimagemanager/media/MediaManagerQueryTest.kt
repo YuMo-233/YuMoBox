@@ -154,6 +154,17 @@ class MediaManagerQueryTest {
     }
 
     @Test
+    fun `拍摄时间并列时按文件名稳定排序且升降序都不反转`() {
+        // 同秒/同毫秒并列：无论输入顺序如何，结果都按文件名字自然序（稳定次级键），
+        // 且降序时也不反转——保证云端与本地两侧规则一致、下载前后顺序相同（ADR 0031）。
+        val shuffled = listOf(item("b", 100, 1), item("a", 100, 1), item("c", 100, 1))
+        val asc = MediaManager.sortImages(shuffled, SortConfig(SortType.CAPTURE_TIME, SortDirection.ASCENDING))
+        assertThat(asc.map { it.name }).containsExactly("a", "b", "c").inOrder()
+        val desc = MediaManager.sortImages(shuffled.reversed(), SortConfig(SortType.CAPTURE_TIME, SortDirection.DESCENDING))
+        assertThat(desc.map { it.name }).containsExactly("a", "b", "c").inOrder()
+    }
+
+    @Test
     fun `按大小排序`() {
         val list = listOf(item("big", 1, 300), item("small", 1, 10), item("mid", 1, 100))
         val asc = MediaManager.sortImages(list, SortConfig(SortType.SIZE, SortDirection.ASCENDING))

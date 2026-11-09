@@ -127,19 +127,34 @@ object GraphClientManager {
             .put(bytes.toRequestBody(OCTET_MEDIA))
             .build()
         try {
-            fileHttpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    return@withContext GraphResult.Err(
-                        response.code,
-                        "上传失败 ${response.code}: ${response.message}",
-                        isRetryable(response.code)
-                    )
+            // 429 限流：尊重 Retry-After 退避重试（最多 2 次），避免密集上传打爆账号级限流。
+            var attempt = 0
+            while (true) {
+                val response = fileHttpClient.newCall(request).execute()
+                if (response.code == 429 && attempt < 2) {
+                    val wait = retryAfterMillis(429, response.header("Retry-After"))
+                    response.close()
+                    Log.w(TAG, "上传被限流(429)，${wait}ms 后重试（第 ${attempt + 1} 次）")
+                    kotlinx.coroutines.delay(wait)
+                    attempt++
+                    continue
                 }
-                val body = response.body?.string()
-                val item = body?.let { driveItemAdapter.fromJson(it) }
-                    ?: return@withContext GraphResult.Err(0, "上传响应无法解析", false)
-                GraphResult.Ok(item)
+                response.use { resp ->
+                    if (!resp.isSuccessful) {
+                        return@withContext GraphResult.Err(
+                            resp.code,
+                            "上传失败 ${resp.code}: ${resp.message}",
+                            isRetryable(resp.code)
+                        )
+                    }
+                    val body = resp.body?.string()
+                    val item = body?.let { driveItemAdapter.fromJson(it) }
+                        ?: return@withContext GraphResult.Err(0, "上传响应无法解析", false)
+                    return@withContext GraphResult.Ok(item)
+                }
             }
+            @Suppress("UNREACHABLE_CODE")
+            GraphResult.Err(0, "上传重试耗尽", true)
         } catch (e: Exception) {
             GraphResult.Err(0, "上传网络异常: ${e.message}", true)
         }
@@ -381,6 +396,40 @@ object GraphClientManager {
         } catch (e: Exception) {
             tmp.delete()
             GraphResult.Err(0, "下载网络异常: ${e.message}", true)
+        }
+    }
+
+    /**
+     * 阻塞版下载（供在后台 Thread 里调用，如查看器放大触发拉原图）。内部复用 [downloadFile]。
+     * @return 是否成功落盘
+     */
+    fun downloadFileBlocking(token: String, id: String, sink: java.io.File): Boolean =
+        kotlinx.coroutines.runBlocking { downloadFile(token, id, sink) is GraphResult.Ok }
+
+    /**
+     * 取条目的 `@microsoft.graph.downloadUrl` 直链（临时鉴权、约 1 小时过期），供 ExoPlayer
+     * 在线流播（Range 请求触发分段）。过期后需重新获取——调用方在播放错误时重取。
+     * @return 直链；失败返回 null
+     */
+    suspend fun getDownloadUrl(token: String, id: String): String? = withContext(Dispatchers.IO) {
+        // 不 select：直接取整个 item（downloadUrl 默认随响应返回；select 该注解字段语法易踩坑）。
+        val url = "$GRAPH_API_ENDPOINT/me/drive/items/$id"
+        val request = Request.Builder().url(url).addHeader("Authorization", "Bearer $token").get().build()
+        try {
+            fileHttpClient.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    Log.w(TAG, "取直链失败 ${resp.code} ${resp.message}")
+                    return@withContext null
+                }
+                val raw = resp.body?.string() ?: return@withContext null
+                val adapter = graphMoshi.adapter(DownloadUrlDto::class.java)
+                val u = adapter.fromJson(raw)?.downloadUrl
+                if (u == null) Log.w(TAG, "直链字段缺失，响应片段: ${raw.take(200)}")
+                u
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "取直链异常: ${e.message}")
+            null
         }
     }
 

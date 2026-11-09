@@ -30,7 +30,10 @@ data class CachedCloudImage(
      * 缺失（上传时未写）时回退到 `lastModifiedDateTime`。
      */
     var captureMillis: Long = 0
-)
+) {
+    /** 是否视频（按 MIME 判定，mimeType 以 video/ 开头）。P3 起云端视频可在线流播。 */
+    var isVideo: Boolean = false
+}
 
 /** 云端一个相册（`{ROOT}/album/<名>/`）的缓存条目。 */
 @JsonClass(generateAdapter = true)

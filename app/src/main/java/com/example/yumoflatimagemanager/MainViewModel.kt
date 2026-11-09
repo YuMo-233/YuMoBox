@@ -545,6 +545,48 @@ class MainViewModel private constructor(
      * 原图仅在放大超过大档时才需要（该放大触发为后续 TODO，不在 2600 行查看器上硬改）。
      * 供查看器按需展示（P3d）。
      */
+    /**
+     * 云图缩略图 uri → 原图本地文件（阻塞下载/已缓存）。供查看器放大超档时拉原图。
+     * 依赖 [CloudViewUriMap]（openCloudImage 时登记 thumbUri→remoteId）。
+     */
+    fun resolveCloudOriginal(thumbUri: android.net.Uri): java.io.File? {
+        val remoteId = com.example.yumoflatimagemanager.sync.media.CloudViewUriMap.remoteIdOf(thumbUri.toString())
+            ?: return null
+        val dir = java.io.File(context.cacheDir, "cloud_view").apply { mkdirs() }
+        val sink = java.io.File(dir, "full_${remoteId.hashCode()}.img")
+        if (sink.exists() && sink.length() > 0) return sink
+        val token = runCatching {
+            kotlinx.coroutines.runBlocking {
+                com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
+            }
+        }.getOrNull() ?: return null
+        return if (com.example.yumoflatimagemanager.graph.GraphClientManager
+                .downloadFileBlocking(token, remoteId, sink)) sink else null
+    }
+
+    /**
+     * 打开未下载的云视频：取 `@microsoft.graph.downloadUrl` 直链，回调其 uri 供 ExoPlayer 在线
+     * 边下边播（Range 请求触发分段）。直链约 1 小时过期；播放失败需重新调用取新链。
+     */
+    fun openCloudVideo(image: ImageItem, onReady: (android.net.Uri?) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val remoteId = image.remoteId
+            val token = com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
+            if (remoteId == null || token == null) {
+                withContext(Dispatchers.Main) { onReady(null) }
+                return@launch
+            }
+            val url = com.example.yumoflatimagemanager.graph.GraphClientManager.getDownloadUrl(token, remoteId)
+            android.util.Log.i("MainViewModel", "openCloudVideo remoteId=$remoteId url=${url?.take(60)}")
+            if (url != null) {
+                com.example.yumoflatimagemanager.sync.media.CloudViewUriMap.registerVideo(url)
+            }
+            withContext(Dispatchers.Main) {
+                onReady(url?.let { android.net.Uri.parse(it) })
+            }
+        }
+    }
+
     /** 云图已缓存缩略图（网格档）的本地 uri；未缓存返回 null。供查看器相邻页填充。 */
     fun cachedCloudThumbUri(image: ImageItem): android.net.Uri? {
         val remoteId = image.remoteId ?: return null
@@ -555,20 +597,45 @@ class MainViewModel private constructor(
         return android.net.Uri.fromFile(f)
     }
 
-    fun openCloudImage(image: ImageItem, onReady: (android.net.Uri?) -> Unit) {
+    /**
+     * 打开未下载的云图（两档）：先给大档缩略图秒开（[onThumb]），同时后台取原图，
+     * 到达即回调 [onFull] 供无缝替换。见 ADR 0031"两档缩略图"。
+     *
+     * 说明：本项目查看器刻意禁用"放大触发动态分辨率切换"（避免回弹，见 PhotoViewerActivity
+     * setupZoomListener 注释），故这里用"秒开缩略图 + 后台并行拉原图、到达即替换"实现两档，
+     * 不依赖放大动作、无回弹风险。
+     */
+    fun openCloudImage(
+        image: ImageItem,
+        onThumb: (android.net.Uri?) -> Unit,
+        onFull: (android.net.Uri?) -> Unit = {}
+    ) {
         viewModelScope.launch(Dispatchers.IO) {
             val remoteId = image.remoteId
-            val eTag = com.example.yumoflatimagemanager.sync.media.CloudThumbIndex.eTagOf(remoteId ?: "")
-            val file = remoteId?.let {
-                com.example.yumoflatimagemanager.sync.media.CloudThumbCache
-                    .ensure(context, it, eTag, com.example.yumoflatimagemanager.sync.media.CloudThumbCache.SIZE_VIEW)
+            if (remoteId == null) {
+                withContext(Dispatchers.Main) { onThumb(null); onFull(null) }
+                return@launch
             }
-            withContext(Dispatchers.Main) {
-                if (file != null) onReady(android.net.Uri.fromFile(
-                    com.example.yumoflatimagemanager.sync.media.CloudThumbCache.file(
-                        context, remoteId ?: "", eTag, com.example.yumoflatimagemanager.sync.media.CloudThumbCache.SIZE_VIEW
-                    )
-                )) else onReady(null)
+            val eTag = com.example.yumoflatimagemanager.sync.media.CloudThumbIndex.eTagOf(remoteId)
+            // 1) 大档缩略图（秒开）
+            val thumb = com.example.yumoflatimagemanager.sync.media.CloudThumbCache
+                .ensure(context, remoteId, eTag, com.example.yumoflatimagemanager.sync.media.CloudThumbCache.SIZE_VIEW)
+            if (thumb != null) {
+                // 登记缩略图 uri → remoteId，供查看器放大超档时反查原图
+                com.example.yumoflatimagemanager.sync.media.CloudViewUriMap
+                    .register(android.net.Uri.fromFile(thumb).toString(), remoteId)
+            }
+            withContext(Dispatchers.Main) { onThumb(thumb?.let { android.net.Uri.fromFile(it) }) }
+            // 2) 原图（后台；成功才替换）
+            val token = com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
+            if (token != null) {
+                val dir = java.io.File(context.cacheDir, "cloud_view").apply { mkdirs() }
+                val sink = java.io.File(dir, "full_${remoteId.hashCode()}.img")
+                val ok = sink.exists() || com.example.yumoflatimagemanager.graph.GraphClientManager
+                    .downloadFile(token, remoteId, sink) is com.example.yumoflatimagemanager.graph.GraphResult.Ok
+                withContext(Dispatchers.Main) {
+                    onFull(if (ok && sink.exists()) android.net.Uri.fromFile(sink) else null)
+                }
             }
         }
     }

@@ -83,11 +83,31 @@ fun AlbumDetailLayout(
                         val allImages = displayImages
                         val position = allImages.indexOf(image)
                         if (position >= 0) {
-                            if (image.isCloudOnly) {
+                            if (image.isCloudOnly && image.isVideo) {
+                                // 云视频：取直链在线边下边播
+                                viewModel.openCloudVideo(image) { streamUri ->
+                                    if (streamUri != null) {
+                                        val uris = allImages.map { item ->
+                                            when {
+                                                item.id == image.id -> streamUri
+                                                item.isCloudOnly -> viewModel.cachedCloudThumbUri(item) ?: item.uri
+                                                else -> item.uri
+                                            }
+                                        }
+                                        PhotoViewerActivity.cloudOriginalResolver = null
+                                        PhotoViewerActivity.start(activity, uris, position)
+                                    } else {
+                                        android.widget.Toast.makeText(
+                                            activity, "云端视频加载失败（可能是网络或直链过期）",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            } else if (image.isCloudOnly) {
                                 // 云图（未下载）：先取大档缩略图到缓存，再以本地 uri 打开查看器。
                                 // 列表内其它云图用其已缓存的缩略图（主页显示时已缓存网格档）替换，
                                 // 没有缓存的保留合成 uri（滑到时留空，不崩）。
-                                viewModel.openCloudImage(image) { localUri ->
+                                viewModel.openCloudImage(image, onThumb = { localUri ->
                                     if (localUri != null) {
                                         val uris = allImages.map { item ->
                                             when {
@@ -97,9 +117,12 @@ fun AlbumDetailLayout(
                                                 else -> item.uri
                                             }
                                         }
+                                        // 放大超档时拉原图（两档）：注入原图解析器
+                                        PhotoViewerActivity.cloudOriginalResolver =
+                                            { uri -> viewModel.resolveCloudOriginal(uri) }
                                         PhotoViewerActivity.start(activity, uris, position)
                                     }
-                                }
+                                })
                             } else {
                                 val uris = allImages.map { item ->
                                     if (item.isCloudOnly) viewModel.cachedCloudThumbUri(item) ?: item.uri

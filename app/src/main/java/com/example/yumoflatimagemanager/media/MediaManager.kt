@@ -311,7 +311,15 @@ object MediaManager {
                 SortType.IMAGE_COUNT -> 0
                 SortType.RANDOM -> 0
             }
-            if (sortConfig.direction == SortDirection.DESCENDING) -comparison else comparison
+            // 并列（尤其同秒/同毫秒）时用文件名自然序做**稳定次级键**，永不反转：
+            // 云端 createdDateTime 与 EXIF 都是秒精度，同秒多图必然并列；若靠输入顺序，
+            // 下载回本地后 MediaStore 顺序可能变、导致排序与接入前不一致（见 ADR 0031）。
+            // 两侧（云图列表与本地列表）走同一比较器 → 规则一致 → 下载前后顺序相同。
+            if (comparison != 0) {
+                if (sortConfig.direction == SortDirection.DESCENDING) -comparison else comparison
+            } else {
+                naturalCompare(image1.name ?: "", image2.name ?: "")
+            }
         })
     }
 
