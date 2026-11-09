@@ -64,4 +64,22 @@ class GraphClientManagerTest {
         assertThat(GraphClientManager.retryAfterMillis(429, "not-a-number", defaultMillis = 5_000L))
             .isEqualTo(5_000L)
     }
+
+    // ==================== upload session 断点续传 ====================
+
+    @Test
+    fun `解析 nextExpectedRanges 起点`() {
+        assertThat(GraphClientManager.parseNextOffset("""{"nextExpectedRanges":["5242880-"]}"""))
+            .isEqualTo(5_242_880L)
+        // 带结束值的区间取起点
+        assertThat(GraphClientManager.parseNextOffset("""{"nextExpectedRanges":["10485760-15728639"]}"""))
+            .isEqualTo(10_485_760L)
+    }
+
+    @Test
+    fun `nextExpectedRanges 缺失或非法返回 null`() {
+        assertThat(GraphClientManager.parseNextOffset("""{}""")).isNull()
+        assertThat(GraphClientManager.parseNextOffset("""{"nextExpectedRanges":[]}""")).isNull()
+        assertThat(GraphClientManager.parseNextOffset("not json")).isNull()
+    }
 }

@@ -55,6 +55,9 @@ object GraphClientManager {
     /** upload session 分片大小：320 KiB 的整数倍（取 5 MiB），单片 < 60 MiB。 */
     private const val CHUNK_SIZE = 5 * 1024 * 1024
 
+    /** upload session 断点续传的最大重试次数。 */
+    private const val MAX_RESUME = 3
+
     /** HTTP 状态码是否值得重试：429 限流、5xx 服务端、网络异常（code=0）。 */
     private fun isRetryable(code: Int): Boolean = code == 0 || code == 429 || code >= 500
 
@@ -116,9 +119,10 @@ object GraphClientManager {
         token: String,
         remotePath: String,
         bytes: ByteArray,
-        ifMatch: String? = null
+        ifMatch: String? = null,
+        baseUrl: String = GRAPH_API_ENDPOINT
     ): GraphResult<DriveItemDto> = withContext(Dispatchers.IO) {
-        val url = "$GRAPH_API_ENDPOINT/me/drive/root:/$remotePath:/content"
+        val url = "$baseUrl/me/drive/root:/$remotePath:/content"
         val requestBuilder = Request.Builder()
             .url(url)
             .addHeader("Authorization", "Bearer $token")
@@ -284,13 +288,14 @@ object GraphClientManager {
     suspend fun uploadLargeFile(
         token: String,
         remotePath: String,
-        file: java.io.File
+        file: java.io.File,
+        baseUrl: String = GRAPH_API_ENDPOINT
     ): GraphResult<DriveItemDto> = withContext(Dispatchers.IO) {
         val total = file.length()
-        if (total == 0L) return@withContext uploadSmallFile(token, remotePath, ByteArray(0))
+        if (total == 0L) return@withContext uploadSmallFile(token, remotePath, ByteArray(0), baseUrl = baseUrl)
 
         // 1) 建上传会话
-        val sessionUrl = "$GRAPH_API_ENDPOINT/me/drive/root:/$remotePath:/createUploadSession"
+        val sessionUrl = "$baseUrl/me/drive/root:/$remotePath:/createUploadSession"
         val createBody = """{"item":{"@microsoft.graph.conflictBehavior":"replace","name":"${file.name}"}}"""
         val sessionRequest = Request.Builder()
             .url(sessionUrl)
@@ -314,44 +319,92 @@ object GraphClientManager {
             return@withContext GraphResult.Err(0, "创建上传会话网络异常: ${e.message}", true)
         }
 
-        // 2) 分片顺序上传
+        // 2) 分片上传（支持断点续传：失败时查会话 nextExpectedRanges 后从该偏移继续）
         var offset = 0L
+        var resumeAttempts = 0
+        val raf = java.io.RandomAccessFile(file, "r")
         try {
-            file.inputStream().use { input ->
-                val buffer = ByteArray(CHUNK_SIZE)
-                while (offset < total) {
-                    val read = input.readNBytes(buffer, 0, CHUNK_SIZE)
-                    if (read <= 0) break
-                    val end = offset + read - 1
-                    val chunk = if (read == buffer.size) buffer else buffer.copyOf(read)
-                    val req = Request.Builder()
-                        .url(uploadUrl)
-                        .put(chunk.toRequestBody(OCTET_MEDIA))
-                        .addHeader("Content-Range", "bytes $offset-$end/$total")
-                        .build()
-                    val result = fileHttpClient.newCall(req).execute().use { resp ->
-                        when {
-                            resp.code == 200 || resp.code == 201 -> {
-                                val raw = resp.body?.string()
-                                val adapter = graphMoshi.adapter(DriveItemDto::class.java)
-                                raw?.let { adapter.fromJson(it) }
-                                    ?: return@withContext GraphResult.Err(0, "上传完成响应无法解析", false)
-                            }
-                            resp.code == 202 -> null // 已接受，继续下一片
-                            else -> return@withContext GraphResult.Err(
-                                resp.code, "分片上传失败 ${resp.code}: ${resp.message}", isRetryable(resp.code)
-                            )
-                        }
+            while (offset < total) {
+                raf.seek(offset)
+                val remaining = (total - offset).coerceAtMost(CHUNK_SIZE.toLong()).toInt()
+                val chunk = ByteArray(remaining)
+                val read = raf.read(chunk)
+                if (read <= 0) break
+                val end = offset + read - 1
+                val body = if (read == CHUNK_SIZE) chunk else chunk.copyOf(read)
+                val req = Request.Builder()
+                    .url(uploadUrl)
+                    .put(body.toRequestBody(OCTET_MEDIA))
+                    .addHeader("Content-Range", "bytes $offset-$end/$total")
+                    .build()
+                val resp = try {
+                    fileHttpClient.newCall(req).execute()
+                } catch (e: Exception) {
+                    // 网络异常：查会话续传点，从那里继续
+                    if (resumeAttempts++ < MAX_RESUME) {
+                        offset = queryNextOffset(uploadUrl) ?: offset
+                        continue
                     }
-                    offset = end + 1
-                    // 200/201 表示最后一片已完成，直接返回最终条目
-                    if (result != null) return@withContext GraphResult.Ok(result)
+                    return@withContext GraphResult.Err(0, "分片上传网络异常: ${e.message}", true)
+                }
+                resp.use { r ->
+                    when {
+                        r.code == 200 || r.code == 201 -> {
+                            val raw = r.body?.string()
+                            val adapter = graphMoshi.adapter(DriveItemDto::class.java)
+                            val item = raw?.let { adapter.fromJson(it) }
+                                ?: return@withContext GraphResult.Err(0, "上传完成响应无法解析", false)
+                            return@withContext GraphResult.Ok(item)
+                        }
+                        r.code == 202 -> { offset = end + 1 } // 已接受，继续下一片
+                        isRetryable(r.code) && resumeAttempts++ < MAX_RESUME -> {
+                            // 服务端可重试错误：查 nextExpectedRanges 续传
+                            offset = queryNextOffset(uploadUrl) ?: (end + 1)
+                        }
+                        else -> return@withContext GraphResult.Err(
+                            r.code, "分片上传失败 ${r.code}: ${r.message}", isRetryable(r.code)
+                        )
+                    }
                 }
             }
             GraphResult.Err(0, "上传未返回最终条目", false)
         } catch (e: Exception) {
-            GraphResult.Err(0, "分片上传网络异常: ${e.message}", true)
+            GraphResult.Err(0, "分片上传异常: ${e.message}", true)
+        } finally {
+            runCatching { raf.close() }
         }
+    }
+
+    /**
+     * 查上传会话的续传点：GET uploadUrl 返回 `nextExpectedRanges:["起始-结束", ...]`，
+     * 取第一段起点（已传字节数）。失败返回 null（调用方回退到原偏移）。
+     */
+    private suspend fun queryNextOffset(uploadUrl: String): Long? = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder().url(uploadUrl).get().build()
+            fileHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                val raw = resp.body?.string() ?: return@withContext null
+                parseNextOffset(raw)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "查续传点失败: ${e.message}")
+            null
+        }
+    }
+
+    /**
+     * 解析会话状态 JSON 的 `nextExpectedRanges`（如 `["5242880-"]`），取第一段起点字节。
+     * 纯函数，便于单测锁定"断点续传从哪继续"。
+     */
+    fun parseNextOffset(sessionStatusJson: String): Long? {
+        val ranges = try {
+            val adapter = graphMoshi.adapter(UploadSessionStatusDto::class.java)
+            adapter.fromJson(sessionStatusJson)?.nextExpectedRanges
+        } catch (e: Exception) {
+            null
+        } ?: return null
+        return ranges.firstOrNull()?.substringBefore('-')?.trim()?.toLongOrNull()
     }
 
     /**

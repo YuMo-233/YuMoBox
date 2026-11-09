@@ -47,8 +47,18 @@ class CopyMoveOperations(
     private val onRemovePendingOperationImageIds: (Set<String>) -> Unit,
     private val onAddMovingInPlaceImageIds: (Set<String>) -> Unit,
     private val onRemoveMovingInPlaceImageIds: (Set<String>) -> Unit,
-    private val onRefreshMedia: (onDone: (() -> Unit)?) -> Unit
+    private val onRefreshMedia: (onDone: (() -> Unit)?) -> Unit,
+    /** 云图→本地下载器（复制/移动前先把未下载云图落地）。可空：无云能力时跳过。 */
+    private val cloudDownloaderProvider: (() -> com.example.yumoflatimagemanager.sync.media.MediaCloudDownloader)? = null
 ) {
+    /** 把列表里的未下载云图先下载到本地（用完即替换为本地项）；无云图能力时退回剔除。 */
+    private fun resolveLocal(items: List<ImageItem>, action: String): List<ImageItem> {
+        if (items.none { it.isCloudOnly }) return items
+        val downloader = cloudDownloaderProvider?.invoke()
+        if (downloader == null) return CloudGuard.localOnly(context, items, action)
+        return kotlinx.coroutines.runBlocking { downloader.ensureLocal(items) }
+    }
+
     // 相册选择屏幕的退出动画类型
     var albumSelectionExitAnimation by mutableStateOf(AlbumSelectionExitAnimation.SLIDE_OUT)
         private set
@@ -113,9 +123,8 @@ class CopyMoveOperations(
      */
     fun performMoveOperation() {
         val targetAlbum = mediaOpState.selectedTargetAlbum ?: return
-        // ★ 在 Main 上快照选中列表（只需一次）
-        // 云图无本地文件，移动（文件系统重命名/拷贝）会失败：先剔除。
-        val snapshotImages = CloudGuard.localOnly(context, selectionManager.selectedImages, "移动")
+        // ★ 快照选中列表（只一次）。含未下载云图 → 先下载落地再走原移动流程（规格：先下载再走原流程）。
+        val snapshotImages = resolveLocal(selectionManager.selectedImages, "移动")
         if (snapshotImages.isEmpty()) return
 
         if (!ensurePermissionForFileOps()) {
@@ -245,8 +254,8 @@ class CopyMoveOperations(
      */
     fun performCopyOperation() {
         val targetAlbum = mediaOpState.selectedTargetAlbum ?: return
-        // 云图无本地文件，复制（字节拷贝）会失败：先剔除。
-        val snapshotImages = CloudGuard.localOnly(context, selectionManager.selectedImages, "复制")
+        // 含未下载云图 → 先下载落地再走原复制流程。
+        val snapshotImages = resolveLocal(selectionManager.selectedImages, "复制")
         if (snapshotImages.isEmpty()) return
 
         if (!ensurePermissionForFileOps()) {

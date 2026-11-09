@@ -101,6 +101,13 @@ internal class MainComponents(
     )
 
     // 复制/移动操作（ADR 0022）
+    // 云图按需下载（阶段二 P1/P3）：复制/移动/分享前把未下载云图落地；声明需早于 copyMoveOps。
+    val mediaCloudDownloader = com.example.yumoflatimagemanager.sync.media.MediaCloudDownloader(
+        context = vm.context,
+        scope = vm.viewModelScope,
+        mediaContentManager = vm.mediaContentManager
+    )
+
     val copyMoveOps = CopyMoveOperations(
         context = vm.context,
         scope = vm.viewModelScope,
@@ -115,7 +122,8 @@ internal class MainComponents(
         onRemovePendingOperationImageIds = { ids -> mediaActions.removePendingOperationImageIds(ids) },
         onAddMovingInPlaceImageIds = { ids -> vm._movingInPlaceImageIds = vm._movingInPlaceImageIds + ids },
         onRemoveMovingInPlaceImageIds = { ids -> vm._movingInPlaceImageIds = vm._movingInPlaceImageIds - ids },
-        onRefreshMedia = { onDone -> mediaActions.refreshMedia(onDone) }
+        onRefreshMedia = { onDone -> mediaActions.refreshMedia(onDone) },
+        cloudDownloaderProvider = { mediaCloudDownloader }
     )
 
     // 删除选中图片（ADR 0022 ⑤3b）
@@ -130,13 +138,6 @@ internal class MainComponents(
         onTriggerFilterUpdate = { vm.triggerFilterUpdate() },
         onRefreshMedia = { mediaActions.refreshMedia() },
         onUpdateAllTagStatistics = { vm.updateAllTagStatistics() }
-    )
-
-    // 云图按需下载（阶段二 P1）
-    val mediaCloudDownloader = com.example.yumoflatimagemanager.sync.media.MediaCloudDownloader(
-        context = vm.context,
-        scope = vm.viewModelScope,
-        mediaContentManager = vm.mediaContentManager
     )
 
     // 本地相册接入云端（阶段二 P2a）
@@ -275,6 +276,7 @@ internal class MainComponents(
     val shareActions = ShareActions(
         context = vm.context,
         scope = vm.viewModelScope,
-        selectionManager = vm.selectionManager
+        selectionManager = vm.selectionManager,
+        mediaContentManager = vm.mediaContentManager
     )
 }

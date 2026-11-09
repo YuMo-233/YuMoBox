@@ -120,6 +120,51 @@ class MediaCloudDownloader(
         }
     }
 
+    /**
+     * 确保列表中所有云图都落到本地（分享/复制等的"先下载再走原流程"）。
+     * @return 原始顺序的列表，云图项替换为下载后的本地 file:// 项；下载失败的云图项被**剔除**。
+     */
+    suspend fun ensureLocal(orderedItems: List<ImageItem>): List<ImageItem> = withContext(Dispatchers.IO) {
+        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: return@withContext orderedItems.filterNot { it.isCloudOnly }
+        val childrenCache = HashMap<String, Map<String, com.example.yumoflatimagemanager.graph.DriveItemDto>>()
+        val result = ArrayList<ImageItem>(orderedItems.size)
+        for (item in orderedItems) {
+            if (!item.isCloudOnly) { result.add(item); continue }
+            val remoteId = item.remoteId ?: continue
+            val albumName = item.albumId
+            val byId = childrenCache.getOrPut(albumName) {
+                when (val r = GraphClientManager.listChildrenExpanded(token, "${SyncRoot.ROOT_NAME}/album/$albumName")) {
+                    is GraphResult.Ok -> r.value.associateBy { it.id ?: "" }
+                    is GraphResult.Err -> emptyMap()
+                }
+            }
+            val dto = byId[remoteId] ?: continue
+            val fileName = dto.name ?: "cloud_$remoteId"
+            val captureMillis = MediaCloudScanner.captureMillisOf(dto)
+            val dir = File(FileOperationManager.getAlbumPhysicalPath(context, albumName, false)).apply { mkdirs() }
+            val sink = uniqueSink(dir, fileName)
+            if (GraphClientManager.downloadFile(token, remoteId, sink) is GraphResult.Ok) {
+                if (captureMillis > 0) {
+                    TimeMetadataUpdater.updateTakenTimeWithExif(context, Uri.fromFile(sink), captureMillis)
+                }
+                mediaContentManager.removeCloudImage(remoteId)
+                markDownloaded(remoteId)
+                result.add(
+                    item.copy(
+                        id = "downloaded_${remoteId.hashCode()}",
+                        uri = Uri.fromFile(sink),
+                        albumId = albumName,
+                        cloudState = com.example.yumoflatimagemanager.data.CloudState.LOCAL,
+                        remoteId = remoteId
+                    )
+                )
+            } else {
+                sink.delete()
+            }
+        }
+        result
+    }
+
     /** 记录"该云图已下载到本机"，供后续刷新云清单时跳过、避免与本地文件重复。 */
     private fun markDownloaded(remoteId: String) {
         val state = com.example.yumoflatimagemanager.data.ConfigManager.readMediaSyncState()

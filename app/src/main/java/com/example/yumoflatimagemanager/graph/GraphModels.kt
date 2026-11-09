@@ -102,6 +102,13 @@ data class UploadSessionDto(
     @Json(name = "expirationDateTime") val expirationDateTime: String? = null
 )
 
+/** 上传会话状态：GET uploadUrl 返回已接收/待接收的字节区间，用于断点续传。 */
+@JsonClass(generateAdapter = true)
+data class UploadSessionStatusDto(
+    @Json(name = "nextExpectedRanges") val nextExpectedRanges: List<String>? = null,
+    @Json(name = "expirationDateTime") val expirationDateTime: String? = null
+)
+
 /** 取直链响应：`@microsoft.graph.downloadUrl` 是可直接 GET/Range 的临时地址（约 1h 过期）。 */
 @JsonClass(generateAdapter = true)
 data class DownloadUrlDto(

@@ -8,10 +8,13 @@ import android.net.Uri
 import android.util.Log
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.temp.TemporaryFileCleanupWorker
 import com.example.yumoflatimagemanager.ui.SelectionManager
 import com.example.yumoflatimagemanager.utils.CloudGuard
 import com.example.yumoflatimagemanager.utils.StoragePathCompat
+import com.example.yumoflatimagemanager.sync.media.MediaCloudDownloader
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
@@ -33,7 +36,8 @@ import java.io.File
 class ShareActions(
     private val context: Context,
     private val scope: CoroutineScope,
-    private val selectionManager: SelectionManager
+    private val selectionManager: SelectionManager,
+    private val mediaContentManager: com.example.yumoflatimagemanager.media.MediaContentManager
 ) {
 
     /** 分享选中的图片（私密文件会先复制到缓存再经 FileProvider 暴露） */
@@ -43,9 +47,23 @@ class ShareActions(
             Toast.makeText(context, "请先选择要分享的图片", Toast.LENGTH_SHORT).show()
             return
         }
-        // 云图无本地文件，分享会静默失败：先剔除。
-        val localImages = CloudGuard.localOnly(context, selectedImages, "分享")
-        if (localImages.isEmpty()) return
+        // 含未下载云图：先下载到本地，再走原分享流程（规格：拦截→先下载→再走原流程）。
+        if (selectedImages.any { it.isCloudOnly }) {
+            scope.launch {
+                val local = MediaCloudDownloader(context, scope, mediaContentManager).ensureLocal(selectedImages)
+                withContext(Dispatchers.Main) { shareItems(local) }
+            }
+            return
+        }
+        shareItems(selectedImages)
+    }
+
+    private fun shareItems(localImagesRaw: List<ImageItem>) {
+        if (localImagesRaw.isEmpty()) {
+            Toast.makeText(context, "没有可分享的图片", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val localImages = localImagesRaw
 
         try {
             val uris = mutableListOf<Uri>()
@@ -82,8 +100,8 @@ class ShareActions(
                 return
             }
 
-            val hasImage = selectedImages.any { !it.isVideo }
-            val hasVideo = selectedImages.any { it.isVideo }
+            val hasImage = localImages.any { !it.isVideo }
+            val hasVideo = localImages.any { it.isVideo }
             val mimeType = when {
                 hasImage && hasVideo -> "*/*"
                 hasVideo -> "video/*"

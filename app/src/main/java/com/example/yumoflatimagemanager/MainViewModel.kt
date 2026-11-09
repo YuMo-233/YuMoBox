@@ -657,13 +657,19 @@ class MainViewModel private constructor(
 
     /** 把选中的本地相册接入云端：上传其全部图片，完成后刷新云相册清单。 */
     fun attachSelectedAlbumsToCloud() {
-        val selected = getSelectedAlbumsList()
+        val all = getSelectedAlbumsList()
+        val selected = all
             .filterNot { it.type == com.example.yumoflatimagemanager.data.AlbumType.MAIN }
             .filterNot { it.isCloudOnly }
-        android.util.Log.i("MainViewModel", "接入云端：选中 ${getSelectedAlbumsList().size} 个，可接入 ${selected.size} 个")
+            // 系统虚拟相册（相机/截图/录屏）不参与接入（按目录名收口，阶段二 P0 规格）
+            .filterNot { com.example.yumoflatimagemanager.media.AlbumProjection.isSystemVirtualAlbum(it.name) }
+        android.util.Log.i(
+            "MainViewModel",
+            "接入云端：选中 ${all.size} 个，可接入 ${selected.size} 个"
+        )
         if (selected.isEmpty()) {
             android.widget.Toast.makeText(
-                context, "请选择本地相册（云相册无需重复接入）", android.widget.Toast.LENGTH_SHORT
+                context, "请选择本地相册（相机/截图/录屏等系统相册不参与接入）", android.widget.Toast.LENGTH_SHORT
             ).show()
             return
         }

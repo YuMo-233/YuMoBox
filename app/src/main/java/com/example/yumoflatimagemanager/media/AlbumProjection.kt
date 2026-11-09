@@ -15,6 +15,17 @@ import com.example.yumoflatimagemanager.data.ImageItem
 object AlbumProjection {
 
     /**
+     * 系统虚拟相册（相机/截图/录屏）——按"目录名"判定。
+     * 这类相册**不参与媒体接入云端**（它们是系统概念，跨设备语义不一致；接入会把相机/截图
+     * 混成一个云端相册）。接入入口据此过滤（阶段二 P0 规格：按目录名收口）。
+     */
+    fun isSystemVirtualAlbum(folderPathOrName: String): Boolean {
+        val p = folderPathOrName.lowercase()
+        val isCamera = p.contains("camera") || p.contains("相机")
+        return isCamera || isScreenshotFolder(folderPathOrName) || isScreenRecordingFolder(folderPathOrName)
+    }
+
+    /**
      * 判断文件夹路径是否属于"截图"类，适配不同机型的截图路径。
      * 传完整路径即可（文件夹名是其子串）。
      */
