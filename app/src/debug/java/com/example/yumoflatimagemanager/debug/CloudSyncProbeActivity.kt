@@ -62,6 +62,7 @@ class CloudSyncProbeActivity : Activity() {
                     "seed" -> seedAlbum()
                     "cleanAlbum" -> cleanAlbum()
                     "listAlbum" -> listAlbum()
+                    "dumpOrder" -> dumpAlbumOrder()
                     else -> runProbe()
                 }
             } catch (e: Exception) {
@@ -98,6 +99,20 @@ class CloudSyncProbeActivity : Activity() {
             Log.i(TAG, "[STAGE] seed $name created=$iso patch=${r.first}")
         }
         Log.i(TAG, "[RESULT] seed=OK album=$ALBUM_NAME years=$years")
+    }
+
+    /** 打印某相册按 App 排序规则得到的**内存顺序**（逐行文件名），用于与期望序列全量比对。 */
+    private suspend fun dumpAlbumOrder() {
+        val albumName = intent.getStringExtra("album") ?: "DebugAlbum_50_1794232738"
+        val images = com.example.yumoflatimagemanager.media.MediaManager
+            .loadImagesFromDevice(this)
+            .filter { it.albumId == albumName }
+        val ordered = com.example.yumoflatimagemanager.media.MediaManager
+            .sortImages(images, com.example.yumoflatimagemanager.data.SortConfig())
+        ordered.forEachIndexed { i, img ->
+            Log.i(TAG, "[ORDER] $i ${img.name}")
+        }
+        Log.i(TAG, "[RESULT] dumpOrder count=${ordered.size}")
     }
 
     /** 列出 {ROOT}/album/ 下每个相册的文件数与首个文件，核对接入结果。 */
