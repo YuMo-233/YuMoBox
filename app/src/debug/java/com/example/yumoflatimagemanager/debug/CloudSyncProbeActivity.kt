@@ -220,7 +220,17 @@ class CloudSyncProbeActivity : Activity() {
         val (smallCode, smallLen) = rawBinary("$base/0/small/content", token)
         Log.i(TAG, "[STAGE] thumbnails small → HTTP $smallCode bytes=$smallLen")
 
+        // 尺寸上限校准：逐档探测自定义尺寸，记录哪些可用（HTTP 200 且有字节）。
+        // Graph 自定义缩略图语法 = c{宽}x{高}[_crop]；上限未在官方明文，靠实测。
+        val customSizes = listOf("c800x800", "c1024x1024", "c1600x1600", "c2048x2048", "c2560x2560", "c4096x4096")
+        val okSizes = mutableListOf<String>()
+        for (sz in customSizes) {
+            val (code, len) = rawBinary("$base/0/$sz/content", token)
+            Log.i(TAG, "[STAGE] thumbnails $sz → HTTP $code bytes=$len")
+            if (code == 200 && len > 0) okSizes.add("$sz($len)")
+        }
         Log.i(TAG, "[RESULT] thumbnails list=$listCode c300=$c300Code($c300Len) small=$smallCode($smallLen)")
+        Log.i(TAG, "[RESULT] thumbnails customSizes OK=${okSizes.joinToString(",")} (of ${customSizes.size})")
     }
 
     // ── 工具 ─────────────────────────────────────────────────────────────
