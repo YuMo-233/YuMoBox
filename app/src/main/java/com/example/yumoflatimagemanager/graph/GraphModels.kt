@@ -25,7 +25,41 @@ data class DriveItemDto(
     /** 文件 facet；文件夹为 null。 */
     @Json(name = "file") val file: FileFacet? = null,
     /** 文件夹 facet；文件为 null。 */
-    @Json(name = "folder") val folder: FolderFacet? = null
+    @Json(name = "folder") val folder: FolderFacet? = null,
+    /**
+     * 客户端文件系统信息 facet。`createdDateTime` 是可读写的客户端创建时间，
+     * 用于承载"照片原始拍摄时间"（保序方案，见 ADR 0031）。
+     */
+    @Json(name = "fileSystemInfo") val fileSystemInfo: FileSystemInfoDto? = null,
+    /**
+     * 缩略图集合（仅 `$expand=thumbnails` 时返回）。元素含若干命名尺寸，
+     * 每个尺寸有 `url`（可直接长连拉取）与宽高。
+     */
+    @Json(name = "thumbnails") val thumbnails: List<ThumbnailSetDto>? = null
+)
+
+/** 客户端文件系统信息（子集）：只需 createdDateTime 承载拍摄时间。 */
+@JsonClass(generateAdapter = true)
+data class FileSystemInfoDto(
+    @Json(name = "createdDateTime") val createdDateTime: String? = null,
+    @Json(name = "lastModifiedDateTime") val lastModifiedDateTime: String? = null
+)
+
+/** 缩略图尺寸集合：`id` 是缩略图集标识（通常 "0"），其余是各命名尺寸。 */
+@JsonClass(generateAdapter = true)
+data class ThumbnailSetDto(
+    @Json(name = "id") val id: String? = null,
+    @Json(name = "small") val small: ThumbnailDto? = null,
+    @Json(name = "medium") val medium: ThumbnailDto? = null,
+    @Json(name = "large") val large: ThumbnailDto? = null
+)
+
+/** 单个缩略图：`url` 是可直接 GET 的图片地址（带临时鉴权，约 1 小时过期）。 */
+@JsonClass(generateAdapter = true)
+data class ThumbnailDto(
+    @Json(name = "url") val url: String? = null,
+    @Json(name = "width") val width: Int? = null,
+    @Json(name = "height") val height: Int? = null
 )
 
 /** 删除标记 facet（Graph 的 `deleted` 属性只有存在性有意义）。 */
@@ -46,7 +80,10 @@ data class FolderFacet(
     @Json(name = "childCount") val childCount: Int? = null
 )
 
-/** PATCH 回写修改时间的请求体：`{ "fileSystemInfo": { "lastModifiedDateTime": "..." } }`。 */
+/**
+ * PATCH 回写文件系统时间的请求体：`{ "fileSystemInfo": { ... } }`。
+ * 字段可空 → 只序列化非 null 的那些（Moshi 默认跳过 null）。
+ */
 @JsonClass(generateAdapter = true)
 data class PatchItemRequest(
     @Json(name = "fileSystemInfo") val fileSystemInfo: FileSystemInfo
@@ -54,7 +91,8 @@ data class PatchItemRequest(
 
 @JsonClass(generateAdapter = true)
 data class FileSystemInfo(
-    @Json(name = "lastModifiedDateTime") val lastModifiedDateTime: String
+    @Json(name = "createdDateTime") val createdDateTime: String? = null,
+    @Json(name = "lastModifiedDateTime") val lastModifiedDateTime: String? = null
 )
 
 /** 子项列表响应，带分页链接。 */

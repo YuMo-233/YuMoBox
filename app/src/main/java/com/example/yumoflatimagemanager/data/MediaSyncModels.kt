@@ -1,0 +1,68 @@
+package com.example.yumoflatimagemanager.data
+
+import com.squareup.moshi.JsonClass
+
+/**
+ * 云媒体的本地缓存与状态（阶段二，仅图片）。
+ *
+ * 目的：避免每次进主页都重新拉 Graph（列 `album/` 目录 + 每图缩略图元数据）。缓存"云端目录树
+ * 与每图基准信息"，进页面先用缓存秒开，再后台刷新。
+ *
+ * 两份文件，都必须**永不上传**（不在 UploadTargets 的 CONFIG_SYNC_WHITELIST 内）：
+ * - `media_sync_state.json`：云端目录/图片清单缓存（本 [MediaSyncStateFile]）。
+ * - `media_sync.json`：用户可见的媒体同步开关（[CloudMediaSyncConfig]）。
+ *
+ * `localCloudState` 是**每设备独立**的本地意图标记（固定/释放），绝不能跨设备传播——
+ * 否则 A 设备"释放空间"会被 B 设备理解成"云端被删"。因此它只存本地、只进本文件。
+ */
+
+/** 云端一张图片的缓存条目。 */
+@JsonClass(generateAdapter = true)
+data class CachedCloudImage(
+    /** Graph driveItem id（云图身份，不可变）。 */
+    var remoteId: String = "",
+    var name: String = "",
+    var size: Long = 0,
+    var eTag: String = "",
+    /**
+     * 基准时间（毫秒）——即照片的"拍摄时间"，取自云端 `fileSystemInfo.createdDateTime`
+     * （上传时写入，见 ADR 0031）。用于网格排序与下载后保序写回。
+     * 缺失（上传时未写）时回退到 `lastModifiedDateTime`。
+     */
+    var captureMillis: Long = 0
+)
+
+/** 云端一个相册（`{ROOT}/album/<名>/`）的缓存条目。 */
+@JsonClass(generateAdapter = true)
+data class CachedCloudAlbum(
+    /** 云端目录的 Graph driveItem id（云相册身份，不可变；改名不变）。 */
+    var cloudDriveId: String = "",
+    var name: String = "",
+    var childCount: Int = 0,
+    var images: MutableList<CachedCloudImage> = mutableListOf()
+)
+
+/** 媒体同步缓存的整体结构（持久化到 `media_sync_state.json`）。 */
+@JsonClass(generateAdapter = true)
+data class MediaSyncStateFile(
+    /** 上次刷新云端清单的时间（毫秒）。 */
+    var lastCloudScanAt: Long = 0,
+    /** 云端相册 id → 缓存。 */
+    var albums: MutableMap<String, CachedCloudAlbum> = mutableMapOf(),
+    /**
+     * 本机对某相册/图片的意图标记（"固定"/"释放"）。**每设备独立、绝不上传**。
+     * key = cloudDriveId（相册级）或 remoteId（图片级），value = 标记字符串。
+     */
+    var localCloudState: MutableMap<String, String> = mutableMapOf()
+)
+
+/** 媒体同步的开关配置（持久化到 `media_sync.json`，不进上传白名单）。 */
+@JsonClass(generateAdapter = true)
+data class CloudMediaSyncConfig(
+    /** 是否启用云媒体同步（拉取云端相册清单/缩略图）。 */
+    var enabled: Boolean = true,
+    /** 仅 Wi-Fi 下同步（预算/流量友好）。 */
+    var wifiOnly: Boolean = true,
+    /** 是否自动上传本机相册（P2 起生效）。 */
+    var autoUpload: Boolean = false
+)

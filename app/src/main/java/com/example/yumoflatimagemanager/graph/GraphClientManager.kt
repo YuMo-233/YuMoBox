@@ -43,6 +43,15 @@ object GraphClientManager {
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private val OCTET_MEDIA = "application/octet-stream".toMediaType()
 
+    /** 默认列目录查询：只取同步需要的元数据。 */
+    private const val DEFAULT_SELECT =
+        "?\$select=name,size,eTag,lastModifiedDateTime,id&\$top=200"
+
+    /** 云媒体列目录查询：额外带缩略图与客户端文件系统时间。 */
+    private const val EXPANDED_SELECT =
+        "?\$select=name,size,eTag,cTag,lastModifiedDateTime,id,file,folder,fileSystemInfo" +
+            "&\$expand=thumbnails&\$top=200"
+
     /** HTTP 状态码是否值得重试：429 限流、5xx 服务端、网络异常（code=0）。 */
     private fun isRetryable(code: Int): Boolean = code == 0 || code == 429 || code >= 500
 
@@ -126,40 +135,111 @@ object GraphClientManager {
      * @param folderPath 相对驱动器根的目录路径，如 "YuMoBox/tags"。
      */
     suspend fun listChildren(token: String, folderPath: String): GraphResult<List<DriveItemDto>> =
-        withContext(Dispatchers.IO) {
-            val firstUrl = "$GRAPH_API_ENDPOINT/me/drive/root:/$folderPath:/children" +
-                "?\$select=name,size,eTag,lastModifiedDateTime,id&\$top=200"
-            val collected = mutableListOf<DriveItemDto>()
-            var nextUrl: String? = firstUrl
-            try {
-                while (nextUrl != null) {
-                    val request = Request.Builder()
-                        .url(nextUrl)
-                        .addHeader("Authorization", "Bearer $token")
-                        .get()
-                        .build()
-                    val outcome = fileHttpClient.newCall(request).execute().use { response ->
-                        if (!response.isSuccessful) {
-                            return@withContext GraphResult.Err(
-                                response.code,
-                                "列目录失败 ${response.code}: ${response.message}",
-                                isRetryable(response.code)
-                            )
-                        }
-                        val raw = response.body?.string()
-                            ?: return@withContext GraphResult.Err(0, "列目录响应为空", false)
-                        driveChildrenAdapter.fromJson(raw)
-                            ?: return@withContext GraphResult.Err(0, "列目录响应无法解析", false)
+        listChildrenInternal(token, folderPath, DEFAULT_SELECT)
+
+    /**
+     * 列出目录子项，额外 `$expand=thumbnails` 拉缩略图与 `fileSystemInfo`（云媒体专用）。
+     * 用一次请求拿一批"子项 + 缩略图"，避免逐张再查缩略图触发限流。
+     */
+    suspend fun listChildrenExpanded(
+        token: String,
+        folderPath: String
+    ): GraphResult<List<DriveItemDto>> =
+        listChildrenInternal(token, folderPath, EXPANDED_SELECT)
+
+    /** 列目录分页核心：`selectQuery` 是已拼好的 `?$select=...` 查询串。 */
+    private suspend fun listChildrenInternal(
+        token: String,
+        folderPath: String,
+        selectQuery: String
+    ): GraphResult<List<DriveItemDto>> = withContext(Dispatchers.IO) {
+        val firstUrl = "$GRAPH_API_ENDPOINT/me/drive/root:/$folderPath:/children$selectQuery"
+        val collected = mutableListOf<DriveItemDto>()
+        var nextUrl: String? = firstUrl
+        try {
+            while (nextUrl != null) {
+                val request = Request.Builder()
+                    .url(nextUrl)
+                    .addHeader("Authorization", "Bearer $token")
+                    .get()
+                    .build()
+                val outcome = fileHttpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        return@withContext GraphResult.Err(
+                            response.code,
+                            "列目录失败 ${response.code}: ${response.message}",
+                            isRetryable(response.code)
+                        )
                     }
-                    outcome.value?.let { collected.addAll(it) }
-                    // nextLink 是绝对 URL，直接请求，不再拼前缀
-                    nextUrl = outcome.nextLink
+                    val raw = response.body?.string()
+                        ?: return@withContext GraphResult.Err(0, "列目录响应为空", false)
+                    driveChildrenAdapter.fromJson(raw)
+                        ?: return@withContext GraphResult.Err(0, "列目录响应无法解析", false)
                 }
-                GraphResult.Ok(collected)
-            } catch (e: Exception) {
-                GraphResult.Err(0, "列目录网络异常: ${e.message}", true)
+                outcome.value?.let { collected.addAll(it) }
+                // nextLink 是绝对 URL，直接请求，不再拼前缀
+                nextUrl = outcome.nextLink
             }
+            GraphResult.Ok(collected)
+        } catch (e: Exception) {
+            GraphResult.Err(0, "列目录网络异常: ${e.message}", true)
         }
+    }
+
+    /**
+     * 列出 `{ROOT}/album/` 下的全部子目录（即"已接入的云相册"）。
+     * 只保留 folder 项；文件（散落在 album/ 根的）忽略。
+     */
+    suspend fun listAlbumFolders(token: String, rootName: String): GraphResult<List<DriveItemDto>> =
+        when (val r = listChildren(token, "$rootName/album")) {
+            is GraphResult.Ok -> GraphResult.Ok(r.value.filter { it.folder != null })
+            is GraphResult.Err -> r
+        }
+
+    /**
+     * 下载缩略图到 [sink]（临时文件原子替换）。
+     * @param size Graph 缩略图尺寸语法，如 `c300x300_crop`（自定义裁切）或 `small`。
+     * 按 item id 请求：路径会因重命名失效，id 稳定。
+     */
+    suspend fun downloadThumbnail(
+        token: String,
+        id: String,
+        size: String,
+        sink: java.io.File
+    ): GraphResult<Unit> = withContext(Dispatchers.IO) {
+        val url = "$GRAPH_API_ENDPOINT/me/drive/items/$id/thumbnails/0/$size/content"
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("Authorization", "Bearer $token")
+            .get()
+            .build()
+        val tmp = java.io.File(sink.parentFile, sink.name + ".tmp")
+        try {
+            fileHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext GraphResult.Err(
+                        response.code,
+                        "缩略图下载失败 ${response.code}: ${response.message}",
+                        isRetryable(response.code)
+                    )
+                }
+                val body = response.body
+                    ?: return@withContext GraphResult.Err(0, "缩略图响应为空", false)
+                sink.parentFile?.mkdirs()
+                body.byteStream().use { input ->
+                    tmp.outputStream().use { output -> input.copyTo(output) }
+                }
+                if (sink.exists()) sink.delete()
+                if (!tmp.renameTo(sink)) {
+                    return@withContext GraphResult.Err(0, "缩略图重命名失败", false)
+                }
+                GraphResult.Ok(Unit)
+            }
+        } catch (e: Exception) {
+            tmp.delete()
+            GraphResult.Err(0, "缩略图网络异常: ${e.message}", true)
+        }
+    }
 
     /**
      * 下载文件到本地 [sink]（先写临时文件再原子替换，避免中断留下半截文件）。
@@ -247,11 +327,39 @@ object GraphClientManager {
         token: String,
         id: String,
         mtimeMillis: Long
+    ): GraphResult<DriveItemDto> =
+        patchItemFileSystem(token, id, lastModifiedDateTime = mtimeMillisToIso(mtimeMillis))
+
+    /**
+     * 泛化的 fileSystemInfo 回写：可分别写 `createdDateTime`（承载照片拍摄时间，保序）与
+     * `lastModifiedDateTime`（配置同步的 mtime 对表）。传 null 的字段不写。
+     *
+     * `createdDateTime` 已在真机实测可写可读（CloudSyncProbeActivity），是"下载后排序保真"
+     * 的地基（见 ADR 0031）。
+     *
+     * @param createdDateTime ISO8601 UTC（秒精度）；null 表示不动。
+     * @param lastModifiedDateTime ISO8601 UTC（秒精度）；null 表示不动。
+     * @return 更新后的条目（含新 eTag）——回写改变 eTag，上层须重取以免下轮误判云端变更。
+     */
+    suspend fun patchItemFileSystem(
+        token: String,
+        id: String,
+        createdDateTime: String? = null,
+        lastModifiedDateTime: String? = null
     ): GraphResult<DriveItemDto> = withContext(Dispatchers.IO) {
+        require(createdDateTime != null || lastModifiedDateTime != null) {
+            "patchItemFileSystem 至少要写一个字段"
+        }
         val url = "$GRAPH_API_ENDPOINT/me/drive/items/$id"
-        val iso = mtimeMillisToIso(mtimeMillis)
         val body = patchItemAdapter
-            .toJson(PatchItemRequest(FileSystemInfo(lastModifiedDateTime = iso)))
+            .toJson(
+                PatchItemRequest(
+                    FileSystemInfo(
+                        createdDateTime = createdDateTime,
+                        lastModifiedDateTime = lastModifiedDateTime
+                    )
+                )
+            )
             .toRequestBody(JSON_MEDIA)
         val request = Request.Builder()
             .url(url)
@@ -263,7 +371,7 @@ object GraphClientManager {
                 if (!response.isSuccessful) {
                     return@withContext GraphResult.Err(
                         response.code,
-                        "回写修改时间失败 ${response.code}: ${response.message}",
+                        "回写文件时间失败 ${response.code}: ${response.message}",
                         isRetryable(response.code)
                     )
                 }
@@ -273,7 +381,7 @@ object GraphClientManager {
                 GraphResult.Ok(item)
             }
         } catch (e: Exception) {
-            GraphResult.Err(0, "回写修改时间网络异常: ${e.message}", true)
+            GraphResult.Err(0, "回写文件时间网络异常: ${e.message}", true)
         }
     }
 

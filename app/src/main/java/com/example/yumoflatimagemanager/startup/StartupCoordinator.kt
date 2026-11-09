@@ -126,6 +126,15 @@ class StartupCoordinator(
                 Log.e("MainViewModel", "媒体管理器初始化失败: ${e.message}")
             }
 
+            // 第二步补：刷新云相册（先出缓存，再后台拉云端）。失败不影响本地流程。
+            try {
+                com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(
+                    context, mediaContentManager
+                ).refresh()
+            } catch (e: Exception) {
+                Log.e("MainViewModel", "刷新云相册失败: ${e.message}")
+            }
+
             // 第三步：始终用最新数据更新UI（覆盖缓存，消除竞态）
             withContext(Dispatchers.Main) {
                 Log.d("MainViewModel", "加载最新相册数据到UI")

@@ -82,6 +82,23 @@ class CloudImageItemTest {
         assertEquals(AlbumType.CLOUD, back.type)
     }
 
+    @Test
+    fun `MediaCloudScanner toImageItem 生成纯云态与合成 uri`() {
+        val cached = com.example.yumoflatimagemanager.data.CachedCloudImage(
+            remoteId = "I1", name = "a.jpg", size = 42, eTag = "e",
+            captureMillis = 1577934245000L
+        )
+        val item = com.example.yumoflatimagemanager.sync.media.MediaCloudScanner
+            .toImageItem(cached, albumName = "旅行")
+        assertTrue(item.isCloudOnly)
+        assertEquals(CloudState.CLOUD_ONLY, item.cloudState)
+        assertEquals("I1", item.remoteId)
+        assertEquals("旅行", item.albumId)
+        assertEquals(42L, item.size)
+        assertEquals(1577934245000L, item.captureTime)
+        assertEquals("yumocloud://I1", item.uri.toString())
+    }
+
     private fun cloudImage(remoteId: String) = ImageItem(
         id = "cloud_$remoteId",
         uri = CloudUri.of(remoteId),

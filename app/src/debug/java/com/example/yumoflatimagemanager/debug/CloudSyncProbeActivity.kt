@@ -42,6 +42,7 @@ class CloudSyncProbeActivity : Activity() {
         const val TAG = "CloudSyncProbe"
         const val TARGET_ISO = "2020-01-02T03:04:05Z"
         const val FILE_NAME = "probe.png"
+        const val ALBUM_NAME = "云测试"
     }
 
     private val http by lazy {
@@ -54,14 +55,64 @@ class CloudSyncProbeActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         MsalAuthManager.initialize(this)
+        val mode = intent.getStringExtra("mode") ?: "probe"
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                runProbe()
+                when (mode) {
+                    "seed" -> seedAlbum()
+                    "cleanAlbum" -> cleanAlbum()
+                    else -> runProbe()
+                }
             } catch (e: Exception) {
-                Log.e(TAG, "探针异常", e)
+                Log.e(TAG, "探针异常($mode)", e)
             } finally {
                 finish()
             }
+        }
+    }
+
+    /**
+     * 播种一个云相册 `{ROOT}/album/云测试/`，含 3 张图，createdDateTime 依次设为
+     * 2019/2020/2021（升序），用于验证"云相册在主页可见 + 缩略图可渲染 + 排序按 createdDateTime"。
+     */
+    private suspend fun seedAlbum() {
+        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
+            Log.e(TAG, "[RESULT] seed=FAIL 未登录"); return
+        }
+        val root = SyncRoot.ROOT_NAME
+        GraphClientManager.ensureFolder(token, "", root)
+        GraphClientManager.ensureFolder(token, root, "album")
+        GraphClientManager.ensureFolder(token, "$root/album", ALBUM_NAME)
+        val years = listOf("2019", "2020", "2021")
+        years.forEachIndexed { i, y ->
+            val name = "seed_$i.png"
+            val path = "$root/album/$ALBUM_NAME/$name"
+            if (GraphClientManager.uploadSmallFile(token, path, tinyPng(i)) !is GraphResult.Ok) {
+                Log.w(TAG, "上传失败 $name"); return@forEachIndexed
+            }
+            val id = listByName(token, "$root/album/$ALBUM_NAME", name) ?: return@forEachIndexed
+            val iso = "$y-06-15T12:00:00Z"
+            val r = raw("PATCH", "https://graph.microsoft.com/v1.0/me/drive/items/$id", token,
+                """{"fileSystemInfo":{"createdDateTime":"$iso"}}""")
+            Log.i(TAG, "[STAGE] seed $name created=$iso patch=${r.first}")
+        }
+        Log.i(TAG, "[RESULT] seed=OK album=$ALBUM_NAME years=$years")
+    }
+
+    /** 删除播种的云相册。 */
+    private suspend fun cleanAlbum() {
+        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
+            Log.e(TAG, "[RESULT] clean=FAIL 未登录"); return
+        }
+        val root = SyncRoot.ROOT_NAME
+        val id = listByName(token, "$root/album", ALBUM_NAME)
+        if (id == null) {
+            Log.i(TAG, "[RESULT] clean=OK 无此相册")
+            return
+        }
+        when (val r = GraphClientManager.deleteItem(token, id)) {
+            is GraphResult.Ok -> Log.i(TAG, "[RESULT] clean=OK")
+            is GraphResult.Err -> Log.e(TAG, "[RESULT] clean=FAIL ${r.code} ${r.message}")
         }
     }
 
@@ -197,9 +248,14 @@ class CloudSyncProbeActivity : Activity() {
     }
 
     /** 生成一张 64×64 的真 PNG，确保 OneDrive 能对它产出缩略图。 */
-    private fun tinyPng(): ByteArray {
+    private fun tinyPng(seed: Int = 0): ByteArray {
         val bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
-        bmp.eraseColor(android.graphics.Color.rgb(30, 144, 255))
+        val colors = intArrayOf(
+            android.graphics.Color.rgb(30, 144, 255),
+            android.graphics.Color.rgb(255, 99, 71),
+            android.graphics.Color.rgb(60, 179, 113)
+        )
+        bmp.eraseColor(colors[seed % colors.size])
         return ByteArrayOutputStream().use { out ->
             bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
             out.toByteArray()

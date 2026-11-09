@@ -53,7 +53,34 @@ class MediaContentManager(private val context: Context) {
     // 私密相册列表
     var privateAlbums: List<Album> by mutableStateOf(emptyList())
         private set
-    
+
+    // ── 云相册（阶段二）：仅云端有、本机无对应本地目录的相册 ──
+    // 由 MediaCloudRepository 刷新后写入；主页相册列表 = 本地相册 ∪ cloudAlbums。
+    var cloudAlbums: List<Album> by mutableStateOf(emptyList())
+        private set
+
+    // 云相册 id → 其云图列表（纯云态，未下载）。仅供相册详情页取用。
+    private var cloudImagesByAlbum: Map<String, List<ImageItem>> = emptyMap()
+
+    /**
+     * 由 [com.example.yumoflatimagemanager.sync.media.MediaCloudRepository] 在云端清单刷新后调用。
+     * @param cloudAlbumList 云相册（type = CLOUD，id = "cloud_<driveId>"）
+     * @param imagesByAlbumId 相册 id → 云图列表
+     */
+    fun setCloudContent(cloudAlbumList: List<Album>, imagesByAlbumId: Map<String, List<ImageItem>>) {
+        cloudAlbums = cloudAlbumList
+        cloudImagesByAlbum = imagesByAlbumId
+        // 云相册并入主页列表（scanAlbums 只在本地媒体变化时跑，不会带上云相册，故此处补充）
+        albums = albums.filterNot { it.type == AlbumType.CLOUD } + cloudAlbums
+    }
+
+    /** 清空云相册（未登录/关闭同步时）。 */
+    fun clearCloudContent() {
+        cloudAlbums = emptyList()
+        cloudImagesByAlbum = emptyMap()
+        albums = albums.filterNot { it.type == AlbumType.CLOUD }
+    }
+
     // 媒体变化监听器
     private var mediaChangeListener: MediaChangeListener? = null
     
@@ -319,8 +346,8 @@ class MediaContentManager(private val context: Context) {
             !mainAlbums.any { it.name == album.name || it.id == album.id }
         }
         
-        // 更新相册列表
-        albums = mainAlbums + customAlbums
+        // 更新相册列表（附带云相册——本地重扫不应把云相册挤掉）
+        albums = mainAlbums + customAlbums + cloudAlbums
     }
     
     /**
@@ -375,7 +402,8 @@ class MediaContentManager(private val context: Context) {
                 // 先查常规相册，再查私密相册
                 val normalImages = allMediaItems.filter { it.albumId == albumId }
                 val privateImages = allPrivateImages.filter { it.albumId == albumId }
-                normalImages + privateImages
+                val cloudImages = cloudImagesByAlbum[albumId] ?: emptyList()
+                normalImages + privateImages + cloudImages
             }
         }
         

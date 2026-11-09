@@ -30,6 +30,8 @@ object ConfigManager {
     private const val FILE_NAME_MIGRATION = "migration.json"
     private const val FILE_NAME_THEME = "theme.json"
     private const val FILE_NAME_SYNC_STATE = "sync_state.json"
+    private const val FILE_NAME_MEDIA_SYNC_STATE = "media_sync_state.json"
+    private const val FILE_NAME_MEDIA_SYNC_CONFIG = "media_sync.json"
 
     private enum class LoadState {
         UNINITIALIZED,
@@ -322,6 +324,31 @@ object ConfigManager {
      */
     fun writeSyncState(state: SyncStateFile): Boolean {
         return writeConfig(FILE_NAME_SYNC_STATE, state)
+    }
+
+    /**
+     * 读取云媒体同步缓存（云端目录/图片清单）。直接读盘不缓存。
+     * `media_sync_state.json` 不在 config 白名单内，永不上传（含每设备独立的意图标记）。
+     */
+    fun readMediaSyncState(): MediaSyncStateFile {
+        return readConfig(FILE_NAME_MEDIA_SYNC_STATE, MediaSyncStateFile::class.java)
+            ?: MediaSyncStateFile()
+    }
+
+    /** 写入云媒体同步缓存。 */
+    fun writeMediaSyncState(state: MediaSyncStateFile): Boolean {
+        return writeConfig(FILE_NAME_MEDIA_SYNC_STATE, state)
+    }
+
+    /** 读取云媒体同步开关配置。 */
+    fun readCloudMediaSyncConfig(): CloudMediaSyncConfig {
+        return readConfig(FILE_NAME_MEDIA_SYNC_CONFIG, CloudMediaSyncConfig::class.java)
+            ?: CloudMediaSyncConfig()
+    }
+
+    /** 写入云媒体同步开关配置。 */
+    fun writeCloudMediaSyncConfig(config: CloudMediaSyncConfig): Boolean {
+        return writeConfig(FILE_NAME_MEDIA_SYNC_CONFIG, config)
     }
 
     /**
