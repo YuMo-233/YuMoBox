@@ -33,6 +33,14 @@ class OneDriveSyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
             return@withContext Result.success()
         }
 
+        // 媒体同步（阶段二 P2c）：刷新云端相册清单到本地缓存（不碰 UI，回 App 时从缓存重建）。
+        // 与配置同步独立；仅刷新清单，不上传、不下载原图（避免后台大流量与一致性风险）。
+        try {
+            com.example.yumoflatimagemanager.sync.media.MediaCloudInventory.refresh(applicationContext)
+        } catch (e: Exception) {
+            Log.w(TAG, "媒体云端清单刷新失败: ${e.message}")
+        }
+
         when (val terminal = com.example.yumoflatimagemanager.sync.engine.SyncEngine.runOnce()) {
             null -> Result.success() // 撞上手动同步，本次已被覆盖
             is com.example.yumoflatimagemanager.sync.engine.SyncState.Finished -> Result.success()

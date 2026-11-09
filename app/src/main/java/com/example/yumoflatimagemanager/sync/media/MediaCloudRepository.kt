@@ -46,48 +46,14 @@ class MediaCloudRepository(
             return
         }
 
-        // 2) 尝试网络刷新
-        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
-            Log.d(TAG, "未登录，仅展示云端缓存")
-            return
+        // 2) 尝试网络刷新，刷新后从缓存重建 UI
+        if (refreshFromCloud()) {
+            applyCached(ConfigManager.readMediaSyncState())
         }
-        val root = SyncRoot.ROOT_NAME
-        val folders = when (val r = GraphClientManager.listAlbumFolders(token, root)) {
-            is GraphResult.Ok -> r.value
-            is GraphResult.Err -> {
-                Log.w(TAG, "拉云端相册失败: ${r.code} ${r.message}")
-                return
-            }
-        }
-
-        val state = ConfigManager.readMediaSyncState()
-        val newAlbums = LinkedHashMap<String, CachedCloudAlbum>()
-        val idToETag = HashMap<String, String>()
-        for (f in folders) {
-            val albumRef = MediaCloudScanner.toCachedAlbum(f) ?: continue
-            val children = when (val r = GraphClientManager.listChildrenExpanded(
-                token, "$root/album/${albumRef.name}"
-            )) {
-                is GraphResult.Ok -> r.value
-                is GraphResult.Err -> {
-                    Log.w(TAG, "拉相册内容失败 ${albumRef.name}: ${r.code} ${r.message}")
-                    continue
-                }
-            }
-            val imgs = MediaCloudScanner.buildAlbumImages(children).toMutableList()
-            imgs.forEach { idToETag[it.remoteId] = it.eTag }
-            newAlbums[albumRef.cloudDriveId] = albumRef.copy(images = imgs)
-        }
-
-        state.albums = newAlbums
-        state.lastCloudScanAt = System.currentTimeMillis()
-        ConfigManager.writeMediaSyncState(state)
-        CloudThumbIndex.update(idToETag)
-        CloudThumbCache.trim(context)
-
-        applyCached(state)
-        Log.i(TAG, "云端相册刷新完成：${newAlbums.size} 个相册，共 ${newAlbums.values.sumOf { it.images.size }} 张图")
     }
+
+    /** 纯网络刷新：委托给无 UI 的 [MediaCloudInventory]（缓存写入逻辑单一来源）。 */
+    private suspend fun refreshFromCloud(): Boolean = MediaCloudInventory.refresh(context)
 
     /** 由缓存状态组装云相册与云图，并入 [MediaContentManager]。 */
     private suspend fun applyCached(state: MediaSyncStateFile) = withContext(Dispatchers.Main) {

@@ -97,7 +97,7 @@ fun SettingsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
             ) {
                 MicrosoftAuthSection()
 
-                CloudSyncSection()
+                CloudSyncSection(viewModel)
 
                 CloudMediaSection(viewModel)
 
@@ -860,7 +860,7 @@ private fun MicrosoftAuthSection() {
  * rememberCoroutineScope 会在离开设置页时取消任务。
  */
 @Composable
-private fun CloudSyncSection() {
+private fun CloudSyncSection(viewModel: MainViewModel) {
     val context = LocalContext.current
     val state by SyncEngine.state.collectAsState()
     val isBusy = state is SyncState.Running || state is SyncState.Preparing
@@ -913,7 +913,11 @@ private fun CloudSyncSection() {
         Spacer(modifier = Modifier.height(12.dp))
 
         Button(
-            onClick = { SyncEngine.start() },
+            onClick = {
+                SyncEngine.start()
+                // 同时刷新媒体云端清单并重载云相册（手动同步 = 配置 + 媒体一起拉）
+                viewModel.refreshCloudMedia()
+            },
             enabled = !isBusy,
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.medium

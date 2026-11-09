@@ -44,6 +44,11 @@ object CloudSyncForegroundTrigger {
                     // 只在实际触发时才盖时间戳：未登录不占用节流窗口
                     prefs.putLastAutoRunAt(now)
                     com.example.yumoflatimagemanager.sync.engine.SyncEngine.start()
+                    // 媒体：先刷云端清单到缓存（无 UI），下次开相册即从缓存重建
+                    runCatching {
+                        com.example.yumoflatimagemanager.sync.media.MediaCloudInventory
+                            .refresh(app)
+                    }
                 }
             }
         })

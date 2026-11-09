@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.activity.result.ActivityResultLauncher
 import kotlinx.coroutines.launch
 import com.example.yumoflatimagemanager.data.Album
@@ -531,6 +533,16 @@ class MainViewModel private constructor(
     /** 删除云端备份（取消接入），设置页云空间面板用。 */
     fun deleteCloudBackup(album: Album) {
         mediaCloudActions.deleteCloudAlbum(album) { loadAlbumData() }
+    }
+
+    /** 手动/自动触发一次云媒体清单刷新，完成后重载相册 UI。 */
+    fun refreshCloudMedia() {
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(
+                context, mediaContentManager
+            ).refresh()
+            withContext(Dispatchers.Main) { loadAlbumData() }
+        }
     }
 
     /** 把选中的本地相册接入云端：上传其全部图片，完成后刷新云相册清单。 */
