@@ -22,7 +22,12 @@ object MediaCloudInventory {
     private const val TAG = "MediaCloudInventory"
 
     /**
-     * 拉云端清单写缓存。
+     * 拉云端清单写缓存（**delta 增量**）。
+     *
+     * 有 deltaLink → 只拉变更（增/改/删）并应用到现有缓存；
+     * 无 deltaLink（首轮）或 deltaLink 过期（410）→ 全量拉一次建立基线并落新 deltaLink。
+     * 这样 1 万张的稳态刷新从"约 50 次分页"降到"通常 1 次请求只拿变更"。
+     *
      * @return 是否成功刷新（false = 未登录 / config 关闭 / 网络失败，缓存保持不变）
      */
     suspend fun refresh(context: Context): Boolean = withContext(Dispatchers.IO) {
@@ -32,40 +37,52 @@ object MediaCloudInventory {
             return@withContext false
         }
         val root = SyncRoot.ROOT_NAME
-        val folders = when (val r = GraphClientManager.listAlbumFolders(token, root)) {
+        val state = ConfigManager.readMediaSyncState()
+        val hadDelta = !state.deltaLink.isNullOrBlank()
+
+        var page = when (val r = GraphClientManager.listAlbumDelta(token, root, state.deltaLink)) {
             is GraphResult.Ok -> r.value
             is GraphResult.Err -> {
-                Log.w(TAG, "拉云端相册失败: ${r.code} ${r.message}")
-                return@withContext false
-            }
-        }
-
-        val state = ConfigManager.readMediaSyncState()
-        val newAlbums = LinkedHashMap<String, CachedCloudAlbum>()
-        val idToETag = HashMap<String, String>()
-        for (f in folders) {
-            val albumRef = MediaCloudScanner.toCachedAlbum(f) ?: continue
-            val children = when (val r = GraphClientManager.listChildrenExpanded(
-                token, "$root/album/${albumRef.name}"
-            )) {
-                is GraphResult.Ok -> r.value
-                is GraphResult.Err -> {
-                    Log.w(TAG, "拉相册内容失败 ${albumRef.name}: ${r.code} ${r.message}")
-                    continue
+                // 410/404：deltaLink 过期 → 清链回退首轮全量
+                if (r.code == 410 || r.code == 404) {
+                    Log.w(TAG, "deltaLink 失效(${r.code})，回退全量：${r.message}")
+                    state.deltaLink = null
+                    when (val full = GraphClientManager.listAlbumDelta(token, root, null)) {
+                        is GraphResult.Ok -> full.value
+                        is GraphResult.Err -> {
+                            Log.w(TAG, "回退全量仍失败: ${full.code} ${full.message}")
+                            return@withContext false
+                        }
+                    }
+                } else {
+                    Log.w(TAG, "delta 拉取失败: ${r.code} ${r.message}")
+                    return@withContext false
                 }
             }
-            val imgs = MediaCloudScanner.buildAlbumImages(children).toMutableList()
-            imgs.forEach { idToETag[it.remoteId] = it.eTag }
-            newAlbums[albumRef.cloudDriveId] = albumRef.copy(images = imgs)
         }
 
-        state.albums = newAlbums
+        // 首轮（原来无链）时现有缓存可能为空；有链时基于现有缓存做增量应用。
+        // 注意：首轮 page.items 是"当前全量"，delta 应用逻辑对同一 id 会覆盖，等价重建。
+        val base = if (hadDelta) state.albums else LinkedHashMap()
+        val merged = MediaCloudScanner.applyDelta(base, page.items)
+        // 首轮若拿到的是"目录 + 文件"全量，applyDelta 已能重建；但目录项若未随文件同批返回，
+        // 需保证目录也在（Graph 根 delta 会返回子树内所有项，含目录）。
+
+        state.albums = LinkedHashMap(merged)
+        state.deltaLink = page.deltaLink ?: state.deltaLink
         state.lastCloudScanAt = System.currentTimeMillis()
         ConfigManager.writeMediaSyncState(state)
+
+        val idToETag = HashMap<String, String>()
+        state.albums.values.forEach { a -> a.images.forEach { idToETag[it.remoteId] = it.eTag } }
         CloudThumbIndex.update(idToETag)
         CloudThumbCache.trim(context)
 
-        Log.i(TAG, "云端相册清单刷新完成：${newAlbums.size} 个相册，共 ${newAlbums.values.sumOf { it.images.size }} 张图")
+        Log.i(
+            TAG,
+            "云端清单刷新完成（${if (hadDelta) "delta ${page.items.size} 项" else "全量"}）：" +
+                "${state.albums.size} 个相册，共 ${state.albums.values.sumOf { it.images.size }} 张图"
+        )
         true
     }
 }

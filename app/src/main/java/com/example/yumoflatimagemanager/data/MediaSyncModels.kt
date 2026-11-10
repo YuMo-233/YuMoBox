@@ -69,7 +69,12 @@ data class MediaSyncStateFile(
      * [com.example.yumoflatimagemanager.data.ImageItem] 的 remoteId 为空，无从补登；此表让"已知对应"
      * 真正可用（仅一一对应，不按名/大小猜）。与 [downloadedIds] 同步维护。
      */
-    var downloadedLocations: MutableMap<String, String> = mutableMapOf()
+    var downloadedLocations: MutableMap<String, String> = mutableMapOf(),
+    /**
+     * Graph delta 续链（`@odata.deltaLink`）。首轮全量后落此值；后续刷新带上它只拿变更。
+     * 410（过期）时清空并回退首轮全量。**每设备独立**（与账号在同一设备上的同步状态绑定）。
+     */
+    var deltaLink: String? = null
 )
 
 /** 媒体同步的开关配置（持久化到 `media_sync.json`，不进上传白名单）。 */

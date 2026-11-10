@@ -95,4 +95,83 @@ object MediaCloudScanner {
 
     /** 从合成 uri 取云端 id（供封面/详情按 id 拉缩略图）。 */
     fun remoteIdOfUri(uri: Uri): String? = CloudUri.remoteIdOf(uri)
+
+    // ==================== delta 应用（纯函数，便于单测） ====================
+
+    /**
+     * 把一批 delta 变更项应用到现有相册缓存（**纯函数**，返回新 map，不改入参）。
+     *
+     * 规则：
+     * - **目录项**（有 folder）：新增/更新相册（按 driveItem id 为身份）；
+     * - **文件项**（有 file）：按 `parentReference.id` 归到所属相册；`deleted != null` → 从该相册移除；
+     *   否则新增/按 remoteId 覆盖（更新 name/size/eTag/时间）；
+     * - **deleted 目录**：整个相册移除；
+     * - 无 `parentReference.id` 的文件项（异常）忽略。
+     *
+     * 为什么不直接重建：delta 只给"变更项"，未变项必须保留——重建会丢未变内容。
+     */
+    fun applyDelta(
+        existing: Map<String, CachedCloudAlbum>,
+        delta: List<DriveItemDto>
+    ): Map<String, CachedCloudAlbum> {
+        val result = LinkedHashMap<String, CachedCloudAlbum>()
+        existing.forEach { (k, v) ->
+            // 深拷贝，避免改动原 map 内的可变 list
+            result[k] = v.copy(images = v.images.toMutableList())
+        }
+
+        // 第一遍：目录项（先建/删相册，保证第二遍文件能找到父）
+        // 注意：**删除项不返回 folder facet**（Graph 的 deleted 项只有 id + deleted），
+        // 故不能以 folder==null 判定"不是目录"——否则删相册永远无效。删除按"id 命中已知相册"处理。
+        for (item in delta) {
+            val id = item.id ?: continue
+            if (item.deleted != null) {
+                // 删除：id 命中已知相册 → 整册移除；命中已知文件所在相册 → 由第二遍处理
+                if (result.containsKey(id)) result.remove(id)
+                continue
+            }
+            if (item.folder == null) continue
+            val album = result[id]
+            val name = item.name ?: album?.name ?: continue
+            result[id] = CachedCloudAlbum(
+                cloudDriveId = id,
+                name = name,
+                childCount = item.folder?.childCount ?: album?.childCount ?: 0,
+                images = album?.images?.toMutableList() ?: mutableListOf()
+            )
+        }
+
+        // 第二遍：文件项（归到父相册目录，按 remoteId 覆盖/新增/删除）
+        for (item in delta) {
+            val id = item.id ?: continue
+            if (item.folder != null) continue
+            // 删除项：可能在某个已知相册里，按 id 全表移除（删除项可能无 parentReference）
+            if (item.deleted != null) {
+                val parentId = item.parentReference?.id
+                if (parentId != null && result.containsKey(parentId)) {
+                    val album = result[parentId]!!
+                    album.images = album.images.filterNot { it.remoteId == id }.toMutableList()
+                } else {
+                    result.values.forEach { a ->
+                        a.images = a.images.filterNot { it.remoteId == id }.toMutableList()
+                    }
+                }
+                continue
+            }
+            if (item.file == null) continue
+            val parentId = item.parentReference?.id ?: continue
+            val album = result[parentId] ?: continue
+            val images = album.images
+            val cached = CachedCloudImage(
+                remoteId = id,
+                name = item.name ?: id,
+                size = item.size ?: 0,
+                eTag = item.eTag ?: "",
+                captureMillis = captureMillisOf(item)
+            ).apply { isVideo = item.file?.mimeType?.startsWith("video/") == true }
+            val idx = images.indexOfFirst { it.remoteId == id }
+            if (idx >= 0) images[idx] = cached else images.add(cached)
+        }
+        return result
+    }
 }

@@ -1,0 +1,115 @@
+package com.example.yumoflatimagemanager.sync.media
+
+import com.example.yumoflatimagemanager.data.CachedCloudAlbum
+import com.example.yumoflatimagemanager.data.CachedCloudImage
+import com.example.yumoflatimagemanager.graph.DeletedFacet
+import com.example.yumoflatimagemanager.graph.DriveItemDto
+import com.example.yumoflatimagemanager.graph.FileFacet
+import com.example.yumoflatimagemanager.graph.FolderFacet
+import com.example.yumoflatimagemanager.graph.ParentReferenceDto
+import com.google.common.truth.Truth.assertThat
+import org.junit.Test
+
+/**
+ * delta 变更应用到相册缓存（纯函数）：新增/更新/删除目录与文件。
+ * 对应 ADR 0032 的"仅变更项"增量维护。
+ */
+class MediaCloudScannerDeltaTest {
+
+    private fun folder(id: String, name: String, childCount: Int = 0) =
+        DriveItemDto(id = id, name = name, folder = FolderFacet(childCount))
+
+    private fun file(id: String, name: String, parentId: String, size: Long = 100, deleted: Boolean = false) =
+        DriveItemDto(
+            id = id, name = name, size = size,
+            file = FileFacet(mimeType = "image/jpeg"),
+            parentReference = ParentReferenceDto(id = parentId),
+            deleted = if (deleted) DeletedFacet(state = "deleted") else null
+        )
+
+    private fun album(id: String, name: String, vararg imgs: CachedCloudImage) =
+        CachedCloudAlbum(cloudDriveId = id, name = name, images = imgs.toMutableList())
+
+    private fun img(id: String, name: String) = CachedCloudImage(remoteId = id, name = name, size = 100)
+
+    @Test
+    fun `首轮全量建立基线`() {
+        val merged = MediaCloudScanner.applyDelta(
+            emptyMap(),
+            listOf(folder("F1", "旅行"), file("I1", "a.jpg", "F1"), file("I2", "b.jpg", "F1"))
+        )
+        assertThat(merged.keys).containsExactly("F1")
+        assertThat(merged["F1"]!!.images.map { it.remoteId }).containsExactly("I1", "I2")
+    }
+
+    @Test
+    fun `新增文件被加入对应相册`() {
+        val existing = mapOf("F1" to album("F1", "旅行", img("I1", "a.jpg")))
+        val merged = MediaCloudScanner.applyDelta(existing, listOf(file("I2", "b.jpg", "F1")))
+        assertThat(merged["F1"]!!.images.map { it.remoteId }).containsExactly("I1", "I2")
+    }
+
+    @Test
+    fun `删除文件从相册移除`() {
+        val existing = mapOf("F1" to album("F1", "旅行", img("I1", "a.jpg"), img("I2", "b.jpg")))
+        val merged = MediaCloudScanner.applyDelta(existing, listOf(file("I1", "a.jpg", "F1", deleted = true)))
+        assertThat(merged["F1"]!!.images.map { it.remoteId }).containsExactly("I2")
+    }
+
+    @Test
+    fun `更新文件按 remoteId 覆盖不重复`() {
+        val existing = mapOf("F1" to album("F1", "旅行", CachedCloudImage(remoteId = "I1", name = "old.jpg", size = 50)))
+        val merged = MediaCloudScanner.applyDelta(existing, listOf(file("I1", "new.jpg", "F1", size = 999)))
+        val imgs = merged["F1"]!!.images
+        assertThat(imgs).hasSize(1)
+        assertThat(imgs[0].name).isEqualTo("new.jpg")
+        assertThat(imgs[0].size).isEqualTo(999)
+    }
+
+    @Test
+    fun `新增相册目录`() {
+        val merged = MediaCloudScanner.applyDelta(emptyMap(), listOf(folder("F2", "家人")))
+        assertThat(merged.keys).containsExactly("F2")
+        assertThat(merged["F2"]!!.name).isEqualTo("家人")
+    }
+
+    @Test
+    fun `删除相册目录整册移除`() {
+        val existing = mapOf("F1" to album("F1", "旅行", img("I1", "a.jpg")))
+        val merged = MediaCloudScanner.applyDelta(
+            existing,
+            listOf(DriveItemDto(id = "F1", deleted = DeletedFacet(state = "deleted")))
+        )
+        assertThat(merged).isEmpty()
+    }
+
+    @Test
+    fun `未变更项保留`() {
+        val existing = mapOf(
+            "F1" to album("F1", "旅行", img("I1", "a.jpg")),
+            "F2" to album("F2", "家人", img("I9", "z.jpg"))
+        )
+        // delta 只给 F1 的一个新文件；F2 未提及，必须原样保留
+        val merged = MediaCloudScanner.applyDelta(existing, listOf(file("I2", "b.jpg", "F1")))
+        assertThat(merged["F2"]!!.images.map { it.remoteId }).containsExactly("I9")
+    }
+
+    @Test
+    fun `文件先于目录出现也能归位`() {
+        // delta 项顺序不保证：文件在目录项之前
+        val merged = MediaCloudScanner.applyDelta(
+            emptyMap(),
+            listOf(file("I1", "a.jpg", "F1"), folder("F1", "旅行"))
+        )
+        assertThat(merged["F1"]!!.images.map { it.remoteId }).containsExactly("I1")
+    }
+
+    @Test
+    fun `无父引用的文件被忽略`() {
+        val merged = MediaCloudScanner.applyDelta(
+            emptyMap(),
+            listOf(DriveItemDto(id = "X", name = "loose.jpg", file = FileFacet(mimeType = "image/jpeg")))
+        )
+        assertThat(merged).isEmpty()
+    }
+}

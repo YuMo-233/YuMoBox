@@ -56,6 +56,13 @@ object GraphClientManager {
     private const val EXPANDED_SELECT =
         "?\$select=name,size,eTag,cTag,lastModifiedDateTime,id,file,folder,fileSystemInfo&\$top=200"
 
+    /**
+     * delta 查询的字段集：比列目录多要 `parentReference`（把文件归到所属相册目录）。
+     * 不带 `$top`——delta 由服务端控制页大小；用 `$select` 限制字段即可。
+     */
+    private const val DELTA_SELECT =
+        "?\$select=name,size,eTag,cTag,lastModifiedDateTime,id,file,folder,fileSystemInfo,parentReference,deleted"
+
     /** upload session 分片大小：320 KiB 的整数倍（取 5 MiB），单片 < 60 MiB。 */
     private const val CHUNK_SIZE = 5 * 1024 * 1024
 
@@ -221,6 +228,60 @@ object GraphClientManager {
             GraphResult.Ok(collected)
         } catch (e: Exception) {
             GraphResult.Err(0, "列目录网络异常: ${e.message}", true)
+        }
+    }
+
+    /** delta 页结果：变更项 + 新的续链（null 表示本轮无更多）。 */
+    data class DeltaPage(val items: List<DriveItemDto>, val deltaLink: String?)
+
+    /**
+     * delta 拉取 `{ROOT}/album` 子树**变更**（新增/更新/删除）。
+     *
+     * 首轮（[deltaLink] 为空）：不带 deltaLink，返回**当前全量**并给出续链——用于建立基线。
+     * 后续：带上上次的 deltaLink，只返回自那以后的变更。
+     * 410（deltaLink 过期）由调用方清链回退首轮（这里原样抛 Err，code=410）。
+     */
+    suspend fun listAlbumDelta(
+        token: String,
+        rootName: String,
+        deltaLink: String?
+    ): GraphResult<DeltaPage> = withContext(Dispatchers.IO) {
+        var nextUrl: String? = deltaLink
+            ?: "$GRAPH_API_ENDPOINT/me/drive/root:/$rootName/album:/delta$DELTA_SELECT"
+        val collected = mutableListOf<DriveItemDto>()
+        var newDelta: String? = null
+        try {
+            while (nextUrl != null) {
+                val request = Request.Builder()
+                    .url(nextUrl)
+                    .addHeader("Authorization", "Bearer $token")
+                    .get()
+                    .build()
+                val outcome = fileHttpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        return@withContext GraphResult.Err(
+                            response.code,
+                            "delta 失败 ${response.code}: ${response.message}",
+                            isRetryable(response.code)
+                        )
+                    }
+                    val raw = response.body?.string()
+                        ?: return@withContext GraphResult.Err(0, "delta 响应为空", false)
+                    driveChildrenAdapter.fromJson(raw)
+                        ?: return@withContext GraphResult.Err(0, "delta 响应无法解析", false)
+                }
+                outcome.value?.let { collected.addAll(it) }
+                // 有 nextLink 就继续翻页；没有则本轮结束，deltaLink 是下轮的起点
+                if (outcome.nextLink != null) {
+                    nextUrl = outcome.nextLink
+                } else {
+                    newDelta = outcome.deltaLink
+                    nextUrl = null
+                }
+            }
+            GraphResult.Ok(DeltaPage(collected, newDelta))
+        } catch (e: Exception) {
+            GraphResult.Err(0, "delta 网络异常: ${e.message}", true)
         }
     }
 

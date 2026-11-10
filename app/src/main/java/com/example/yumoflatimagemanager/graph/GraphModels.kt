@@ -35,7 +35,17 @@ data class DriveItemDto(
      * 缩略图集合（仅 `$expand=thumbnails` 时返回）。元素含若干命名尺寸，
      * 每个尺寸有 `url`（可直接长连拉取）与宽高。
      */
-    @Json(name = "thumbnails") val thumbnails: List<ThumbnailSetDto>? = null
+    @Json(name = "thumbnails") val thumbnails: List<ThumbnailSetDto>? = null,
+    /** 父引用：含父项 `id`。delta 场景用它把"文件"归到所属相册目录。 */
+    @Json(name = "parentReference") val parentReference: ParentReferenceDto? = null
+)
+
+/** 父引用（子集）：只需 `id`（父文件夹的 driveItem id）与 `name`（父目录名）。 */
+@JsonClass(generateAdapter = true)
+data class ParentReferenceDto(
+    @Json(name = "id") val id: String? = null,
+    @Json(name = "name") val name: String? = null,
+    @Json(name = "path") val path: String? = null
 )
 
 /** 客户端文件系统信息（子集）：只需 createdDateTime 承载拍摄时间。 */
@@ -122,11 +132,13 @@ data class RenameItemRequest(
     @Json(name = "name") val name: String
 )
 
-/** 子项列表响应，带分页链接。 */
+/** 子项列表响应，带分页链接与 delta 续链。 */
 @JsonClass(generateAdapter = true)
 data class DriveChildrenDto(
     @Json(name = "value") val value: List<DriveItemDto>? = null,
-    @Json(name = "@odata.nextLink") val nextLink: String? = null
+    @Json(name = "@odata.nextLink") val nextLink: String? = null,
+    /** delta 查询专用：本轮结束后的续链地址，下次带上它只拿变更。 */
+    @Json(name = "@odata.deltaLink") val deltaLink: String? = null
 )
 
 /** 建目录请求体。 */
