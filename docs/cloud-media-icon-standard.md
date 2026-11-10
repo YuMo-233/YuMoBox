@@ -94,8 +94,11 @@ https://support.microsoft.com/en-us/office/save-disk-space-with-onedrive-files-o
 | 本地 + 云端都有（需标识时） | 云 + 勾 |
 | 已固定到本机 | 绿色实心圆 + 白勾（或等价"固定"标记） |
 
-> **实现现状提示**：截至本轮，`AlbumCard`/`SimplifiedImageCard` 的**三态角标尚未全部落地**（现有云端只做了"私"字角标与缩略图分支）。
-> 落地时须先读源码确认实际图标，本表为目标口径。
+> **实现现状（已落地）**：`ui/components/CloudStatusBadge.kt` 定义 `MediaCloudBadge` 六态
+> （CLOUD_ONLY / LOCAL_AVAILABLE / PINNED / SYNCING / ERROR / MIXED）与统一角标组件。
+> `AlbumCard` 封面右上画相册级角标（与"私"角标错位），`SimplifiedImageCard` 加可选 `cloudBadge`
+> 参数在右下画图级角标。状态源：`MainViewModel.cloudAlbumStateFlow`（可观察的 PINNED/RELEASED）。
+> 判定口径以源码 `CloudStatusBadge` 为准（本节为目标口径）。
 
 ---
 

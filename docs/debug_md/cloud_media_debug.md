@@ -98,6 +98,26 @@ adb logcat -d -s CloudSyncProbe | grep RESULT
 ```
 全程只在 `{ROOT}/_probe/` 或 `{ROOT}/album/云测试/` 下操作并自动清理，**不碰正式版 `YuMoBox`**。
 
+### 3.4a delta 增量验证（ADR 0032）
+
+```
+# 首轮：建立基线并落 deltaLink（日志应显示"全量"或"delta 0 项"，随后再刷为 delta N 项）
+adb shell am start -n <pkg>/<pkg>.CloudSyncProbeActivity --es mode dumpAlbums
+adb logcat -d -s MediaCloudInventory | grep 刷新完成
+
+# 增量：云端加一个相册/图（seed），再刷新 → 日志应为"delta N 项"（N 远小于全量）
+adb shell am start -n <pkg>/<pkg>.CloudSyncProbeActivity --es mode seed
+adb shell am start -n <pkg>/<pkg>.CloudSyncProbeActivity --es mode dumpAlbums
+
+# 删除传播：cleanAlbum 后刷新 → delta 项里含 deleted，相册数与图数应下降
+adb shell am start -n <pkg>/<pkg>.CloudSyncProbeActivity --es mode cleanAlbum --es name 云测试
+
+# 链过期自愈：把 media_sync_state.json 的 deltaLink 改成无效 URL → 刷新日志应
+#   "deltaLink 失效(410/404)，回退全量"，随后恢复正确
+```
+- **期望**：稳态 `delta N 项`（通常只 1 次请求），不是 50 次分页；删除/新增都能传播；坏链自愈。
+- 刷新有 Mutex 串行化，日志出现两次刷新属首轮基线 + 前台补跑的先后，不是并发。
+
 ### 3.4b 双相册排序验收（阶段二 T4/T5，双端逐张比对）
 
 ```

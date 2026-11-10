@@ -21,7 +21,7 @@
 - [分类相册编辑](album_edit_debug.md) — AlbumEdit 入口与「放弃更改」确认
 - [相册首页与详情](albums_debug.md) — 首页/详情、排序更多菜单、多选态
 - [云同步与 OneDrive 双向同步](cloud_sync_debug.md) — 双向同步、自动同步、配额、Debug 目录隔离
-- [云媒体（同步盘）](cloud_media_debug.md) — 云相册显示/聚合、按需下载保序、接入上传、释放/固定、标签关联与疑似分区、播种与排序探针
+- [云媒体（同步盘）](cloud_media_debug.md) — 云相册显示/聚合、delta 增量同步、状态图标、按需下载保序、接入上传、释放/固定、标签关联与疑似分区、探针 SOP
 - [登录注册与鉴权](login_debug.md) — MSAL 登录登出；项目无登录门禁
 - [媒体浏览与图片操作](media_debug.md) — 大图查看、移动复制、更新图片时间
 - [设置页与主题偏好](settings_debug.md) — 设置分区、主题切换、偏好落盘
