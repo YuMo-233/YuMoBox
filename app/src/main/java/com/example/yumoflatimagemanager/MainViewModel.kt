@@ -556,6 +556,14 @@ class MainViewModel private constructor(
 
     private val mediaCloudActions get() = components.mediaCloudActions
 
+    /** 释放空间（图片级）：删除选中图片的本地文件、云端保留（不改相册级 RELEASED 意图）。 */
+    fun releaseSelectedImages(images: List<ImageItem>) {
+        mediaCloudActions.releaseImages(images) {
+            refreshCloudAlbumState()
+            refreshMedia(); loadAlbumData()
+        }
+    }
+
     /** 释放空间（相册级）：删本地文件、云端保留。 */
     fun releaseSpaceForAlbum(album: Album) {
         val locals = mediaContentManager.getImagesByAlbumId(album.id, SortConfig()).filterNot { it.isCloudOnly }

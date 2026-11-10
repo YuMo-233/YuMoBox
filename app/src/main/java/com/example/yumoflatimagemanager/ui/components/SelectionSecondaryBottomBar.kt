@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Download
@@ -77,6 +78,21 @@ fun SelectionSecondaryBottomBar(
                     onClick = {
                         onDismiss()
                         viewModel.downloadSelectedCloudImages(orderedSelected)
+                    }
+                )
+            }
+            // 释放空间（图片级）：选中项含"已下载的云关联图"时显示 —— 删本地、云端保留。
+            // 判据：非纯云（本地有文件）且该图所属相册已接入云端（否则释放会真的删掉本地唯一副本）。
+            val releasable = orderedSelected.filter { img ->
+                !img.isCloudOnly && viewModel.mediaContentManager.isAlbumNameCloudLinked(img.albumId)
+            }
+            if (releasable.isNotEmpty()) {
+                SelectionActionButton(
+                    icon = Icons.Default.CloudOff,
+                    label = "释放空间",
+                    onClick = {
+                        onDismiss()
+                        viewModel.releaseSelectedImages(releasable)
                     }
                 )
             }

@@ -133,6 +133,10 @@ class MediaContentManager(private val context: Context) {
             // 云端目录名集合（含已全部下载的相册，此时其云图列表已空）
             album.name in cloudAlbumNames
 
+    /** 按相册名判定是否已接入云端（供只有 albumId/name 的场景，如网格单元释放空间）。 */
+    fun isAlbumNameCloudLinked(name: String): Boolean =
+        name in cloudImagesByName.keys || name in cloudAlbumNames
+
     /** 清空云相册（未登录/关闭同步时）。 */
     fun clearCloudContent() {
         cloudAlbums = emptyList()

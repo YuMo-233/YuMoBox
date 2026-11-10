@@ -43,6 +43,44 @@ class MediaCloudActions(
     }
 
     /**
+     * 释放空间（**图片级**）：删除选中图片的本地文件、云端保留。
+     *
+     * 与相册级 [releaseSpace] 的区别：**不写相册级 RELEASED**——那是"整册不回拉"的意图；
+     * 单张释放只是腾空间，之后再打开该图应能重新下载。故只清 `downloadedIds/downloadedLocations`
+     * （否则刷新清单会当作"本地已有"跳过，图片既不本地也不云而彻底消失）。
+     */
+    fun releaseImages(images: List<ImageItem>, onDone: () -> Unit) {
+        val locals = images.filterNot { it.isCloudOnly }
+        if (locals.isEmpty()) {
+            Toast.makeText(context, "选中的图片本机没有文件可释放", Toast.LENGTH_SHORT).show()
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            var deleted = 0
+            for (img in locals) {
+                if (deleteLocal(img)) deleted++
+            }
+            // 清"已下载"记录：落点存 file://、此处为 content://，靠 pathKeyOf 归一（按路径不按名字）
+            val state = ConfigManager.readMediaSyncState()
+            val keyToRemote = state.downloadedLocations.entries
+                .associate { (rid, loc) -> CloudTagLinker.pathKeyOf(context, loc) to rid }
+            locals.forEach { img ->
+                val key = CloudTagLinker.pathKeyOf(context, img.uri.toString())
+                (img.remoteId ?: keyToRemote[key])?.let {
+                    state.downloadedIds.remove(it)
+                    state.downloadedLocations.remove(it)
+                }
+            }
+            ConfigManager.writeMediaSyncState(state)
+            withContext(Dispatchers.Main) {
+                Toast.makeText(context, "已释放 $deleted 张图片的本地文件（云端保留）", Toast.LENGTH_LONG).show()
+                onDone()
+            }
+            Log.i(TAG, "释放图片级：本地删除=$deleted 云端保留")
+        }
+    }
+
+    /**
      * 释放空间（相册级）：删除该相册的**本地文件**，云端保留，并标记相册 RELEASED。
      */
     fun releaseSpace(album: Album, localImages: List<ImageItem>, onDone: () -> Unit) {
