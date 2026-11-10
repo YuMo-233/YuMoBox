@@ -62,11 +62,25 @@ class MediaCloudRepository(
     private suspend fun applyCached(state: MediaSyncStateFile) = withContext(Dispatchers.Main) {
         val albums = mutableListOf<Album>()
         val imagesByAlbum = HashMap<String, List<ImageItem>>()
+        // 本地已有的"相册名/文件名"集合：上传后本地与云端同名文件都在，若不过滤会同一张图
+        // 既显示 local 又显示 cloud（真机实测：50 张变 100 项）。`downloadedIds` 只覆盖"下载侧"，
+        // 上传侧从不写它，故必须补这层按本地实存的判定。
+        val localKeys = if (mediaContentManager.allImages.isEmpty()) {
+            emptySet() // 本地媒体尚未加载完：退回只用 downloadedIds，避免把云端项全当"本地已有"误删
+        } else {
+            buildSet {
+                mediaContentManager.allImages.forEach { img ->
+                    val n = img.name ?: return@forEach
+                    add("${img.albumId}/$n")
+                }
+            }
+        }
         for (cached in state.albums.values) {
             val albumId = MediaCloudScanner.albumIdOf(cached.cloudDriveId)
-            // 跳过已按需下载到本机的图：本地已有真实文件，不再显示云占位（避免重复）
+            // 跳过本机已有同名的图：本地已有真实文件，不再显示云占位（避免重复）
             val images = cached.images
                 .filterNot { it.remoteId in state.downloadedIds }
+                .filterNot { "${cached.name}/${it.name}" in localKeys }
                 .map { MediaCloudScanner.toImageItem(it, cached.name) }
             imagesByAlbum[albumId] = images
             albums += Album(

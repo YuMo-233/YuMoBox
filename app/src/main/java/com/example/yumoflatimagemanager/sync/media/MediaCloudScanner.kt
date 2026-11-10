@@ -112,7 +112,9 @@ object MediaCloudScanner {
      */
     fun applyDelta(
         existing: Map<String, CachedCloudAlbum>,
-        delta: List<DriveItemDto>
+        delta: List<DriveItemDto>,
+        /** delta 作用域根（`album/` 目录自身）的 id；它会被 Graph 作为首项返回，需排除。 */
+        scopeRootId: String? = null
     ): Map<String, CachedCloudAlbum> {
         val result = LinkedHashMap<String, CachedCloudAlbum>()
         existing.forEach { (k, v) ->
@@ -125,6 +127,9 @@ object MediaCloudScanner {
         // 故不能以 folder==null 判定"不是目录"——否则删相册永远无效。删除按"id 命中已知相册"处理。
         for (item in delta) {
             val id = item.id ?: continue
+            // delta 作用域根（album/ 目录自身）不是相册：Graph 会把它作为首项返回，
+            // 若不排除，主页会多出一个 0 项的 "album" 相册（真机实测）。
+            if (id == scopeRootId) continue
             if (item.deleted != null) {
                 // 删除：id 命中已知相册 → 整册移除；命中已知文件所在相册 → 由第二遍处理
                 if (result.containsKey(id)) result.remove(id)

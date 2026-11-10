@@ -112,4 +112,46 @@ class MediaCloudScannerDeltaTest {
         )
         assertThat(merged).isEmpty()
     }
+
+    @Test
+    fun `deleted目录不返回folder facet也能整册移除`() {
+        // 真机回归：Graph 的删除项只有 id + deleted，没有 folder facet。
+        // 旧实现以 folder==null 判定"非目录"，导致删相册永远无效。
+        val existing = mapOf("F1" to album("F1", "旅行", img("I1", "a.jpg")))
+        val merged = MediaCloudScanner.applyDelta(
+            existing,
+            listOf(DriveItemDto(id = "F1", deleted = DeletedFacet(state = "deleted")))
+        )
+        assertThat(merged).isEmpty()
+    }
+
+    @Test
+    fun `作用域根目录被排除不当作相册`() {
+        // 真机回归：delta 作用于 album/ 时首项就是 album 目录自身；
+        // 若不排除，主页会多出一个 0 项的 "album" 相册。
+        val merged = MediaCloudScanner.applyDelta(
+            emptyMap(),
+            listOf(
+                folder("ROOT", "album"),
+                folder("F1", "旅行"),
+                file("I1", "a.jpg", "F1")
+            ),
+            scopeRootId = "ROOT"
+        )
+        assertThat(merged.keys).containsExactly("F1")
+    }
+
+    @Test
+    fun `删除项无父引用时按id全表移除`() {
+        val existing = mapOf(
+            "F1" to album("F1", "旅行", img("I1", "a.jpg"), img("I2", "b.jpg")),
+            "F2" to album("F2", "家人", img("I3", "c.jpg"))
+        )
+        val merged = MediaCloudScanner.applyDelta(
+            existing,
+            listOf(DriveItemDto(id = "I2", deleted = DeletedFacet(state = "deleted")))
+        )
+        assertThat(merged["F1"]!!.images.map { it.remoteId }).containsExactly("I1")
+        assertThat(merged["F2"]!!.images.map { it.remoteId }).containsExactly("I3")
+    }
 }

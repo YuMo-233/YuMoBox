@@ -231,8 +231,18 @@ object GraphClientManager {
         }
     }
 
-    /** delta 页结果：变更项 + 新的续链（null 表示本轮无更多）。 */
-    data class DeltaPage(val items: List<DriveItemDto>, val deltaLink: String?)
+    /**
+     * delta 页结果：变更项 + 新的续链（null 表示本轮无更多）+ 作用域根 id。
+     *
+     * `scopeRootId` = 请求的 `.../album:/delta` 那个目录自身的 driveItem id。Graph 会把它作为
+     * 首项返回（folder 项，name 就是末段名），它不是"已接入的相册"，调用方须排除，
+     * 否则主页会多出一个 0 项的根目录相册。
+     */
+    data class DeltaPage(
+        val items: List<DriveItemDto>,
+        val deltaLink: String?,
+        val scopeRootId: String? = null
+    )
 
     /**
      * delta 拉取 `{ROOT}/album` 子树**变更**（新增/更新/删除）。
@@ -279,7 +289,12 @@ object GraphClientManager {
                     nextUrl = null
                 }
             }
-            GraphResult.Ok(DeltaPage(collected, newDelta))
+            // 识别作用域根：本批 folder 项里，parentReference.id 不在本批 id 集合内的那个，
+            // 就是请求的 album/ 目录自身（它的父在 album 之外）。仅首轮全量时有此特征；
+            // 增量批次里若未出现则返回 null（缓存里已有正确集合，不需要它）。
+            val ids = collected.mapNotNull { it.id }.toSet()
+            val scopeRoot = collected.firstOrNull { it.folder != null && it.parentReference?.id !in ids }?.id
+            GraphResult.Ok(DeltaPage(collected, newDelta, scopeRoot))
         } catch (e: Exception) {
             GraphResult.Err(0, "delta 网络异常: ${e.message}", true)
         }

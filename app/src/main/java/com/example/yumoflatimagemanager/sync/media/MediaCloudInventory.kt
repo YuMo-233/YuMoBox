@@ -9,6 +9,7 @@ import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.GraphResult
 import com.example.yumoflatimagemanager.utils.SyncRoot
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -22,6 +23,12 @@ object MediaCloudInventory {
     private const val TAG = "MediaCloudInventory"
 
     /**
+     * 刷新互斥。**存在理由（真机实测）**：前台触发器、Worker、手动刷新可能并发调用；
+     * 两个 delta 请求同时跑会重复写缓存、并让 deltaLink 相互覆盖（后跑的用旧链）。串行化即可。
+     */
+    private val refreshMutex = kotlinx.coroutines.sync.Mutex()
+
+    /**
      * 拉云端清单写缓存（**delta 增量**）。
      *
      * 有 deltaLink → 只拉变更（增/改/删）并应用到现有缓存；
@@ -31,10 +38,11 @@ object MediaCloudInventory {
      * @return 是否成功刷新（false = 未登录 / config 关闭 / 网络失败，缓存保持不变）
      */
     suspend fun refresh(context: Context): Boolean = withContext(Dispatchers.IO) {
-        if (!ConfigManager.readCloudMediaSyncConfig().enabled) return@withContext false
+      refreshMutex.withLock {
+        if (!ConfigManager.readCloudMediaSyncConfig().enabled) return@withLock false
         val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
             Log.d(TAG, "未登录，跳过云端清单刷新")
-            return@withContext false
+            return@withLock false
         }
         val root = SyncRoot.ROOT_NAME
         val state = ConfigManager.readMediaSyncState()
@@ -51,12 +59,12 @@ object MediaCloudInventory {
                         is GraphResult.Ok -> full.value
                         is GraphResult.Err -> {
                             Log.w(TAG, "回退全量仍失败: ${full.code} ${full.message}")
-                            return@withContext false
+                            return@withLock false
                         }
                     }
                 } else {
                     Log.w(TAG, "delta 拉取失败: ${r.code} ${r.message}")
-                    return@withContext false
+                    return@withLock false
                 }
             }
         }
@@ -64,7 +72,7 @@ object MediaCloudInventory {
         // 首轮（原来无链）时现有缓存可能为空；有链时基于现有缓存做增量应用。
         // 注意：首轮 page.items 是"当前全量"，delta 应用逻辑对同一 id 会覆盖，等价重建。
         val base = if (hadDelta) state.albums else LinkedHashMap()
-        val merged = MediaCloudScanner.applyDelta(base, page.items)
+        val merged = MediaCloudScanner.applyDelta(base, page.items, page.scopeRootId)
         // 首轮若拿到的是"目录 + 文件"全量，applyDelta 已能重建；但目录项若未随文件同批返回，
         // 需保证目录也在（Graph 根 delta 会返回子树内所有项，含目录）。
 
@@ -84,5 +92,6 @@ object MediaCloudInventory {
                 "${state.albums.size} 个相册，共 ${state.albums.values.sumOf { it.images.size }} 张图"
         )
         true
+      }
     }
 }
