@@ -15,7 +15,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -207,7 +211,11 @@ enum class PrivacyButtonState {
 }
 
 /**
- * 底部菜单中的操作按钮组件
+ * 底部菜单中的操作按钮组件。
+ *
+ * **整块可点**：点击区域覆盖"图标 + 文字标签"两行。历史缺陷：点击语义只挂在 [IconButton]（仅图标），
+ * 文字标签是独立节点——点到文字不触发（`common_debug.md` 记为已知坑，且真人手指也常落在字上）。
+ * 修法：把 clickable/semantics 提到外层 [Column]，[IconButton] 改为纯展示（onClick = null）。
  */
 @Composable
 fun SelectionActionButton(
@@ -218,16 +226,18 @@ fun SelectionActionButton(
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        verticalArrangement = Arrangement.Center,
+        modifier = Modifier
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = label }
+            .padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
-        IconButton(
-            onClick = onClick,
-            modifier = Modifier.size(40.dp),
-            enabled = enabled
-        ) {
+        // 纯展示：点击由外层 Column 统一处理（整块可点），这里不再放可点控件
+        Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) {
             Icon(
                 icon,
-                contentDescription = label,
+                contentDescription = null, // 由外层 semantics 统一提供，避免重复节点
                 tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(24.dp)
             )
