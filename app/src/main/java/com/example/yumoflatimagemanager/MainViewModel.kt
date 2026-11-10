@@ -384,7 +384,13 @@ class MainViewModel private constructor(
      * 实例引用还没赋值，会直接抛 UninitializedPropertyAccessException。见 ADR 0023。
      */
     fun start() {
+        queuedStartCloudState() // 启动即读一次云意图状态（角标首帧就有值）
         startupCoordinator.initialize()
+    }
+
+    /** 启动时异步读一次云意图状态（读盘，避免阻塞主线程）。 */
+    private fun queuedStartCloudState() {
+        viewModelScope.launch(Dispatchers.IO) { refreshCloudAlbumState() }
     }
 
     // ==================== 相册数据加载（委托到 albumLoadManager，见 ADR 0022 ⑤2） ====================
@@ -531,6 +537,21 @@ class MainViewModel private constructor(
     /** 接入进行中进度（已处理, 总数）；null = 空闲。UI 据此把"接入云端"按钮变灰。 */
     val cloudAttachProgress get() = mediaCloudUploader.attachProgress
 
+    /**
+     * 云相册意图状态（albumDriveId/相册名 → PINNED/RELEASED），**可观察**。
+     *
+     * 此前 `localCloudState` 只存盘（`media_sync_state.json`），UI 读不到"当前值"——只能靠操作后
+     * 整体刷新，角标不会实时变。这里暴露成 StateFlow，[refreshCloudAlbumState] 在固定/释放/取消接入/
+     * 载入相册后刷新；图标据此画"已固定/已释放"。
+     */
+    internal val _cloudAlbumStateFlow = MutableStateFlow<Map<String, String>>(emptyMap())
+    val cloudAlbumStateFlow: StateFlow<Map<String, String>> = _cloudAlbumStateFlow
+
+    /** 从磁盘读一次本地云意图状态并推给 UI（固定/释放/取消接入后调用）。 */
+    internal fun refreshCloudAlbumState() {
+        _cloudAlbumStateFlow.value = ConfigManager.readMediaSyncState().localCloudState.toMap()
+    }
+
     // ==================== 云媒体动作：释放空间 / 删除云端（P2b） ====================
 
     private val mediaCloudActions get() = components.mediaCloudActions
@@ -538,17 +559,26 @@ class MainViewModel private constructor(
     /** 释放空间（相册级）：删本地文件、云端保留。 */
     fun releaseSpaceForAlbum(album: Album) {
         val locals = mediaContentManager.getImagesByAlbumId(album.id, SortConfig()).filterNot { it.isCloudOnly }
-        mediaCloudActions.releaseSpace(album, locals) { loadAlbumData() }
+        mediaCloudActions.releaseSpace(album, locals) {
+            refreshCloudAlbumState() // 意图状态变了，让角标实时变"已释放"
+            loadAlbumData()
+        }
     }
 
     /** 删除云端备份（取消接入），设置页云空间面板用。 */
     fun deleteCloudBackup(album: Album) {
-        mediaCloudActions.deleteCloudAlbum(album) { loadAlbumData() }
+        mediaCloudActions.deleteCloudAlbum(album) {
+            refreshCloudAlbumState()
+            loadAlbumData()
+        }
     }
 
     /** 固定到本机（相册级）：下载云端内容并持续保持。 */
     fun pinAlbumToDevice(album: Album) {
-        mediaCloudActions.pinAlbum(album) { refreshMedia(); loadAlbumData() }
+        mediaCloudActions.pinAlbum(album) {
+            refreshCloudAlbumState() // 变"已固定"角标
+            refreshMedia(); loadAlbumData()
+        }
     }
 
     /**
@@ -732,6 +762,7 @@ class MainViewModel private constructor(
                 ).show()
                 selectionManager.clearSelection()
                 selectionManager.toggleSelectionMode()
+                refreshCloudAlbumState()
                 loadAlbumData()
             }
         }

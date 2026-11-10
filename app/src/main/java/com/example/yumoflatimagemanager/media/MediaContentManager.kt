@@ -67,6 +67,10 @@ class MediaContentManager(private val context: Context) {
     // 云相册名 → 其云图列表。本地有同名相册时，详情页按本地相册名也能取到云图（混合态）。
     private var cloudImagesByName: Map<String, List<ImageItem>> = emptyMap()
 
+    // 云端"album/" 下存在的相册目录名集合（**与云图是否已下载无关**）。
+    // 用于 isCloudLinked：已接入但全部已下载的相册，其云图列表为空，只有这个集合能证明"它在云端"。
+    private var cloudAlbumNames: Set<String> = emptySet()
+
     /**
      * 全部云图（未下载，纯云态）的扁平列表。供"所有"聚合相册与标签虚拟相册并入（阶段二 T2）。
      * **不并入 [allImages]**——那会污染 20+ 个"本地媒体"消费方（计数、扫描、封面缓存等）。
@@ -91,6 +95,7 @@ class MediaContentManager(private val context: Context) {
         cloudAlbums = merged
         cloudImagesByAlbum = imagesByAlbumId
         cloudImagesByName = byName
+        cloudAlbumNames = cloudAlbumList.map { it.name }.toSet()
         allCloudImages = imagesByAlbumId.values.flatten()
         // 云相册并入主页列表（scanAlbums 只在本地媒体变化时跑，不会带上云相册，故此处补充）
         albums = albums.filterNot { it.type == AlbumType.CLOUD } + merged
@@ -114,15 +119,26 @@ class MediaContentManager(private val context: Context) {
         }
     }
 
-    /** 该相册是否与云端有关联（纯云相册，或本地同名相册已被接入过云端）。 */
+    /**
+     * 该相册是否与云端有关联（纯云相册，或本地同名相册已被接入过云端）。
+     *
+     * **判据是"云端存在同名目录"，不是"有未下载的云图"**：已接入但**全部已下载**的相册，
+     * 其云图列表为空（下载后从云清单过滤掉），若按云图列表判会被误判成"未接入"，
+     * 导致"固定到本机/释放空间"菜单与云角标都不出现（真机实测）。
+     */
     fun isCloudLinked(album: Album): Boolean =
-        album.type == AlbumType.CLOUD || album.name in cloudImagesByName.keys
+        album.type == AlbumType.CLOUD ||
+            album.cloudDriveId != null ||
+            album.name in cloudImagesByName.keys ||
+            // 云端目录名集合（含已全部下载的相册，此时其云图列表已空）
+            album.name in cloudAlbumNames
 
     /** 清空云相册（未登录/关闭同步时）。 */
     fun clearCloudContent() {
         cloudAlbums = emptyList()
         cloudImagesByAlbum = emptyMap()
         cloudImagesByName = emptyMap()
+        cloudAlbumNames = emptySet()
         allCloudImages = emptyList()
         albums = albums.filterNot { it.type == AlbumType.CLOUD }
     }

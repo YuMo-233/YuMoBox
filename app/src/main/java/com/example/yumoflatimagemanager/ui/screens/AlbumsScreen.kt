@@ -56,6 +56,22 @@ fun AlbumsScreen(
     modifier: Modifier = Modifier
 ) {
     val showRenameDialog = remember { mutableStateOf(false) }
+    // 云状态角标：意图状态（PINNED/RELEASED，可观察）+ 相册内本地/云图计数 → 画角标
+    val cloudAlbumState by viewModel.cloudAlbumStateFlow.collectAsState()
+    fun badgeFor(a: Album): com.example.yumoflatimagemanager.ui.components.MediaCloudBadge? {
+        // 是否已接入云端：用 isCloudLinked（看云端目录名集合，而非 cloudDriveId/云图列表）
+        val linked = a.type == AlbumType.CLOUD || viewModel.mediaContentManager.isCloudLinked(a)
+        if (!linked) return null
+        val items = viewModel.mediaContentManager.getImagesByAlbumId(
+            a.id, com.example.yumoflatimagemanager.data.SortConfig()
+        )
+        val cloudCount = items.count { it.isCloudOnly }
+        val localCount = items.size - cloudCount
+        val stateKey = a.cloudDriveId ?: a.name
+        return com.example.yumoflatimagemanager.ui.components.badgeForAlbum(
+            a, localCount, cloudCount, cloudAlbumState[stateKey], isLinked = linked
+        )
+    }
     val albumToRename = remember { mutableStateOf<Album?>(null) }
     // “更多”浮层展开状态
     val moreExpanded = remember { mutableStateOf(false) }
@@ -211,7 +227,8 @@ fun AlbumsScreen(
                         onAlbumLongClick = onAlbumLongClick,
                         isSelectionMode = isSelectionMode,
                         isSelected = isAlbumSelected(it),
-                        allAlbumCoverImages = if (it.id == "all") allAlbumCoverImages.value else null
+                        allAlbumCoverImages = if (it.id == "all") allAlbumCoverImages.value else null,
+                        cloudBadge = badgeFor(it)
                     )
                 }
 
@@ -243,7 +260,8 @@ fun AlbumsScreen(
                         onAlbumSelect = onAlbumSelect,
                         onAlbumLongClick = onAlbumLongClick,
                         isSelectionMode = isSelectionMode,
-                        isSelected = isAlbumSelected(it)
+                        isSelected = isAlbumSelected(it),
+                        cloudBadge = badgeFor(it)
                     )
                 }
 

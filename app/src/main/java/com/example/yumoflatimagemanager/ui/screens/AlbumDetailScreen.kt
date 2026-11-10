@@ -246,6 +246,16 @@ fun AlbumDetailScreen(
                             },
                             movedImageNames = viewModel.movedImageNames,
                             movingInPlaceImageIds = viewModel.movingInPlaceImageIds,
+                            // 云状态角标：仅联机（未下载云图）/ 本地可用 / 已固定
+                            cloudBadgeProvider = { img ->
+                                val albumState = viewModel.selectedAlbum?.let { alb ->
+                                    val key = alb.cloudDriveId ?: alb.name
+                                    viewModel.cloudAlbumStateFlow.value[key]
+                                }
+                                com.example.yumoflatimagemanager.ui.components.badgeForImage(
+                                    img, cloudStateOfAlbum = albumState
+                                )
+                            },
                             tagFlashGreen = viewModel.tagFlashGreen,
                             tagFlashRed = viewModel.tagFlashRed
                         )

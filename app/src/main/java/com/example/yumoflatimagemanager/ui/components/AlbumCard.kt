@@ -35,7 +35,9 @@ fun AlbumCard(
     onAlbumLongClick: (Album) -> Boolean,
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
-    allAlbumCoverImages: List<ImageItem>? = null
+    allAlbumCoverImages: List<ImageItem>? = null,
+    /** 云状态角标（阶段二）。null = 不画（纯本地未接入相册）。 */
+    cloudBadge: MediaCloudBadge? = null
 ) {
     var imageLoadError by remember { mutableStateOf(false) }
     val hapticFeedback = LocalHapticFeedback.current
@@ -163,6 +165,16 @@ fun AlbumCard(
                         contentDescription = album.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                // 云状态角标（左下，避开右上"私"角标）：仅联机/本地可用/固定/混合
+                if (cloudBadge != null) {
+                    CloudStatusBadge(
+                        badge = cloudBadge,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(6.dp)
                     )
                 }
 

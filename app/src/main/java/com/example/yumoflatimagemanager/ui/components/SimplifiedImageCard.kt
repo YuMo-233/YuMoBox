@@ -114,6 +114,7 @@ fun SimplifiedImageCard(
     onPreviewClick: ((ImageItem) -> Unit)? = null, // 预览按钮点击回调
     showMovedBadge: Boolean = false, // 显示移动角标
     showMovingSpinner: Boolean = false, // 显示"移动中"旋转圈（原地移动期间）
+    cloudBadge: MediaCloudBadge? = null, // 云状态角标（阶段二）：仅联机/本地可用/固定
     flashColor: Color? = null, // 边框闪烁颜色（绿=新增，红=已存在）
     modifier: Modifier = Modifier
 ) {
@@ -332,6 +333,17 @@ fun SimplifiedImageCard(
                     strokeWidth = 1.5.dp
                 )
             }
+        }
+
+        // 云状态角标 - 左下角（避开右上"已移动"，右下"预览"）
+        if (cloudBadge != null) {
+            CloudStatusBadge(
+                badge = cloudBadge,
+                sizeDp = 16,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(4.dp)
+            )
         }
 
         // 移动标记角标 - 右上角，回车箭头图标

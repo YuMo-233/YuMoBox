@@ -47,10 +47,14 @@ object GraphClientManager {
     private const val DEFAULT_SELECT =
         "?\$select=name,size,eTag,lastModifiedDateTime,id,folder,file&\$top=200"
 
-    /** 云媒体列目录查询：额外带缩略图与客户端文件系统时间。 */
+    /**
+     * 云媒体列目录查询：只取同步需要的字段 + 客户端文件系统时间（保序用）。
+     *
+     * **不再带 `$expand=thumbnails`**：该字段全代码无消费方（缩略图走 `downloadThumbnail` 按 id 现拉），
+     * 白拉会让每页响应显著变大、拉长列目录耗时（真机实测因此触发 readTimeout）。删掉即提速。
+     */
     private const val EXPANDED_SELECT =
-        "?\$select=name,size,eTag,cTag,lastModifiedDateTime,id,file,folder,fileSystemInfo" +
-            "&\$expand=thumbnails&\$top=200"
+        "?\$select=name,size,eTag,cTag,lastModifiedDateTime,id,file,folder,fileSystemInfo&\$top=200"
 
     /** upload session 分片大小：320 KiB 的整数倍（取 5 MiB），单片 < 60 MiB。 */
     private const val CHUNK_SIZE = 5 * 1024 * 1024
