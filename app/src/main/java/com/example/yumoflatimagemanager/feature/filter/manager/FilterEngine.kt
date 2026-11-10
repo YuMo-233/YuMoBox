@@ -32,7 +32,12 @@ class FilterEngine(
     private val reconcilerMediaProvider: () -> List<ImageItem>,
     private val currentResultProvider: () -> List<ImageItem>,
     private val onResult: (List<ImageItem>) -> Unit,
-    private val onFilteringChanged: (Boolean) -> Unit
+    private val onFilteringChanged: (Boolean) -> Unit,
+    /**
+     * 疑似云图回调（阶段二 T6）：云图的大小落在标签候选尺寸内、但因无 cloudId 且算不出内容哈希
+     * 而**无法判定归属**。这些**不算正式成员**，单独交给 UI 做"疑似"分区展示。空列表表示无。
+     */
+    private val onSuspectedChanged: (List<ImageItem>) -> Unit = {}
 ) {
     /** 过滤缓存键，避免重复计算 */
     private var lastFilterState: String = ""
@@ -99,8 +104,22 @@ class FilterEngine(
                         )
                     }.onFailure { Log.w("MainViewModel", "地址校准失败（筛选继续，用现有地址）", it) }
 
+                    // 云图门牌号补登记：只对"已下载落点仍在当前列表"的已知一一对应补 cloudId 槽
+                    // （禁名/禁大小猜，见 CloudTagLinker）。让先前下载的图在标签档案里补齐云图槽。
+                    runCatching {
+                        com.example.yumoflatimagemanager.sync.media.CloudTagLinker
+                            .backfillKnownLocal(context, current)
+                    }.onFailure { Log.w("MainViewModel", "云图门牌号补登记失败（筛选继续）", it) }
+
                     // 执行过滤计算
                     computeFilteredImages(current, filters, excludes)
+                }
+
+                // 疑似云图（不改正式结果）：仅在有激活过滤时计算——无法判定的云图不该"消失得无声无息"
+                val suspected: List<ImageItem> = if (hasActiveFilter) {
+                    gatherSuspectedCloud(current, filters, excludes)
+                } else {
+                    emptyList()
                 }
 
                 // 诊断日志：筛选输出条数（便于排查"标签筛不出图/筛出不该有的图"）
@@ -124,6 +143,7 @@ class FilterEngine(
                         }
                     }
                     onResult(finalResult)
+                    onSuspectedChanged(suspected)
                     lastFilterState = currentFilterState
                     onFilteringChanged(false)
                 }
@@ -437,6 +457,25 @@ class FilterEngine(
         return map
     }
 
+    /** 集合疑似云图：无法判定归属、但大小与候选尺寸相符的云图（阶段二 T6）。 */
+    private suspend fun gatherSuspectedCloud(
+        current: List<ImageItem>,
+        filters: Set<Long>,
+        excludes: Set<Long>
+    ): List<ImageItem> {
+        if (filters.isEmpty()) return emptyList() // 仅排除模式无"疑似"语义
+        val allTags = TagFileManager.getAllTags()
+        val positiveFilters = filters.filter { it != -1L }
+        if (positiveFilters.isEmpty()) return emptyList()
+        val effectiveTagIds = positiveFilters.flatMap { tagId ->
+            tagRepo.getDescendantTagIds(tagId) + tagId
+        }.toSet()
+        val candidateSizes = collectCandidateSizes(effectiveTagIds, allTags).first
+        if (candidateSizes.isEmpty()) return emptyList()
+        val cloudItems = current.filter { it.isCloudOnly }
+        return suspectedCloudOf(cloudItems, candidateSizes)
+    }
+
     /** 筛选过程的统计（诊断用：预筛跳过了多少条、真正算了多少身份、内存不足跳过多少条） */
     internal class FilterStats {
         var prefilterSkipped = 0
@@ -459,6 +498,22 @@ class FilterEngine(
     }
 
     companion object {
+        /**
+         * 纯函数：从云图里挑出"疑似属于该标签"的项。
+         *
+         * 判定：云图大小**命中**候选尺寸集（大小上不能排除）、且其 uri 是合成云图协议（无 cloudId 地址，
+         * 不可算内容哈希）。这些无法确认，**不是正式成员**，只作疑似展示。
+         * 大小 <= 0（未知）不判疑似——无从谈起。
+         */
+        internal fun suspectedCloudOf(
+            cloudItems: List<ImageItem>,
+            candidateSizes: Set<Long>
+        ): List<ImageItem> = cloudItems.filter { item ->
+            item.isCloudOnly &&
+                item.size > 0 &&
+                item.size in candidateSizes
+        }
+
         /**
          * 收集候选尺寸与残缺身份条数（纯函数，便于单测锁定 ADR 0010 的"残缺身份不参与候选"）。
          * @return first = 完整身份的候选尺寸集合；second = 缺尺寸的残缺身份条数

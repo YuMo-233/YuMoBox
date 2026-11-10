@@ -105,6 +105,12 @@ class MediaCloudActions(
                                 context, android.net.Uri.fromFile(sink), img.captureMillis
                             )
                         }
+                        // 登记云图门牌号（内容哈希关联），释放空间后标签不丢。size 用云端原始字节。
+                        CloudTagLinker.linkLocalToRemote(
+                            context, android.net.Uri.fromFile(sink), img.remoteId,
+                            isVideo = img.isVideo, size = img.size
+                        )
+                        CloudTagLinker.rememberDownloadLocation(img.remoteId, android.net.Uri.fromFile(sink))
                         val s2 = ConfigManager.readMediaSyncState()
                         s2.downloadedIds.remove(img.remoteId)
                         ConfigManager.writeMediaSyncState(s2)

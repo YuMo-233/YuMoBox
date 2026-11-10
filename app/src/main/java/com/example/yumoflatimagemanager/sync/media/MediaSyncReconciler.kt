@@ -84,7 +84,8 @@ class MediaSyncReconciler(
                             if (uploadOne(token, root, albumName, img)) uploaded++
                         }
                         is MediaSyncPlanner.Plan.Download -> {
-                            if (downloadOne(token, albumName, action.name, action.remoteId, action.remoteCaptureMillis)) {
+                            val remoteSize = remoteByName[action.name]?.size ?: 0L
+                            if (downloadOne(token, albumName, action.name, action.remoteId, action.remoteCaptureMillis, remoteSize)) {
                                 downloaded++
                             }
                         }
@@ -130,6 +131,8 @@ class MediaSyncReconciler(
                             token, id, createdDateTime = GraphClientManager.mtimeMillisToIso(img.captureTime)
                         )
                     }
+                    // 登记云图门牌号（内容哈希关联），释放空间后标签不丢
+                    CloudTagLinker.linkLocalToRemote(context, img.uri, id, img.isVideo, img.size)
                 }
                 true
             }
@@ -141,7 +144,7 @@ class MediaSyncReconciler(
     }
 
     private suspend fun downloadOne(
-        token: String, albumName: String, name: String, remoteId: String, captureMillis: Long
+        token: String, albumName: String, name: String, remoteId: String, captureMillis: Long, remoteSize: Long
     ): Boolean {
         val albumDir = File(FileOperationManager.getAlbumPhysicalPath(context, albumName, false)).apply { mkdirs() }
         val sink = File(albumDir, name)
@@ -150,6 +153,12 @@ class MediaSyncReconciler(
                 if (captureMillis > 0) {
                     TimeMetadataUpdater.updateTakenTimeWithExif(context, Uri.fromFile(sink), captureMillis)
                 }
+                // 登记云图门牌号（内容哈希关联），释放空间后标签不丢。size 用云端原始字节（非写 EXIF 后的本地字节）。
+                CloudTagLinker.linkLocalToRemote(
+                    context, Uri.fromFile(sink), remoteId, isVideo = false,
+                    size = if (remoteSize > 0) remoteSize else sink.length()
+                )
+                CloudTagLinker.rememberDownloadLocation(remoteId, Uri.fromFile(sink))
                 // 本地已有真实文件：清 downloadedIds（避免被当云占位再次显示）
                 val state = ConfigManager.readMediaSyncState()
                 state.downloadedIds.remove(remoteId)

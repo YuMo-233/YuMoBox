@@ -75,4 +75,55 @@ class CloudAlbumMergeTest {
         assertTrue(mcm.cloudAlbums.isEmpty())
         assertTrue(mcm.albums.none { it.type == AlbumType.CLOUD })
     }
+
+    // ==================== 聚合视图含云图（阶段二 T2） ====================
+
+    @Test
+    fun `allCloudImages 扁平化全部云图`() {
+        val mcm = MediaContentManager(context)
+        mcm.setCloudContent(
+            listOf(
+                Album(id = "cloud_F1", name = "旅行", coverImage = 0, count = 1, type = AlbumType.CLOUD, cloudDriveId = "F1"),
+                Album(id = "cloud_F2", name = "家人", coverImage = 0, count = 1, type = AlbumType.CLOUD, cloudDriveId = "F2")
+            ),
+            mapOf(
+                "cloud_F1" to listOf(cloudImage("I1", "旅行")),
+                "cloud_F2" to listOf(cloudImage("I2", "家人"))
+            )
+        )
+        assertEquals(2, mcm.allCloudImages.size)
+    }
+
+    @Test
+    fun `所有聚合相册含云图`() {
+        val mcm = MediaContentManager(context)
+        mcm.setCloudContent(
+            listOf(Album(id = "cloud_F1", name = "旅行", coverImage = 0, count = 1, type = AlbumType.CLOUD, cloudDriveId = "F1")),
+            mapOf("cloud_F1" to listOf(cloudImage("I1", "旅行")))
+        )
+        val all = mcm.getImagesByAlbumId("all", SortConfig())
+        assertTrue(all.any { it.isCloudOnly && it.remoteId == "I1" })
+    }
+
+    @Test
+    fun `媒体uri集合含云图`() {
+        val mcm = MediaContentManager(context)
+        mcm.setCloudContent(
+            listOf(Album(id = "cloud_F1", name = "旅行", coverImage = 0, count = 1, type = AlbumType.CLOUD, cloudDriveId = "F1")),
+            mapOf("cloud_F1" to listOf(cloudImage("I1", "旅行")))
+        )
+        assertTrue(mcm.mediaUriSet.contains(CloudUri.of("I1").toString()))
+    }
+
+    @Test
+    fun `removeCloudImage 同步减少 allCloudImages 与所有计数`() {
+        val mcm = MediaContentManager(context)
+        mcm.setCloudContent(
+            listOf(Album(id = "cloud_F1", name = "旅行", coverImage = 0, count = 2, type = AlbumType.CLOUD, cloudDriveId = "F1")),
+            mapOf("cloud_F1" to listOf(cloudImage("I1", "旅行"), cloudImage("I2", "旅行")))
+        )
+        mcm.removeCloudImage("I1")
+        assertEquals(1, mcm.allCloudImages.size)
+        assertTrue(mcm.allCloudImages.none { it.remoteId == "I1" })
+    }
 }

@@ -60,10 +60,13 @@ class CloudSyncProbeActivity : Activity() {
             try {
                 when (mode) {
                     "seed" -> seedAlbum()
+                    "seedTwoAlbums" -> seedTwoAlbums()
                     "cleanAlbum" -> cleanAlbum()
                     "listAlbum" -> listAlbum()
                     "renameAlbum" -> renameAlbum()
                     "dumpOrder" -> dumpAlbumOrder()
+                    "dumpAlbums" -> dumpAllAlbums()
+                    "dumpTagFilter" -> dumpTagFilter()
                     else -> runProbe()
                 }
             } catch (e: Exception) {
@@ -72,6 +75,100 @@ class CloudSyncProbeActivity : Activity() {
                 finish()
             }
         }
+    }
+
+    /**
+     * 播种**两个**云相册，各 N 张（默认 6），createdDateTime **交错**且含同秒并列，
+     * 用于验证"两个相册同时存在时，A 端上传、B 端下载后排序是否逐张一致"。
+     * 参数：albumA/albumB（相册名）、count（每册张数，默认 6）。
+     */
+    private suspend fun seedTwoAlbums() {
+        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
+            Log.e(TAG, "[RESULT] seed2=FAIL 未登录"); return
+        }
+        val root = SyncRoot.ROOT_NAME
+        val albumA = intent.getStringExtra("albumA") ?: "ProbeA"
+        val albumB = intent.getStringExtra("albumB") ?: "ProbeB"
+        val count = intent.getStringExtra("count")?.toIntOrNull() ?: 6
+        GraphClientManager.ensureFolder(token, "", root)
+        GraphClientManager.ensureFolder(token, root, "album")
+        GraphClientManager.ensureFolder(token, "$root/album", albumA)
+        GraphClientManager.ensureFolder(token, "$root/album", albumB)
+
+        // 交错时间：A 用偶数分钟、B 用奇数分钟；末尾两三张故意同秒，压测并列的文件名 tie-break。
+        // 基准时刻固定（避免 Date() 抖动），从 2021-01-01T00:00:00Z 起。
+        val base = java.time.Instant.parse("2021-01-01T00:00:00Z")
+        fun isoOf(i: Int) = base.plusSeconds(i * 60L).toString()
+        fun isoSameSecond(i: Int) = base.plusSeconds(600L).toString() // 固定时刻，制造同秒
+
+        for ((albumName, parity) in listOf(albumA to 0, albumB to 1)) {
+            for (i in 0 until count) {
+                val name = "p_${parity}_$i.png"
+                val path = "$root/album/$albumName/$name"
+                if (GraphClientManager.uploadSmallFile(token, path, tinyPng(i)) !is GraphResult.Ok) {
+                    Log.w(TAG, "上传失败 $name"); continue
+                }
+                val id = listByName(token, "$root/album/$albumName", name) ?: continue
+                val iso = if (i >= count - 2) isoSameSecond(i) else isoOf(parity + i * 2)
+                raw("PATCH", "https://graph.microsoft.com/v1.0/me/drive/items/$id", token,
+                    """{"fileSystemInfo":{"createdDateTime":"$iso"}}""")
+                Log.i(TAG, "[STAGE] seed2 $albumName/$name created=$iso")
+            }
+        }
+        Log.i(TAG, "[RESULT] seed2=OK A=$albumA B=$albumB count=$count")
+    }
+
+    /**
+     * 导出**全部相册**（本地 + 云）按 App 排序规则得到的内存顺序，逐行 `[ORDER] 相册名 序号 文件名`。
+     * 走 [com.example.yumoflatimagemanager.media.MediaContentManager]（含云图），而非只读本地 MediaStore。
+     * 用于两端各跑一次、逐行 diff 验证排序一致。
+     */
+    private suspend fun dumpAllAlbums() {
+        val mcm = com.example.yumoflatimagemanager.media.MediaContentManager(this)
+        mcm.loadAllMedia()
+        com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(this, mcm).refresh()
+        var total = 0
+        for (album in mcm.albums) {
+            val imgs = mcm.getImagesByAlbumId(album.id, album.sortConfig)
+            imgs.forEachIndexed { i, img ->
+                Log.i(TAG, "[ORDER] ${album.name}|$i|${img.name}|${if (img.isCloudOnly) "cloud" else "local"}")
+            }
+            total += imgs.size
+        }
+        Log.i(TAG, "[RESULT] dumpAlbums albums=${mcm.albums.size} total=$total")
+    }
+
+    /**
+     * 导出某标签过滤后的顺序（含云图），逐行 `[ORDER] tag:<id>|序号|文件名`。
+     * 用与 App 同一套三段式（[com.example.yumoflatimagemanager.feature.filter.manager.FilterEngine.filterByTags]）。
+     */
+    private suspend fun dumpTagFilter() {
+        val tagId = intent.getStringExtra("tagId")?.toLongOrNull() ?: run {
+            Log.e(TAG, "[RESULT] dumpTagFilter=FAIL 缺 tagId"); return
+        }
+        val mcm = com.example.yumoflatimagemanager.media.MediaContentManager(this)
+        mcm.loadAllMedia()
+        com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(this, mcm).refresh()
+
+        val db = com.example.yumoflatimagemanager.data.local.AppDatabase.get(this)
+        val tagRepo = com.example.yumoflatimagemanager.data.repo.FileTagRepositoryImpl(db.tagDao(), this)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val engine = com.example.yumoflatimagemanager.feature.filter.manager.FilterEngine(
+            context = this, scope = scope, tagRepo = tagRepo,
+            selectionManager = com.example.yumoflatimagemanager.ui.SelectionManagerImpl(),
+            imagesProvider = { mcm.allImages + mcm.allVideos + mcm.allCloudImages },
+            activeFilterIdsProvider = { setOf(tagId) },
+            excludedIdsProvider = { emptySet() },
+            reconcilerMediaProvider = { mcm.allImages + mcm.allVideos + mcm.allPrivateImages },
+            currentResultProvider = { emptyList() },
+            onResult = {}, onFilteringChanged = {}
+        )
+        val base = mcm.allImages + mcm.allVideos + mcm.allCloudImages
+        val matched = engine.filterByTags(base, setOf(tagId))
+        matched.forEachIndexed { i, img ->
+            Log.i(TAG, "[ORDER] tag:$tagId|$i|${img.name}|${if (img.isCloudOnly) "cloud" else "local"}")
+        }
+        Log.i(TAG, "[RESULT] dumpTagFilter tag=$tagId matched=${matched.size} base=${base.size}")
     }
 
     /**

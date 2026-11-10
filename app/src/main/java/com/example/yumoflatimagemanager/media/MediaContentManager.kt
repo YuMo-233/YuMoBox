@@ -46,6 +46,8 @@ class MediaContentManager(private val context: Context) {
             allImages.forEach { add(it.uri.toString()) }
             allVideos.forEach { add(it.uri.toString()) }
             allPrivateImages.forEach { add(it.uri.toString()) }
+            // 云图（未下载）也在展示池里，封面成员校验要认它们（阶段二 T2）
+            cloudImagesByAlbum.values.forEach { list -> list.forEach { add(it.uri.toString()) } }
         }
     }
     val mediaUriSet: Set<String> get() = mediaUriSetState.value
@@ -66,6 +68,13 @@ class MediaContentManager(private val context: Context) {
     private var cloudImagesByName: Map<String, List<ImageItem>> = emptyMap()
 
     /**
+     * 全部云图（未下载，纯云态）的扁平列表。供"所有"聚合相册与标签虚拟相册并入（阶段二 T2）。
+     * **不并入 [allImages]**——那会污染 20+ 个"本地媒体"消费方（计数、扫描、封面缓存等）。
+     */
+    var allCloudImages: List<ImageItem> by mutableStateOf(emptyList())
+        private set
+
+    /**
      * 由 [com.example.yumoflatimagemanager.sync.media.MediaCloudRepository] 在云端清单刷新后调用。
      *
      * 合并规则：云端目录名与某本地相册同名时，**不新增云卡片**——本地那张卡即代表"混合态"，
@@ -82,8 +91,27 @@ class MediaContentManager(private val context: Context) {
         cloudAlbums = merged
         cloudImagesByAlbum = imagesByAlbumId
         cloudImagesByName = byName
+        allCloudImages = imagesByAlbumId.values.flatten()
         // 云相册并入主页列表（scanAlbums 只在本地媒体变化时跑，不会带上云相册，故此处补充）
         albums = albums.filterNot { it.type == AlbumType.CLOUD } + merged
+        // "所有"聚合相册的计数与封面纳入云图（阶段二 T2）；封面本地优先，无本地封面时用首张云图合成 uri
+        updateAllAlbumForCloud()
+    }
+
+    /**
+     * 把"所有"聚合相册的 count/coverUri 更新为"本地 + 云图"。
+     * 只在 [setCloudContent] 后调用（cloud 变化触发）；本地媒体重扫时 [scanAlbums] 会重建"所有"。
+     */
+    private fun updateAllAlbumForCloud() {
+        if (allCloudImages.isEmpty()) return
+        val localCount = allImages.size + allVideos.size
+        albums = albums.map { album ->
+            if (album.id != "all") album
+            else album.copy(
+                count = localCount + allCloudImages.size,
+                coverUri = album.coverUri ?: allCloudImages.firstOrNull()?.uri
+            )
+        }
     }
 
     /** 该相册是否与云端有关联（纯云相册，或本地同名相册已被接入过云端）。 */
@@ -95,6 +123,7 @@ class MediaContentManager(private val context: Context) {
         cloudAlbums = emptyList()
         cloudImagesByAlbum = emptyMap()
         cloudImagesByName = emptyMap()
+        allCloudImages = emptyList()
         albums = albums.filterNot { it.type == AlbumType.CLOUD }
     }
 
@@ -120,7 +149,13 @@ class MediaContentManager(private val context: Context) {
         cloudAlbums = cloudAlbums.map { a ->
             if (a.id == removedFrom) a.copy(count = changed[removedFrom]?.size ?: 0) else a
         }
+        allCloudImages = changed.values.flatten()
         albums = albums.filterNot { it.type == AlbumType.CLOUD } + cloudAlbums
+        // "所有"聚合相册的计数随云图减少（占位已被本地真实文件取代）
+        albums = albums.map { album ->
+            if (album.id == "all") album.copy(count = allImages.size + allVideos.size + allCloudImages.size)
+            else album
+        }
     }
 
     // 媒体变化监听器
@@ -307,13 +342,15 @@ class MediaContentManager(private val context: Context) {
         val scannedAlbums = MediaManager.scanMediaFolders(context, allMediaItems)
         
         // 创建"所有"相册 - 使用 MediaCoverHelper 获取最佳封面
-        val (allCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, allMediaItems, SortConfig())
+        // 计数与封面纳入云图（阶段二 T2）：本地为空时退回首张云图合成 uri，保证"所有"不空封面
+        val (localCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, allMediaItems, SortConfig())
+        val allCoverUri = localCoverUri ?: allCloudImages.firstOrNull()?.uri
         val allAlbum = Album(
             id = "all",
             name = "所有",
             coverImage = R.drawable.ic_launcher_foreground,
             coverUri = allCoverUri,
-            count = allMediaItems.size,
+            count = allMediaItems.size + allCloudImages.size,
             type = AlbumType.MAIN,
             sortConfig = SortConfig()
         )
@@ -420,7 +457,8 @@ class MediaContentManager(private val context: Context) {
         val allMediaItems = allImages + allVideos
         
         val filteredImages = when (albumId) {
-            "all" -> allMediaItems + allPrivateImages
+            // "所有"聚合相册 = 本地（图+视频+私密） + 云图（阶段二 T2）
+            "all" -> allMediaItems + allPrivateImages + allCloudImages
             "video" -> allVideos + allPrivateImages.filter { it.isVideo }
             "screenshots" -> {
                 val normal = allMediaItems.filter { item ->

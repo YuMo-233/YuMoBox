@@ -55,7 +55,8 @@ internal class MainComponents(
         },
         currentResultProvider = { vm._filteredImagesFlow.value },
         onResult = { result -> vm._filteredImagesFlow.value = result },
-        onFilteringChanged = { filtering -> vm._isFiltering.value = filtering }
+        onFilteringChanged = { filtering -> vm._isFiltering.value = filtering },
+        onSuspectedChanged = { suspected -> vm._suspectedCloudImages.value = suspected }
     )
 
     // 标签结构缓存 + 封面

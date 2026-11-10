@@ -99,6 +99,12 @@ class MediaCloudUploader(
                                     createdDateTime = GraphClientManager.mtimeMillisToIso(img.captureTime)
                                 )
                             }
+                            // 登记云图门牌号：本机有真实文件，用内容哈希关联，日后释放空间标签不丢
+                            if (id != null) {
+                                CloudTagLinker.linkLocalToRemote(
+                                    context, img.uri, id, img.isVideo, img.size
+                                )
+                            }
                             existing.add(name)
                             uploaded++
                         }

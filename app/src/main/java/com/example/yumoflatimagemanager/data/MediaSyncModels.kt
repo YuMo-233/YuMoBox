@@ -61,7 +61,15 @@ data class MediaSyncStateFile(
      * 已按需下载到本机的云图 id 集合。刷新云清单时跳过它们，避免与本地文件重复出现。
      * 也是"这个 cloudId 已经落地"的判据（P2 上传去重可复用）。
      */
-    var downloadedIds: MutableSet<String> = mutableSetOf()
+    var downloadedIds: MutableSet<String> = mutableSetOf(),
+    /**
+     * remoteId → 本机下载落点（MediaStore uri 或 file:// 路径）。
+     *
+     * 用途：**过滤启动时的 cloudId 补登记**。`downloadedIds` 只存 id、不存落点，刷新后本地
+     * [com.example.yumoflatimagemanager.data.ImageItem] 的 remoteId 为空，无从补登；此表让"已知对应"
+     * 真正可用（仅一一对应，不按名/大小猜）。与 [downloadedIds] 同步维护。
+     */
+    var downloadedLocations: MutableMap<String, String> = mutableMapOf()
 )
 
 /** 媒体同步的开关配置（持久化到 `media_sync.json`，不进上传白名单）。 */

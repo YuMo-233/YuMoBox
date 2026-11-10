@@ -44,7 +44,12 @@ import java.util.concurrent.atomic.AtomicLong
 class TagViewModelNew(
     private val context: Context,
     private val mediaContentManager: MediaContentManager,
-    tagRepository: TagRepository? = null
+    tagRepository: TagRepository? = null,
+    /**
+     * 云图按需下载器（阶段二 T3）：给未下载的云图打标签前，先把它落地成本地文件，
+     * 才能算出与档案一致的内容哈希。可空：无云能力时跳过（云图会打标签失败）。
+     */
+    private val cloudDownloaderProvider: (() -> com.example.yumoflatimagemanager.sync.media.MediaCloudDownloader)? = null
 ) : ViewModel() {
 
     // 数据库和仓库（ADR 0014：与 MainViewModel 共享同一 FileTagRepositoryImpl 实例，未注入时才自建）
@@ -370,8 +375,11 @@ class TagViewModelNew(
             } catch (e: Exception) {
                 "标签"
             }
-            
-            val result = batchAddTagToMedia(targets, tagId)
+
+            // 云图未下载 → 先落地（算得出内容哈希才能打标签）
+            val localTargets = resolveCloudTargets(targets, "打标签")
+
+            val result = batchAddTagToMedia(localTargets, tagId)
             val addedCount = result.addedMediaPaths.size
             val skippedCount = result.skippedMediaPaths.size
 
@@ -428,6 +436,21 @@ class TagViewModelNew(
         }
     }
     
+    /**
+     * 若选集含未下载云图，先静默下载落地（阶段二 T3），返回"本地化"的列表。
+     * 下载完成后由 [com.example.yumoflatimagemanager.sync.media.CloudTagLinker] 立即登记 cloudId 槽。
+     * 无下载器或下载失败时，云图项被剔除（不会静默打上错误的标签）。
+     */
+    private suspend fun resolveCloudTargets(targets: List<ImageItem>, action: String): List<ImageItem> {
+        if (targets.none { it.isCloudOnly }) return targets
+        val downloader = cloudDownloaderProvider?.invoke() ?: return targets.filterNot { it.isCloudOnly }
+        val cloudCount = targets.count { it.isCloudOnly }
+        withContext(Dispatchers.Main) {
+            Toast.makeText(context, "正在下载 $cloudCount 张云图以便$action…", Toast.LENGTH_SHORT).show()
+        }
+        return downloader.ensureLocal(targets)
+    }
+
     private suspend fun batchAddTagToMedia(images: List<ImageItem>, tagId: Long): TagBatchAddResult {
         val addedPaths = mutableListOf<String>()
         val skippedPaths = mutableListOf<String>()
@@ -459,6 +482,8 @@ class TagViewModelNew(
         val redUris = mutableSetOf<String>()
         var failureCount = 0
         val tagNames = mutableListOf<String>()
+        // 云图未下载 → 先落地（只需一次，多标签共用同一批本地项）
+        val localTargets = resolveCloudTargets(targets, "打标签")
         for (tagId in tagIds) {
             if (tagId == -1L) continue
             val tagName = try {
@@ -466,7 +491,7 @@ class TagViewModelNew(
             } catch (e: Exception) {
                 "标签"
             }
-            val result = batchAddTagToMedia(targets, tagId)
+            val result = batchAddTagToMedia(localTargets, tagId)
             greenUris.addAll(result.addedMediaPaths)
             redUris.addAll(result.skippedMediaPaths)
             failureCount += result.failureCount

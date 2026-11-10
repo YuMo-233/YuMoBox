@@ -84,14 +84,11 @@ class TagAlbumProvider(
 
             onUpdateGridColumnCount(album)
 
-            // 异步获取标签及其后代的媒体路径
-            val descendantIds = withContext(Dispatchers.IO) { tagRepo.getDescendantTagIds(tagId) }
-            val allIds = listOf(tagId) + descendantIds
-            val mediaPaths = withContext(Dispatchers.IO) { tagRepo.getMediaPathsByAnyTag(allIds) }
-
-            val allMedia = mediaContentManager.allImages + mediaContentManager.allVideos
-            val pathSet = mediaPaths.toHashSet()
-            val filtered = allMedia.filter { it.uri.toString() in pathSet }
+            // 与网格标签筛选**同源**：复用 FilterEngine 三段式（地址含大小复核 → 大小预筛 → 内容身份），
+            // 避免"点开虚拟相册"与"打开标签过滤"两套口径看到不同图（含云图 cloudId 地址槽的命中）。
+            val base = mediaContentManager.allImages + mediaContentManager.allVideos +
+                mediaContentManager.allCloudImages
+            val filtered = filterEngine.filterByTags(base, setOf(tagId))
 
             onImagesChanged(
                 MediaManager.sortImages(filtered, sortConfig)
@@ -128,7 +125,8 @@ class TagAlbumProvider(
     ): List<ImageItem> = withContext(Dispatchers.IO) {
         val secureMode = runCatching { SecureModeManager.isSecureModeEnabled(context) }.getOrDefault(false)
         val base = mediaContentManager.allImages + mediaContentManager.allVideos +
-            (if (secureMode) mediaContentManager.allPrivateImages else emptyList())
+            (if (secureMode) mediaContentManager.allPrivateImages else emptyList()) +
+            mediaContentManager.allCloudImages
         val matched = filterEngine.filterByTags(base, setOf(tagId))
         MediaManager.sortImages(matched, sortConfig)
     }

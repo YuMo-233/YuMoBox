@@ -83,7 +83,11 @@ class MainViewModel private constructor(
     // 使用新的 TagViewModel 来管理所有标签功能
     // 注意：使用 lazy 初始化以避免循环依赖，但确保在需要时已初始化
     private val _tagViewModel by lazy {
-        com.example.yumoflatimagemanager.feature.tag.TagViewModelNew(context, mediaContentManager, tagRepo)
+        com.example.yumoflatimagemanager.feature.tag.TagViewModelNew(
+            context, mediaContentManager, tagRepo,
+            // 云图打标签前先落地（阶段二 T3）：延迟取 components 里的下载器，避免构造期依赖
+            cloudDownloaderProvider = { components.mediaCloudDownloader }
+        )
     }
     
     // 公开的标签视图模型，供UI组件使用
@@ -211,6 +215,10 @@ class MainViewModel private constructor(
     // 过滤状态：是否正在过滤
     internal val _isFiltering = MutableStateFlow(false)
     val isFiltering: StateFlow<Boolean> = _isFiltering
+
+    // 疑似云图（阶段二 T6）：大小与标签候选相符但无法确认归属的云图，单独提示，不占正式结果
+    internal val _suspectedCloudImages = MutableStateFlow<List<ImageItem>>(emptyList())
+    val suspectedCloudImages: StateFlow<List<ImageItem>> = _suspectedCloudImages
     
     // 过滤缓存键已下沉到 FilterEngine
     private val filterEngine get() = components.filterEngine

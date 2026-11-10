@@ -3,6 +3,8 @@ package com.example.yumoflatimagemanager.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -38,6 +40,8 @@ fun AlbumDetailLayout(
     // 收集过滤后的图片 StateFlow
     val filteredImages by viewModel.filteredImagesFlow.collectAsState()
     val isFiltering by viewModel.isFiltering.collectAsState()
+    // 疑似云图（阶段二 T6）：大小与标签候选相符但无法确认归属的云图
+    val suspectedCloud by viewModel.suspectedCloudImages.collectAsState()
     
     // 判断是否有激活的过滤器
     val hasActiveFilters = viewModel.tagViewModel.activeTagFilterIds.isNotEmpty() || viewModel.tagViewModel.excludedTagIds.isNotEmpty()
@@ -144,6 +148,27 @@ fun AlbumDetailLayout(
             )
         }
         
+        // 疑似云图提示（阶段二 T6）：列表顶部一行，告知有多少云图无法确认归属，可下载后确认。
+        if (hasActiveFilters && suspectedCloud.isNotEmpty()) {
+            androidx.compose.material3.Surface(
+                modifier = Modifier
+                    .align(androidx.compose.ui.Alignment.TopCenter)
+                    .padding(top = 8.dp, start = 12.dp, end = 12.dp),
+                color = androidx.compose.material3.MaterialTheme.colorScheme.secondaryContainer,
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
+            ) {
+                androidx.compose.foundation.layout.Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                ) {
+                    androidx.compose.material3.Text(
+                        text = "疑似 ${suspectedCloud.size} 张云图（大小相符但无法确认，下载后可确认）",
+                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        }
+
         // 添加调试日志，跟踪isAlbumDetailNearTop状态
         LaunchedEffect(isAlbumDetailNearTop) {
             println("渐变层调试 - isAlbumDetailNearTop: $isAlbumDetailNearTop, 渐变层应显示: ${!isAlbumDetailNearTop}")
