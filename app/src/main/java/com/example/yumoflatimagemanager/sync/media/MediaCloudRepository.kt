@@ -55,6 +55,9 @@ class MediaCloudRepository(
     /** 纯网络刷新：委托给无 UI 的 [MediaCloudInventory]（缓存写入逻辑单一来源）。 */
     private suspend fun refreshFromCloud(): Boolean = MediaCloudInventory.refresh(context)
 
+    /** 仅用本地缓存出图、不碰网络（供探针/离线场景）。 */
+    suspend fun applyCachedForProbe() = applyCached(ConfigManager.readMediaSyncState())
+
     /** 由缓存状态组装云相册与云图，并入 [MediaContentManager]。 */
     private suspend fun applyCached(state: MediaSyncStateFile) = withContext(Dispatchers.Main) {
         val albums = mutableListOf<Album>()

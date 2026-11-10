@@ -56,4 +56,57 @@ class CloudSuspectedTest {
         val clouds = listOf(cloudItem("a", 100L))
         assertThat(FilterEngine.suspectedCloudOf(clouds, emptySet())).isEmpty()
     }
+
+    @Test
+    fun `云图识别为纯云态`() {
+        // 回归背景：FilterEngine.identityOrNull 对云图提前短路返回 null（不调 identityOf）。
+        // 因为云图合成 uri 无 provider，identityOf 内部 openInputStream 必抛；若不短路，
+        // 混入云图的相册一点标签过滤就崩（"所有"聚合含云图后必现）。
+        val cloud = cloudItem("a", 100L)
+        assertThat(cloud.isCloudOnly).isTrue()
+        assertThat(cloud.uri.toString()).startsWith("yumocloud://")
+    }
+
+    // ==================== addressHitVerdict：云图跳过大小复核 ====================
+    // 真机回归：档案 size 来自本地（写 EXIF 后 550），云图 size 来自云端（267），
+    // 地址命中却因大小不符被丢 → 必须在 cloudId 命中时直接放行。
+
+    @Test
+    fun `云图地址命中即使大小不符也放行`() {
+        val cloud = cloudItem("a", 267L)
+        val cloudUri = cloud.uri.toString()
+        val verdict = FilterEngine.addressHitVerdictPure(
+            image = cloud,
+            uriSet = setOf(cloudUri),
+            addressToSize = mapOf(cloudUri to 550L) // 档案记的是写 EXIF 后的 550
+        )
+        assertThat(verdict).isTrue()
+    }
+
+    @Test
+    fun `本地图地址命中但大小不符仍需复核`() {
+        val local = localItem("x", 267L)
+        val uri = local.uri.toString()
+        val verdict = FilterEngine.addressHitVerdictPure(
+            image = local,
+            uriSet = setOf(uri),
+            addressToSize = mapOf(uri to 550L)
+        )
+        assertThat(verdict).isFalse()
+    }
+
+    @Test
+    fun `本地图地址命中且大小一致则通过`() {
+        val local = localItem("y", 550L)
+        val uri = local.uri.toString()
+        assertThat(
+            FilterEngine.addressHitVerdictPure(local, setOf(uri), mapOf(uri to 550L))
+        ).isTrue()
+    }
+
+    @Test
+    fun `地址未命中返回null`() {
+        val local = localItem("z", 100L)
+        assertThat(FilterEngine.addressHitVerdictPure(local, setOf("other"), emptyMap())).isNull()
+    }
 }

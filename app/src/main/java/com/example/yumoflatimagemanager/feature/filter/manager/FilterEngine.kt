@@ -2,6 +2,7 @@ package com.example.yumoflatimagemanager.feature.filter.manager
 
 import android.content.Context
 import android.util.Log
+import com.example.yumoflatimagemanager.data.CloudUri
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.model.TagData
 import com.example.yumoflatimagemanager.data.model.TagFileManager
@@ -325,21 +326,7 @@ class FilterEngine(
         image: ImageItem,
         uriSet: Set<String>,
         addressToSize: Map<String, Long>
-    ): Boolean? {
-        val uriString = image.uri.toString()
-        // 地址形态归一：file:// 前缀与裸路径视为同一地址（不改变匹配结果，省掉因形态差异白跑的身份计算）
-        val plainPath = uriString.removePrefix("file://")
-        val hitKey = when {
-            uriSet.contains(uriString) -> uriString
-            plainPath != uriString && uriSet.contains(plainPath) -> plainPath
-            else -> return null
-        }
-        val expectedSize = addressToSize[hitKey] ?: addressToSize[uriString] ?: return true
-        if (image.size == expectedSize) return true
-        // 地址命中但大小不符：不采信这个地址、转身份定夺
-        Log.d("MainViewModel", "地址命中但大小不符（疑似地址易主）：${image.name} uri=$uriString 期望=$expectedSize 实际=${image.size}")
-        return false
-    }
+    ): Boolean? = addressHitVerdictPure(image, uriSet, addressToSize)
 
     /**
      * 检查图片 URI 是否在标签路径集合中：地址（含大小复核）→ 大小预筛 → 内容身份，三段式。
@@ -405,7 +392,11 @@ class FilterEngine(
      */
     private suspend fun identityOrNull(image: ImageItem, stats: FilterStats?, where: String): String? =
         try {
-            VideoIdentityUtils.identityOf(context, image.uri, image.isVideo, image.size)
+            // 云图（合成 uri）本机无文件、没有 provider，算不出内容哈希。按"不可判定"返回 null，
+            // 而不是让它抛异常穿透调用方——那样只要相册里混入一张无 cloudId 的云图，
+            // 整个标签筛选就会崩（"所有"聚合相册含云图后必现）。
+            if (image.isCloudOnly) null
+            else VideoIdentityUtils.identityOf(context, image.uri, image.isVideo, image.size)
         } catch (e: Throwable) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             if (e is OutOfMemoryError) {
@@ -498,6 +489,32 @@ class FilterEngine(
     }
 
     companion object {
+        /**
+         * 地址命中后的复核（纯函数，便于单测）。
+         *
+         * 云图（`yumocloud://`）命中**直接放行、不做大小复核**：driveItem.id 全局唯一且不可变、
+         * 不会易主；且档案 size 来自本地（写 EXIF 后膨胀）、云图 size 来自云端原始字节，两者必然不等，
+         * 复核只会把对的判成错的（云图又算不出哈希兜底）。
+         */
+        internal fun addressHitVerdictPure(
+            image: ImageItem,
+            uriSet: Set<String>,
+            addressToSize: Map<String, Long>
+        ): Boolean? {
+            val uriString = image.uri.toString()
+            val plainPath = uriString.removePrefix("file://")
+            val hitKey = when {
+                uriSet.contains(uriString) -> uriString
+                plainPath != uriString && uriSet.contains(plainPath) -> plainPath
+                else -> return null
+            }
+            if (CloudUri.isCloud(image.uri)) return true
+            val expectedSize = addressToSize[hitKey] ?: addressToSize[uriString] ?: return true
+            if (image.size == expectedSize) return true
+            Log.d("MainViewModel", "地址命中但大小不符（疑似地址易主）：${image.name} uri=$uriString 期望=$expectedSize 实际=${image.size}")
+            return false
+        }
+
         /**
          * 纯函数：从云图里挑出"疑似属于该标签"的项。
          *

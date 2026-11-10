@@ -293,7 +293,10 @@ class CloudSyncProbeActivity : Activity() {
         }
         val mcm = com.example.yumoflatimagemanager.media.MediaContentManager(this)
         mcm.loadAllMedia()
-        com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(this, mcm).refresh()
+        Log.i(TAG, "[STAGE] dumpTagFilter: loadAllMedia done, local=${mcm.allImages.size}")
+        // 用已有 cloud 缓存出图（不在探针里同步等 Graph，避免网络挂起把日志冲掉）。
+        com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(this, mcm).applyCachedForProbe()
+        Log.i(TAG, "[STAGE] dumpTagFilter: cloud cache applied, cloud=${mcm.allCloudImages.size}")
 
         val db = com.example.yumoflatimagemanager.data.local.AppDatabase.get(this)
         val tagRepo = com.example.yumoflatimagemanager.data.repo.FileTagRepositoryImpl(db.tagDao(), this)
@@ -309,7 +312,13 @@ class CloudSyncProbeActivity : Activity() {
             onResult = {}, onFilteringChanged = {}
         )
         val base = mcm.allImages + mcm.allVideos + mcm.allCloudImages
-        val matched = engine.filterByTags(base, setOf(tagId))
+        Log.i(TAG, "[STAGE] dumpTagFilter: engine built, base=${base.size}, calling filterByTags")
+        val matched = try {
+            engine.filterByTags(base, setOf(tagId))
+        } catch (t: Throwable) {
+            Log.e(TAG, "[RESULT] dumpTagFilter=FAIL filterByTags 抛错", t)
+            return
+        }
         matched.forEachIndexed { i, img ->
             Log.i(TAG, "[ORDER] tag:$tagId|$i|${img.name}|${if (img.isCloudOnly) "cloud" else "local"}")
         }
