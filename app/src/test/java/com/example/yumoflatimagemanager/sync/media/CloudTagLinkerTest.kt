@@ -17,9 +17,9 @@ class CloudTagLinkerTest {
             "remoteA" to "file:///sdcard/DCIM/相册/a.jpg",
             "remoteB" to "file:///sdcard/DCIM/相册/gone.jpg"
         )
-        val live = setOf("file:///sdcard/DCIM/相册/a.jpg")
+        val live = setOf("/sdcard/DCIM/相册/a.jpg")
 
-        val matched = CloudTagLinker.matchKnownLocations(locations, live)
+        val matched = CloudTagLinker.matchKnownLocationsByKey(locations, live)
 
         assertThat(matched).containsExactly("remoteA" to "file:///sdcard/DCIM/相册/a.jpg")
     }
@@ -27,20 +27,20 @@ class CloudTagLinkerTest {
     @Test
     fun `落点已消失（被释放或删除）则跳过`() {
         val locations = mapOf("remoteA" to "file:///gone.jpg")
-        assertThat(CloudTagLinker.matchKnownLocations(locations, emptySet())).isEmpty()
+        assertThat(CloudTagLinker.matchKnownLocationsByKey(locations, emptySet())).isEmpty()
     }
 
     @Test
     fun `空对应表返回空`() {
-        assertThat(CloudTagLinker.matchKnownLocations(emptyMap(), setOf("x"))).isEmpty()
+        assertThat(CloudTagLinker.matchKnownLocationsByKey(emptyMap(), setOf("x"))).isEmpty()
     }
 
     @Test
     fun `精确匹配不做模糊`() {
         // 同目录不同文件名、或仅前缀相同，都不算命中（防张冠李戴）
         val locations = mapOf("remoteA" to "file:///sdcard/DCIM/相册/a.jpg")
-        val live = setOf("file:///sdcard/DCIM/相册/a.jpg.bak", "file:///sdcard/DCIM/相册/ab.jpg")
-        assertThat(CloudTagLinker.matchKnownLocations(locations, live)).isEmpty()
+        val live = setOf("/sdcard/DCIM/相册/a.jpg.bak", "/sdcard/DCIM/相册/ab.jpg")
+        assertThat(CloudTagLinker.matchKnownLocationsByKey(locations, live)).isEmpty()
     }
 
     @Test
@@ -49,8 +49,21 @@ class CloudTagLinkerTest {
             "r1" to "file:///a.jpg",
             "r2" to "file:///b.jpg"
         )
-        val live = setOf("file:///a.jpg", "file:///b.jpg")
-        assertThat(CloudTagLinker.matchKnownLocations(locations, live))
+        val live = setOf("/a.jpg", "/b.jpg")
+        assertThat(CloudTagLinker.matchKnownLocationsByKey(locations, live))
             .containsExactly("r1" to "file:///a.jpg", "r2" to "file:///b.jpg")
+    }
+
+    @Test
+    fun `file 与 content 归一后同键命中`() {
+        // 下载落点是 file://，入库后是 content://；调用方把两者都归一到磁盘路径，
+        // 这里用一个模拟的 keyOf（content 映射到 path）验证匹配。
+        val locations = mapOf("remoteA" to "file:///storage/emulated/0/Pictures/A/a.png")
+        val contentToPath = mapOf("content://media/external/images/media/123" to "/storage/emulated/0/Pictures/A/a.png")
+        val liveKeys = setOf("/storage/emulated/0/Pictures/A/a.png")
+        val matched = CloudTagLinker.matchKnownLocationsByKey(locations, liveKeys) { raw ->
+            contentToPath[raw] ?: raw.removePrefix("file://").substringBefore('?')
+        }
+        assertThat(matched).containsExactly("remoteA" to "file:///storage/emulated/0/Pictures/A/a.png")
     }
 }

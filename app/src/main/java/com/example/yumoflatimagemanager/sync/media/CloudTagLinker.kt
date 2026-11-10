@@ -6,6 +6,7 @@ import android.util.Log
 import com.example.yumoflatimagemanager.data.CloudUri
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.model.TagFileManager
+import com.example.yumoflatimagemanager.utils.MediaAddressUtils
 import com.example.yumoflatimagemanager.utils.VideoIdentityUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -51,11 +52,13 @@ object CloudTagLinker {
 
     /**
      * 记录"这个 remoteId 下载到了本机哪个地址"，供 [backfillKnownLocal] 在过滤前补登记。
-     * 与 `downloadedIds` 同步维护；只存一一对应关系，不参与任何名字/大小匹配。
+     * 与 `downloadedIds` **同步维护**：两字段必须一致，否则重建云清单时云占位不会被过滤、
+     * 与本地文件重复显示（同一张图既有 local 又有 cloud）。
      */
     suspend fun rememberDownloadLocation(remoteId: String, localUri: Uri) = withContext(Dispatchers.IO) {
         if (remoteId.isBlank()) return@withContext
         val state = ConfigManager.readMediaSyncState()
+        state.downloadedIds.add(remoteId)
         state.downloadedLocations[remoteId] = localUri.toString()
         ConfigManager.writeMediaSyncState(state)
     }
@@ -90,26 +93,44 @@ object CloudTagLinker {
         withContext(Dispatchers.IO) {
             val locations = ConfigManager.readMediaSyncState().downloadedLocations
             if (locations.isEmpty()) return@withContext 0
-            val liveUris = media.filterNot { it.isCloudOnly }.map { it.uri.toString() }.toHashSet()
+            val localMedia = media.filterNot { it.isCloudOnly }
+            val liveByKey = localMedia.associateBy { pathKeyOf(context, it.uri.toString()) }
             var total = 0
-            for ((remoteId, localUri) in matchKnownLocations(locations, liveUris)) {
-                val item = media.firstOrNull { it.uri.toString() == localUri && !it.isCloudOnly } ?: continue
+            for ((remoteId, localUri) in matchKnownLocationsByKey(locations, liveByKey.keys)) {
+                val item = liveByKey[pathKeyOf(context, localUri)] ?: continue
                 total += linkLocalToRemote(context, item.uri, remoteId, item.isVideo, item.size)
             }
             total
         }
 
     /**
-     * 纯函数：从"已知的 remoteId → 落点"里挑出**落点仍在当前媒体列表中**的对应关系。
+     * 把任意媒体地址归一成"磁盘路径"键，供落点比对。
      *
-     * 只做集合成员判定，不做任何名字/大小匹配——落点字符串必须精确等于某张本地图的 `uri.toString()`，
-     * 这保证补登记的是"当初下载下来的那张图"，不会张冠李戴。
+     * 为什么需要：下载落点存的是 `file://` 路径（下载瞬间还没有 MediaStore 条目），
+     * 而入库后媒体库给的是 `content://`。两者必须还原到同一路径才能配对——**靠路径而非名字**。
+     * content:// 反查不到时退回原串（至少同形态能命中）。
      */
-    internal fun matchKnownLocations(
+    fun pathKeyOf(context: Context, uriString: String): String {
+        val plain = uriString.removePrefix("file://")
+        if (plain != uriString) return plain.substringBefore('?')
+        val path = runCatching {
+            MediaAddressUtils.resolveFilePath(context, Uri.parse(uriString))
+        }.getOrNull()
+        return path?.removePrefix("file://")?.substringBefore('?') ?: uriString
+    }
+
+    /**
+     * 纯函数：按"归一键"（磁盘路径）从"已知的 remoteId → 落点"里挑出**落点仍在当前媒体列表中**的对应关系。
+     *
+     * 只做路径等值判定，不做名字/大小匹配——保证补登记的是"当初下载下来的那个文件"，不会张冠李戴。
+     * 归一（file:// ↔ content://）在调用方完成，这里只按传入的 key 集合比对。
+     */
+    internal fun matchKnownLocationsByKey(
         locations: Map<String, String>,
-        liveUris: Set<String>
+        liveKeys: Set<String>,
+        keyOf: (String) -> String = { it.removePrefix("file://").substringBefore('?') }
     ): List<Pair<String, String>> =
         locations.entries
-            .filter { it.value in liveUris }
+            .filter { keyOf(it.value) in liveKeys }
             .map { it.key to it.value }
 }

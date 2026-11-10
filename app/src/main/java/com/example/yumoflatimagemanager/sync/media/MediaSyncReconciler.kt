@@ -158,11 +158,8 @@ class MediaSyncReconciler(
                     context, Uri.fromFile(sink), remoteId, isVideo = false,
                     size = if (remoteSize > 0) remoteSize else sink.length()
                 )
+                // 记录"已下载到本机"（downloadedIds + 落点）：刷新云清单时跳过云占位，避免同图重复显示
                 CloudTagLinker.rememberDownloadLocation(remoteId, Uri.fromFile(sink))
-                // 本地已有真实文件：清 downloadedIds（避免被当云占位再次显示）
-                val state = ConfigManager.readMediaSyncState()
-                state.downloadedIds.remove(remoteId)
-                ConfigManager.writeMediaSyncState(state)
                 true
             }
             is GraphResult.Err -> {

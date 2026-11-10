@@ -7,6 +7,7 @@ import android.util.Log
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
 import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.GraphResult
+import com.example.yumoflatimagemanager.sync.media.MediaCloudScanner
 import com.example.yumoflatimagemanager.utils.SyncRoot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +56,8 @@ class CloudSyncProbeActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         MsalAuthManager.initialize(this)
+        // 探针直接 new 仓库算哈希，需先初始化哈希缓存（生产的 BackgroundInitService 才做）。
+        com.example.yumoflatimagemanager.data.cache.ImageHashCache.initialize(this)
         val mode = intent.getStringExtra("mode") ?: "probe"
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
@@ -67,6 +70,11 @@ class CloudSyncProbeActivity : Activity() {
                     "dumpOrder" -> dumpAlbumOrder()
                     "dumpAlbums" -> dumpAllAlbums()
                     "dumpTagFilter" -> dumpTagFilter()
+                    "pinAlbums" -> pinAlbums()
+                    "tagLocal" -> tagLocal()
+                    "releaseLocal" -> releaseLocal()
+                    "checkTagged" -> checkTagged()
+                    "checkTagMatch" -> checkTagMatch()
                     else -> runProbe()
                 }
             } catch (e: Exception) {
@@ -116,6 +124,143 @@ class CloudSyncProbeActivity : Activity() {
             }
         }
         Log.i(TAG, "[RESULT] seed2=OK A=$albumA B=$albumB count=$count")
+    }
+
+    /**
+     * 给某相册里所有**本机图片**打一个标签（会走真实 addTagToMedia：算内容哈希+写身份卡），
+     * 并顺带登记 cloudId 槽（下载时已登记）。用于验证"标签 + 释放空间后，云图仍被标签认可"。
+     * 参数 album（必填）、tagName（默认 ProbeTag）。
+     */
+    private suspend fun tagLocal() {
+        val albumName = intent.getStringExtra("album") ?: run {
+            Log.e(TAG, "[RESULT] tagLocal=FAIL 缺 album"); return
+        }
+        val tagName = intent.getStringExtra("tagName") ?: "ProbeTag"
+        val mcm = com.example.yumoflatimagemanager.media.MediaContentManager(this)
+        mcm.loadAllMedia()
+        val images = mcm.getImagesByAlbumId(albumName, com.example.yumoflatimagemanager.data.SortConfig())
+            .filterNot { it.isCloudOnly }
+        if (images.isEmpty()) { Log.e(TAG, "[RESULT] tagLocal=FAIL 无本地图"); return }
+
+        val db = com.example.yumoflatimagemanager.data.local.AppDatabase.get(this)
+        val repo = com.example.yumoflatimagemanager.data.repo.FileTagRepositoryImpl(db.tagDao(), this)
+        // 找或建标签
+        val existing = repo.getAllTagsList().firstOrNull { it.name == tagName }
+        val tagId = existing?.id ?: repo.createTag(tagName)
+        var added = 0
+        for (img in images) {
+            if (repo.addTagToMedia(img.uri.toString(), tagId)) added++
+        }
+        // 登记 cloudId 槽：本地图的 remoteId 为空（MediaStore 项无此字段），
+        // 走"已下载落点 → remoteId"反查（生产的补登记同源逻辑）。
+        val linked = com.example.yumoflatimagemanager.sync.media.CloudTagLinker
+            .backfillKnownLocal(this, mcm.allImages + mcm.allVideos)
+        Log.i(TAG, "[RESULT] tagLocal=OK album=$albumName tagId=$tagId added=$added/${images.size} linked=$linked")
+    }
+
+    /**
+     * 模拟"释放空间"：删除该相册全部本地文件，并把 remoteId 从 downloadedIds/落点移除
+     * （与 MediaCloudActions.releaseSpace 的修复后逻辑一致）。参数 album（必填）。
+     */
+    private suspend fun releaseLocal() {
+        val albumName = intent.getStringExtra("album") ?: run {
+            Log.e(TAG, "[RESULT] releaseLocal=FAIL 缺 album"); return
+        }
+        val mcm = com.example.yumoflatimagemanager.media.MediaContentManager(this)
+        mcm.loadAllMedia()
+        val images = mcm.getImagesByAlbumId(albumName, com.example.yumoflatimagemanager.data.SortConfig())
+            .filterNot { it.isCloudOnly }
+        val state = com.example.yumoflatimagemanager.data.ConfigManager.readMediaSyncState()
+        val linker = com.example.yumoflatimagemanager.sync.media.CloudTagLinker
+        val keyToRemote = state.downloadedLocations.entries
+            .associate { (rid, loc) -> linker.pathKeyOf(this, loc) to rid }
+        var deleted = 0
+        for (img in images) {
+            val key = linker.pathKeyOf(this, img.uri.toString())
+            val f = img.uri.path?.let { java.io.File(it) }
+            val ok = if (f != null && f.exists()) f.delete() else runCatching {
+                contentResolver.delete(img.uri, null, null) > 0
+            }.getOrDefault(false)
+            if (ok) deleted++
+            (img.remoteId ?: keyToRemote[key])?.let {
+                state.downloadedIds.remove(it); state.downloadedLocations.remove(it)
+            }
+        }
+        com.example.yumoflatimagemanager.data.ConfigManager.writeMediaSyncState(state)
+        Log.i(TAG, "[RESULT] releaseLocal=OK album=$albumName deleted=$deleted/${images.size}")
+    }
+
+    /**
+     * 验证：释放后刷新云端清单，该相册云图重新出现（纯云态），且带标签的图能被标签过滤命中。
+     * 参数 album（必填）、tagId（可选，给了就额外跑一次过滤）。
+     */
+    private suspend fun checkTagged() {
+        val albumName = intent.getStringExtra("album") ?: run {
+            Log.e(TAG, "[RESULT] checkTagged=FAIL 缺 album"); return
+        }
+        val mcm = com.example.yumoflatimagemanager.media.MediaContentManager(this)
+        mcm.loadAllMedia()
+        com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(this, mcm).refresh()
+        val imgs = mcm.getImagesByAlbumId(albumName, com.example.yumoflatimagemanager.data.SortConfig())
+        val cloud = imgs.count { it.isCloudOnly }
+        val local = imgs.count { !it.isCloudOnly }
+        Log.i(TAG, "[RESULT] checkTagged album=$albumName local=$local cloud=$cloud total=${imgs.size}")
+
+        val tagId = intent.getStringExtra("tagId")?.toLongOrNull()
+        if (tagId != null) {
+            val tagData = com.example.yumoflatimagemanager.data.model.TagFileManager.readTag(tagId)
+            val withCloud = tagData?.images?.values?.count { it.cloudId != null } ?: 0
+            Log.i(TAG, "[RESULT] checkTag cloudIdSlots=$withCloud / ${tagData?.images?.size ?: 0}")
+        }
+    }
+
+    /**
+     * 把云端两个相册的图片**全部下载到本地**（走真实下载 + 保序写回：EXIF/mtime/重扫），
+     * 模拟"B 端固定到本机"。参数 albumA/albumB/count，与 seedTwoAlbums 对应。
+     * 下载完成后同一设备再跑 dumpAlbums，即可验证"下载后排序与云端一致"（保序）。
+     */
+    private suspend fun pinAlbums() {
+        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
+            Log.e(TAG, "[RESULT] pinAlbums=FAIL 未登录"); return
+        }
+        val root = SyncRoot.ROOT_NAME
+        val albumA = intent.getStringExtra("albumA") ?: "ProbeA"
+        val albumB = intent.getStringExtra("albumB") ?: "ProbeB"
+        var ok = 0; var fail = 0
+        for (albumName in listOf(albumA, albumB)) {
+            val children = when (val r = GraphClientManager.listChildrenExpanded(token, "$root/album/$albumName")) {
+                is GraphResult.Ok -> r.value
+                is GraphResult.Err -> { Log.w(TAG, "列相册失败 $albumName"); continue }
+            }
+            val dir = java.io.File(
+                com.example.yumoflatimagemanager.media.FileOperationManager
+                    .getAlbumPhysicalPath(this, albumName, false)
+            ).apply { mkdirs() }
+            for (dto in children) {
+                val id = dto.id ?: continue
+                val name = dto.name ?: continue
+                val sink = java.io.File(dir, name)
+                if (sink.exists()) { ok++; continue }
+                if (GraphClientManager.downloadFile(token, id, sink) is GraphResult.Ok) {
+                    val cm = MediaCloudScanner.captureMillisOf(dto)
+                    if (cm > 0) {
+                        com.example.yumoflatimagemanager.media.TimeMetadataUpdater
+                            .updateTakenTimeWithExif(this, android.net.Uri.fromFile(sink), cm)
+                    }
+                    // 登记 cloudId 槽（内容哈希关联）
+                    com.example.yumoflatimagemanager.sync.media.CloudTagLinker.linkLocalToRemote(
+                        this, android.net.Uri.fromFile(sink), id, isVideo = false,
+                        size = dto.size?.takeIf { it > 0 } ?: sink.length()
+                    )
+                    com.example.yumoflatimagemanager.sync.media.CloudTagLinker
+                        .rememberDownloadLocation(id, android.net.Uri.fromFile(sink))
+                    ok++
+                } else { sink.delete(); fail++ }
+            }
+        }
+        // 等待 MediaScanner 把新文件入库（异步回调）
+        kotlinx.coroutines.delay(4000)
+        Log.i(TAG, "[RESULT] pinAlbums ok=$ok fail=$fail")
     }
 
     /**
@@ -169,6 +314,35 @@ class CloudSyncProbeActivity : Activity() {
             Log.i(TAG, "[ORDER] tag:$tagId|$i|${img.name}|${if (img.isCloudOnly) "cloud" else "local"}")
         }
         Log.i(TAG, "[RESULT] dumpTagFilter tag=$tagId matched=${matched.size} base=${base.size}")
+    }
+
+    /**
+     * 轻量版标签过滤验证：直接复现 FilterEngine 的**地址阶段**判定（cloudId 槽就在这里生效），
+     * 不构造 FilterEngine（避免 Activity 内 scope/依赖问题）。用于验证"释放空间后云图仍被标签认出"。
+     */
+    private suspend fun checkTagMatch() {
+        val tagId = intent.getStringExtra("tagId")?.toLongOrNull() ?: run {
+            Log.e(TAG, "[RESULT] checkTagMatch=FAIL 缺 tagId"); return
+        }
+        val mcm = com.example.yumoflatimagemanager.media.MediaContentManager(this)
+        mcm.loadAllMedia()
+        com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(this, mcm).refresh()
+
+        val tagData = com.example.yumoflatimagemanager.data.model.TagFileManager.readTag(tagId) ?: run {
+            Log.e(TAG, "[RESULT] checkTagMatch=FAIL 无标签 $tagId"); return
+        }
+        val addressSet = tagData.allAddresses().toHashSet()
+        val cloudAddrSet = tagData.images.values.mapNotNull { it.cloudId }.toHashSet()
+        val base = mcm.allImages + mcm.allVideos + mcm.allCloudImages
+        var matched = 0; var cloudMatched = 0
+        for (img in base) {
+            if (img.uri.toString() in addressSet) {
+                matched++
+                if (img.isCloudOnly) cloudMatched++
+            }
+        }
+        Log.i(TAG, "[RESULT] checkTagMatch tag=$tagId base=${base.size} " +
+            "cloudIdSlots=${cloudAddrSet.size} addrHit=$matched cloudHit=$cloudMatched")
     }
 
     /**
@@ -412,7 +586,12 @@ class CloudSyncProbeActivity : Activity() {
         }
     }
 
-    /** 生成一张 64×64 的真 PNG，确保 OneDrive 能对它产出缩略图。 */
+    /**
+     * 生成一张 64×64 的真 PNG，确保 OneDrive 能对它产出缩略图。
+     * 背景色取 3 色轮换，同时在左上角画一个按 seed 编码的 8×8 色块，
+     * 保证**不同 seed 的图片内容（因而内容哈希）唯一**——否则纯色图会在多张间重复、
+     * 干扰"同内容去重/标签身份"类验证。
+     */
     private fun tinyPng(seed: Int = 0): ByteArray {
         val bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
         val colors = intArrayOf(
@@ -421,6 +600,13 @@ class CloudSyncProbeActivity : Activity() {
             android.graphics.Color.rgb(60, 179, 113)
         )
         bmp.eraseColor(colors[seed % colors.size])
+        // 唯一标记：左上 8×8 区域按 seed 填一个确定性的颜色
+        val marker = android.graphics.Color.rgb(
+            (seed * 53 + 17) and 0xFF,
+            (seed * 97 + 31) and 0xFF,
+            (seed * 151 + 47) and 0xFF
+        )
+        for (x in 0 until 8) for (y in 0 until 8) bmp.setPixel(x, y, marker)
         return ByteArrayOutputStream().use { out ->
             bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
             out.toByteArray()

@@ -57,6 +57,19 @@ class MediaCloudActions(
                 if (deleteLocal(img)) deleted++
             }
             val state = ConfigManager.readMediaSyncState()
+            // 本地文件已删：把对应 remoteId 从"已下载"清单移除，否则刷新云端清单时会被当作
+            // "本地已有"而跳过，云占位不显示 → 释放后图片彻底消失（既不本地也不云）。
+            // locals 是 MediaStore 项、remoteId 为空，故用 downloadedLocations 的落点反查；
+            // 落点存 file://、此处为 content://，须经 pathKeyOf 归一（靠路径非名字）。
+            val keyToRemote = state.downloadedLocations.entries
+                .associate { (rid, loc) -> CloudTagLinker.pathKeyOf(context, loc) to rid }
+            locals.forEach { img ->
+                val key = CloudTagLinker.pathKeyOf(context, img.uri.toString())
+                (img.remoteId ?: keyToRemote[key])?.let {
+                    state.downloadedIds.remove(it)
+                    state.downloadedLocations.remove(it)
+                }
+            }
             state.localCloudState[album.cloudDriveId ?: album.name] = STATE_RELEASED
             ConfigManager.writeMediaSyncState(state)
 
@@ -110,10 +123,8 @@ class MediaCloudActions(
                             context, android.net.Uri.fromFile(sink), img.remoteId,
                             isVideo = img.isVideo, size = img.size
                         )
+                        // 记录"已下载到本机"（downloadedIds + 落点）：刷新云清单时跳过云占位
                         CloudTagLinker.rememberDownloadLocation(img.remoteId, android.net.Uri.fromFile(sink))
-                        val s2 = ConfigManager.readMediaSyncState()
-                        s2.downloadedIds.remove(img.remoteId)
-                        ConfigManager.writeMediaSyncState(s2)
                         ok++
                     }
                 }
