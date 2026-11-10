@@ -6,6 +6,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -37,6 +38,7 @@ import com.example.yumoflatimagemanager.ui.components.SelectionPageType
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.ui.text.font.FontWeight
 
@@ -276,14 +278,37 @@ fun AlbumsScreen(
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        SelectionActionButton(
-                            icon = Icons.Default.CloudUpload,
-                            label = "接入云端",
-                            onClick = {
-                                moreExpanded.value = false
-                                viewModel.attachSelectedAlbumsToCloud()
-                            }
-                        )
+                        val attachProgress by viewModel.cloudAttachProgress.collectAsState()
+                        val progress = attachProgress
+                        val attaching = progress != null
+                        // 选中相册是否**已接入云端**：已接入则菜单切为"取消接入"（本地保留、删云端备份）
+                        val selectedAlbums = viewModel.getSelectedAlbumsList()
+                        val anyLinked = selectedAlbums.isNotEmpty() && selectedAlbums.all {
+                            viewModel.mediaContentManager.isCloudLinked(it) || it.cloudDriveId != null
+                        }
+                        if (anyLinked && !attaching) {
+                            SelectionActionButton(
+                                icon = Icons.Default.CloudOff,
+                                label = "取消接入",
+                                onClick = {
+                                    moreExpanded.value = false
+                                    viewModel.detachSelectedAlbumsFromCloud()
+                                }
+                            )
+                        } else {
+                            SelectionActionButton(
+                                icon = Icons.Default.CloudUpload,
+                                label = if (progress != null) {
+                                    "接入中 ${progress.first}/${progress.second}"
+                                } else "接入云端",
+                                // 接入进行中禁用：只弹 Toast 不够，按钮必须变灰（真机反馈）
+                                enabled = !attaching,
+                                onClick = {
+                                    moreExpanded.value = false
+                                    viewModel.attachSelectedAlbumsToCloud()
+                                }
+                            )
+                        }
                     }
                 }
             }

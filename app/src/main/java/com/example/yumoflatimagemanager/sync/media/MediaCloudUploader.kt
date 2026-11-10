@@ -26,13 +26,35 @@ class MediaCloudUploader(
 ) {
 
     /**
+     * 接入进行中的互斥锁。**存在理由（真机实测缺陷）**：接入没有即时反馈，用户会以为没反应而
+     * 反复点击；旧实现每次都新起一个上传协程，多个任务并发抢同一批文件名 → 大量 409、云端几乎没图。
+     * 这里以"已有接入在跑就拒绝"根治，配合即时 Toast 让用户知道正在干活。
+     */
+    private val inProgress = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * 接入进行中状态（可观察）。供 UI **把按钮变灰**——只弹 Toast 不够：按钮不变灰用户仍会觉得能点
+     * （真机反馈）。null = 空闲；非 null = 进行中，值 = (已处理数, 总数)。
+     */
+    private val _attachProgress = kotlinx.coroutines.flow.MutableStateFlow<Pair<Int, Int>?>(null)
+    val attachProgress: kotlinx.coroutines.flow.StateFlow<Pair<Int, Int>?> = _attachProgress
+
+    /**
      * 接入若干本地相册（上传其全部图片）。
      * @param albums 相册名 → 其本地图片列表
      * @param onDone 完成后回调（刷新云清单/UI）
      */
     fun attachAlbums(albums: Map<String, List<ImageItem>>, onDone: () -> Unit) {
         if (albums.isEmpty()) return
-        Log.i(TAG, "接入开始：${albums.size} 个相册，共 ${albums.values.sumOf { it.size }} 张")
+        // 防重入：已有接入在跑 → 直接拒绝，避免重复点击产生并发上传任务互相撞名（真机 409 根因）
+        if (!inProgress.compareAndSet(false, true)) {
+            Toast.makeText(context, "正在接入中，请稍候…", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val total = albums.values.sumOf { it.size }
+        Log.i(TAG, "接入开始：${albums.size} 个相册，共 $total 张")
+        // 即时反馈：让用户知道已开始（缺此反馈是重复点击的诱因）
+        Toast.makeText(context, "正在接入 ${albums.size} 个相册（共 $total 张）…", Toast.LENGTH_SHORT).show()
         // 私密相册接入 = 明文上云（用户已决策，放宽 UploadTargets 的"绝不传私密"红线），明告。
         val hasPrivate = albums.keys.any { name ->
             com.example.yumoflatimagemanager.secure.SecureModeManager.getPrivateAlbumIds(context)
@@ -46,6 +68,7 @@ class MediaCloudUploader(
             ).show()
         }
         scope.launch(Dispatchers.IO) {
+          try {
             val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
                 withContext(Dispatchers.Main) {
                     Toast.makeText(context, "请先登录 Microsoft 账户", Toast.LENGTH_SHORT).show()
@@ -58,6 +81,8 @@ class MediaCloudUploader(
             var uploaded = 0
             var skipped = 0
             var failed = 0
+            var processed = 0
+            _attachProgress.value = 0 to total
 
             for ((albumName, images) in albums) {
                 val folderPath = "${SyncRoot.ROOT_NAME}/album/$albumName"
@@ -69,9 +94,9 @@ class MediaCloudUploader(
                 }
 
                 for (img in images) {
-                    if (img.isCloudOnly) { skipped++; continue }
+                    if (img.isCloudOnly) { skipped++; processed++; _attachProgress.value = processed to total; continue }
                     val name = img.name ?: "img_${img.id}.jpg"
-                    if (name in existing) { skipped++; continue }
+                    if (name in existing) { skipped++; processed++; _attachProgress.value = processed to total; continue }
 
                     val remotePath = "$folderPath/$name"
                     val up = when {
@@ -109,11 +134,21 @@ class MediaCloudUploader(
                             uploaded++
                         }
                         is GraphResult.Err -> {
-                            Log.w(TAG, "上传失败 $remotePath: ${up.code} ${up.message}")
-                            failed++
+                            // 409 = 云端已有同名文件（并发/重试撞名），按"已存在→跳过"处理，不算失败。
+                            // （与 ensureFolder 对 409 的口径一致；旧实现把它计入 failed，误导用户以为接入失败。）
+                            if (up.code == 409) {
+                                Log.i(TAG, "跳过（云端已存在）$remotePath")
+                                existing.add(name)
+                                skipped++
+                            } else {
+                                Log.w(TAG, "上传失败 $remotePath: ${up.code} ${up.message}")
+                                failed++
+                            }
                         }
                         null -> failed++
                     }
+                    processed++
+                    _attachProgress.value = processed to total
                 }
             }
 
@@ -122,6 +157,17 @@ class MediaCloudUploader(
                 Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                 onDone()
             }
+          } catch (e: Exception) {
+            Log.e(TAG, "接入异常", e)
+            withContext(Dispatchers.Main) {
+                Toast.makeText(context, "接入失败：${e.message}", Toast.LENGTH_LONG).show()
+                onDone()
+            }
+          } finally {
+            // 无论成功/失败/取消都释放防重入锁并清进度，否则控件会永久处于"接入中"
+            inProgress.set(false)
+            _attachProgress.value = null
+          }
         }
     }
 

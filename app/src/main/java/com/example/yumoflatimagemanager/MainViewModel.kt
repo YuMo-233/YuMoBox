@@ -528,6 +528,9 @@ class MainViewModel private constructor(
 
     private val mediaCloudUploader get() = components.mediaCloudUploader
 
+    /** 接入进行中进度（已处理, 总数）；null = 空闲。UI 据此把"接入云端"按钮变灰。 */
+    val cloudAttachProgress get() = mediaCloudUploader.attachProgress
+
     // ==================== 云媒体动作：释放空间 / 删除云端（P2b） ====================
 
     private val mediaCloudActions get() = components.mediaCloudActions
@@ -685,7 +688,52 @@ class MainViewModel private constructor(
             album.name to mediaContentManager.getImagesByAlbumId(album.id, com.example.yumoflatimagemanager.data.SortConfig())
         }
         mediaCloudUploader.attachAlbums(albums) {
-            loadAlbumData()
+            // 上传完成后必须**刷新云端清单**（只 loadAlbumData 只重扫本地，新云相册不会出现——
+            // 真机实测："接入成功但设置页/主页看不到"的直接原因）。
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    com.example.yumoflatimagemanager.sync.media.MediaCloudInventory.refresh(context)
+                }
+                com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(
+                    context, mediaContentManager
+                ).refresh()
+                withContext(Dispatchers.Main) { loadAlbumData() }
+            }
+        }
+    }
+
+    /**
+     * 取消选中的相册接入云端：删除其**云端备份目录**（本地文件保留 → 退回纯本地相册）。
+     * 与"删除相册"（两端都删）不同；复用 [MediaCloudActions.deleteCloudAlbumAwait]。
+     */
+    fun detachSelectedAlbumsFromCloud() {
+        val selected = getSelectedAlbumsList().filter {
+            it.type != com.example.yumoflatimagemanager.data.AlbumType.MAIN &&
+                (it.cloudDriveId != null || mediaContentManager.isCloudLinked(it))
+        }
+        if (selected.isEmpty()) {
+            android.widget.Toast.makeText(context, "所选相册未接入云端", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            var ok = 0
+            for (album in selected) {
+                if (mediaCloudActions.deleteCloudAlbumAwait(album)) ok++
+            }
+            // 删完刷新云端清单 + 本地列表，卡片会退回纯本地态
+            runCatching { com.example.yumoflatimagemanager.sync.media.MediaCloudInventory.refresh(context) }
+            com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(context, mediaContentManager).refresh()
+            val done = ok
+            withContext(Dispatchers.Main) {
+                android.widget.Toast.makeText(
+                    context,
+                    if (done > 0) "已取消接入 $done 个相册（本地保留）" else "取消接入失败",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+                selectionManager.clearSelection()
+                selectionManager.toggleSelectionMode()
+                loadAlbumData()
+            }
         }
     }
 
