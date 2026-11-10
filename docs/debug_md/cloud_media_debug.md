@@ -1,7 +1,8 @@
 # 云媒体（同步盘）· 无人调试手册
 
-> 模块范围：云端相册**只读显示**（主页云相册、详情页云图缩略图）、云图缩略图渲染与缓存。
-> 基线：探索采样自 debug 0.6.5 (versionCode 45) ｜ AVD API 34 ｜ 源码核实 2026-11-09。
+> 模块范围：云相册显示（主页/详情/聚合视图）、缩略图渲染与缓存、**按需下载 + 保序写回**、接入上传、
+> 释放空间/固定/删除云端、周期 reconcile、云端视频流播、**云图参与标签过滤与疑似分区**。
+> 基线：debug 0.6.5 (versionCode 45) ｜ AVD API 34 ｜ 源码核实 2026-11-10（阶段二 P0-P3 全量）。
 > 通用方法见 `common_debug.md`；配置类文件的双向同步见 `cloud_sync_debug.md`（本文件只管**照片媒体**）。
 
 ---
@@ -23,9 +24,11 @@
 
 ### 1.3 关键行为（流程级）
 - 云端组织：`{ROOT}/album/{相册名}/`；`album/` 下的目录**即已接入的相册**，主页自动显示（本地相册 ∪ 云端 `album/` 目录）。
-- **当前仅只读**：显示云相册与缩略图；**不下载原图、不上传、不写云端**（P0）。云图在代码里是"本机无文件"的项。
-- **未下载云图**：分享/复制/移动/删除/加水印/改时间等依赖本地文件的操作会被**拦截并提示**（不会崩、不会静默出错）。
-- 排序：云图按云端 `fileSystemInfo.createdDateTime`（上传时写入的**拍摄时间**）排序，不是上传时间。下载回本地后会经 EXIF/mtime 写回保序（P1）。
+- **全功能（P0-P3）**：只读显示、按需下载 + 保序写回、接入上传、释放空间（云端保留）、固定到本机、删除云端备份、周期 reconcile、云端视频在线流播。
+- **未下载云图**：分享/复制/移动/删除/加水印/改时间等依赖本地文件的操作会**先下载再走原流程**（`MediaCloudDownloader.ensureLocal`）；失败则剔除并提示，不会崩、不会静默出错。
+- 排序：云图按云端 `fileSystemInfo.createdDateTime`（上传时写入的**拍摄时间**）排序，不是上传时间。下载回本地后会经 EXIF/mtime 写回保序。
+- **标签关联**：给云图打标签会**先静默下载**再打（合成 uri 算不出内容哈希）；下载/上传/固定成功后，用内容哈希把 `yumocloud://<id>` 写进标签身份卡的 cloudId 槽，**释放空间后标签不丢**。存量无 cloudId 的云图在过滤时归入**疑似分区**（"疑似 N 张，下载后可确认"），不影响正式结果。
+- **聚合视图**：`所有` 相册与标签虚拟相册均含云图（计数与封面一并纳入）。
 - **隔离**：Debug 根 `YuMoBox_Debug` / 正式 `YuMoBox`，云端目录同名、互不相通（同 `cloud_sync_debug.md`）。
 
 ---
@@ -33,13 +36,16 @@
 ## 2. 测试覆盖与缺口
 
 ### 2.1 已有覆盖
-- 纯逻辑：云目录/子项 → 缓存模型与云图项的映射、拍摄时间取值（优先客户端 `createdDateTime`）、相册 id 与 driveId 互转。
-- Robolectric：云图 `ImageItem` 往返（字段不丢）、云相册并入主页列表、合成 uri 与标签云图槽一致性。
+- 纯逻辑：云目录/子项 → 缓存模型与云图项的映射、拍摄时间取值（优先客户端 `createdDateTime`）、相册 id 与 driveId 互转、
+  `parseNextOffset` 断点续传、`CloudTagLinker.matchKnownLocations`（补登记只认已知一一对应）、
+  `FilterEngine.suspectedCloudOf`（疑似云图判定）。
+- Robolectric：云图 `ImageItem` 往返（字段不丢）、云相册并入主页列表、**"所有"聚合含云图、媒体 uri 集合含云图、
+  removeCloudImage 同步计数**、疑似云图判定、合成 uri 与标签云图槽一致性。
 - 命令与框架见 `test_framework_debug.md`。
 
 ### 2.2 缺口
-- 真实端到端（云相册显示、缩略图渲染）：需真实账号 + 联网，**无法无人化**；用 §3 的播种流程手动验。
-- 下载/上传/释放空间：P0 未实现，暂无覆盖。
+- 真实端到端（云相册显示、缩略图、上传/下载/释放、双端排序）：需真实账号 + 联网，**无法无人化**；用 §3 的播种流程手动验。
+- 真实 429 限流复现：不主动做（会打爆账号配额）；已用本地 ServerSocket 等价验证。
 
 ---
 
@@ -85,9 +91,29 @@ adb logcat -d -s CloudSyncProbe | grep RESULT
 ```
 全程只在 `{ROOT}/_probe/` 或 `{ROOT}/album/云测试/` 下操作并自动清理，**不碰正式版 `YuMoBox`**。
 
+### 3.4b 双相册排序验收（阶段二 T4/T5，双端逐张比对）
+
+```
+# 播种两个云相册，各 6 张，createdDateTime 交错且末两张刻意同秒（压测并列的文件名 tie-break）
+adb shell am start -n <debug pkg>/<debug pkg>.CloudSyncProbeActivity \
+  --es mode seedTwoAlbums --es albumA ProbeA --es albumB ProbeB --es count 6
+adb logcat -d -s CloudSyncProbe | grep RESULT        # 期望 seed2=OK
+
+# 导出全部相册（含云图）按 App 排序的内存顺序
+adb shell am start -n <debug pkg>/<debug pkg>.CloudSyncProbeActivity --es mode dumpAlbums
+adb logcat -d -s CloudSyncProbe | grep "\[ORDER\]"    # 逐行 相册名|序号|文件名|cloud/local
+# 两端各导一份，逐行 diff；要求按相册分组后逐张一致（含同秒）。
+
+# 导出某标签过滤后的顺序（两端同 tagId 各跑一次再 diff）
+adb shell am start -n <debug pkg>/<debug pkg>.CloudSyncProbeActivity --es mode dumpTagFilter --es tagId 1
+```
+- **双用户隔离验证**（单模拟器模拟两台设备）：`adb shell pm create-user B` → `am switch-user <id>` 后各端
+  人工登录同账号（登录属黑名单，需人工）→ 各跑一次 `dumpAlbums` 比对。用户数据与媒体库天然隔离。
+- 注意点：`dumpAlbums` 走 `MediaContentManager`（含云图）并会刷新云端清单，需已登录。
+
 ### 3.4 受控边界
-- **只读**：P0 不写云端（除探针的播种/清理）。查看云相册、缩略图不产生云端写。
-- 探针 `seed` / `cleanAlbum` 是**对外部系统写**（建/删云端目录），执行前确认；自动化默认不触发。
+- 探针 `seed` / `seedTwoAlbums` / `cleanAlbum` / `renameAlbum` 是**对外部系统写**（建/删/改云端），执行前确认；
+  自动化默认不触发。写入的 `YuMoBox_Debug/album/` 是测试目录，不影响正式版 `YuMoBox/album/`。
 - 未登录态：主页无云相册（只读缓存也空），不报错。
 
 ### 3.5 卡住判定（命中即暂停报告）
