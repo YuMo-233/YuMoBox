@@ -3,6 +3,10 @@
 > 模块范围：云相册显示（主页/详情/聚合视图）、缩略图渲染与缓存、**按需下载 + 保序写回**、接入上传、
 > 释放空间/固定/删除云端、周期 reconcile、云端视频流播、**云图参与标签过滤与疑似分区**。
 > 基线：debug 0.6.5 (versionCode 45) ｜ AVD API 34 ｜ 源码核实 2026-11-10（阶段二 P0-P3 全量）。
+> **实测记录（2026-11-10）**：双相册上传/下载排序逐张一致（含刻意同秒）；释放空间后云图重现且顺序不变；
+> 标签 cloudId 槽写入 6/6，dumpTagFilter matched=12 base=12（6 本地 + 6 释放后云图全部命中）。
+> 真机暴露并修复 5 个缺陷：下载后 local+cloud 重复、释放后消失、file://↔content:// 配不上、
+> 云图大小复核假阴性、云图算哈希抛异常穿透。
 > 通用方法见 `common_debug.md`；配置类文件的双向同步见 `cloud_sync_debug.md`（本文件只管**照片媒体**）。
 
 ---
@@ -110,6 +114,32 @@ adb shell am start -n <debug pkg>/<debug pkg>.CloudSyncProbeActivity --es mode d
 - **双用户隔离验证**（单模拟器模拟两台设备）：`adb shell pm create-user B` → `am switch-user <id>` 后各端
   人工登录同账号（登录属黑名单，需人工）→ 各跑一次 `dumpAlbums` 比对。用户数据与媒体库天然隔离。
 - 注意点：`dumpAlbums` 走 `MediaContentManager`（含云图）并会刷新云端清单，需已登录。
+
+### 3.4c 免登录恢复（同一用户内有效）
+
+debug 包可用 `run-as` 备份/恢复 MSAL 凭据，省去 `pm clear` 后重新登录：
+
+```
+# 在一个已登录状态备份（默认写 build/msal_backup/）
+bash build/msal_token.sh save
+# pm clear 之后恢复
+bash build/msal_token.sh restore
+```
+
+**限制**：MSAL 凭据由设备密钥加密，**跨用户复制无效**（Android 多用户各自有密钥）。
+所以脚本只在"同一用户重复调试"时有价值；双用户隔离验证的 B 端仍须独立登录一次。
+
+### 3.4d 双用户隔离验证（P2）
+
+```
+adb shell pm create-user TestB            # 建第二用户（id=10）
+adb shell am switch-user 10
+adb install -r --user 10 app/build/outputs/apk/debug/app-debug.apk
+adb shell pm grant <pkg> android.permission.READ_MEDIA_IMAGES --user 10
+# 人工登录（黑名单）后：
+adb shell am start -n <pkg>/.CloudSyncProbeActivity --es mode dumpAlbums
+# 用户10 是全新媒体库（0 张本地图），登录后从云端拉取即为"B 端视角"。
+```
 
 ### 3.4 受控边界
 - 探针 `seed` / `seedTwoAlbums` / `cleanAlbum` / `renameAlbum` 是**对外部系统写**（建/删/改云端），执行前确认；
