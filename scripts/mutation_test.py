@@ -127,10 +127,12 @@ TARGETS = {
     "nav_stack": {
         "source": f"{PKG}/ui/NavStack.kt",
         "test_class": "*NavStackTest*",
-        "description": "返回键优先级决策（虚拟相册>子标签>抽屉>屏幕返回>退后台）",
+        "description": "返回键优先级决策（虚拟相册>子标签>抽屉>对话框>选择态>屏幕返回>退后台）",
         "mutations": [
             ("    isVirtualAlbumOpen -> BackAction.CLOSE_VIRTUAL_ALBUM\n    isSubTagAlbumOpen", "    isSubTagAlbumOpen", "去掉虚拟相册优先 → 应被『虚拟相册优先』抓住"),
-            ("    isTagManagerOpen -> BackAction.CLOSE_TAG_MANAGER\n    !isAtRootScreen", "    !isAtRootScreen", "去掉抽屉优先 → 应被『抽屉优先于屏幕返回』抓住"),
+            ("    isTagManagerOpen -> BackAction.CLOSE_TAG_MANAGER\n    isCreateAlbumDialogVisible", "    isCreateAlbumDialogVisible", "去掉抽屉优先 → 应被『抽屉优先于对话框与选择态』抓住"),
+            ("    isCreateAlbumDialogVisible -> BackAction.CLOSE_CREATE_ALBUM_DIALOG\n    isSelectionMode", "    isSelectionMode", "去掉对话框优先 → 应被『创建相册对话框优先于选择态/屏幕返回』抓住"),
+            ("    isSelectionMode -> BackAction.EXIT_SELECTION\n    !isAtRootScreen", "    !isAtRootScreen", "去掉选择态优先 → 应被『选择态优先于屏幕返回』抓住"),
             ("    !isAtRootScreen -> BackAction.SCREEN_BACK\n    else -> BackAction.EXIT_TO_BACKGROUND", "    else -> BackAction.EXIT_TO_BACKGROUND", "根屏判断失效（永远退后台）→ 应被『不在根屏则屏幕返回』抓住"),
         ],
         "auto": False,

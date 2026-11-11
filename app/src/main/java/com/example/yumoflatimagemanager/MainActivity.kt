@@ -312,41 +312,29 @@ class MainActivity : ComponentActivity() {
                 // 如果ViewModel还未初始化，直接返回
                 val currentViewModel = viewModel ?: return
 
-                // 统一返回优先级（ADR 0035）：由纯函数决策，行为与原 if 链一致
+                // 统一返回优先级（ADR 0035/0037）：优先级由纯函数决策，ViewModel 侧动作在
+                // NavigationCoordinator 内执行，UI 侧动作（关抽屉 / 退后台）在此分派。
                 val atRoot = currentViewModel.currentScreen is Screen.Albums
-                when (com.example.yumoflatimagemanager.ui.resolveBackAction(
-                    isVirtualAlbumOpen = drawerController.isVirtualAlbumOpen,
-                    isSubTagAlbumOpen = drawerController.isSubTagAlbumOpen,
-                    isTagManagerOpen = drawerController.isTagManagerOpen,
-                    isAtRootScreen = atRoot,
-                )) {
-                    com.example.yumoflatimagemanager.ui.BackAction.CLOSE_VIRTUAL_ALBUM -> {
-                        drawerController.closeVirtualAlbum(); return
-                    }
-                    com.example.yumoflatimagemanager.ui.BackAction.CLOSE_SUB_TAG_ALBUM -> {
-                        drawerController.closeSubTagAlbum(); return
-                    }
-                    com.example.yumoflatimagemanager.ui.BackAction.CLOSE_TAG_MANAGER -> {
-                        drawerController.closeTagManager(); return
-                    }
-                    else -> { /* 落到下面的屏幕/多选/退后台逻辑 */ }
-                }
-
-                // 如果在相册详情页
-                if (currentViewModel.currentScreen is Screen.AlbumDetail) {
-                    currentViewModel.navigateToAlbums()
-                } else {
-                    // 多选模式：只退出多选，不把应用退后台
-                    if (currentViewModel.isSelectionMode) {
-                        currentViewModel.handleBackPress()
-                        return
-                    }
-
-                    val initialScreen = currentViewModel.currentScreen
-                    currentViewModel.handleBackPress()
-                    if (initialScreen is Screen.Albums && currentViewModel.currentScreen is Screen.Albums) {
+                val action = currentViewModel.handleBackPress(
+                    com.example.yumoflatimagemanager.feature.nav.NavigationCoordinator.BackLayerState(
+                        isVirtualAlbumOpen = drawerController.isVirtualAlbumOpen,
+                        isSubTagAlbumOpen = drawerController.isSubTagAlbumOpen,
+                        isTagManagerOpen = drawerController.isTagManagerOpen,
+                        isAtRootScreen = atRoot,
+                    )
+                )
+                when (action) {
+                    com.example.yumoflatimagemanager.ui.BackAction.CLOSE_VIRTUAL_ALBUM ->
+                        drawerController.closeVirtualAlbum()
+                    com.example.yumoflatimagemanager.ui.BackAction.CLOSE_SUB_TAG_ALBUM ->
+                        drawerController.closeSubTagAlbum()
+                    com.example.yumoflatimagemanager.ui.BackAction.CLOSE_TAG_MANAGER ->
+                        drawerController.closeTagManager()
+                    com.example.yumoflatimagemanager.ui.BackAction.EXIT_TO_BACKGROUND ->
                         moveTaskToBack(true)
-                    }
+                    // CLOSE_CREATE_ALBUM_DIALOG / EXIT_SELECTION / SCREEN_BACK：
+                    // 动作已在 NavigationCoordinator 内执行，这里无需再处理。
+                    else -> Unit
                 }
             }
         }

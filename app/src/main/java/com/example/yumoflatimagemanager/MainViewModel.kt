@@ -510,7 +510,10 @@ class MainViewModel private constructor(
     // 返回键编排（委托到 navCoordinator，见 ADR 0022 ⑤4）
     private val navCoordinator get() = components.navCoordinator
 
-    fun handleBackPress() = navCoordinator.handleBackPress()
+    /** 处理返回键：优先级由纯函数决策，返回本次动作供 Activity 分派 UI 侧行为。 */
+    fun handleBackPress(
+        state: com.example.yumoflatimagemanager.feature.nav.NavigationCoordinator.BackLayerState
+    ): com.example.yumoflatimagemanager.ui.BackAction = navCoordinator.handleBackPress(state)
     
     // 此处的对话框显示/隐藏方法已在文件上方提供，不再重复定义
     
