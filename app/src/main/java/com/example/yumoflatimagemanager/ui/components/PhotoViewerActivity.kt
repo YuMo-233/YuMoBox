@@ -1468,8 +1468,8 @@ class PhotoViewerActivity : AppCompatActivity() {
             // 使用Coil加载图片
             photoView.load(uri) {
                 crossfade(true)
-                error(R.drawable.ic_launcher_foreground) // 设置错误图片
-                placeholder(R.drawable.ic_launcher_foreground) // 设置占位图片
+                error(R.drawable.media_placeholder) // 设置错误图片
+                placeholder(R.drawable.media_placeholder) // 设置占位图片
             }
         }
         
@@ -1532,8 +1532,8 @@ class PhotoViewerActivity : AppCompatActivity() {
             // 先加载低分辨率预览图
             photoView.load(uri) {
                 crossfade(true)
-                error(R.drawable.ic_launcher_foreground)
-                placeholder(R.drawable.ic_launcher_foreground)
+                error(R.drawable.media_placeholder)
+                placeholder(R.drawable.media_placeholder)
                 // 根据内存情况调整初始分辨率
                 val initialSize = if (shouldLoadHighRes) 1024 else 512
                 size(initialSize, initialSize)
@@ -1726,8 +1726,8 @@ class PhotoViewerActivity : AppCompatActivity() {
         private fun loadStandardImage(photoView: PhotoView, uri: Uri) {
                     photoView.load(uri) {
                         crossfade(true)
-                        error(R.drawable.ic_launcher_foreground)
-                        placeholder(R.drawable.ic_launcher_foreground)
+                        error(R.drawable.media_placeholder)
+                        placeholder(R.drawable.media_placeholder)
                 listener(
                     onSuccess = { _, _ ->
                         val d = photoView.drawable

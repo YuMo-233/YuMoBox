@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  中性媒体占位图（Glide / View 侧使用）。
+  原先用应用图标 ic_launcher_foreground 当占位，出戏；这里换成中性灰底 + 图片轮廓。
+  颜色刻意用中性灰而非主题色：View 侧（PhotoViewerActivity / Glide）不经过 Compose 主题，
+  取不到 MaterialTheme。CSS 语义上是「尚未加载的媒体槽位」。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:fillColor="#EEEEEE"
+        android:pathData="M0,0h48v48h-48z" />
+    <path
+        android:fillColor="#BDBDBD"
+        android:pathData="M8,34l10,-13 7,9 5,-6 10,10z" />
+    <path
+        android:fillColor="#BDBDBD"
+        android:pathData="M15,15m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0" />
+</vector>

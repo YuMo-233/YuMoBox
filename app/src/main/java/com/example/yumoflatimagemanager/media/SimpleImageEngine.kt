@@ -80,8 +80,8 @@ object SimpleImageEngine {
             .load(uri)
             .override(size, size)
             .centerCrop()
-            .placeholder(R.drawable.ic_launcher_foreground)
-            .error(R.drawable.ic_launcher_foreground)
+            .placeholder(R.drawable.media_placeholder)
+            .error(R.drawable.media_placeholder)
             .into(imageView)
     }
     
@@ -95,8 +95,8 @@ object SimpleImageEngine {
             .override(180, 180)
             .sizeMultiplier(0.5f) // 内存优化
             .transform(CenterCrop(), RoundedCorners(8))
-            .placeholder(R.drawable.ic_launcher_foreground)
-            .error(R.drawable.ic_launcher_foreground)
+            .placeholder(R.drawable.media_placeholder)
+            .error(R.drawable.media_placeholder)
             .into(imageView)
     }
     
@@ -106,8 +106,8 @@ object SimpleImageEngine {
     fun loadPreviewImage(context: Context, uri: String, imageView: ImageView) {
         Glide.with(context)
             .load(uri)
-            .placeholder(R.drawable.ic_launcher_foreground)
-            .error(R.drawable.ic_launcher_foreground)
+            .placeholder(R.drawable.media_placeholder)
+            .error(R.drawable.media_placeholder)
             .into(imageView)
     }
     
@@ -125,8 +125,8 @@ object SimpleImageEngine {
             .load(uri)
             .override(maxWidth, maxHeight)
             .centerCrop()
-            .placeholder(R.drawable.ic_launcher_foreground)
-            .error(R.drawable.ic_launcher_foreground)
+            .placeholder(R.drawable.media_placeholder)
+            .error(R.drawable.media_placeholder)
             .into(imageView)
     }
     
@@ -175,8 +175,8 @@ object SimpleImageEngine {
             .data(uri)
             .size(size, size)
             .crossfade(true)
-            .placeholder(R.drawable.ic_launcher_foreground)
-            .error(R.drawable.ic_launcher_foreground)
+            .placeholder(R.drawable.media_placeholder)
+            .error(R.drawable.media_placeholder)
             .build()
     }
     

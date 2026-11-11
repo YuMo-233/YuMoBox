@@ -616,7 +616,8 @@ private fun VideoContent(
  */
 @Composable
 private fun PlaceholderContent() {
-    Box(modifier = Modifier.fillMaxSize())
+    // 内容已确定没有图时也画静态占位，避免纯透明"空洞"看起来像渲染失败
+    MediaPlaceholder(loading = false)
 }
 
 /**
@@ -624,18 +625,7 @@ private fun PlaceholderContent() {
  */
 @Composable
 private fun LoadingPlaceholder() {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = Icons.Filled.VideoFile,
-            contentDescription = "加载中",
-            modifier = Modifier.size(20.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-        )
-    }
+    // 统一占位组件：中性底 + 呼吸动画，替代原先的 VideoFile 单体图标
+    MediaPlaceholder(loading = true)
 }
 
