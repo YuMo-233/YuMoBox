@@ -638,7 +638,8 @@ private fun ReferenceSnackbar(
                     onAlbumLongClick = { viewModel.onAlbumLongClick(it) },
                     isAlbumSelected = { viewModel.isAlbumSelected(it) },
                     onScrollPositionChange = { isAlbumsNearTop = it },
-                    modifier = Modifier.padding(innerPadding)
+                    outerTopInset = innerPadding.calculateTopPadding(),
+                    outerBottomInset = innerPadding.calculateBottomPadding()
                 )
             }
             

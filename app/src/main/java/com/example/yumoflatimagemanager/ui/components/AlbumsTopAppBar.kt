@@ -48,12 +48,12 @@ fun AlbumsTopAppBar(
 ) {
     var showSortMenu by remember { mutableStateOf(false) }
     val isSelectionMode = viewModel.isSelectionMode
-    // 选择模式用固定白字；普通模式按 nearTop 在 白/深色 间过渡（与详情页一致）
+    // 与详情页完全一致：在顶部用深色（页面浅底上可读），滚离顶部后变白（压在渐变遮罩上）
     val animatedContentColor by animateColorAsState(
         targetValue = when {
             isSelectionMode -> Color.White
-            isAlbumsNearTop -> MaterialTheme.colorScheme.onSurface
-            else -> MaterialTheme.colorScheme.onSurface
+            isAlbumsNearTop -> Color.Black
+            else -> Color.White
         },
         animationSpec = tween(durationMillis = 220),
         label = "albumsTopBarContentColor"

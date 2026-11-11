@@ -1,5 +1,6 @@
 package com.example.yumoflatimagemanager.ui.screens
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -11,6 +12,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.derivedStateOf
@@ -62,6 +64,10 @@ fun AlbumsScreen(
     isAlbumSelected: (Album) -> Boolean,
     // 与相册详情页同款：把「是否接近顶部」上报给顶栏，用于透明/变色过渡
     onScrollPositionChange: (Boolean) -> Unit = {},
+    // 外层 Scaffold 的顶部/底部 inset。内容不再整体 padding，改由网格 contentPadding 让出，
+    // 这样顶部渐变遮罩才能盖到顶栏下沿（与详情页一致的层级关系）。
+    outerTopInset: Dp = 0.dp,
+    outerBottomInset: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
     val showRenameDialog = remember { mutableStateOf(false) }
@@ -157,6 +163,8 @@ fun AlbumsScreen(
         // 内层 Scaffold：inset 已由外层（MainActivity 的 Scaffold + innerPadding）消费，
         // 这里置零，避免 edge-to-edge 下状态栏/导航栏留白被算两遍（顶部大空白）。
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        // 透明容器：顶栏渐变遮罩要盖在内容上，Scaffold 若铺不透明底会挡住遮罩（白条）
+        containerColor = Color.Transparent,
         bottomBar = {
             AnimatedVisibility(
                 visible = isSelectionMode,
@@ -228,10 +236,15 @@ fun AlbumsScreen(
             columns = GridCells.Fixed(viewModel.albumsGridColumnCount),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
+            // 顶部让出「状态栏 + 顶栏」高度（来自外层 Scaffold），底部让出导航栏；
+            // 不用整体 padding，否则遮罩会被推到顶栏下方、盖不到顶栏。
+            contentPadding = PaddingValues(
+                top = outerTopInset + 12.dp,
+                bottom = outerBottomInset + 12.dp
+            ),
             modifier = modifier
                 .fillMaxSize()
-                .padding(paddingValues)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp),
             content = {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Row(
