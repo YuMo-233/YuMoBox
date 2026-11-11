@@ -985,16 +985,26 @@ private fun ReferenceSnackbar(
         }
     }
 
+    // 照片删除：删除后立即弹「撤销」条（5s 窗口内可恢复，见 undo-delete）
+    LaunchedEffect(viewModel.canUndoPhotoDelete, viewModel.pendingDeletePhotoCount) {
+        if (viewModel.canUndoPhotoDelete && viewModel.pendingDeletePhotoCount > 0) {
+            undoMessageId++
+            snackbarTrigger = true
+        }
+    }
+
     UndoSnackbar(
         messageId = undoMessageId,
         visible = snackbarTrigger,
         message = when {
+            viewModel.canUndoPhotoDelete && viewModel.pendingDeletePhotoCount > 0 -> "已删除 ${viewModel.pendingDeletePhotoCount} 张照片"
             viewModel.tagViewModel.showUndoDeleteMessage && viewModel.tagViewModel.deletedTagName.isNotEmpty() -> "已删除 ${viewModel.tagViewModel.deletedTagName}"
             tagViewModel.showUndoDeleteTagGroupMessage && tagViewModel.deletedTagGroupName.isNotEmpty() -> "已删除标签组 ${tagViewModel.deletedTagGroupName}"
             else -> ""
         },
         onUndo = {
             when {
+                viewModel.canUndoPhotoDelete -> { viewModel.undoDeletePhotos() }
                 viewModel.tagViewModel.showUndoDeleteMessage -> viewModel.undoDeleteTag()
                 tagViewModel.showUndoDeleteTagGroupMessage -> tagViewModel.undoDeleteTagGroup()
             }

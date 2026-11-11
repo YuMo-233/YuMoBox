@@ -33,6 +33,42 @@ class DeleteOperations(
     private val onUpdateAllTagStatistics: () -> Unit
 ) {
 
+    // ===== 延迟真删（undo-delete 议题）=====
+    // 用户点删除 → 立刻从列表隐藏并弹「撤销」，窗口期（5s）内不落盘；
+    // 窗口结束才真正 deleteFiles。撤销则把图片放回列表、取消 Job。
+    /** 撤销窗口时长：与标签删除的 5s 保持一致 */
+    private val undoWindowMillis = 5_000L
+    /** 待真删的图片（窗口期内可撤销） */
+    private var pendingDeleteImages: List<ImageItem> = emptyList()
+    /** 窗口定时任务：到点执行真删 */
+    private var pendingDeleteJob: kotlinx.coroutines.Job? = null
+    /** 最近一次待删的照片名（供 Snackbar 文案） */
+    var pendingDeleteCount: Int = 0
+        private set
+    /** 是否有可撤销的删除 */
+    var canUndoPhotoDelete: Boolean = false
+        private set
+
+    /** 撤销上一次照片删除：取消定时任务并把图片放回列表。 */
+    fun undoDelete(): Boolean {
+        val job = pendingDeleteJob ?: return false
+        job.cancel()
+        pendingDeleteJob = null
+        val restored = pendingDeleteImages
+        pendingDeleteImages = emptyList()
+        canUndoPhotoDelete = false
+        pendingDeleteCount = 0
+        if (restored.isNotEmpty()) {
+            // 放回列表（保持原有顺序：直接与当前列表合并后按 data 里顺序由刷新保证）
+            // 把恢复项加回，按 uri 去重
+            val merged = (imagesProvider() + restored).distinctBy { it.uri }
+            onImagesChanged(merged)
+            onTriggerFilterUpdate()
+            onRefreshMedia()
+        }
+        return true
+    }
+
     /** 显示删除确认对话框 */
     fun showDeleteConfirmDialog() {
         mediaOpState.showDeleteConfirm(selectionManager.selectedImages.size)
@@ -103,9 +139,34 @@ class DeleteOperations(
         // 触发过滤更新，确保删除后的图片列表正确应用标签过滤
         onTriggerFilterUpdate()
 
-        // 在后台默默执行删除操作
-        scope.launch(Dispatchers.IO) {
+        // ===== 延迟真删：先挂起 5s，窗口内可撤销 =====
+        // 若上一批删还在窗口内，先把它立即落盘（否则会被覆盖 → 永远不真删 = 泄漏）
+        val previousPending = pendingDeleteImages
+        if (previousPending.isNotEmpty()) {
+            scope.launch(Dispatchers.IO) {
+                runCatching {
+                    FileOperationManager.deleteFiles(
+                        context = context,
+                        images = previousPending,
+                        callback = object : FileOperationManager.OperationProgressCallback {
+                            override fun onProgress(current: Int, total: Int, fileName: String) {}
+                            override fun onCompleted(result: FileOperationManager.OperationResult) {}
+                        }
+                    )
+                }
+            }
+        }
+        pendingDeleteJob?.cancel()
+        pendingDeleteImages = imagesToDelete
+        pendingDeleteCount = imagesToDelete.size
+        canUndoPhotoDelete = true
+        pendingDeleteJob = scope.launch(Dispatchers.IO) {
             try {
+                kotlinx.coroutines.delay(undoWindowMillis)
+                // 窗口结束仍未撤销 → 真正落盘删除
+                canUndoPhotoDelete = false
+                pendingDeleteImages = emptyList()
+                pendingDeleteCount = 0
                 FileOperationManager.deleteFiles(
                     context = context,
                     images = imagesToDelete,

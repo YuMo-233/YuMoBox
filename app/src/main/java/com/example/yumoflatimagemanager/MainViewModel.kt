@@ -447,6 +447,11 @@ class MainViewModel private constructor(
     fun showDeleteConfirmDialog() = deleteOps.showDeleteConfirmDialog()
     fun hideDeleteConfirmDialog() = deleteOps.hideDeleteConfirmDialog()
     fun confirmDeleteSelectedImages() = deleteOps.confirmDeleteSelectedImages()
+
+    // 照片删除撤销（undo-delete 议题）：延迟真删窗口内可撤销
+    val canUndoPhotoDelete: Boolean get() = deleteOps.canUndoPhotoDelete
+    val pendingDeletePhotoCount: Int get() = deleteOps.pendingDeleteCount
+    fun undoDeletePhotos(): Boolean = deleteOps.undoDelete()
     fun deleteSelectedImages() = deleteOps.deleteSelectedImages()
 
     /**
