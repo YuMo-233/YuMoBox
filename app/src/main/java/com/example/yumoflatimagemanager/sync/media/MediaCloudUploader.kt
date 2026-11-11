@@ -82,6 +82,8 @@ class MediaCloudUploader(
             var skipped = 0
             var failed = 0
             var processed = 0
+            // (上传成功的本地图, 其云端 remoteId)：循环后统一批量登记云图槽（避免逐张 IO → ANR）
+            val linkPending = mutableListOf<Pair<ImageItem, String>>()
             _attachProgress.value = 0 to total
 
             for ((albumName, images) in albums) {
@@ -124,11 +126,11 @@ class MediaCloudUploader(
                                     createdDateTime = GraphClientManager.mtimeMillisToIso(img.captureTime)
                                 )
                             }
-                            // 登记云图门牌号：本机有真实文件，用内容哈希关联，日后释放空间标签不丢
+                            // 上传成功的图登记 cloudId 槽，**延后到循环结束统一批量做**（见下方 linkPending）。
+                            // 为什么不在每张后立刻登记：它会"读全部标签 + 每个标签写盘"，50 张逐张做
+                            // 会形成 100+ 秒的密集 IO，把主线程挤爆 → ANR（真机实测：点接入后 5s 超时）。
                             if (id != null) {
-                                CloudTagLinker.linkLocalToRemote(
-                                    context, img.uri, id, img.isVideo, img.size
-                                )
+                                linkPending.add(img to id)
                             }
                             existing.add(name)
                             uploaded++
@@ -150,6 +152,18 @@ class MediaCloudUploader(
                     processed++
                     _attachProgress.value = processed to total
                 }
+            }
+
+            // 批量登记 cloudId 槽：此时本机有文件、且刚拿到权威 remoteId（零哈希、零猜测）。
+            // 一次读全部标签、每个被改标签写一次盘——相比"逐张算内容哈希"（2.5s/张 → ANR）快几个数量级。
+            if (linkPending.isNotEmpty()) {
+                runCatching {
+                    val links = HashMap<String, String>(linkPending.size)
+                    for ((img, id) in linkPending) {
+                        links[CloudTagLinker.pathKeyOf(context, img.uri.toString())] = id
+                    }
+                    CloudTagLinker.linkByPathKeys(context, links)
+                }.onFailure { Log.w(TAG, "cloudId 批量登记失败（接入已完成，不影响上传）", it) }
             }
 
             withContext(Dispatchers.Main) {

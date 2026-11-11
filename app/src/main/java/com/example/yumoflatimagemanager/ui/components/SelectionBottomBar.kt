@@ -48,6 +48,8 @@ fun SelectionBottomBar(
     onEditAlbum: () -> Unit = {},
     onTogglePrivacy: () -> Unit = {},
     canRename: Boolean = false,
+    /** 选中相册是否可删除（主相册/分类相册不可删 → 按钮置灰）。 */
+    canDelete: Boolean = true,
     showEditAlbum: Boolean = false,
     privacyButtonState: PrivacyButtonState = PrivacyButtonState.HIDDEN,
     pageType: SelectionPageType = SelectionPageType.ALBUM_LIST,
@@ -79,11 +81,12 @@ fun SelectionBottomBar(
                     SelectionPageType.ALBUM_LIST -> {
                         // 主页面（相册列表）的按钮组合：删除、重命名/编辑相册、设为隐私、更多
 
-                        // 删除
+                        // 删除（主相册/分类相册不可删 → 置灰）
                         SelectionActionButton(
                             icon = Icons.Filled.Delete,
                             label = "删除",
-                            onClick = onDelete
+                            onClick = onDelete,
+                            enabled = canDelete
                         )
 
                         if (showEditAlbum) {

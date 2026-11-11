@@ -152,7 +152,7 @@ fun AlbumsScreen(
                 SelectionBottomBar(
                     onShare = { },
                     onAddTo = { },
-                    onDelete = { viewModel.deleteSelectedAlbums() },
+                    onDelete = { viewModel.showDeleteAlbumConfirm() },
                     onTag = { },
                     onMore = { },
                     onRename = {
@@ -166,6 +166,7 @@ fun AlbumsScreen(
                         viewModel.navigateToAlbumEdit()
                     },
                     canRename = viewModel.canRenameSelectedAlbum(),
+                    canDelete = viewModel.canDeleteSelectedAlbums(),
                     showEditAlbum = showEditAlbum.value,
                     onTogglePrivacy = { viewModel.toggleSelectedAlbumsPrivacy() },
                     privacyButtonState = privacyButtonState.value,
@@ -336,8 +337,10 @@ fun AlbumsScreen(
                                     }
                                 )
                             }
-                            // 固定/取消固定 + 释放空间：仅对**已接入云端**的相册显示（相册级，持续生效）
-                            if (anyLinked && !attaching) {
+                            // 固定/取消固定 + 释放空间：仅对**已接入云端**的相册显示（相册级，持续生效）。
+                            // **接入进行中仍显示且可点**：接入的锁只挡"重复接入"，不阻塞对其他相册的
+                            // 固定/释放（真机反馈：原来此处 `!attaching` 让这排按钮整个消失，用户无法操作）。
+                            if (anyLinked) {
                                 // 已固定 → 显示"取消固定"；否则显示"固定到设备"
                                 val anyPinned = selectedAlbums.any { alb ->
                                     val k = alb.cloudDriveId ?: alb.name

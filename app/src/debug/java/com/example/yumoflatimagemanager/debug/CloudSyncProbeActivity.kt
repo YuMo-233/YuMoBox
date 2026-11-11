@@ -247,11 +247,7 @@ class CloudSyncProbeActivity : Activity() {
                         com.example.yumoflatimagemanager.media.TimeMetadataUpdater
                             .updateTakenTimeWithExif(this, android.net.Uri.fromFile(sink), cm)
                     }
-                    // 登记 cloudId 槽（内容哈希关联）
-                    com.example.yumoflatimagemanager.sync.media.CloudTagLinker.linkLocalToRemote(
-                        this, android.net.Uri.fromFile(sink), id, isVideo = false,
-                        size = dto.size?.takeIf { it > 0 } ?: sink.length()
-                    )
+                    // 只记录落点：cloudId 槽在生产只在"释放空间"删文件前登记（本探针不涉及释放）
                     com.example.yumoflatimagemanager.sync.media.CloudTagLinker
                         .rememberDownloadLocation(id, android.net.Uri.fromFile(sink))
                     ok++

@@ -165,6 +165,10 @@ class MainViewModel private constructor(
         get() = mediaOpState.showDeleteConfirmDialog
         set(v) { mediaOpState.showDeleteConfirmDialog = v }
 
+    // 相册删除确认对话框（与图片删除分开）
+    val showDeleteAlbumConfirmDialog get() = mediaOpState.showDeleteAlbumConfirmDialog
+    val deleteAlbumConfirmMessage get() = mediaOpState.deleteAlbumConfirmMessage
+
     // 私有相册确认对话框
     var showPrivateAlbumConfirmDialog by mutableStateOf(false)
         private set
@@ -469,6 +473,11 @@ class MainViewModel private constructor(
     fun deleteSelectedAlbums() = albumMetaManager.deleteSelectedAlbums()
     fun createNewAlbum(name: String) = albumMetaManager.createNewAlbum(name)
     fun canRenameSelectedAlbum(): Boolean = albumMetaManager.canRenameSelectedAlbum()
+    /** 相册删除：可删守卫 + 确认框 + 真实删除（三入口）。 */
+    fun canDeleteSelectedAlbums(): Boolean = albumMetaManager.canDeleteSelectedAlbums()
+    fun showDeleteAlbumConfirm() = albumMetaManager.showDeleteAlbumConfirm()
+    fun hideDeleteAlbumConfirm() = albumMetaManager.hideDeleteAlbumConfirm()
+    fun confirmDeleteSelectedAlbums() = albumMetaManager.confirmDeleteSelectedAlbums()
     fun getSingleSelectedCustomAlbum(): Album? = albumMetaManager.getSingleSelectedCustomAlbum()
     fun canEditSelectedAlbum(): Boolean = albumMetaManager.canEditSelectedAlbum()
     fun getAlbumRealPath(albumId: String): String? = albumMetaManager.getAlbumRealPath(albumId)

@@ -748,6 +748,18 @@ private fun ReferenceSnackbar(
                     viewModel.hideDeleteConfirmDialog()
                 }
             )
+
+            // 相册删除确认对话框（与图片删除分开）
+            DeleteConfirmDialog(
+                showDialog = viewModel.showDeleteAlbumConfirmDialog,
+                message = viewModel.deleteAlbumConfirmMessage,
+                onConfirm = {
+                    viewModel.confirmDeleteSelectedAlbums()
+                },
+                onDismiss = {
+                    viewModel.hideDeleteAlbumConfirm()
+                }
+            )
             
             // 显示私有相册确认对话框
             if (viewModel.showPrivateAlbumConfirmDialog) {

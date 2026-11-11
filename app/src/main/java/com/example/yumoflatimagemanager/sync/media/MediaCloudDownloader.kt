@@ -111,12 +111,9 @@ class MediaCloudDownloader(
                                 context, Uri.fromFile(sink), captureMillis
                             )
                         }
-                        // 登记云图门牌号：本机有真实文件，用内容哈希关联，释放空间后标签不丢。
-                        // size 用云端记录的原始字节（写 EXIF 后本地字节已变，不能用 sink.length()）。
-                        CloudTagLinker.linkLocalToRemote(
-                            context, Uri.fromFile(sink), remoteId, item.isVideo,
-                            dto.size?.takeIf { it > 0 } ?: sink.length()
-                        )
+                        // **不在此登记 cloudId 槽**：下载后文件在本地，过滤靠 path 命中；
+                        // 只有"释放空间"删掉文件后才需要 cloudId，而那时会按落点表零哈希登记
+                        // （见 MediaCloudActions）。这里只记录落点，供释放时反查 remoteId。
                         CloudTagLinker.rememberDownloadLocation(remoteId, Uri.fromFile(sink))
                         mediaContentManager.removeCloudImage(remoteId)
                         markDownloaded(remoteId)
@@ -181,11 +178,8 @@ class MediaCloudDownloader(
                 if (captureMillis > 0) {
                     TimeMetadataUpdater.updateTakenTimeWithExif(context, Uri.fromFile(sink), captureMillis)
                 }
-                // 登记云图门牌号（内容哈希关联），释放空间后标签不丢。size 用云端原始字节。
-                CloudTagLinker.linkLocalToRemote(
-                    context, Uri.fromFile(sink), remoteId, item.isVideo,
-                    dto.size?.takeIf { it > 0 } ?: sink.length()
-                )
+                // **不在此登记 cloudId 槽**（同 downloadSelected）：文件在本地靠 path 命中，
+                // 登记只在"释放空间"删文件前做。这里只记录落点。
                 CloudTagLinker.rememberDownloadLocation(remoteId, Uri.fromFile(sink))
                 mediaContentManager.removeCloudImage(remoteId)
                 markDownloaded(remoteId)

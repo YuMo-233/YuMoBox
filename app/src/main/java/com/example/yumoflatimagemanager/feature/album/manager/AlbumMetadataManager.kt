@@ -53,31 +53,118 @@ class AlbumMetadataManager(
     /** 相册被删除时，额外删除其云端备份（删=两端都删）。可空：无云能力时跳过。 */
     private val onDeleteCloudAlbum: (suspend (Album) -> Unit)? = null,
     /** 已接入相册改名时，同步改云端目录名（Graph PATCH name，非删+建）。可空：无云能力时跳过。 */
-    private val onRenameCloudAlbum: (suspend (Album, String) -> Unit)? = null
+    private val onRenameCloudAlbum: (suspend (Album, String) -> Unit)? = null,
+    /** 删除相册前给标签回收站建档（复用图片删除同一实现，走复活窗口）。 */
+    private val onArchiveDeletedImages: (suspend (List<com.example.yumoflatimagemanager.data.ImageItem>) -> Unit)? = null,
+    /** 删除相册后重扫媒体（此时目录已删，相册卡不会复活）。 */
+    private val onRefreshMedia: (() -> Unit)? = null,
+    /** 相册删除确认框状态（与图片删除分开）。 */
+    private val mediaOpState: com.example.yumoflatimagemanager.ui.MediaOperationStateManager? = null
 ) {
 
     // ==================== 相册增删改 ====================
 
     /**
-     * 删除选中的相册
+     * 选中相册是否**全部**可删。**仅自定义相册 + 云相册可删**：
+     * 主相册（所有/视频/相机/截图/录屏）每次媒体重扫无条件重建，删了必复活；分类相册（GROUPED）
+     * 是虚拟聚合、磁盘上无目录，删无可删。两者删除按钮置灰。
      */
-    fun deleteSelectedAlbums() {
+    fun canDeleteSelectedAlbums(): Boolean = canDeleteAlbums(selectionManager.selectedAlbums)
+
+    /**
+     * 打开相册删除确认框（不再直接删）。文案含**相册名 + 张数 + 云端提示**。
+     */
+    fun showDeleteAlbumConfirm() {
         val selectedAlbums = selectionManager.selectedAlbums
-        selectedAlbums.forEach {
-            albumManager.deleteAlbum(it)
+        if (selectedAlbums.isEmpty()) return
+        if (!canDeleteSelectedAlbums()) {
+            Toast.makeText(context, "内置相册（所有/相机/分类等）不能删除", Toast.LENGTH_SHORT).show()
+            return
         }
-        // 删除 = 两端都删：已接入云端的相册同时删云端备份（后台，不阻塞 UI）
-        val cloudDelete = onDeleteCloudAlbum
-        if (cloudDelete != null) {
-            selectedAlbums.filter { it.cloudDriveId != null || mediaContentManager.isCloudLinked(it) }
-                .forEach { album -> scope.launch { cloudDelete(album) } }
+        val names = selectedAlbums.joinToString("、") { "「${it.name}」" }
+        val totalCount = selectedAlbums.sumOf {
+            mediaContentManager.getImagesByAlbumId(it.id, SortConfig()).count { img -> !img.isCloudOnly }
         }
+        val anyCloud = selectedAlbums.any {
+            it.cloudDriveId != null || mediaContentManager.isCloudLinked(it)
+        }
+        val sb = StringBuilder()
+        sb.append("确定删除相册 $names 及其中 $totalCount 张照片吗？\n\n")
+        // 说明：FileOperationManager 删除走 contentResolver.delete —— Android 10+ 对自有文件是**永久删除**，
+        // 不进系统回收站。文案如实告知，不承诺"可恢复"（否则骗用户）。
+        sb.append("删除后不可恢复，请确认。")
+        if (anyCloud) {
+            sb.append("\n\n该相册已接入云端，将同时删除云端备份（所有设备都不可见）。")
+        }
+        mediaOpState?.showDeleteAlbumConfirm(sb.toString())
+    }
+
+    /** 关闭相册删除确认框。 */
+    fun hideDeleteAlbumConfirm() {
+        mediaOpState?.hideDeleteAlbumConfirm()
+    }
+
+    /**
+     * 确认删除选中的相册（**真实删除**）：本地目录内照片进系统回收站 + 标签归档 + 删云端目录 + 移卡片。
+     *
+     * 旧实现只 `List.filter` 从内存移除卡片，磁盘目录从未被删 → 重扫后相册复活（真机实测）。
+     */
+    fun confirmDeleteSelectedAlbums() {
+        val selectedAlbums = selectionManager.selectedAlbums.toList()
+        mediaOpState?.hideDeleteAlbumConfirm()
+        if (selectedAlbums.isEmpty()) return
 
         selectionManager.clearSelection()
         selectionManager.toggleSelectionMode()
 
-        onLoadAlbumData()
+        scope.launch(Dispatchers.IO) {
+            for (album in selectedAlbums) {
+                try {
+                    // a) 该相册全部本地照片（纯云占位无本地文件，剔除）
+                    val locals = mediaContentManager.getImagesByAlbumId(album.id, SortConfig())
+                        .filterNot { it.isCloudOnly }
+                    // b) 标签归档（在文件删除前建档；走复活窗口）
+                    if (locals.isNotEmpty()) {
+                        onArchiveDeletedImages?.invoke(locals)
+                    }
+                    // c) 本地文件进系统回收站（照片删除的统一路径）
+                    if (locals.isNotEmpty()) {
+                        com.example.yumoflatimagemanager.media.FileOperationManager.deleteFiles(
+                            context = context,
+                            images = locals,
+                            callback = object : com.example.yumoflatimagemanager.media.FileOperationManager.OperationProgressCallback {
+                                override fun onProgress(current: Int, total: Int, fileName: String) {}
+                                override fun onCompleted(result: com.example.yumoflatimagemanager.media.FileOperationManager.OperationResult) {}
+                            }
+                        )
+                    }
+                    // d) 云端：已接入才删（纯云相册 / 混合相册都走这里）
+                    if (album.cloudDriveId != null || mediaContentManager.isCloudLinked(album)) {
+                        onDeleteCloudAlbum?.invoke(album)
+                    }
+                    // e) 内存移除卡片（保留：即使文件删失败也不显示死卡）
+                    albumManager.deleteAlbum(album)
+                } catch (e: Exception) {
+                    android.util.Log.w("AlbumMetadataManager", "删除相册失败：${album.name}", e)
+                }
+            }
+
+            withContext(Dispatchers.Main) {
+                Toast.makeText(
+                    context,
+                    "已删除 ${selectedAlbums.size} 个相册",
+                    Toast.LENGTH_SHORT
+                ).show()
+                // 重扫媒体：此时目录/文件已删，同名相册卡不会复活
+                onRefreshMedia?.invoke()
+                onLoadAlbumData()
+            }
+            android.util.Log.i("AlbumMetadataManager", "删除相册：${selectedAlbums.size} 个（已删本地文件+云端）")
+        }
     }
+
+    /** 兼容旧入口：直接打开确认框（不删）。 */
+    fun deleteSelectedAlbums() = showDeleteAlbumConfirm()
 
     /**
      * 创建新相册
@@ -426,5 +513,16 @@ class AlbumMetadataManager(
         }
 
         ConfigManager.writeAlbumConfig(albumConfig)
+    }
+
+    companion object {
+        /**
+         * 纯函数：一组相册是否**全部**可删（仅自定义 + 云相册；空集不可删）。
+         * 抽出来便于单测——完整 Manager 依赖过多。
+         */
+        fun canDeleteAlbums(albums: List<Album>): Boolean =
+            albums.isNotEmpty() && albums.all {
+                it.type == AlbumType.CUSTOM || it.type == AlbumType.CLOUD
+            }
     }
 }

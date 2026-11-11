@@ -67,6 +67,10 @@ class MediaCloudActions(
                 img.remoteId ?: keyToRemote[CloudTagLinker.pathKeyOf(context, img.uri.toString())]
             }.toSet()
 
+            // **删文件前**登记 cloudId 槽：本地文件还在（最后时机）。文件删掉后内容哈希算不出、
+            // 落点表也即将被清，就再也补不上。零哈希——remoteId 已由上一行反查得到。
+            linkBeforeRelease(locals, keyToRemote)
+
             var deleted = 0
             for (img in locals) {
                 if (deleteLocal(img)) deleted++
@@ -103,6 +107,9 @@ class MediaCloudActions(
             val remoteIdsToClear = locals.mapNotNull { img ->
                 img.remoteId ?: keyToRemote[CloudTagLinker.pathKeyOf(context, img.uri.toString())]
             }.toSet()
+
+            // 同 releaseImages：**删文件前**登记 cloudId 槽（零哈希），文件删后无法再补。
+            linkBeforeRelease(locals, keyToRemote)
 
             var deleted = 0
             for (img in locals) {
@@ -181,13 +188,14 @@ class MediaCloudActions(
                                 context, android.net.Uri.fromFile(sink), img.captureMillis
                             )
                         }
-                        // 登记云图门牌号（内容哈希关联），释放空间后标签不丢。size 用云端原始字节。
-                        CloudTagLinker.linkLocalToRemote(
-                            context, android.net.Uri.fromFile(sink), img.remoteId,
-                            isVideo = img.isVideo, size = img.size
-                        )
+                        // **不在此登记 cloudId 槽**：固定=下载，文件落在本地靠 path 命中；
+                        // 登记只在"释放空间"删文件前做。这里只记录落点。
                         // 记录"已下载到本机"（downloadedIds + 落点）：刷新云清单时跳过云占位
                         CloudTagLinker.rememberDownloadLocation(img.remoteId, android.net.Uri.fromFile(sink))
+                        // **移出内存云清单**：下载后本地已有真实文件，云占位必须当场消失，否则详情页
+                        // 同一张图既有本地又有云（真机复现：释放→固定→打开相册，50 张全重复）。
+                        // 与按需下载 MediaCloudDownloader 同源处理（那边一直有这步，固定这条路漏了）。
+                        mediaContentManager.removeCloudImage(img.remoteId)
                         ok++
                     }
                 }
@@ -295,6 +303,23 @@ class MediaCloudActions(
             is GraphResult.Ok -> r.value.firstOrNull { it.name == name && it.folder != null }?.id
             is GraphResult.Err -> null
         }
+
+    /**
+     * 释放前零哈希登记 cloudId 槽：用 `(磁盘路径键 → remoteId)` 的**本机确定对应**批量写标签档案。
+     * 必须在删文件前调用（文件删后算不出哈希、落点表即将清空）。失败不抛出，仅记日志——不能因为
+     * 标签登记失败就放弃释放（释放是用户明确动作）。
+     */
+    private suspend fun linkBeforeRelease(locals: List<ImageItem>, keyToRemote: Map<String, String>) {
+        runCatching {
+            val links = HashMap<String, String>(locals.size)
+            for (img in locals) {
+                val key = CloudTagLinker.pathKeyOf(context, img.uri.toString())
+                val rid = img.remoteId ?: keyToRemote[key] ?: continue
+                links[key] = rid
+            }
+            CloudTagLinker.linkByPathKeys(context, links)
+        }.onFailure { Log.w(TAG, "释放前 cloudId 登记失败（继续释放）", it) }
+    }
 
     private fun deleteLocal(img: ImageItem): Boolean {
         val f = if (img.uri.scheme == "file") img.uri.path?.let { File(it) } else null

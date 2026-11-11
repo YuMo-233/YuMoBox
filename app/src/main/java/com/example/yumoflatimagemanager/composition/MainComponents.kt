@@ -226,7 +226,11 @@ internal class MainComponents(
         // 删除相册时同时删云端备份（删=两端都删）；用挂起版本等待云端删除完成
         onDeleteCloudAlbum = { album -> mediaCloudActions.deleteCloudAlbumAwait(album) },
         // 已接入相册改名时同步改云端目录名
-        onRenameCloudAlbum = { album, newName -> mediaCloudActions.renameCloudAlbumAwait(album, newName) }
+        onRenameCloudAlbum = { album, newName -> mediaCloudActions.renameCloudAlbumAwait(album, newName) },
+        // 相册删除：标签归档（复用图片删除同一实现）+ 删后重扫媒体
+        onArchiveDeletedImages = { images -> tagRecycleArchiver.archiveDeletedImages(images) },
+        onRefreshMedia = { mediaActions.refreshMedia() },
+        mediaOpState = vm.mediaOpState
     )
 
     // 启动编排（ADR 0022 ⑤1）

@@ -131,8 +131,7 @@ class MediaSyncReconciler(
                             token, id, createdDateTime = GraphClientManager.mtimeMillisToIso(img.captureTime)
                         )
                     }
-                    // 登记云图门牌号（内容哈希关联），释放空间后标签不丢
-                    CloudTagLinker.linkLocalToRemote(context, img.uri, id, img.isVideo, img.size)
+                    // **不在此登记 cloudId 槽**：文件在本地靠 path 命中；登记只在"释放空间"删文件前做
                 }
                 true
             }
@@ -153,11 +152,7 @@ class MediaSyncReconciler(
                 if (captureMillis > 0) {
                     TimeMetadataUpdater.updateTakenTimeWithExif(context, Uri.fromFile(sink), captureMillis)
                 }
-                // 登记云图门牌号（内容哈希关联），释放空间后标签不丢。size 用云端原始字节（非写 EXIF 后的本地字节）。
-                CloudTagLinker.linkLocalToRemote(
-                    context, Uri.fromFile(sink), remoteId, isVideo = false,
-                    size = if (remoteSize > 0) remoteSize else sink.length()
-                )
+                // **不在此登记 cloudId 槽**（同上传）：文件在本地靠 path 命中。
                 // 记录"已下载到本机"（downloadedIds + 落点）：刷新云清单时跳过云占位，避免同图重复显示
                 CloudTagLinker.rememberDownloadLocation(remoteId, Uri.fromFile(sink))
                 true

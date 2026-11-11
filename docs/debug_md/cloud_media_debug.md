@@ -8,8 +8,8 @@
 > 两端 `dumpAlbums` 逐张一致（A 端 ProbeA 为 cloud 态、B 端为 local 态，顺序仍相同 → 兼证保序）；
 > 释放空间后云图重现且顺序不变；标签 cloudId 槽写入 6/6，dumpTagFilter matched=12 base=12
 > （6 本地 + 6 释放后云图全部命中）。
-> 真机暴露并修复 5 个缺陷：下载后 local+cloud 重复、释放后消失、file://↔content:// 配不上、
-> 云图大小复核假阴性、云图算哈希抛异常穿透。
+> 真机暴露并修复 6 个缺陷：下载后 local+cloud 重复、释放后消失、file://↔content:// 配不上、
+> 云图大小复核假阴性、云图算哈希抛异常穿透、**接入逐张算哈希致 ANR**（改零哈希批量登记，2026-11-11）。
 > 通用方法见 `common_debug.md`；配置类文件的双向同步见 `cloud_sync_debug.md`（本文件只管**照片媒体**）。
 
 ---
@@ -34,7 +34,7 @@
 - **全功能（P0-P3）**：只读显示、按需下载 + 保序写回、接入上传、释放空间（云端保留）、固定到本机、删除云端备份、周期 reconcile、云端视频在线流播。
 - **未下载云图**：分享/复制/移动/删除/加水印/改时间等依赖本地文件的操作会**先下载再走原流程**（`MediaCloudDownloader.ensureLocal`）；失败则剔除并提示，不会崩、不会静默出错。
 - 排序：云图按云端 `fileSystemInfo.createdDateTime`（上传时写入的**拍摄时间**）排序，不是上传时间。下载回本地后会经 EXIF/mtime 写回保序。
-- **标签关联**：给云图打标签会**先静默下载**再打（合成 uri 算不出内容哈希）；下载/上传/固定成功后，用内容哈希把 `yumocloud://<id>` 写进标签身份卡的 cloudId 槽，**释放空间后标签不丢**。存量无 cloudId 的云图在过滤时归入**疑似分区**（"疑似 N 张，下载后可确认"），不影响正式结果。
+- **标签关联**：给云图打标签会**先静默下载**再打（合成 uri 算不出内容哈希）。把 `yumocloud://<id>` 写进标签身份卡 cloudId 槽的时机只有两个、且**都零哈希**（不解码、不算内容哈希）：**接入上传成功后**（批量写，remoteId 为上传返回值）、**释放空间删文件前**（remoteId 由落点表反查）。**下载/固定不写**（文件在本地靠路径命中，不需要 cloudId）。**释放空间后标签不丢**靠的就是这个槽。存量无 cloudId 的云图在过滤时归入**疑似分区**（"疑似 N 张，下载后可确认"），不影响正式结果。
 - **聚合视图**：`所有` 相册与标签虚拟相册均含云图（计数与封面一并纳入）。
 - **隔离**：Debug 根 `YuMoBox_Debug` / 正式 `YuMoBox`，云端目录同名、互不相通（同 `cloud_sync_debug.md`）。
 
@@ -44,7 +44,7 @@
 
 ### 2.1 已有覆盖
 - 纯逻辑：云目录/子项 → 缓存模型与云图项的映射、拍摄时间取值（优先客户端 `createdDateTime`）、相册 id 与 driveId 互转、
-  `parseNextOffset` 断点续传、`CloudTagLinker.matchKnownLocations`（补登记只认已知一一对应）、
+  `parseNextOffset` 断点续传、`CloudTagLinker.matchIdentities`（云图槽登记只按磁盘路径命中，不按名/大小猜）、
   `FilterEngine.suspectedCloudOf`（疑似云图判定）。
 - Robolectric：云图 `ImageItem` 往返（字段不丢）、云相册并入主页列表、**"所有"聚合含云图、媒体 uri 集合含云图、
   removeCloudImage 同步计数**、疑似云图判定、合成 uri 与标签云图槽一致性。
@@ -118,6 +118,32 @@ adb logcat -d -s CloudSyncProbe | grep RESULT
 - 仅联机 → `云状态:CLOUD_ONLY`（蓝描边白云，无右下标记）
 - 已下载 → `云状态:LOCAL_AVAILABLE`（主题色描边 + 对钩）
 - 已固定 → `云状态:PINNED`（主题色描边 + 图钉）
+
+### 3.4a-2 接入不 ANR + cloudId 零哈希登记（ADR 0032 §10-11，关键回归）
+
+**背景**：旧实现接入时逐张算内容哈希（2.5s/张）→ 50 张 ANR。现为批量零哈希登记。
+
+```
+# 前置：某本地相册（50 张左右）尚未接入云端
+# 1) 主页长按选中该相册（可再加一个已接入的相册）→ 更多 → 接入云端
+# 2) **全程界面不卡死**：接入期间可正常滚动/点击（无 "Input dispatching timed out"）
+#    日志反证：**不出现** `ImageHashCache: 计算新哈希` 刷屏
+# 3) 完成后日志：
+#    MediaCloudUploader: 接入完成：上传 N，跳过 M，失败 0
+#    CloudTagLinker: 登记云图槽：更新 K 张（路径匹配，零哈希）
+# 4) dump 断言：被登记标签的身份卡 cloudId 槽非空数 = K
+adb shell am start -n <pkg>/<pkg>.CloudSyncProbeActivity --es mode checkTagged --es album <相册名> --es tagId <id>
+adb logcat -d -s CloudSyncProbe | grep "cloudIdSlots"
+```
+
+**释放前登记（标签不丢的关键回归）**：
+```
+# 给某相册本地图打标签（tagLocal）→ 详情多选全选 → 释放空间
+# 日志期望：CloudTagLinker: 登记云图槽：更新 N 张（**在** "释放图片级：本地删除=N" **之前**打印）
+# 之后该相册云占位仍被标签过滤命中：
+adb shell am start -n <pkg>/<pkg>.CloudSyncProbeActivity --es mode checkTagMatch --es tagId <id>
+```
+- 缺陷回归点：若"登记云图槽"未出现、或出现在删除之后 → cloudId 补不上，释放后标签静默丢图。
 
 ### 3.4a delta 增量验证（ADR 0032）
 

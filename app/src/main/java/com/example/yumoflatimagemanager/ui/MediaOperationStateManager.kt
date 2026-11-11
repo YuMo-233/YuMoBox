@@ -25,6 +25,20 @@ class MediaOperationStateManager {
         showDeleteConfirmDialog = false
     }
 
+    // ==================== 相册删除 ====================
+    // 与图片删除**分开**两个状态：文案与确认回调不同，共用会互相串。
+    var showDeleteAlbumConfirmDialog by mutableStateOf(false)
+    var deleteAlbumConfirmMessage by mutableStateOf("")
+
+    fun showDeleteAlbumConfirm(message: String) {
+        deleteAlbumConfirmMessage = message
+        showDeleteAlbumConfirmDialog = true
+    }
+
+    fun hideDeleteAlbumConfirm() {
+        showDeleteAlbumConfirmDialog = false
+    }
+
     // ==================== 选择目标相册 ====================
     var showAlbumSelectionScreen by mutableStateOf(false)
     var showMoveCopyDialog by mutableStateOf(false)
@@ -58,6 +72,7 @@ class MediaOperationStateManager {
     // 重置所有状态（如取消当前操作）
     fun resetAll() {
         showDeleteConfirmDialog = false
+        showDeleteAlbumConfirmDialog = false
         showAlbumSelectionScreen = false
         showMoveCopyDialog = false
         selectedTargetAlbum = null
