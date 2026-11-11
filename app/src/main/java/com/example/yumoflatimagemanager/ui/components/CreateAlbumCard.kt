@@ -20,7 +20,7 @@ fun CreateAlbumCard(onCreateAlbum: () -> Unit) {
             .height(160.dp)
             .clickable { onCreateAlbum() }
             .border(
-                width = 1.5.dp,
+                width = 1.dp,
                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
                 shape = RoundedCornerShape(20.dp)
             ),

@@ -399,8 +399,9 @@ fun DragScrollThumb(
                             .clip(RoundedCornerShape(capsuleCorner))
                             .background(MaterialTheme.colorScheme.surface)
                             .border(
-                                width = 1.5.dp,
-                                color = MaterialTheme.colorScheme.primary,
+                                width = 2.dp,
+                                // 静态边框唯一色源 = outline（见 borders-outline 议题）
+                                color = MaterialTheme.colorScheme.outline,
                                 shape = RoundedCornerShape(capsuleCorner)
                             )
                             .then(

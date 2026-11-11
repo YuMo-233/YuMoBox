@@ -1113,8 +1113,9 @@ private fun ReferenceSnackbar(
         }
     }
 
-    // debug 触摸点回显：红圈+实心点+坐标标注最后点击位置，让 AI 截图后能核对自己实际点到了哪
-    if (DebugEnv.isDebug) {
+    // debug 触摸点回显：红圈+实心点+坐标标注最后点击位置，让 AI 截图后能核对自己实际点到了哪。
+    // 仅 BuildConfig.DEBUG 包可见（DebugEnv.isDebug），正式视觉不含此红框。
+    if (DebugEnv.isDebug) { // DEBUG
         debugLastTouch?.let { p ->
             val px = p.x.roundToInt()
             val py = p.y.roundToInt()
@@ -1122,7 +1123,7 @@ private fun ReferenceSnackbar(
             Box(
                 modifier = Modifier
                     .offset { IntOffset(px - 24, py - 24) }
-                    .size(48.dp)
+                    .size(48.dp) // DEBUG 定位框外圈
                     .border(2.dp, Color.Red.copy(alpha = 0.9f), CircleShape)
                     .zIndex(9998f)
             )
