@@ -276,6 +276,22 @@ internal class MainComponents(
         }
     )
 
+    // 云媒体编排（自 MainViewModel 抽出，ADR 0038）
+    // 依赖 mediaCloudDownloader(106) / mediaCloudUploader(145) / mediaCloudActions(151)，均已在前声明。
+    val cloudOrchestrator = com.example.yumoflatimagemanager.feature.cloud.manager.CloudMediaOrchestrator(
+        context = vm.context,
+        scope = vm.viewModelScope,
+        mediaContentManager = vm.mediaContentManager,
+        selectionManager = vm.selectionManager,
+        mediaCloudDownloader = mediaCloudDownloader,
+        mediaCloudUploader = mediaCloudUploader,
+        mediaCloudActions = mediaCloudActions,
+        selectedAlbumsProvider = { vm.getSelectedAlbumsList() },
+        refreshMedia = { mediaActions.refreshMedia() },
+        loadAlbumData = { albumLoadManager.loadAlbumData() },
+        notify = { msg -> com.example.yumoflatimagemanager.ui.components.AppMessageBus.show(msg) }
+    )
+
     // 返回键编排（ADR 0022 ⑤4）
     val navCoordinator = NavigationCoordinator(
         host = object : NavigationCoordinator.NavigationHost {

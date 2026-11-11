@@ -555,360 +555,42 @@ class MainViewModel private constructor(
         selectionManager.exitSelectionMode()
     }
 
-    // ==================== 云图按需下载（阶段二 P1） ====================
+    // ==================== 云媒体编排（委托到 cloudOrchestrator，见 ADR 0038） ====================
 
-    private val mediaCloudDownloader get() = components.mediaCloudDownloader
+    private val cloudOrchestrator get() = components.cloudOrchestrator
 
-    /** 下载进行中进度（已处理, 总数）；null = 空闲。UI 据此把"下载"按钮显示进度并变灰。 */
-    val cloudDownloadProgress get() = mediaCloudDownloader.downloadProgress
+    val cloudDownloadProgress get() = cloudOrchestrator.cloudDownloadProgress
+    val cloudAttachProgress get() = cloudOrchestrator.cloudAttachProgress
+    val cloudAlbumStateFlow: StateFlow<Map<String, String>> get() = cloudOrchestrator.cloudAlbumStateFlow
 
-    /**
-     * 下载选中的云图到本地，完成后刷新媒体（新文件入列、云占位消失）。
-     *
-     * **下载期间不退出多选**：否则二级底栏消失、"下载中 N/M"按钮也就没了，用户看不到进度
-     * （真机反馈）。下载**完成后**再退出多选——届时按钮已完成使命。
-     */
-    fun downloadSelectedCloudImages(orderedItems: List<ImageItem>) {
-        mediaCloudDownloader.downloadSelected(orderedItems) {
-            refreshMedia()
-            selectionManager.exitSelectionMode() // 下载完成才退出，全程保留进度按钮
-        }
-    }
+    /** 启动时同步一次云意图状态（角标首帧就有值）。 */
+    internal fun refreshCloudAlbumState() = cloudOrchestrator.refreshCloudAlbumState()
 
-    // ==================== 本地相册接入云端（阶段二 P2a） ====================
+    fun downloadSelectedCloudImages(orderedItems: List<ImageItem>) =
+        cloudOrchestrator.downloadSelectedCloudImages(orderedItems)
 
-    private val mediaCloudUploader get() = components.mediaCloudUploader
-
-    /** 接入进行中进度（已处理, 总数）；null = 空闲。UI 据此把"接入云端"按钮变灰。 */
-    val cloudAttachProgress get() = mediaCloudUploader.attachProgress
-
-    /**
-     * 云相册意图状态（albumDriveId/相册名 → PINNED/RELEASED），**可观察**。
-     *
-     * 此前 `localCloudState` 只存盘（`media_sync_state.json`），UI 读不到"当前值"——只能靠操作后
-     * 整体刷新，角标不会实时变。这里暴露成 StateFlow，[refreshCloudAlbumState] 在固定/释放/取消接入/
-     * 载入相册后刷新；图标据此画"已固定/已释放"。
-     */
-    internal val _cloudAlbumStateFlow = MutableStateFlow<Map<String, String>>(emptyMap())
-    val cloudAlbumStateFlow: StateFlow<Map<String, String>> = _cloudAlbumStateFlow
-
-    /** 从磁盘读一次本地云意图状态并推给 UI（固定/释放/取消接入后调用）。 */
-    internal fun refreshCloudAlbumState() {
-        _cloudAlbumStateFlow.value = ConfigManager.readMediaSyncState().localCloudState.toMap()
-    }
-
-    // ==================== 云媒体动作：释放空间 / 删除云端（P2b） ====================
-
-    private val mediaCloudActions get() = components.mediaCloudActions
-
-    /** 释放空间（图片级）：删除选中图片的本地文件、云端保留（不改相册级 RELEASED 意图）。发起即退出多选。 */
-    fun releaseSelectedImages(images: List<ImageItem>) {
-        selectionManager.exitSelectionMode()
-        mediaCloudActions.releaseImages(images) {
-            refreshCloudAlbumState()
-            refreshMedia()
-            // 重跑 applyCached 让刚释放的图**当场**变回云占位（否则内存云清单停在过滤后的旧快照，
-            // 要重启才恢复——真机反馈）。
-            refreshCloudInventory()
-            loadAlbumData()
-        }
-    }
-
-    /** 释放空间（相册级）：删本地文件、云端保留。 */
-    fun releaseSpaceForAlbum(album: Album) {
-        selectionManager.exitSelectionMode()
-        val locals = mediaContentManager.getImagesByAlbumId(album.id, SortConfig()).filterNot { it.isCloudOnly }
-        mediaCloudActions.releaseSpace(album, locals) {
-            refreshCloudAlbumState() // 意图状态变了，让角标实时变"已释放"
-            refreshCloudInventory()
-            loadAlbumData()
-        }
-    }
-
-    /** 主页相册多选：把选中的已接入相册逐个**固定到设备**（持续下载保持同步）。 */
-    fun pinSelectedAlbumsToDevice() {
-        val targets = getSelectedAlbumsList().filter { mediaContentManager.isCloudLinked(it) }
-        if (targets.isEmpty()) {
-            AppMessageBus.show("所选相册未接入云端")
-            return
-        }
-        selectionManager.exitSelectionMode()
-        targets.forEach { pinAlbumToDevice(it) }
-    }
-
-    /** 主页相册多选：把选中的已固定相册逐个**取消固定**（保留本地文件、停止自动回拉）。 */
-    fun unpinSelectedAlbumsFromDevice() {
-        val targets = getSelectedAlbumsList().filter { mediaContentManager.isCloudLinked(it) }
-        if (targets.isEmpty()) {
-            AppMessageBus.show("所选相册未接入云端")
-            return
-        }
-        selectionManager.exitSelectionMode()
-        targets.forEach { album ->
-            mediaCloudActions.unpinAlbum(album) {
-                refreshCloudAlbumState()
-                loadAlbumData()
-            }
-        }
-    }
-
-    /** 主页相册多选：把选中的已接入相册逐个**释放空间**（删本地、云端保留）。 */
-    fun releaseSelectedAlbumsSpace() {
-        val targets = getSelectedAlbumsList().filter { mediaContentManager.isCloudLinked(it) }
-        if (targets.isEmpty()) {
-            AppMessageBus.show("所选相册未接入云端")
-            return
-        }
-        selectionManager.exitSelectionMode()
-        targets.forEach { releaseSpaceForAlbum(it) }
-    }
-
-    /**
-     * 重跑一次云端清单刷新并重建内存云图表（`MediaCloudRepository.refresh` → `applyCached`）。
-     * 释放/取消固定等改变"本地↔云端"关系的操作后调用，让云占位当场回来。
-     */
-    private fun refreshCloudInventory() {
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(
-                    context, mediaContentManager
-                ).refresh()
-            }
-            withContext(Dispatchers.Main) { loadAlbumData() }
-        }
-    }
-
-    /** 删除云端备份（取消接入），设置页云空间面板用。 */
-    fun deleteCloudBackup(album: Album) {
-        mediaCloudActions.deleteCloudAlbum(album) {
-            refreshCloudAlbumState()
-            loadAlbumData()
-        }
-    }
-
-    /** 固定到本机（相册级）：下载云端内容并持续保持。 */
-    fun pinAlbumToDevice(album: Album) {
-        mediaCloudActions.pinAlbum(album) {
-            refreshCloudAlbumState() // 变"已固定"角标
-            refreshMedia(); loadAlbumData()
-        }
-    }
-
-    /**
-     * 打开未下载的云图：**先取大档缩略图**（秒开），回调其本地 file:// uri；失败回调 null。
-     * 原图仅在放大超过大档时才需要（该放大触发为后续 TODO，不在 2600 行查看器上硬改）。
-     * 供查看器按需展示（P3d）。
-     */
-    /**
-     * 云图缩略图 uri → 原图本地文件（阻塞下载/已缓存）。供查看器放大超档时拉原图。
-     * 依赖 [CloudViewUriMap]（openCloudImage 时登记 thumbUri→remoteId）。
-     */
-    fun resolveCloudOriginal(thumbUri: android.net.Uri): java.io.File? {
-        val remoteId = com.example.yumoflatimagemanager.sync.media.CloudViewUriMap.remoteIdOf(thumbUri.toString())
-            ?: return null
-        val dir = java.io.File(context.cacheDir, "cloud_view").apply { mkdirs() }
-        val sink = java.io.File(dir, "full_${remoteId.hashCode()}.img")
-        if (sink.exists() && sink.length() > 0) return sink
-        val token = runCatching {
-            kotlinx.coroutines.runBlocking {
-                com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
-            }
-        }.getOrNull() ?: return null
-        return if (com.example.yumoflatimagemanager.graph.GraphClientManager
-                .downloadFileBlocking(token, remoteId, sink)) sink else null
-    }
-
-    /**
-     * 打开未下载的云视频：取 `@microsoft.graph.downloadUrl` 直链，回调其 uri 供 ExoPlayer 在线
-     * 边下边播（Range 请求触发分段）。直链约 1 小时过期；播放失败需重新调用取新链。
-     */
-    fun openCloudVideo(image: ImageItem, onReady: (android.net.Uri?) -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val remoteId = image.remoteId
-            val token = com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
-            if (remoteId == null || token == null) {
-                withContext(Dispatchers.Main) { onReady(null) }
-                return@launch
-            }
-            val url = com.example.yumoflatimagemanager.graph.GraphClientManager.getDownloadUrl(token, remoteId)
-            android.util.Log.i("MainViewModel", "openCloudVideo remoteId=$remoteId url=${url?.take(60)}")
-            if (url != null) {
-                com.example.yumoflatimagemanager.sync.media.CloudViewUriMap.registerVideo(url)
-            }
-            withContext(Dispatchers.Main) {
-                onReady(url?.let { android.net.Uri.parse(it) })
-            }
-        }
-    }
-
-    /**
-     * 构建"本地也在云端"的路径键集合（一次读盘 + 归一，供网格逐图 O(1) 查询）。
-     *
-     * 本地图从不带 `remoteId`，故用落点表 `downloadedLocations`（remoteId → 本机落点）反查：
-     * 把落点归一成磁盘路径键。只认"经本 App 下载/上传过的图"——你手动放进相册又被同步上去的图
-     * 落点表里没有（可接受：宁可少画勾，不误画）。
-     */
-    fun cloudLinkedPathKeys(): Set<String> {
-        val locations = ConfigManager.readMediaSyncState().downloadedLocations
-        if (locations.isEmpty()) return emptySet()
-        return locations.values.mapTo(HashSet()) {
-            com.example.yumoflatimagemanager.sync.media.CloudTagLinker.pathKeyOf(context, it)
-        }
-    }
-
-    /** 本地图的路径键（与 [cloudLinkedPathKeys] 同口径）。 */
-    fun localPathKeyOf(image: ImageItem): String =
-        com.example.yumoflatimagemanager.sync.media.CloudTagLinker.pathKeyOf(context, image.uri.toString())
-
-    /** 云图已缓存缩略图（网格档）的本地 uri；未缓存返回 null。供查看器相邻页填充。 */
-    fun cachedCloudThumbUri(image: ImageItem): android.net.Uri? {
-        val remoteId = image.remoteId ?: return null
-        val eTag = com.example.yumoflatimagemanager.sync.media.CloudThumbIndex.eTagOf(remoteId)
-        val f = com.example.yumoflatimagemanager.sync.media.CloudThumbCache
-            .cached(context, remoteId, eTag, com.example.yumoflatimagemanager.sync.media.CloudThumbCache.SIZE_GRID)
-            ?: return null
-        return android.net.Uri.fromFile(f)
-    }
-
-    /**
-     * 打开未下载的云图（两档）：先给大档缩略图秒开（[onThumb]），同时后台取原图，
-     * 到达即回调 [onFull] 供无缝替换。见 ADR 0031"两档缩略图"。
-     *
-     * 说明：本项目查看器刻意禁用"放大触发动态分辨率切换"（避免回弹，见 PhotoViewerActivity
-     * setupZoomListener 注释），故这里用"秒开缩略图 + 后台并行拉原图、到达即替换"实现两档，
-     * 不依赖放大动作、无回弹风险。
-     */
+    fun releaseSelectedImages(images: List<ImageItem>) = cloudOrchestrator.releaseSelectedImages(images)
+    fun releaseSpaceForAlbum(album: Album) = cloudOrchestrator.releaseSpaceForAlbum(album)
+    fun pinSelectedAlbumsToDevice() = cloudOrchestrator.pinSelectedAlbumsToDevice()
+    fun unpinSelectedAlbumsFromDevice() = cloudOrchestrator.unpinSelectedAlbumsFromDevice()
+    fun releaseSelectedAlbumsSpace() = cloudOrchestrator.releaseSelectedAlbumsSpace()
+    fun deleteCloudBackup(album: Album) = cloudOrchestrator.deleteCloudBackup(album)
+    fun pinAlbumToDevice(album: Album) = cloudOrchestrator.pinAlbumToDevice(album)
+    fun resolveCloudOriginal(thumbUri: Uri): java.io.File? = cloudOrchestrator.resolveCloudOriginal(thumbUri)
+    fun openCloudVideo(image: ImageItem, onReady: (Uri?) -> Unit) =
+        cloudOrchestrator.openCloudVideo(image, onReady)
+    fun cloudLinkedPathKeys(): Set<String> = cloudOrchestrator.cloudLinkedPathKeys()
+    fun localPathKeyOf(image: ImageItem): String = cloudOrchestrator.localPathKeyOf(image)
+    fun cachedCloudThumbUri(image: ImageItem): Uri? = cloudOrchestrator.cachedCloudThumbUri(image)
     fun openCloudImage(
         image: ImageItem,
-        onThumb: (android.net.Uri?) -> Unit,
-        onFull: (android.net.Uri?) -> Unit = {},
-        /** 是否需要后台拉原图。默认 false：只有确实要"两档"的调用方（查看器）才开，避免白占带宽。 */
+        onThumb: (Uri?) -> Unit,
+        onFull: (Uri?) -> Unit = {},
         wantFull: Boolean = false
-    ) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val remoteId = image.remoteId
-            if (remoteId == null) {
-                withContext(Dispatchers.Main) { onThumb(null); onFull(null) }
-                return@launch
-            }
-            val eTag = com.example.yumoflatimagemanager.sync.media.CloudThumbIndex.eTagOf(remoteId)
-            val cache = com.example.yumoflatimagemanager.sync.media.CloudThumbCache
-
-            // 1) **优先复用网格档缓存**（网格显示时已落盘）→ 立即回调，**不联网、不阻塞**。
-            //    真机反馈：此前无条件 ensure(SIZE_VIEW)（token + HTTP + 写盘）才打开，明显滞后。
-            var thumb = cache.cached(context, remoteId, eTag, cache.SIZE_GRID)
-            // 2) 网格档没缓存 → 退而求其次看大档缓存
-            if (thumb == null) thumb = cache.cached(context, remoteId, eTag, cache.SIZE_VIEW)
-            if (thumb != null) {
-                com.example.yumoflatimagemanager.sync.media.CloudViewUriMap
-                    .register(android.net.Uri.fromFile(thumb).toString(), remoteId)
-                withContext(Dispatchers.Main) { onThumb(android.net.Uri.fromFile(thumb)) }
-            } else {
-                // 3) 两档都没缓存 → 才拉大档（冷启动首次打开）
-                val fetched = cache.ensure(context, remoteId, eTag, cache.SIZE_VIEW)
-                if (fetched != null) {
-                    com.example.yumoflatimagemanager.sync.media.CloudViewUriMap
-                        .register(android.net.Uri.fromFile(fetched).toString(), remoteId)
-                }
-                withContext(Dispatchers.Main) { onThumb(fetched?.let { android.net.Uri.fromFile(it) }) }
-            }
-
-            // 4) 原图：仅当调用方**确实要**（wantFull）才后台拉，避免白占带宽。
-            if (wantFull) {
-                val token = com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
-                if (token != null) {
-                    val dir = java.io.File(context.cacheDir, "cloud_view").apply { mkdirs() }
-                    val sink = java.io.File(dir, "full_${remoteId.hashCode()}.img")
-                    val ok = sink.exists() || com.example.yumoflatimagemanager.graph.GraphClientManager
-                        .downloadFile(token, remoteId, sink) is com.example.yumoflatimagemanager.graph.GraphResult.Ok
-                    withContext(Dispatchers.Main) {
-                        onFull(if (ok && sink.exists()) android.net.Uri.fromFile(sink) else null)
-                    }
-                }
-            }
-        }
-    }
-
-    /** 手动/自动触发一次云媒体同步：先双向 reconcile（上/下/冲突），再刷新清单到 UI。 */
-    fun refreshCloudMedia() {
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                com.example.yumoflatimagemanager.sync.media.MediaSyncReconciler(
-                    context, mediaContentManager
-                ).runOnce(mediaContentManager.allImages)
-            }
-            com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(
-                context, mediaContentManager
-            ).refresh()
-            withContext(Dispatchers.Main) { loadAlbumData() }
-        }
-    }
-
-    /** 把选中的本地相册接入云端：上传其全部图片，完成后刷新云相册清单。 */
-    fun attachSelectedAlbumsToCloud() {
-        val all = getSelectedAlbumsList()
-        val selected = all
-            .filterNot { it.type == com.example.yumoflatimagemanager.data.AlbumType.MAIN }
-            .filterNot { it.isCloudOnly }
-            // 系统虚拟相册（相机/截图/录屏）不参与接入（按目录名收口，阶段二 P0 规格）
-            .filterNot { com.example.yumoflatimagemanager.media.AlbumProjection.isSystemVirtualAlbum(it.name) }
-        android.util.Log.i(
-            "MainViewModel",
-            "接入云端：选中 ${all.size} 个，可接入 ${selected.size} 个"
-        )
-        if (selected.isEmpty()) {
-            AppMessageBus.show("请选择本地相册（相机/截图/录屏等系统相册不参与接入）")
-            return
-        }
-        val albums = selected.associate { album ->
-            album.name to mediaContentManager.getImagesByAlbumId(album.id, com.example.yumoflatimagemanager.data.SortConfig())
-        }
-        mediaCloudUploader.attachAlbums(albums) {
-            // 上传完成后必须**刷新云端清单**（只 loadAlbumData 只重扫本地，新云相册不会出现——
-            // 真机实测："接入成功但设置页/主页看不到"的直接原因）。
-            viewModelScope.launch(Dispatchers.IO) {
-                runCatching {
-                    com.example.yumoflatimagemanager.sync.media.MediaCloudInventory.refresh(context)
-                }
-                com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(
-                    context, mediaContentManager
-                ).refresh()
-                withContext(Dispatchers.Main) { loadAlbumData() }
-            }
-        }
-    }
-
-    /**
-     * 取消选中的相册接入云端：删除其**云端备份目录**（本地文件保留 → 退回纯本地相册）。
-     * 与"删除相册"（两端都删）不同；复用 [MediaCloudActions.deleteCloudAlbumAwait]。
-     */
-    fun detachSelectedAlbumsFromCloud() {
-        val selected = getSelectedAlbumsList().filter {
-            it.type != com.example.yumoflatimagemanager.data.AlbumType.MAIN &&
-                (it.cloudDriveId != null || mediaContentManager.isCloudLinked(it))
-        }
-        if (selected.isEmpty()) {
-            AppMessageBus.show("所选相册未接入云端")
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            var ok = 0
-            for (album in selected) {
-                if (mediaCloudActions.deleteCloudAlbumAwait(album)) ok++
-            }
-            // 删完刷新云端清单 + 本地列表，卡片会退回纯本地态
-            runCatching { com.example.yumoflatimagemanager.sync.media.MediaCloudInventory.refresh(context) }
-            com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(context, mediaContentManager).refresh()
-            val done = ok
-            withContext(Dispatchers.Main) {
-                AppMessageBus.show(if (done > 0) "已取消接入 $done 个相册（本地保留）" else "取消接入失败")
-                selectionManager.clearSelection()
-                selectionManager.toggleSelectionMode()
-                refreshCloudAlbumState()
-                loadAlbumData()
-            }
-        }
-    }
+    ) = cloudOrchestrator.openCloudImage(image, onThumb, onFull, wantFull)
+    fun refreshCloudMedia() = cloudOrchestrator.refreshCloudMedia()
+    fun attachSelectedAlbumsToCloud() = cloudOrchestrator.attachSelectedAlbumsToCloud()
+    fun detachSelectedAlbumsFromCloud() = cloudOrchestrator.detachSelectedAlbumsFromCloud()
 
     // ==================== 标签排序/分组（委托到 tagSortOps，见 ADR 0022） ====================
 
