@@ -225,16 +225,11 @@ class PhotoViewerActivity : AppCompatActivity() {
         // 入场动画 - 参考PictureSelector的右边滑入效果
         overridePendingTransition(R.anim.slide_in_right, R.anim.fade_out)
 
-        // 信息按钮
-        findViewById<ImageButton>(R.id.btn_info).setOnClickListener {
-            toggleInfoPanel()
-        }
-
-        // 顶/底操作栏（photoviewer-incremental）
-        findViewById<ImageButton>(R.id.btn_back).setOnClickListener { finish() }
+        // 底操作栏（photoviewer-incremental）
+        // 顶部左上角的返回/计数已移除：退出走上系统返回键与下滑关闭手势。
+        // 「信息」从右上角移到底部（原「更多」按钮本就执行信息功能）；「标签」纯视觉占位，不设点击。
         findViewById<ImageButton>(R.id.btn_share).setOnClickListener { shareCurrentImage() }
         findViewById<ImageButton>(R.id.btn_more).setOnClickListener { toggleInfoPanel() }
-        updateViewerChrome()
 
         // 下滑关闭手势（dragToDismiss：与 ViewPager2 左右翻页并存，只处理纵向手势）
         setupDragToDismiss()
@@ -254,15 +249,8 @@ class PhotoViewerActivity : AppCompatActivity() {
         if (shouldHide == chromeHiddenByZoom) return
         chromeHiddenByZoom = shouldHide
         val target = if (shouldHide) View.GONE else View.VISIBLE
-        findViewById<View?>(R.id.viewer_top_bar)?.visibility = target
         findViewById<View?>(R.id.viewer_bottom_bar)?.visibility = target
         findViewById<View?>(R.id.image_counter)?.visibility = target
-    }
-
-    /** 更新顶栏标题与计数（在切页时调用） */
-    private fun updateViewerChrome() {
-        val title = findViewById<TextView>(R.id.viewer_title)
-        title.text = "${currentPosition + 1} / ${imageUris.size}"
     }
 
     /** 分享当前图（只加 UI 入口，复用系统分享，不改解码/缩放） */
@@ -1032,8 +1020,6 @@ class PhotoViewerActivity : AppCompatActivity() {
     private fun updateImageCounter() {
         val imageCounter = findViewById<TextView>(R.id.image_counter)
         imageCounter.text = "${currentPosition + 1}/${imageUris.size}"
-        // 顶栏标题同步（若已 inflate）
-        runCatching { updateViewerChrome() }
     }
 
     /**

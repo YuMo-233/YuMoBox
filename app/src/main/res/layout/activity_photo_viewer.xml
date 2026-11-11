@@ -25,58 +25,14 @@
         android:backgroundTint="#80000000"
         android:backgroundTintMode="src_over" />
 
-    <!-- 信息按钮 - 右上角圆形按钮 -->
-    <ImageButton
-        android:id="@+id/btn_info"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
-        android:layout_gravity="top|end"
-        android:layout_marginTop="12dp"
-        android:layout_marginEnd="12dp"
-        android:background="@drawable/info_button_bg"
-        android:contentDescription="@string/image_info"
-        android:src="@drawable/ic_info_outline"
-        android:padding="10dp" />
-
-    <!-- 顶部操作栏：返回 + 标题/计数（viewer_top_bar，增量新增） -->
-    <LinearLayout
-        android:id="@+id/viewer_top_bar"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_gravity="top"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:background="#66000000"
-        android:paddingHorizontal="8dp"
-        android:paddingVertical="8dp">
-
-        <ImageButton
-            android:id="@+id/btn_back"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="返回"
-            android:src="@drawable/ic_viewer_back"
-            android:padding="10dp"
-            android:tint="#FFFFFF" />
-
-        <TextView
-            android:id="@+id/viewer_title"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:ellipsize="middle"
-            android:maxLines="1"
-            android:textColor="#FFFFFF"
-            android:textSize="15sp"
-            android:paddingStart="4dp" />
-    </LinearLayout>
-
-    <!-- 底部操作栏：分享 / 删除 / 更多（viewer_bottom_bar）
+    <!-- 底部操作栏：分享 / 信息 / 标签（viewer_bottom_bar）
          设计要点：
          - 按钮之间留 24dp 间距，不再挤成一坨
          - 每个按钮 48dp 触控热区 + 半透明圆形底，白图标
-         - 距底部 96dp，与下方的图片计数器（32dp）分层，不重叠 -->
+         - 距底部 96dp，与下方的图片计数器（32dp）分层，不重叠
+         - 顶部左上角返回/计数已移除，退出走下系统返回键与下滑关闭手势；
+           「信息」从右上角移到底部（原「更多」按钮本就执行信息功能，图标名不副实）；
+           「标签」为后续功能的视觉占位，暂不响应点击。 -->
     <LinearLayout
         android:id="@+id/viewer_bottom_bar"
         android:layout_width="wrap_content"
@@ -100,16 +56,29 @@
             android:scaleType="fitCenter"
             android:src="@drawable/ic_viewer_share" />
 
+        <!-- 标签：后续功能占位，暂不响应点击（居中） -->
+        <ImageButton
+            android:id="@+id/btn_tag"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginHorizontal="12dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="标签"
+            android:padding="12dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_viewer_tag" />
+
+        <!-- 信息：沿用原「更多」按钮的 id，图标换成信息图标（本就执行 toggleInfoPanel），放在最右 -->
         <ImageButton
             android:id="@+id/btn_more"
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:layout_marginHorizontal="12dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="更多"
+            android:contentDescription="图片信息"
             android:padding="12dp"
             android:scaleType="fitCenter"
-            android:src="@drawable/ic_viewer_more" />
+            android:src="@drawable/ic_info_outline" />
     </LinearLayout>
 
     <!-- 遮罩层 - 不拦截触摸事件, 只用于视觉变暗 -->
