@@ -541,10 +541,17 @@ class MainViewModel private constructor(
     /** 下载进行中进度（已处理, 总数）；null = 空闲。UI 据此把"下载"按钮显示进度并变灰。 */
     val cloudDownloadProgress get() = mediaCloudDownloader.downloadProgress
 
-    /** 下载选中的云图到本地，完成后刷新媒体（新文件入列、云占位消失）。发起即退出多选。 */
+    /**
+     * 下载选中的云图到本地，完成后刷新媒体（新文件入列、云占位消失）。
+     *
+     * **下载期间不退出多选**：否则二级底栏消失、"下载中 N/M"按钮也就没了，用户看不到进度
+     * （真机反馈）。下载**完成后**再退出多选——届时按钮已完成使命。
+     */
     fun downloadSelectedCloudImages(orderedItems: List<ImageItem>) {
-        selectionManager.exitSelectionMode()
-        mediaCloudDownloader.downloadSelected(orderedItems) { refreshMedia() }
+        mediaCloudDownloader.downloadSelected(orderedItems) {
+            refreshMedia()
+            selectionManager.exitSelectionMode() // 下载完成才退出，全程保留进度按钮
+        }
     }
 
     // ==================== 本地相册接入云端（阶段二 P2a） ====================

@@ -445,8 +445,13 @@ class MediaContentManager(private val context: Context) {
             !mainAlbums.any { it.name == album.name || it.id == album.id }
         }
         
-        // 更新相册列表（附带云相册——本地重扫不应把云相册挤掉）
-        albums = mainAlbums + customAlbums + cloudAlbums
+        // 更新相册列表（附带云相册——本地重扫不应把云相册挤掉）。
+        // **按名剔除与本地同名的云相册**：本地相册那张卡即代表"混合态"，详情页按名取到本地+云图。
+        // 为什么这里也要剔除：setCloudContent 只在调用那一刻判同名，若它在本地相册建好之前跑过
+        // （启动/释放后刷新与 scanAlbums 异步竞争），localNames 为空 → 云相册没合并 → 主页两张同名卡
+        // （真机实测）。在此兜底，保证无论先后顺序都只有一张。
+        val localAlbumNames = (mainAlbums + customAlbums).map { it.name }.toSet()
+        albums = mainAlbums + customAlbums + cloudAlbums.filterNot { it.name in localAlbumNames }
     }
     
     /**

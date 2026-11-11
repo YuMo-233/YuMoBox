@@ -56,6 +56,7 @@ class MediaCloudDownloader(
         val total = cloudItems.size
         Toast.makeText(context, "正在下载 $total 张云图…", Toast.LENGTH_SHORT).show()
         _downloadProgress.value = 0 to total
+        Log.i(TAG, "下载开始：$total 张（进度 StateFlow 置为 0/$total，按钮应显示并禁用）")
         scope.launch(Dispatchers.IO) {
           try {
             val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
@@ -129,6 +130,7 @@ class MediaCloudDownloader(
                 }
                 processed++
                 _downloadProgress.value = processed to total
+                Log.i(TAG, "下载进度：$processed/$total")
             }
 
             withContext(Dispatchers.Main) {
