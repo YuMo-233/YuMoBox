@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material3.*
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -494,11 +495,16 @@ private fun TagSelectionTreeItem(
         ) {
             // 展开/折叠
             if (hasChildren) {
-                IconButton(onClick = { onToggleExpand(tag.id) }, modifier = Modifier.size(20.dp)) {
+                // 热区扩到 48dp 可点区，视觉图标保持不变（accessibility-semantics）
+                IconButton(
+                    onClick = { onToggleExpand(tag.id) },
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
                     Icon(
                         imageVector = if (isExpanded) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = if (isExpanded) "折叠" else "展开",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             } else {

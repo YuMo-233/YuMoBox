@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import com.example.yumoflatimagemanager.ui.theme.Spacing
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -244,7 +245,11 @@ fun SelectionActionButton(
         modifier = Modifier
             .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
             .clickable(enabled = enabled, onClick = onClick)
-            .semantics(mergeDescendants = true) { contentDescription = label }
+            .semantics(mergeDescendants = true) {
+                contentDescription = label
+                // 无障碍状态：按钮不可用时告知 TalkBack，而不是只靠视觉变灰
+                stateDescription = if (enabled) "可用" else "不可用"
+            }
             .padding(
                 horizontal = if (compact) Spacing.xs else Spacing.sm,
                 vertical = Spacing.xs
@@ -262,6 +267,9 @@ fun SelectionActionButton(
         Text(
             text = label,
             fontSize = fontSize,
+            // 固定高度容器内单行标签：系统字号放大到 2.0x 时省略而不是撑破/截断半个字
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
         )
     }

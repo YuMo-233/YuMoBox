@@ -9,6 +9,9 @@ Copyright (c) 2025 YuMo
 */
 package com.example.yumoflatimagemanager.ui.components
 
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -247,6 +250,11 @@ fun SimplifiedImageCard(
     Box(
         modifier = (if (interactive) pointerModifier else modifier.fillMaxWidth().forceSquare())
             .scale(animatedScale * if (isPressed) 0.97f else 1f)
+            // 无障碍：多选模式下播报"已选中/未选中"
+            .semantics(mergeDescendants = true) {
+                selected = isSelected
+                stateDescription = if (isSelected) "已选中" else "未选中"
+            }
             .clipToBounds()
             .then(if (flashBorderColor != null) Modifier.border(3.dp, flashBorderColor, RoundedCornerShape(4.dp)) else Modifier)
     ) {
