@@ -212,7 +212,11 @@ fun AlbumGridScreen(
                                     .fillMaxSize()
                                     .padding(start = Spacing.xs, end = Spacing.xs, bottom = Spacing.xs)
                             ) {
-                                itemsIndexed(images, key = { _, image -> image.uri.toString() }) { index, image ->
+                                itemsIndexed(
+                                    items = images,
+                                    key = { _, image -> image.uri.toString() },
+                                    contentType = { _, image -> if (image.isVideo) "video" else "image" }
+                                ) { index, image ->
                                     SimplifiedImageCard(
                                         image = image,
                                         onImageClick = {

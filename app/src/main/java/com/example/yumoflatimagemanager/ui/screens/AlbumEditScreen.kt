@@ -114,7 +114,7 @@ fun AlbumEditScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
-            items(allAlbums, key = { it.id }) { album ->
+            items(allAlbums, key = { it.id }, contentType = { "album" }) { album ->
                 AlbumEditCard(
                     album = album,
                     isSelected = album.id in selectedIds,

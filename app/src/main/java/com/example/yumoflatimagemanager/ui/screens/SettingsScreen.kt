@@ -462,7 +462,7 @@ private fun ThemeSection(viewModel: MainViewModel) {
             verticalArrangement = Arrangement.spacedBy(Spacing.sm),
             modifier = Modifier.heightIn(max = 360.dp)
         ) {
-            items(ThemePresets.allPresets) { preset ->
+            items(ThemePresets.allPresets, contentType = { "themePreset" }) { preset ->
                 val isSelected = viewModel.selectedThemePresetId == preset.id
 
                 Card(

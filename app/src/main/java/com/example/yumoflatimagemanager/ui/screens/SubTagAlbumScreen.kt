@@ -347,7 +347,7 @@ fun SubTagAlbumScreen(
                                     .fillMaxSize()
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                                 content = {
-                                    items(sortedChildTags, key = { it.tag.id }) { tagWithChildren ->
+                                    items(sortedChildTags, key = { it.tag.id }, contentType = { "tag" }) { tagWithChildren ->
                                         SubTagAlbumCard(
                                             modifier = Modifier.animateItem(),
                                             tagWithChildren = tagWithChildren,

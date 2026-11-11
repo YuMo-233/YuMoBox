@@ -170,7 +170,7 @@ fun TagSelectionGridScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     state = rememberLazyGridState()
                 ) {
-                    items(childTags, key = { it.tag.id }) { tagWithChildren ->
+                    items(childTags, key = { it.tag.id }, contentType = { "tag" }) { tagWithChildren ->
                         TagSelectionGridCard(
                             tagWithChildren = tagWithChildren,
                             isSelected = tagWithChildren.tag.id in selectedTagIds,

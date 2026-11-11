@@ -234,7 +234,7 @@ fun AlbumsScreen(
                     }
                 }
 
-                items(mainAlbums) {
+                items(mainAlbums, contentType = { "album" }) {
                     // 增删/重排时平滑过渡，避免相册列表整屏闪变
                     Box(modifier = Modifier.animateItem()) {
                         AlbumCard(
@@ -271,7 +271,7 @@ fun AlbumsScreen(
                     }
                 }
 
-                items(customAlbums) {
+                items(customAlbums, contentType = { "album" }) {
                     Box(modifier = Modifier.animateItem()) {
                         AlbumCard(
                             album = it,
