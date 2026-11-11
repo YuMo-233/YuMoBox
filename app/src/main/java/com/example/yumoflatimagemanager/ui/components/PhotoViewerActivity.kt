@@ -241,6 +241,25 @@ class PhotoViewerActivity : AppCompatActivity() {
         setupDragToDismiss()
     }
 
+    /** 当前是否因放大而隐藏了顶/底栏 */
+    private var chromeHiddenByZoom = false
+
+    /**
+     * 根据当前缩放决定顶/底栏显隐。
+     * - 缩放到 >1.02（用户在看细节）→ 隐藏，避免遮挡图片
+     * - 回到 ≈1x（整图可见）→ 显示
+     * 只在状态翻转时改 visibility，避免每帧重复设置。
+     */
+    private fun updateChromeVisibilityForZoom(scale: Float) {
+        val shouldHide = scale > 1.02f
+        if (shouldHide == chromeHiddenByZoom) return
+        chromeHiddenByZoom = shouldHide
+        val target = if (shouldHide) View.GONE else View.VISIBLE
+        findViewById<View?>(R.id.viewer_top_bar)?.visibility = target
+        findViewById<View?>(R.id.viewer_bottom_bar)?.visibility = target
+        findViewById<View?>(R.id.image_counter)?.visibility = target
+    }
+
     /** 更新顶栏标题与计数（在切页时调用） */
     private fun updateViewerChrome() {
         val title = findViewById<TextView>(R.id.viewer_title)
@@ -1323,6 +1342,9 @@ class PhotoViewerActivity : AppCompatActivity() {
             if (attacher is PhotoViewAttacher) {
                 attacher.setOnMatrixChangeListener {
                     evaluatePixelMode(photoView)
+                    // 放大时让位给图片：缩放 > 1.02 视为"用户在看细节"，隐藏顶/底操作栏；
+                    // 回到接近 1x（最小化态）再显示。阈值留 2% 余量避免手指微抖导致闪烁。
+                    updateChromeVisibilityForZoom(photoView.scale)
                 }
             }
 
