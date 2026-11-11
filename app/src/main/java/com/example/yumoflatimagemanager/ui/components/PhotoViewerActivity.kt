@@ -233,7 +233,6 @@ class PhotoViewerActivity : AppCompatActivity() {
         // 顶/底操作栏（photoviewer-incremental）
         findViewById<ImageButton>(R.id.btn_back).setOnClickListener { finish() }
         findViewById<ImageButton>(R.id.btn_share).setOnClickListener { shareCurrentImage() }
-        findViewById<ImageButton>(R.id.btn_delete).setOnClickListener { confirmDeleteCurrentImage() }
         findViewById<ImageButton>(R.id.btn_more).setOnClickListener { toggleInfoPanel() }
         updateViewerChrome()
 
@@ -275,14 +274,6 @@ class PhotoViewerActivity : AppCompatActivity() {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         runCatching { startActivity(Intent.createChooser(intent, "分享图片")) }
-    }
-
-    /** 删除当前图的入口：复用系统删除确认语义（先只做提示，真实删除走相册多选流程） */
-    private fun confirmDeleteCurrentImage() {
-        android.app.AlertDialog.Builder(this)
-            .setMessage("请在相册中多选删除，或使用底栏删除")
-            .setPositiveButton("知道了", null)
-            .show()
     }
 
     // ===== 下滑关闭（dragToDismiss 手势，photoviewer-incremental）=====
