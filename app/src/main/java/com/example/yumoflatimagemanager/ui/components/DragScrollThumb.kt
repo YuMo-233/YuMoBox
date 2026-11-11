@@ -64,6 +64,9 @@ private const val MIN_TRAVEL_FOR_STATIONARY_JUMP = 0.3f
 // 5dp ≈ 屏上十几 px，介于"很轻手抖"与系统触滑阈值（8dp）之间；过大则正常拖动发粘
 private val STATIONARY_DEADBAND_DP = 5.dp
 
+/** 胶囊圆角：= 常规宽度 26dp 的一半，使其成为完整胶囊（组件固有形状，不进 Radius 档位） */
+private val CapsuleCorner = 13.dp
+
 /**
  * 相册网格的“拖拽快滚”浮空胶囊（右侧竖向胶囊，内含 ↑↓）。
  *
@@ -118,7 +121,8 @@ fun DragScrollThumb(
     val debugMode = DebugEnv.isDebug
     val capsuleWidth = if (debugMode) 36.dp else 26.dp
     val capsuleHeight = if (debugMode) 80.dp else 60.dp
-    val capsuleCorner = if (debugMode) 15.dp else 13.dp
+    // 胶囊圆角 = 半宽（26/2）→ 真正的胶囊形；这是组件固有形状，不是布局圆角档位
+    val capsuleCorner = if (debugMode) 15.dp else CapsuleCorner
     val arrowIconSize = if (debugMode) 22.dp else 18.dp
 
     val density = LocalDensity.current
@@ -518,7 +522,7 @@ fun DragScrollThumb(
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(arrowIconSize)
                             )
-                            Spacer(Modifier.height(2.dp))
+                            Spacer(Modifier.height(Spacing.xs))
                             Icon(
                                 imageVector = Icons.Filled.KeyboardArrowDown,
                                 contentDescription = "向下",

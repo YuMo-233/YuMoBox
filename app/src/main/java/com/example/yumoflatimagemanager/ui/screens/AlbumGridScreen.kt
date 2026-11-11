@@ -90,7 +90,19 @@ fun AlbumGridScreen(
         val totalItems = images.size
         val visibleItems = lazyGridState.layoutInfo.visibleItemsInfo.size
         if (totalItems > 0) {
-            scrollProgress.floatValue = (lazyGridState.firstVisibleItemIndex + visibleItems / 2f) / totalItems
+            // 真实滚动比例：用「已滚过项数 + 当前项内偏移」占「可滚动的总项数」比，
+            // 不再用「可见项数/2」这种近似（会领先真实位置）
+            val info = lazyGridState.layoutInfo
+            val firstItem = info.visibleItemsInfo.firstOrNull()
+            // LazyGridItemInfo.size 是 IntSize、offset 是 IntOffset：取高度/纵向偏移算项内进度
+            val itemHeight = firstItem?.size?.height ?: 0
+            val itemSize = if (itemHeight > 0) itemHeight else 1
+            val insideFraction = firstItem?.let {
+                (-it.offset.y / itemSize.toFloat()).coerceIn(0f, 1f)
+            } ?: 0f
+            val scrolledItems = lazyGridState.firstVisibleItemIndex + insideFraction
+            val maxFirstIndex = (totalItems - info.visibleItemsInfo.size).coerceAtLeast(1)
+            scrollProgress.floatValue = (scrolledItems / maxFirstIndex).coerceIn(0f, 1f)
         }
     }
 

@@ -133,9 +133,19 @@ fun AlbumDetailScreen(
         
         // 更新滚动进度
         val totalItems = images.size
-        val visibleItems = lazyGridState.layoutInfo.visibleItemsInfo.size
         if (totalItems > 0) {
-            scrollProgress.value = (lazyGridState.firstVisibleItemIndex + visibleItems / 2f) / totalItems
+            // 真实滚动比例：已滚过项数（含当前项内偏移）占可滚动总项数比
+            val info = lazyGridState.layoutInfo
+            val firstItem = info.visibleItemsInfo.firstOrNull()
+            // LazyGridItemInfo.size 是 IntSize、offset 是 IntOffset：取高度/纵向偏移算项内进度
+            val itemHeight = firstItem?.size?.height ?: 0
+            val itemSize = if (itemHeight > 0) itemHeight else 1
+            val insideFraction = firstItem?.let {
+                (-it.offset.y / itemSize.toFloat()).coerceIn(0f, 1f)
+            } ?: 0f
+            val scrolledItems = lazyGridState.firstVisibleItemIndex + insideFraction
+            val maxFirstIndex = (totalItems - info.visibleItemsInfo.size).coerceAtLeast(1)
+            scrollProgress.value = (scrolledItems / maxFirstIndex).coerceIn(0f, 1f)
         }
         // 不再持久化滚动位置
     }
