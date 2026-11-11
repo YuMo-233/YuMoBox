@@ -136,11 +136,6 @@ class TagActionsImpl(
         onInvalidateFilterCache()
     }
 
-    override fun clearTagExclusions() {
-        tagVm.clearTagExclusions()
-        onInvalidateFilterCache()
-    }
-
     override fun clearTagFilters() {
         tagVm.clearAllTagFilters()
         // 持久化清除的标签状态，确保在页面切换或重启后也生效
@@ -347,15 +342,6 @@ class TagActionsImpl(
         } catch (e: Exception) {
             Log.e("MainViewModel", "获取标签组下的标签失败: $tagGroupId", e)
             allTags // 发生错误时返回所有标签
-        }
-    }
-
-    override fun getTagMediaPaths(tagId: Long): List<String> {
-        return runBlocking {
-            val repo = tagRepoProvider()
-            val descendantIds = repo.getDescendantTagIds(tagId)
-            val allTagIds = listOf(tagId) + descendantIds
-            repo.getMediaPathsByAnyTag(allTagIds)
         }
     }
 

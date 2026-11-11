@@ -16,7 +16,6 @@ import com.example.yumoflatimagemanager.domain.usecase.ObserveTagsUseCase
 import com.example.yumoflatimagemanager.feature.tag.manager.TagCrudManager
 import com.example.yumoflatimagemanager.feature.tag.manager.TagFilterManager
 import com.example.yumoflatimagemanager.feature.tag.manager.TagPersistenceManager
-import com.example.yumoflatimagemanager.feature.tag.manager.TagSortManager
 import com.example.yumoflatimagemanager.feature.tag.manager.TagStatisticsManager
 import com.example.yumoflatimagemanager.feature.tag.model.BatchResult
 import com.example.yumoflatimagemanager.feature.tag.model.DeletedTagGroupCache
@@ -62,9 +61,8 @@ class TagViewModelNew(
     
     // 功能管理器
     private val crudManager = TagCrudManager(context, tagRepo, tagState, dialogState, viewModelScope)
-    private val filterManager = TagFilterManager(tagRepo, tagState)
+    private val filterManager = TagFilterManager(tagState)
     private val statisticsManager = TagStatisticsManager(tagRepo, mediaContentManager, tagState, viewModelScope)
-    private val sortManager = TagSortManager(tagRepo, viewModelScope)
     private val persistenceManager = TagPersistenceManager(tagState)
     private var undoDeleteTagGroupJob: Job? = null
     
@@ -225,28 +223,9 @@ class TagViewModelNew(
         persistenceManager.saveExcludedTags()
     }
     
-    fun clearTagExclusions() = filterManager.clearTagExclusions()
     fun clearTagFilters() = filterManager.clearTagFilters()
     fun clearFilterCache() = filterManager.clearFilterCache()
-    
-    suspend fun computeFilteredImages(
-        currentImages: List<ImageItem>,
-        filters: Set<Long> = activeTagFilterIds,
-        excludes: Set<Long> = excludedTagIds
-    ): List<ImageItem> = filterManager.computeFilteredImages(currentImages, filters, excludes)
-    
-    fun getFilteredImages(currentImages: List<ImageItem>): List<ImageItem> {
-        return kotlinx.coroutines.runBlocking {
-            filterManager.getFilteredImages(currentImages)
-        }
-    }
-    
-    fun getTagMediaPaths(tagId: Long): List<String> {
-        return kotlinx.coroutines.runBlocking {
-            filterManager.getTagMediaPaths(tagId)
-        }
-    }
-    
+
     // ==================== 展开状态（代理到 tagState 和 persistenceManager） ====================
     
     // 展开/收起是纯 UI 偏好，只写 tagConfig（ADR 0019）。
@@ -533,24 +512,6 @@ class TagViewModelNew(
     fun updateTagStatisticsBatchIfNeeded(tagIds: List<Long>) = statisticsManager.updateTagStatisticsBatchIfNeeded(tagIds)
     fun updateAllTagStatistics() = statisticsManager.updateAllTagStatistics()
     fun clearTagStatisticsCache() = statisticsManager.clearTagStatisticsCache()
-    
-    // ==================== 排序管理（代理到 sortManager） ====================
-    
-    fun moveTag(fromIndex: Int, toIndex: Int, tags: List<TagWithChildren>) {
-        sortManager.moveTag(fromIndex, toIndex, tags)
-    }
-    
-    fun moveTagInGroup(fromIndex: Int, toIndex: Int, groupTags: List<TagWithChildren>, isWithReferences: Boolean) {
-        sortManager.moveTagInGroup(fromIndex, toIndex, groupTags, isWithReferences)
-    }
-    
-    fun moveChildTag(parentTagId: Long, fromIndex: Int, toIndex: Int) {
-        sortManager.moveChildTag(parentTagId, fromIndex, toIndex)
-    }
-    
-    fun checkAndFixAllSortOrders() {
-        sortManager.checkAndFixAllSortOrders()
-    }
     
     // ==================== 标签组管理 ====================
     

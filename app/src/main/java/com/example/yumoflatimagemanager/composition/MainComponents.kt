@@ -93,7 +93,7 @@ internal class MainComponents(
         setOperationFileName = { vm.currentOperationFileName = it }
     )
 
-    // 标签排序/分组（与 TagSortManager 并行存在，ADR 0022 Q6）
+    // 标签排序/分组（ADR 0022 Q6；旧并行实现已随 ADR 0036 删除）
     val tagSortOps = TagSortOperations(
         scope = vm.viewModelScope,
         tagsFlow = vm.tagsFlow,

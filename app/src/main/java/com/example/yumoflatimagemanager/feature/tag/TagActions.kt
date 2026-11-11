@@ -28,7 +28,6 @@ interface TagActions {
     // ── 筛选与排除 ───────────────────────────────────────────────────
     fun toggleTagFilter(tagId: Long)
     fun toggleTagExclusion(tagId: Long)
-    fun clearTagExclusions()
     fun clearTagFilters()
 
     // ── 引用关系 ─────────────────────────────────────────────────────
@@ -48,9 +47,6 @@ interface TagActions {
         tagGroupId: Long,
         allTags: List<TagWithChildren>
     ): List<TagWithChildren>
-
-    /** 标签命中的全部图片路径（含子标签与引用标签）；内部阻塞读取，勿在 UI 线程高频调用 */
-    fun getTagMediaPaths(tagId: Long): List<String>
 
     // ── 打标签后的边框闪烁（绿=新增，红=已存在）────────────────────
     fun setTagFlash(green: Set<String>, red: Set<String>)

@@ -109,7 +109,7 @@ class MainViewModel private constructor(
         com.example.yumoflatimagemanager.composition.MainComponents(this, mediaActions, isColdStart)
     }
 
-    // 标签排序/分组（委托到 tagSortOps，与 TagSortManager 并行存在，见 ADR 0022 Q6）
+    // 标签排序/分组（委托到 tagSortOps，见 ADR 0022 Q6；旧并行实现已随 ADR 0036 删除）
     private val tagSortOps get() = components.tagSortOps
 
     // 主题配置
