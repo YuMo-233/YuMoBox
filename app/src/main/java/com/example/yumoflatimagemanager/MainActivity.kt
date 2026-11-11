@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import com.example.yumoflatimagemanager.ui.ScreenTransitions
 import com.example.yumoflatimagemanager.debug.DebugAlbumGenerator
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Column
@@ -124,8 +125,6 @@ import com.example.yumoflatimagemanager.ui.screens.AlbumSelectionScreen
 import com.example.yumoflatimagemanager.startup.HomeScreenSnapshotManager
 
 // debug 下页面切换动画压到 0ms：AI 的"截图→查坐标→点击"闭环有延迟，动画中间态会让每次截图内容都不一样，无法可靠定位
-private val pageSlideMillis: Int get() = if (DebugEnv.isDebug) 0 else 300
-private val pageFadeMillis: Int get() = if (DebugEnv.isDebug) 0 else 200
 
 /**
  * 应用的主Activity，使用模块化组件实现图片管理器功能
@@ -617,18 +616,8 @@ private fun ReferenceSnackbar(
             // 相册列表屏幕 - 添加进入和退出动画
             AnimatedVisibility(
                 visible = currentScreen is Screen.Albums,
-                enter = slideInHorizontally(
-                    initialOffsetX = { -it },
-                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                ) + fadeIn(
-                    animationSpec = tween(durationMillis = pageFadeMillis)
-                ),
-                exit = slideOutHorizontally(
-                    targetOffsetX = { -it },
-                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                ) + fadeOut(
-                    animationSpec = tween(durationMillis = pageFadeMillis)
-                ),
+                enter = ScreenTransitions.backEnter,
+                exit = ScreenTransitions.backExit,
                 modifier = Modifier.fillMaxSize()
             ) {
                 AlbumsScreen(
@@ -648,18 +637,8 @@ private fun ReferenceSnackbar(
             // 设置页面
             AnimatedVisibility(
                 visible = currentScreen is Screen.Settings,
-                enter = slideInHorizontally(
-                    initialOffsetX = { it },
-                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                ) + fadeIn(
-                    animationSpec = tween(durationMillis = pageFadeMillis)
-                ),
-                exit = slideOutHorizontally(
-                    targetOffsetX = { it },
-                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                ) + fadeOut(
-                    animationSpec = tween(durationMillis = pageFadeMillis)
-                ),
+                enter = ScreenTransitions.forwardEnter,
+                exit = ScreenTransitions.forwardExit,
                 modifier = Modifier.fillMaxSize()
             ) {
                 com.example.yumoflatimagemanager.ui.screens.SettingsScreen(
@@ -670,18 +649,8 @@ private fun ReferenceSnackbar(
             // 关于页面
             AnimatedVisibility(
                 visible = currentScreen is Screen.About,
-                enter = slideInHorizontally(
-                    initialOffsetX = { it },
-                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                ) + fadeIn(
-                    animationSpec = tween(durationMillis = pageFadeMillis)
-                ),
-                exit = slideOutHorizontally(
-                    targetOffsetX = { it },
-                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                ) + fadeOut(
-                    animationSpec = tween(durationMillis = pageFadeMillis)
-                ),
+                enter = ScreenTransitions.forwardEnter,
+                exit = ScreenTransitions.forwardExit,
                 modifier = Modifier.fillMaxSize()
             ) {
                 AboutScreen(
@@ -692,18 +661,8 @@ private fun ReferenceSnackbar(
             // 相册详情页布局 - 添加进入和退出动画
             AnimatedVisibility(
                 visible = currentScreen is Screen.AlbumDetail,
-                enter = slideInHorizontally(
-                    initialOffsetX = { it },
-                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                ) + fadeIn(
-                    animationSpec = tween(durationMillis = pageFadeMillis)
-                ),
-                exit = slideOutHorizontally(
-                    targetOffsetX = { it },
-                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                ) + fadeOut(
-                    animationSpec = tween(durationMillis = pageFadeMillis)
-                ),
+                enter = ScreenTransitions.forwardEnter,
+                exit = ScreenTransitions.forwardExit,
                 modifier = Modifier.fillMaxSize()
             ) {
                 AlbumDetailLayout(
@@ -779,18 +738,8 @@ private fun ReferenceSnackbar(
             // 分类相册编辑页面
             AnimatedVisibility(
                 visible = currentScreen is Screen.AlbumEdit,
-                enter = slideInHorizontally(
-                    initialOffsetX = { it },
-                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                ) + fadeIn(
-                    animationSpec = tween(durationMillis = pageFadeMillis)
-                ),
-                exit = slideOutHorizontally(
-                    targetOffsetX = { it },
-                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                ) + fadeOut(
-                    animationSpec = tween(durationMillis = pageFadeMillis)
-                ),
+                enter = ScreenTransitions.forwardEnter,
+                exit = ScreenTransitions.forwardExit,
                 modifier = Modifier
                     .fillMaxSize()
                     .zIndex(1000f)
@@ -902,14 +851,8 @@ private fun ReferenceSnackbar(
         // 子标签相册全屏页面 - 叠加层，从右侧滑入滑出
         AnimatedVisibility(
             visible = drawerController.isSubTagAlbumOpen,
-            enter = slideInHorizontally(
-                initialOffsetX = { it },
-                animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-            ) + fadeIn(animationSpec = tween(durationMillis = pageFadeMillis)),
-            exit = slideOutHorizontally(
-                targetOffsetX = { it },
-                animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-            ) + fadeOut(animationSpec = tween(durationMillis = pageFadeMillis)),
+            enter = ScreenTransitions.forwardEnter,
+            exit = ScreenTransitions.forwardExit,
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(200f)
@@ -928,14 +871,8 @@ private fun ReferenceSnackbar(
         // 虚拟相册全屏页面 - 叠加在子标签相册之上，独立标签抽屉
         AnimatedVisibility(
             visible = drawerController.isVirtualAlbumOpen,
-            enter = slideInHorizontally(
-                initialOffsetX = { it },
-                animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-            ) + fadeIn(animationSpec = tween(durationMillis = pageFadeMillis)),
-            exit = slideOutHorizontally(
-                targetOffsetX = { it },
-                animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-            ) + fadeOut(animationSpec = tween(durationMillis = pageFadeMillis)),
+            enter = ScreenTransitions.forwardEnter,
+            exit = ScreenTransitions.forwardExit,
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(250f)
@@ -954,22 +891,10 @@ private fun ReferenceSnackbar(
         // 相册选择全屏页面 - 放在外层 Box 确保覆盖虚拟相册
         AnimatedVisibility(
             visible = viewModel.showAlbumSelectionScreen,
-            enter = slideInHorizontally(
-                initialOffsetX = { -it },
-                animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-            ) + fadeIn(
-                animationSpec = tween(durationMillis = pageFadeMillis)
-            ),
+            enter = ScreenTransitions.backEnter,
             exit = when (viewModel.albumSelectionExitAnimation) {
-                AlbumSelectionExitAnimation.SLIDE_OUT -> slideOutHorizontally(
-                    targetOffsetX = { -it },
-                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                ) + fadeOut(
-                    animationSpec = tween(durationMillis = pageFadeMillis)
-                )
-                AlbumSelectionExitAnimation.FADE_OUT -> fadeOut(
-                    animationSpec = tween(durationMillis = 250, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                )
+                AlbumSelectionExitAnimation.SLIDE_OUT -> ScreenTransitions.backExit
+                AlbumSelectionExitAnimation.FADE_OUT -> ScreenTransitions.fadeExit
             },
             modifier = Modifier
                 .fillMaxSize()
