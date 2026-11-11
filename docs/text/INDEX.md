@@ -56,7 +56,7 @@
 | 9 | `loading-placeholder.md` | 加载态/占位/骨架 | P1 | — | 否 | 已完成 |
 | 10 | `empty-error-states.md` | 空态与错误态 | P2 | loading-placeholder | 否 | 已完成 |
 | 11 | `fab-hierarchy.md` | 主屏 FAB 主次 | P1 | tokens-spacing-radius | 否 | 已完成 |
-| 12 | `selection-bottom-bar.md` | 多选操作栏溢出（5 → ≤4） | P1 | tokens-spacing-radius | 否 | 挂起 |
+| 12 | `selection-bottom-bar.md` | 多选操作栏溢出（5 → ≤4） | P1 | tokens-spacing-radius | 否 | 已完成 |
 | 13 | `appbar-menu-structure.md` | 菜单结构（排序混设置/分组） | P2 | — | 否 | 已完成 |
 | 14 | `dialog-consistency.md` | 对话框一致性 | P2 | tokens-spacing-radius, color-semantic-mapping | 否 | 已完成 |
 | 15 | `drawer-overlay-consistency.md` | 抽屉与覆盖层一致 | P2 | tokens-spacing-radius | 否 | 已完成 |

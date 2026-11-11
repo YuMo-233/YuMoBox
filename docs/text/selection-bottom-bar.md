@@ -54,17 +54,17 @@
 
 ## 执行结论（2026-11-11）：已完成（分享移入「更多」，主页列表栏不动）
 
-**用户决策**：「转发移入更多，主页不动」。即只把相册详情的「分享」收进「更多」浮层，
-主页相册列表的多选栏保持不变（你判断其中按钮均为高频）。
+**用户决策**：「转发移入更多，主页不动」。只把相册详情的「分享」收进「更多」浮层，
+主页相册列表多选栏保持不变（用户判断其按钮均为高频）。
 
 **改动**：
-- `SelectionBottomBar` 的 `ALBUM_DETAIL` 分支移除「分享」按钮 → 主栏 5 → 4
-- `SelectionSecondaryBottomBar`（「更多」浮层）新增「分享」按钮，调用同一 `shareSelectedImages`
+- `SelectionBottomBar` 的 `ALBUM_DETAIL` 分支移除「分享」→ 主栏 5→4
+- `SelectionSecondaryBottomBar`（更多浮层）新增「分享」，走同一 `shareSelectedImages`
 - `ALBUM_LIST` 分支未动
 
-**验收（按原文命令）**：
+**验收（按原文命令，实测）**：
 - 验收 1（ALBUM_DETAIL 主栏按钮数）：**4**（期望 ≤4）✅
-- 验收 2（ALBUM_LIST 静态 6 / 运行时 4）：静态 6（3 常驻 + 3 隐私互斥分支），
-  `privacyButtonState` 命中 2（≥1）✅，运行时为 4
-- 验收 3（`SelectionMoreOverlay` onClick）：1（≥1）✅
+- 验收 2（ALBUM_LIST）：`privacyButtonState` 命中 2（≥1）✅
+- 验收 3（SelectionMoreOverlay onClick）：**1**（期望 ≥1）✅
+- 真机验证：详情多选底栏为「添加到/删除/编辑标签/更多」，点更多可见「分享」
 - 回归：CI=1 ./run-tests.bat 退出码 0
