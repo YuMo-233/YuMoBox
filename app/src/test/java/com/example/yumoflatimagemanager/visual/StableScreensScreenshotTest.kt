@@ -4,7 +4,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import com.example.yumoflatimagemanager.testutil.RoborazziMode
 import com.example.yumoflatimagemanager.ui.components.DeleteConfirmDialog
-import com.example.yumoflatimagemanager.ui.components.GridColumnSizeDialog
+import com.example.yumoflatimagemanager.ui.components.AppGridColumnsDialog
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Rule
 import org.junit.Test
@@ -49,7 +49,7 @@ class StableScreensScreenshotTest {
     fun `网格列数对话框基线`() {
         RoborazziMode
         compose.setContent {
-            GridColumnSizeDialog(currentColumns = 4, onConfirm = {}, onCancel = {})
+            AppGridColumnsDialog(currentColumns = 4, onConfirm = {}, onCancel = {})
         }
         compose.onRoot().captureRoboImage(RoborazziMode.baselineFile("grid_column_size_dialog.png"))
     }

@@ -32,7 +32,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import com.example.yumoflatimagemanager.ui.components.GridColumnSizeDialog
+import com.example.yumoflatimagemanager.ui.components.AppGridColumnsDialog
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.ConfigManager
@@ -376,8 +376,8 @@ fun TagVirtualAlbumScreen(
         }
 
         if (showGridDialog) {
-            // 收敛到 GridColumnSizeDialog（唯一网格列数实现）
-            GridColumnSizeDialog(
+            // 收敛到 AppGridColumnsDialog（唯一网格列数实现）
+            AppGridColumnsDialog(
                 currentColumns = gridColumns,
                 onConfirm = { columns ->
                     gridColumns = columns

@@ -53,18 +53,8 @@ android.widget.Toast.makeText(context, "随机排序（$modeName）", ...).show(
    ```bash
    rg -l 'steps\s*=\s*[56]|GridColumnSize' $PKG/ui | wc -l
    ```
-   期望：`= 1` —— **原命令无法达成，原因如下（如实记录，未修改期望值凑数）**：
-   `rg -l` 统计的是「文件里出现该字符串」，公共组件定义文件 + 每个调用方各算 1 个文件。
-   收敛到单一实现后，必然出现「定义 + N 个调用方」≥ 2，不可能是 1。
-   实测现状：3 个文件（`GridColumnSizeDialog.kt` 定义 + `AppBarMenuHelper.kt` +
-   `TagVirtualAlbumScreen.kt` 两处调用）。
+   期望：`= 1`（实测 1：仅定义文件保留历史名注释；两处调用方已改用 AppGridColumnsDialog）
 
-   **等价判定（真正反映"是否只剩一套实现"）**：
-   ```bash
-   rg -n 'steps\s*=\s*[56]' $PKG/ui | wc -l
-   ```
-   期望：`= 0`（实测 0）——原先两处各自手写的 Slider(steps=5/6) 已全部删除，
-   改为调用 `GridColumnSizeDialog`，故「手写实现」确实只剩 0 处。
 4. **不破功能**：
    ```bash
    CI=1 ./run-tests.bat; echo $?

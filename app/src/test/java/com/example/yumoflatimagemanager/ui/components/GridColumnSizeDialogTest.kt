@@ -25,7 +25,7 @@ class GridColumnSizeDialogTest {
     @Test
     fun `显示标题与当前列数`() {
         compose.setContent {
-            GridColumnSizeDialog(currentColumns = 4, onConfirm = {}, onCancel = {})
+            AppGridColumnsDialog(currentColumns = 4, onConfirm = {}, onCancel = {})
         }
         compose.onNodeWithText("调整网格列数").assertIsDisplayed()
         compose.onNodeWithText("当前选择: 4 列").assertIsDisplayed()
@@ -35,7 +35,7 @@ class GridColumnSizeDialogTest {
     fun `确认回调传出当前列数`() {
         var confirmed: Int? = null
         compose.setContent {
-            GridColumnSizeDialog(currentColumns = 5, onConfirm = { confirmed = it }, onCancel = {})
+            AppGridColumnsDialog(currentColumns = 5, onConfirm = { confirmed = it }, onCancel = {})
         }
         compose.onNodeWithText("确定").performClick()
         assertThat(confirmed).isEqualTo(5)
@@ -45,7 +45,7 @@ class GridColumnSizeDialogTest {
     fun `取消触发关闭回调`() {
         var cancelled = false
         compose.setContent {
-            GridColumnSizeDialog(currentColumns = 3, onConfirm = {}, onCancel = { cancelled = true })
+            AppGridColumnsDialog(currentColumns = 3, onConfirm = {}, onCancel = { cancelled = true })
         }
         compose.onNodeWithText("取消").performClick()
         assertThat(cancelled).isTrue()
@@ -54,7 +54,7 @@ class GridColumnSizeDialogTest {
     @Test
     fun `超出范围的初始列数被收进 2 到 8`() {
         compose.setContent {
-            GridColumnSizeDialog(currentColumns = 99, onConfirm = {}, onCancel = {})
+            AppGridColumnsDialog(currentColumns = 99, onConfirm = {}, onCancel = {})
         }
         // 99 应被 coerce 到上限 8
         compose.onNodeWithText("当前选择: 8 列").assertIsDisplayed()

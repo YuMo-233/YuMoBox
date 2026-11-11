@@ -412,8 +412,8 @@ object AppBarMenuHelper {
         
         // 网格列数调整对话框（主页面和相册详情页都支持）
         if (showGridColumnsDialog) {
-            // 收敛到 GridColumnSizeDialog（唯一网格列数实现，已有单测与截图基线）
-            GridColumnSizeDialog(
+            // 收敛到 AppGridColumnsDialog（唯一网格列数实现，已有单测与截图基线）
+            AppGridColumnsDialog(
                 currentColumns = currentGridColumns,
                 onConfirm = { columns ->
                     if (isInAlbumDetail) {

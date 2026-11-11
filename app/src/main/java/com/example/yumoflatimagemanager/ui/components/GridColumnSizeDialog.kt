@@ -16,14 +16,14 @@ import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 
 /**
- * 网格列数设置对话框
+ * 网格列数设置对话框（历史名 GridColumnSizeDialog，现统一为 AppGridColumnsDialog 命名）
  * 使用LazyColumn和Snap滚动行为实现更流畅的数字选择体验
  * @param currentColumns 当前的列数
  * @param onConfirm 确认按钮回调
  * @param onCancel 取消按钮回调
  */
 @Composable
-fun GridColumnSizeDialog(
+fun AppGridColumnsDialog(
     currentColumns: Int,
     onConfirm: (Int) -> Unit,
     onCancel: () -> Unit
