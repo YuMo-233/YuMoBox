@@ -121,7 +121,6 @@ import com.example.yumoflatimagemanager.ui.components.AlbumDetailLayout
 import com.example.yumoflatimagemanager.ui.components.TagSelectionDialog
 import com.example.yumoflatimagemanager.ui.components.MoveCopyDialog
 import com.example.yumoflatimagemanager.ui.components.OperationProgressDialog
-import com.example.yumoflatimagemanager.ui.components.OperationResultDialog
 import com.example.yumoflatimagemanager.ui.components.DeleteConfirmDialog
 import com.example.yumoflatimagemanager.ui.components.PrivateAlbumConfirmDialog
 import com.example.yumoflatimagemanager.ui.screens.AlbumEditScreen

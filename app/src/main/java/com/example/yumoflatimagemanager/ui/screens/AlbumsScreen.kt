@@ -23,6 +23,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import android.content.res.Configuration
+import com.example.yumoflatimagemanager.ui.components.EmptyState
 import com.example.yumoflatimagemanager.ui.theme.Elevation
 import com.example.yumoflatimagemanager.ui.theme.Radius
 import com.example.yumoflatimagemanager.ui.theme.Spacing
@@ -194,6 +195,14 @@ fun AlbumsScreen(
         }
     ) { paddingValues ->
         Box(modifier = Modifier.fillMaxSize()) {
+        // 空态：一个相册都没有时不留白屏
+        if (totalAlbumCount == 0) {
+            EmptyState(
+                icon = Icons.Filled.Dashboard,
+                title = "还没有相册",
+                message = "点击右下角按钮创建第一个相册"
+            )
+        }
         LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Fixed(viewModel.albumsGridColumnCount),

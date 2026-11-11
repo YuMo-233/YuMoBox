@@ -1,5 +1,7 @@
 package com.example.yumoflatimagemanager.ui.screens
 
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.compose.collectAsLazyPagingItems
+import com.example.yumoflatimagemanager.ui.components.EmptyState
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.paging.MediaPagingSource
@@ -50,6 +53,14 @@ fun AllMediaScreen(viewModel: MainViewModel, onImageClick: (ImageItem) -> Unit) 
 	}
 
 	Box(modifier = Modifier.fillMaxSize()) {
+		// 空态：没有任何媒体时不留白屏
+		if (totalItems == 0) {
+			EmptyState(
+				icon = androidx.compose.material.icons.Icons.Filled.Image,
+				title = "还没有照片",
+				message = "添加或拍摄一些照片后，它们会显示在这里"
+			)
+		}
 		LazyColumn(
 			state = listState,
 			modifier = Modifier.fillMaxSize(),
