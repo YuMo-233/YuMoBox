@@ -144,14 +144,8 @@ fun SelectionBottomBar(
                     }
 
                     SelectionPageType.ALBUM_DETAIL -> {
-                        // 相册详情页的按钮组合：分享、添加到、删除、添加标签、更多
-
-                        // 分享按钮
-                        SelectionActionButton(
-                            icon = Icons.Filled.Share,
-                            label = "分享",
-                            onClick = onShare
-                        )
+                        // 相册详情页的按钮组合：添加到、删除、添加标签、更多
+                        // 「分享」已收进「更多」浮层（多选栏 5→4，见 selection-bottom-bar 议题）
 
                         // 添加到（移动/复制）
                         SelectionActionButton(

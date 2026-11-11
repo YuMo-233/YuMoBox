@@ -8,6 +8,7 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -30,7 +31,9 @@ fun SelectionSecondaryBottomBar(
     viewModel: MainViewModel,
     orderedImages: List<ImageItem>,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // 分享从主栏收进"更多"（多选栏 5→4）。默认走 viewModel 的分享，保持与原来一致。
+    onShare: (() -> Unit)? = null
 ) {
     var showSetTimeConfirm by remember { mutableStateOf(false) }
     // 保持当前网格顺序：以传入的显示顺序过滤出已选图片
@@ -84,6 +87,15 @@ fun SelectionSecondaryBottomBar(
                 )
             }
             // ── 其余按钮靠右 ──
+            // 分享（从主栏收进来的高频但非最高频动作）
+            SelectionActionButton(
+                icon = androidx.compose.material.icons.Icons.Filled.Share,
+                label = "分享",
+                onClick = {
+                    onDismiss()
+                    if (onShare != null) onShare() else viewModel.shareSelectedImages()
+                }
+            )
             // 添加水印按钮
             SelectionActionButton(
                 icon = Icons.Filled.Brush,
