@@ -100,7 +100,28 @@ interface TagRepository {
 	suspend fun checkAndFixSortOrderDuplicates(parentTagId: Long)
 	suspend fun moveChildTag(parentTagId: Long, fromIndex: Int, toIndex: Int)
 	suspend fun refreshTags()
+
+	// —— 整对象读写（业务层不越过仓库直连 TagFileManager，见 ADR 0039）——
+	/** 读全部标签的完整对象（供地址校准/回填/云图登记等需要整卡操作的场景）。 */
+	suspend fun getAllTagData(): List<TagData>
+	/**
+	 * 同步读标签快照（内存索引，ADR 0020 的 tagsSnapshot）。
+	 * 供筛选热路径，**不切换线程**；勿在 UI 线程大量调用。
+	 */
+	fun allTagDataSnapshot(): List<TagData>
+	/** 读单个标签的完整对象。 */
+	suspend fun getTagData(tagId: Long): TagData?
+	/** 写回整份标签对象（内容变更，会触发 tagChanges）。 */
+	suspend fun writeTagData(tagData: TagData)
+	/** 标签数据变更事件（SharedFlow），供统计/缓存订阅。 */
+	val tagChanges: kotlinx.coroutines.flow.SharedFlow<Unit>
 }
+
+/**
+ * 标签文件根目录（供同步上传扫描定位）。业务层不直连 TagFileManager，见 ADR 0039。
+ * 保留在 data/repo 包内是有意的——它仍读 TagFileManager，但调用方只见本函数。
+ */
+fun tagsRootDirectory(): java.io.File = TagFileManager.getTagsRootDirectory()
 
 /**
  * 基于文件存储的TagRepository实现
@@ -960,6 +981,25 @@ class FileTagRepositoryImpl(
         // 刷新标签数据，清理缓?
         TagFileManager.clearCache()
     }
+
+    // —— 整对象读写：业务层的唯一入口（ADR 0039），内部仍由 TagFileManager 落盘 ——
+
+    override suspend fun getAllTagData(): List<TagData> = withContext(Dispatchers.IO) {
+        TagFileManager.getAllTags()
+    }
+
+    override fun allTagDataSnapshot(): List<TagData> = TagFileManager.getAllTags()
+
+    override suspend fun getTagData(tagId: Long): TagData? = withContext(Dispatchers.IO) {
+        TagFileManager.readTag(tagId)
+    }
+
+    override suspend fun writeTagData(tagData: TagData) {
+        withContext(Dispatchers.IO) { TagFileManager.writeTag(tagData) }
+    }
+
+    override val tagChanges: kotlinx.coroutines.flow.SharedFlow<Unit>
+        get() = TagFileManager.tagChanges
     
     // ==================== SHA-256 哈希匹配相关方法实现 ====================
     

@@ -138,6 +138,23 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "tag_address_reconciler": {
+        "source": f"{PKG}/feature/tag/manager/TagAddressReconciler.kt",
+        "test_class": "*TagAddressReconcilerTest*",
+        "description": "媒体地址校准的地址解析与存活判定（大小过门侧纯逻辑）",
+        "mutations": [
+            ("        uriToSize[address]\n            ?: uriToSize[\"file://$address\"]\n            ?: mediaIdOf(address)?.let { uriToSize[it] }",
+             "        uriToSize[address]",
+             "去掉 file:// 与媒体ID 反查回退（裸路径不再命中）→ 应被『裸路径经 file 前缀/经媒体ID 命中断言』抓住"),
+            ("            ?: uriToSize[\"file://$address\"]",
+             "            ?: uriToSize[\"\"]",
+             "file:// 前缀拼接写错 → 应被『裸路径经 file 前缀命中』抓住"),
+            ("        if (address.startsWith(\"file://\") || address.startsWith(\"content://\")) address else \"file://$address\"",
+             "        \"file://$address\"",
+             "normalize 对已带前缀地址也再拼一次 → 应被『normalize 已带前缀则原样』抓住"),
+        ],
+        "auto": False,
+    },
     "nav_stack": {
         "source": f"{PKG}/ui/NavStack.kt",
         "test_class": "*NavStackTest*",

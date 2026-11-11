@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
  * 标签统计管理器
  * 负责标签统计信息的计算、缓存和批量更新。
  *
- * 失效机制（ADR 0014）：事件驱动——任何标签数据落盘（TagFileManager.writeTag / deleteTag /
+ * 失效机制（ADR 0014）：事件驱动——任何标签数据落盘（仓库落盘（writeTagData / deleteTag /
  * clearCache 都会 emit tagChanges）即作废全部统计缓存，并重算"当前可见"的标签
  * （以 TagState 中已有统计数字的标签为可见性代理），不做全量预计算。
  * 缓存仅承担去抖/去重职责，不再是真相的来源；手动 clear 各变更点逐个补救的旧模式已废除。
@@ -49,7 +49,7 @@ class TagStatisticsManager(
      */
     private fun startObservingTagChanges() {
         scope.launch {
-            TagFileManager.tagChanges
+            tagRepo.tagChanges
                 .debounce(300)
                 .collect {
                     // 在途计算一并作废，防止把变更前的旧值写回 TagState（旧双缓存互踩的根因）

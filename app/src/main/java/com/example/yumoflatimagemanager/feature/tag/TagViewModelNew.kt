@@ -762,8 +762,8 @@ class TagViewModelNew(
                 return emptyList()
             }
             
-            // 从标签文件管理器获取所有标签
-            val allTags = com.example.yumoflatimagemanager.data.model.TagFileManager.getAllTags()
+            // 从标签仓库获取所有标签（业务层不直连 TagFileManager，见 ADR 0039）
+            val allTags = tagRepo.getAllTagData()
             
             // 根据 tagIds 过滤并转换为 TagEntity
             return allTags

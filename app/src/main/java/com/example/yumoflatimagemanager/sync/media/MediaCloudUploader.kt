@@ -22,7 +22,9 @@ import java.io.File
  */
 class MediaCloudUploader(
     private val context: Context,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    /** 标签仓库（cloudId 槽登记经它读写，业务层不直连 TagFileManager，见 ADR 0039）。 */
+    private val tagRepo: com.example.yumoflatimagemanager.data.repo.TagRepository
 ) {
 
     /**
@@ -158,7 +160,7 @@ class MediaCloudUploader(
                     for ((img, id) in linkPending) {
                         links[CloudTagLinker.pathKeyOf(context, img.uri.toString())] = id
                     }
-                    CloudTagLinker.linkByPathKeys(context, links)
+                    CloudTagLinker.linkByPathKeys(context, links, tagRepo)
                 }.onFailure { Log.w(TAG, "cloudId 批量登记失败（接入已完成，不影响上传）", it) }
             }
 

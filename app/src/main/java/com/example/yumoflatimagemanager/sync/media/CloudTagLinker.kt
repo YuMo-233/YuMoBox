@@ -7,7 +7,7 @@ import com.example.yumoflatimagemanager.data.CloudUri
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.model.TagData
-import com.example.yumoflatimagemanager.data.model.TagFileManager
+import com.example.yumoflatimagemanager.data.repo.TagRepository
 import com.example.yumoflatimagemanager.utils.MediaAddressUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -50,7 +50,7 @@ object CloudTagLinker {
      * @param links 由 [pathKeyOf] 归一出的磁盘路径键 → remoteId
      * @return 被更新的身份卡数
      */
-    suspend fun linkByPathKeys(context: Context, links: Map<String, String>): Int =
+    suspend fun linkByPathKeys(context: Context, links: Map<String, String>, tagRepo: TagRepository): Int =
         withContext(Dispatchers.IO) {
             val addressByKey = HashMap<String, String>(links.size)
             for ((key, remoteId) in links) {
@@ -67,7 +67,7 @@ object CloudTagLinker {
             }
 
             var linked = 0
-            for (tagData in TagFileManager.getAllTags()) {
+            for (tagData in tagRepo.getAllTagData()) {
                 val pending = matchIdentities(
                     tagData.images.entries.map { it.key to it.value },
                     addressByKey,
@@ -78,15 +78,15 @@ object CloudTagLinker {
                     tagData.recordAddress(hash, address)
                     linked++
                 }
-                TagFileManager.writeTag(tagData)
+                tagRepo.writeTagData(tagData)
             }
             if (linked > 0) Log.d(TAG, "登记云图槽：更新 $linked 张（路径匹配，零哈希）")
             linked
         }
 
     /** 单张登记（本机有文件 + 已知 remoteId）。 */
-    suspend fun linkOne(context: Context, localUri: Uri, remoteId: String): Int =
-        linkByPathKeys(context, mapOf(pathKeyOf(context, localUri.toString()) to remoteId))
+    suspend fun linkOne(context: Context, localUri: Uri, remoteId: String, tagRepo: TagRepository): Int =
+        linkByPathKeys(context, mapOf(pathKeyOf(context, localUri.toString()) to remoteId), tagRepo)
 
     /**
      * 过滤启动时的"已知对应补登记"（**不联网、不按名/大小猜**）。
@@ -97,7 +97,7 @@ object CloudTagLinker {
      *
      * @return 本次新登记的身份卡数量
      */
-    suspend fun backfillKnownLocal(context: Context, media: List<ImageItem>): Int =
+    suspend fun backfillKnownLocal(context: Context, media: List<ImageItem>, tagRepo: TagRepository): Int =
         withContext(Dispatchers.IO) {
             val locations = ConfigManager.readMediaSyncState().downloadedLocations
             if (locations.isEmpty()) return@withContext 0
@@ -108,7 +108,7 @@ object CloudTagLinker {
                 val key = pathKeyOf(context, localUri)
                 if (key in liveKeys) links[key] = remoteId
             }
-            linkByPathKeys(context, links)
+            linkByPathKeys(context, links, tagRepo)
         }
 
     /**

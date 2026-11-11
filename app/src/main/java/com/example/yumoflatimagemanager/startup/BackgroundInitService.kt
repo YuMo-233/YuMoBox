@@ -93,8 +93,12 @@ class BackgroundInitService : Service() {
             // 3.5 标签地址回填（一次性）：为已有身份补"文件大小 / 文件路径槽"。
             // 只读文件属性、不解码图片，成本极低；标志位保证只跑一次。见 ADR 0006。
             runCatching {
+                val tagRepo = com.example.yumoflatimagemanager.data.repo.FileTagRepositoryImpl(
+                    com.example.yumoflatimagemanager.data.local.AppDatabase.get(this@BackgroundInitService).tagDao(),
+                    this@BackgroundInitService
+                )
                 com.example.yumoflatimagemanager.feature.tag.manager.TagAddressBackfill
-                    .runIfNeeded(this@BackgroundInitService)
+                    .runIfNeeded(this@BackgroundInitService, tagRepo)
             }
 
             // 4. HanLP 拼音引擎预热（多音字搜索主引擎，词典惰性加载较重，提前后台加载；

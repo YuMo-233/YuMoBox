@@ -243,7 +243,7 @@ class MainViewModel private constructor(
     
     // ============ 标签统计（ADR 0014：统一收敛到 TagStatisticsManager，事件驱动失效） ============
     // 唯一实现与唯一缓存在 TagStatisticsManager（经 TagViewModelNew 代理）；
-    // 失效由 TagFileManager.tagChanges 事件驱动，不再保留第二套缓存与手动 clear。
+    // 失效由标签仓库的 tagChanges 事件驱动，不再保留第二套缓存与手动 clear。
 
     fun updateTagStatistics(tagId: Long) = _tagViewModel.updateTagStatistics(tagId)
 

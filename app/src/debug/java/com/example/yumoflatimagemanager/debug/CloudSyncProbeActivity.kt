@@ -154,7 +154,7 @@ class CloudSyncProbeActivity : Activity() {
         // 登记 cloudId 槽：本地图的 remoteId 为空（MediaStore 项无此字段），
         // 走"已下载落点 → remoteId"反查（生产的补登记同源逻辑）。
         val linked = com.example.yumoflatimagemanager.sync.media.CloudTagLinker
-            .backfillKnownLocal(this, mcm.allImages + mcm.allVideos)
+            .backfillKnownLocal(this, mcm.allImages + mcm.allVideos, repo)
         Log.i(TAG, "[RESULT] tagLocal=OK album=$albumName tagId=$tagId added=$added/${images.size} linked=$linked")
     }
 

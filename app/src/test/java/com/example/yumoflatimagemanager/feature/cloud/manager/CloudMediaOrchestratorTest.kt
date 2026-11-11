@@ -51,14 +51,17 @@ class CloudMediaOrchestratorTest {
 
     private fun build(selected: List<Album>, tracker: Tracker): CloudMediaOrchestrator {
         val mcm = MediaContentManager(app)
+        val tagRepo = com.example.yumoflatimagemanager.data.repo.FileTagRepositoryImpl(
+            com.example.yumoflatimagemanager.data.local.AppDatabase.get(app).tagDao(), app
+        )
         return CloudMediaOrchestrator(
             context = app,
             scope = scope,
             mediaContentManager = mcm,
             selectionManager = SelectionManagerImpl(),
             mediaCloudDownloader = MediaCloudDownloader(app, scope, mcm),
-            mediaCloudUploader = MediaCloudUploader(app, scope),
-            mediaCloudActions = MediaCloudActions(app, scope, mcm),
+            mediaCloudUploader = MediaCloudUploader(app, scope, tagRepo),
+            mediaCloudActions = MediaCloudActions(app, scope, mcm, tagRepo),
             selectedAlbumsProvider = { selected },
             refreshMedia = {},
             loadAlbumData = {},

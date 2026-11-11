@@ -6,7 +6,7 @@ import android.util.Log
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.cache.ImageHashCache
 import com.example.yumoflatimagemanager.data.model.TagData
-import com.example.yumoflatimagemanager.data.model.TagFileManager
+import com.example.yumoflatimagemanager.data.repo.TagRepository
 import com.example.yumoflatimagemanager.utils.MediaAddressUtils
 import com.example.yumoflatimagemanager.utils.VideoIdentityUtils
 
@@ -43,20 +43,20 @@ object TagAddressReconciler {
      * 稍后过滤流程的真正校准拦在门外，校准就再也不跑了。
      * @return 本次认领或回填的地址条数
      */
-    suspend fun reconcileIfDue(context: Context, media: List<ImageItem>): Int {
+    suspend fun reconcileIfDue(context: Context, media: List<ImageItem>, tagRepo: TagRepository): Int {
         val now = System.currentTimeMillis()
         if (media.isEmpty()) return 0
         if (now - lastRunAt < MIN_INTERVAL_MS) return 0
         lastRunAt = now
-        return reconcile(context, media)
+        return reconcile(context, media, tagRepo)
     }
 
     /**
      * 全量校准一次
      * @param media 当前媒体库（图片 + 视频 + 私密图），地址形态不限
      */
-    suspend fun reconcile(context: Context, media: List<ImageItem>): Int {
-        val allTags = TagFileManager.getAllTags()
+    suspend fun reconcile(context: Context, media: List<ImageItem>, tagRepo: TagRepository): Int {
+        val allTags = tagRepo.getAllTagData()
         if (allTags.isEmpty()) return 0
 
         // 排除云图：其 uri 是合成协议（yumocloud://），不是可用的媒体地址——若参与校准，
@@ -156,7 +156,7 @@ object TagAddressReconciler {
                 }
             }
             if (changed) {
-                TagFileManager.writeTag(tagData)
+                tagRepo.writeTagData(tagData)
                 fixedTags++
             }
         }
@@ -182,7 +182,7 @@ object TagAddressReconciler {
      * 裸路径先归一成 file:// 对列表，再退到 `_data` 反查媒体ID后对列表。
      * 裸路径本身永远不是 uriToSize 的键——所有"按地址查大小"都必须走这里。
      */
-    private fun sizeOf(
+    internal fun sizeOf(
         address: String,
         uriToSize: Map<String, Long>,
         mediaIdOf: (String) -> String?
@@ -196,14 +196,14 @@ object TagAddressReconciler {
      * - content:// / file:// 形态：直接对媒体列表；
      * - 裸路径形态：列表里没有裸路径键，按 `_data` 反查媒体ID后对列表（隐藏目录查不到 → 死）。
      */
-    private fun isAlive(
+    internal fun isAlive(
         address: String,
         uriToSize: Map<String, Long>,
         mediaIdOf: (String) -> String?
     ): Boolean = sizeOf(address, uriToSize, mediaIdOf) != null
 
     /** file:// 地址/裸路径统一成 file:// 形态，用于哈希确认时的流打开 */
-    private fun normalize(address: String): String =
+    internal fun normalize(address: String): String =
         if (address.startsWith("file://") || address.startsWith("content://")) address else "file://$address"
 
     /**

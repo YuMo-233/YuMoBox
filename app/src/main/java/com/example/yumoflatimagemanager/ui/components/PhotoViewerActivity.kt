@@ -602,7 +602,9 @@ class PhotoViewerActivity : AppCompatActivity() {
             tags = try {
                 val db = com.example.yumoflatimagemanager.data.local.AppDatabase.get(this)
                 kotlinx.coroutines.runBlocking {
-                    val allTags = com.example.yumoflatimagemanager.data.model.TagFileManager.getAllTags()
+                    val allTags = com.example.yumoflatimagemanager.data.repo.FileTagRepositoryImpl(
+                        db.tagDao(), this@PhotoViewerActivity
+                    ).getAllTagData()
 
                     // 新方式：通过哈希匹配
                     val hash = com.example.yumoflatimagemanager.utils.ImageHashCalculator.calculateImageHash(this@PhotoViewerActivity, uri)

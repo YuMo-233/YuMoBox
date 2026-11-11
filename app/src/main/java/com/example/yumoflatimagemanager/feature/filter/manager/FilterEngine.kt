@@ -5,7 +5,6 @@ import android.util.Log
 import com.example.yumoflatimagemanager.data.CloudUri
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.model.TagData
-import com.example.yumoflatimagemanager.data.model.TagFileManager
 import com.example.yumoflatimagemanager.data.repo.TagRepository
 import com.example.yumoflatimagemanager.ui.SelectionManager
 import com.example.yumoflatimagemanager.utils.VideoIdentityUtils
@@ -101,7 +100,8 @@ class FilterEngine(
                     runCatching {
                         com.example.yumoflatimagemanager.feature.tag.manager.TagAddressReconciler.reconcileIfDue(
                             context = context,
-                            media = reconcilerMediaProvider()
+                            media = reconcilerMediaProvider(),
+                            tagRepo = tagRepo
                         )
                     }.onFailure { Log.w("MainViewModel", "地址校准失败（筛选继续，用现有地址）", it) }
 
@@ -109,7 +109,7 @@ class FilterEngine(
                     // （禁名/禁大小猜，见 CloudTagLinker）。让先前下载的图在标签档案里补齐云图槽。
                     runCatching {
                         com.example.yumoflatimagemanager.sync.media.CloudTagLinker
-                            .backfillKnownLocal(context, current)
+                            .backfillKnownLocal(context, current, tagRepo)
                     }.onFailure { Log.w("MainViewModel", "云图门牌号补登记失败（筛选继续）", it) }
 
                     // 执行过滤计算
@@ -177,7 +177,7 @@ class FilterEngine(
             if (filters.isNotEmpty() || excludes.isNotEmpty()) buildAddressToSizeMap() else emptyMap()
 
         // 本轮筛选共享的标签快照与统计（避免逐项重复扫标签目录，并支撑预筛诊断日志）
-        val allTags = TagFileManager.getAllTags()
+        val allTags = tagRepo.allTagDataSnapshot()
         val stats = FilterStats()
 
         // 诊断日志：筛选输入/输出条数（便于排查"标签筛不出图"类问题）
@@ -433,7 +433,7 @@ class FilterEngine(
      * 从标签文件缓存读取；没有大小记录的地址会退化为"命中即通过"。
      */
     private fun buildAddressToSizeMap(): Map<String, Long> {
-        val tags = TagFileManager.getAllTags()
+        val tags = tagRepo.allTagDataSnapshot()
         if (tags.isEmpty()) return emptyMap()
         val map = HashMap<String, Long>()
         for (tagData in tags) {
@@ -455,7 +455,7 @@ class FilterEngine(
         excludes: Set<Long>
     ): List<ImageItem> {
         if (filters.isEmpty()) return emptyList() // 仅排除模式无"疑似"语义
-        val allTags = TagFileManager.getAllTags()
+        val allTags = tagRepo.allTagDataSnapshot()
         val positiveFilters = filters.filter { it != -1L }
         if (positiveFilters.isEmpty()) return emptyList()
         val effectiveTagIds = positiveFilters.flatMap { tagId ->

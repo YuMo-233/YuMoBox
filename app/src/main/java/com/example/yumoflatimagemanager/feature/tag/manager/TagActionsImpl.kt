@@ -152,8 +152,8 @@ class TagActionsImpl(
         Log.d("MainViewModel", "=== 开始触发被动迁移 tagId=$tagId ===")
         scope.launch(Dispatchers.IO) {
             try {
-                // 1. 获取标签数据
-                val tagData = com.example.yumoflatimagemanager.data.model.TagFileManager.readTag(tagId)
+                // 1. 获取标签数据（经仓库读，业务层不直连 TagFileManager，见 ADR 0039）
+                val tagData = tagRepoProvider().getTagData(tagId)
                     ?: run {
                         Log.e("MainViewModel", "读取标签失败：tagId=$tagId, 文件不存在")
                         return@launch
@@ -287,7 +287,8 @@ class TagActionsImpl(
                 val media = mediaContentManagerProvider()
                 com.example.yumoflatimagemanager.feature.tag.manager.TagAddressReconciler.reconcileIfDue(
                     context = contextProvider(),
-                    media = media.allImages + media.allVideos + media.allPrivateImages
+                    media = media.allImages + media.allVideos + media.allPrivateImages,
+                    tagRepo = tagRepoProvider()
                 )
             }
         }

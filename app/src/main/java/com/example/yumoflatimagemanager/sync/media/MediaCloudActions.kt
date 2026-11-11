@@ -32,7 +32,9 @@ import java.io.File
 class MediaCloudActions(
     private val context: Context,
     private val scope: CoroutineScope,
-    private val mediaContentManager: MediaContentManager
+    private val mediaContentManager: MediaContentManager,
+    /** 标签仓库（cloudId 槽登记经它读写，业务层不直连 TagFileManager，见 ADR 0039）。 */
+    private val tagRepo: com.example.yumoflatimagemanager.data.repo.TagRepository
 ) {
 
     companion object {
@@ -313,7 +315,7 @@ class MediaCloudActions(
                 val rid = img.remoteId ?: keyToRemote[key] ?: continue
                 links[key] = rid
             }
-            CloudTagLinker.linkByPathKeys(context, links)
+            CloudTagLinker.linkByPathKeys(context, links, tagRepo)
         }.onFailure { Log.w(TAG, "释放前 cloudId 登记失败（继续释放）", it) }
     }
 

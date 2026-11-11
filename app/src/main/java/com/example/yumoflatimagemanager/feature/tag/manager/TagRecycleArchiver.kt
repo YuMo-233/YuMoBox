@@ -25,8 +25,6 @@ class TagRecycleArchiver(
     private val tagRepo: TagRepository
 ) {
 
-    private val tagFileManager = TagFileManager
-
     /**
      * 为即将被删除的图片建档。
      *
@@ -38,7 +36,7 @@ class TagRecycleArchiver(
 
         // 一次性取出所有标签（原实现每张图片都取一次）；没有任何标签时直接结束：
         // 没有标签就不存在"标签关联"，无需为任何图片计算哈希。
-        val allTags = tagFileManager.getAllTags()
+        val allTags = tagRepo.getAllTagData()
         if (allTags.isEmpty()) {
             Log.d(TAG, "没有任何标签，跳过删除建档（不计算哈希）")
             return

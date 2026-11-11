@@ -2,7 +2,7 @@ package com.example.yumoflatimagemanager.sync
 
 import com.example.yumoflatimagemanager.AppApplication
 import com.example.yumoflatimagemanager.data.ConfigManager
-import com.example.yumoflatimagemanager.data.model.TagFileManager
+import com.example.yumoflatimagemanager.data.repo.tagsRootDirectory
 import com.example.yumoflatimagemanager.data.model.TagGroupFileManager
 import com.example.yumoflatimagemanager.data.model.TagRecycleManager
 import com.example.yumoflatimagemanager.feature.watermark.WatermarkStore
@@ -54,7 +54,7 @@ internal object UploadTargets {
         get() = listOf(
             UploadTarget(
                 dirName = "tags",
-                localDir = { TagFileManager.getTagsRootDirectory() },
+                localDir = { tagsRootDirectory() },
                 // 排除 _recycle.json：回收站档案虽有 tag_ 前缀，但属于另一个目标
                 filter = {
                     it.name.startsWith("tag_") && it.name.endsWith(".json") &&

@@ -95,20 +95,9 @@ class TagCoverManager(
         // 1. 先查 media_tag_cross_ref（最快）
         val paths = tagRepo.getMediaPathsByAnyTag(listOf(tagId))
         if (paths.isNotEmpty()) return paths.first()
-        // 2. 查 TagEntity.hashToPathMap
+        // 2. 查文件存储的 TagData（经仓库读，业务层不直连 TagFileManager，见 ADR 0039）
         try {
-            val tag = tagRepo.getTagById(tagId) ?: return null
-            if (tag.hashToPathMap.isNotBlank() && tag.hashToPathMap != "{}") {
-                val map = com.google.gson.Gson().fromJson(tag.hashToPathMap, Map::class.java)
-                if (map is Map<*, *> && map.isNotEmpty()) {
-                    val first = map.values.firstOrNull()?.toString()
-                    if (first != null) return first
-                }
-            }
-        } catch (e: Exception) { Log.e("MainViewModel", "获取标签封面路径(JSON解析)失败", e) }
-        // 3. 查文件存储的 TagData
-        try {
-            val tagData = com.example.yumoflatimagemanager.data.model.TagFileManager.readTag(tagId)
+            val tagData = tagRepo.getTagData(tagId)
             if (tagData != null) {
                 // 保持旧优先级：任意卡的媒体ID槽优先，其次任意卡的文件路径槽
                 tagData.images.values.firstNotNullOfOrNull { it.uri }?.let { return it }

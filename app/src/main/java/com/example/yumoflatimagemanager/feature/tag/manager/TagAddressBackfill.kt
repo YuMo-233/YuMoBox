@@ -5,7 +5,7 @@ import android.net.Uri
 import android.util.Log
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.model.TagData
-import com.example.yumoflatimagemanager.data.model.TagFileManager
+import com.example.yumoflatimagemanager.data.repo.TagRepository
 import com.example.yumoflatimagemanager.utils.MediaAddressUtils
 
 /**
@@ -22,11 +22,11 @@ object TagAddressBackfill {
     /**
      * @return 本次补上的大小条数
      */
-    suspend fun runIfNeeded(context: Context): Int {
+    suspend fun runIfNeeded(context: Context, tagRepo: TagRepository): Int {
         val config = ConfigManager.readMigrationConfig()
         if (config.isTagAddressBackfillCompleted) return 0
 
-        val allTags = TagFileManager.getAllTags()
+        val allTags = tagRepo.getAllTagData()
         if (allTags.isEmpty()) {
             config.isTagAddressBackfillCompleted = true
             ConfigManager.writeMigrationConfig(config)
@@ -71,7 +71,7 @@ object TagAddressBackfill {
                 }
             }
             if (changed) {
-                TagFileManager.writeTag(tagData)
+                tagRepo.writeTagData(tagData)
                 changedTags++
             }
         }

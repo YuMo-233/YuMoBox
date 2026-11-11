@@ -165,14 +165,16 @@ internal class MainComponents(
     // 本地相册接入云端（阶段二 P2a）
     val mediaCloudUploader = com.example.yumoflatimagemanager.sync.media.MediaCloudUploader(
         context = vm.context,
-        scope = vm.viewModelScope
+        scope = vm.viewModelScope,
+        tagRepo = vm.tagRepo
     )
 
     // 云媒体动作：释放空间 / 删除云端（阶段二 P2b）
     val mediaCloudActions = com.example.yumoflatimagemanager.sync.media.MediaCloudActions(
         context = vm.context,
         scope = vm.viewModelScope,
-        mediaContentManager = vm.mediaContentManager
+        mediaContentManager = vm.mediaContentManager,
+        tagRepo = vm.tagRepo
     )
 
     // 相册数据加载（ADR 0022 ⑤2）
