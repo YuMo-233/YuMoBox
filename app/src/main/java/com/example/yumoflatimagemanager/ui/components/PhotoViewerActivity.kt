@@ -1180,8 +1180,10 @@ class PhotoViewerActivity : AppCompatActivity() {
             if (position != entryPageIndex) hasLeftEntryPage = true
         }
 
-        /** 自动播放判定：仅入场页且从未滑离过时才自动播放（严格一次） */
-        fun shouldAutoPlay(position: Int): Boolean = position == entryPageIndex && !hasLeftEntryPage
+        /** 自动播放判定：仅入场页且从未滑离过时才自动播放（严格一次）。策略在 ViewerPolicy。 */
+        fun shouldAutoPlay(position: Int): Boolean =
+            com.example.yumoflatimagemanager.feature.viewer.ViewerPolicy
+                .shouldAutoPlay(position, entryPageIndex, hasLeftEntryPage)
 
         private val VIEW_TYPE_PHOTO = 1
         private val VIEW_TYPE_VIDEO = 2
@@ -1577,8 +1579,10 @@ class PhotoViewerActivity : AppCompatActivity() {
                     sourceMeta[photoView] = SourceMeta(uri, imageInfo.width, imageInfo.height)
                     setupPhotoViewScaling(photoView)
                 }
-                val isHighResolution = imageInfo.width > 2048 || imageInfo.height > 2048
-                val isUltraHighResolution = imageInfo.width > 4096 || imageInfo.height > 4096
+                val isHighResolution = com.example.yumoflatimagemanager.feature.viewer.ViewerPolicy
+                    .isHighResolution(imageInfo.width, imageInfo.height)
+                val isUltraHighResolution = com.example.yumoflatimagemanager.feature.viewer.ViewerPolicy
+                    .isUltraHighResolution(imageInfo.width, imageInfo.height)
                 
                 if (isHighResolution) {
                     // 高分辨率图片：使用渐进式加载
@@ -1621,14 +1625,15 @@ class PhotoViewerActivity : AppCompatActivity() {
             // 检查内存使用情况，决定加载策略
             val memoryUsage = getMemoryUsage()
             val shouldLoadHighRes = memoryUsage < 0.8f // 内存使用率低于80%时才加载高分辨率
-            
+
             // 先加载低分辨率预览图
             photoView.load(uri) {
                 crossfade(true)
                 error(R.drawable.media_placeholder)
                 placeholder(R.drawable.media_placeholder)
                 // 根据内存情况调整初始分辨率
-                val initialSize = if (shouldLoadHighRes) 1024 else 512
+                val initialSize = com.example.yumoflatimagemanager.feature.viewer.ViewerPolicy
+                    .initialDecodeSize(memoryUsage)
                 size(initialSize, initialSize)
                 // 使用内存优化配置
                 memoryCachePolicy(coil.request.CachePolicy.ENABLED)
@@ -2540,8 +2545,8 @@ class PhotoViewerActivity : AppCompatActivity() {
             val ceiling = zoomCeilings[photoView]?.get(1) ?: 1f
             val fadeStart = ceiling * PIXEL_FADE_FROM_RATIO
             val fadeEnd = ceiling * PIXEL_FADE_TO_RATIO
-            val span = (fadeEnd - fadeStart).coerceAtLeast(0.001f)
-            val mix = ((photoView.scale - fadeStart) / span).coerceIn(0f, 1f)
+            val mix = com.example.yumoflatimagemanager.feature.viewer.ViewerPolicy
+                .pixelMix(photoView.scale, ceiling)
             controllable?.nearestMix = mix
 
             val fullyPixel = mix >= 0.999f
@@ -2555,7 +2560,8 @@ class PhotoViewerActivity : AppCompatActivity() {
             }
 
             // 接近过渡带就提前深度解码：让"换图"发生在方块观感变化之前（换图本身是原地 + 渐隐）
-            if (photoView.scale > fadeStart * 0.95f) {
+            if (com.example.yumoflatimagemanager.feature.viewer.ViewerPolicy
+                    .shouldDeepDecode(photoView.scale, fadeStart)) {
                 sourceMeta[photoView]?.let { meta ->
                     requestDeepDecode(photoView, meta, force = controllable == null)
                 }
@@ -2662,15 +2668,8 @@ class PhotoViewerActivity : AppCompatActivity() {
                 } else {
                     realW = meta.width; realH = meta.height
                 }
-                val decodedBytes = realW.toLong() * realH.toLong() * 4L
-                val targetSize = if (decodedBytes <= DEEP_DECODE_MAX_BYTES) 0 else 8192
-                var sampleSize = 1
-                if (targetSize > 0) {
-                    val maxDimension = maxOf(realW, realH)
-                    while (maxDimension / sampleSize > targetSize) {
-                        sampleSize *= 2
-                    }
-                }
+                val sampleSize = com.example.yumoflatimagemanager.feature.viewer.ViewerPolicy
+                    .deepDecodeSampleSize(realW, realH)
                 val options = BitmapFactory.Options().apply {
                     inJustDecodeBounds = false
                     inSampleSize = sampleSize
