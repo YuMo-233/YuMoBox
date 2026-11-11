@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import com.example.yumoflatimagemanager.ui.components.showMessage
 import com.example.yumoflatimagemanager.ui.theme.Elevation
 import com.example.yumoflatimagemanager.ui.ScreenTransitions
 import com.example.yumoflatimagemanager.ui.theme.Spacing
@@ -589,7 +590,12 @@ private fun ReferenceSnackbar(
                 )
             }
         }
+        // 全应用统一 Snackbar 宿主（AppSnackbar 议题）
+        val appSnackbarState = com.example.yumoflatimagemanager.ui.components.rememberAppSnackbarState()
         Scaffold(
+            snackbarHost = {
+                androidx.compose.material3.SnackbarHost(hostState = appSnackbarState)
+            },
             topBar = {
                 if (currentScreen is Screen.Albums) {
                     AlbumsTopAppBar(
@@ -1278,7 +1284,11 @@ private fun CheckAndRequestPermissions(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    
+    // 统一反馈渠道（AppSnackbar 议题）：本 Composable 内的提示走 Snackbar 而非 Toast
+    val snackbarState = com.example.yumoflatimagemanager.ui.components.rememberAppSnackbarState()
+    val snackbarScope = rememberCoroutineScope()
+    val snackbarHostStateLocal = snackbarState
+
     // 当组件生命周期进入ON_RESUME状态时检查权限
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -1290,11 +1300,9 @@ private fun CheckAndRequestPermissions(
             
             if (needsManageAllFilesPermission) {
                 // 需要管理所有文件权限，引导用户到设置页面
-                Toast.makeText(
-                    context,
-                    "请授予管理所有文件权限以获得完整功能",
-                    Toast.LENGTH_LONG
-                ).show()
+                snackbarScope.launch {
+                    snackbarHostStateLocal.showMessage("请授予管理所有文件权限以获得完整功能")
+                }
                 // 打开系统设置页面
                 val activity = context as? ComponentActivity
                 if (activity != null) {

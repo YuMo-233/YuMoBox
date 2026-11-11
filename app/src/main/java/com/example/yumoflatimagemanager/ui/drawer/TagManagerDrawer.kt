@@ -322,7 +322,7 @@ private fun TagManagerContent(
             )
             
             // 标签组导航栏
-            TagGroupNavigationBar(viewModel = viewModel)
+            TagGroupNavigationBar(viewModel = viewModel, snackbarHostState = snackbarHostState)
             
             Spacer(modifier = Modifier.height(16.dp))
             
