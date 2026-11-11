@@ -8,7 +8,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import com.example.yumoflatimagemanager.data.ActiveTheme
-import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.ThemePresets
 
 /**
@@ -30,8 +29,10 @@ private val ErrorContainerDark = Color(0xFF8C1D18)
 
 @Composable
 fun YuMoFlatImageManagerTheme(
+    // 必须显式传入当前预设（来自可观察状态）。不给默认值，避免「默认参数读盘」拿快照，
+    // 见 ADR 0033：漏传即编译失败，隐患从运行时静默变为编译期显式。
+    selectedPresetId: String,
     darkTheme: Boolean = isSystemInDarkTheme(),
-    selectedPresetId: String = ConfigManager.readThemeConfig().selectedPresetId,
     content: @Composable () -> Unit
 ) {
     val preset = ThemePresets.allPresets.find { it.id == selectedPresetId }

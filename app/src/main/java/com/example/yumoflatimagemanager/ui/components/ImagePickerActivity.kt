@@ -47,8 +47,21 @@ class ImagePickerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
+            // 主题是独立 Activity：切主题发生在主屏，故在 onResume 重新取一次最新值，
+            // 避免停留在打开时的快照（ADR 0033）。
+            val themeState = remember { mutableStateOf(ConfigManager.readThemeConfig().selectedPresetId) }
+            val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+            DisposableEffect(lifecycleOwner) {
+                val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                    if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                        themeState.value = ConfigManager.readThemeConfig().selectedPresetId
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
             YuMoFlatImageManagerTheme(
-                selectedPresetId = ConfigManager.readThemeConfig().selectedPresetId
+                selectedPresetId = themeState.value
             ) {
                 ImagePickerScreen(
                     onImageSelected = { uri ->
