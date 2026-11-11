@@ -54,10 +54,14 @@ TARGETS = {
             ("if (image.isCloudOnly) return MediaCloudBadge.CLOUD_ONLY",
              "if (image.isCloudOnly) return null",
              "纯云图不画角标，应被『纯云图显示仅联机』抓住"),
-            # 固定态
-            ("if (cloudStateOfAlbum == MediaCloudActions.STATE_PINNED) return MediaCloudBadge.PINNED",
-             "if (cloudStateOfAlbum == MediaCloudActions.STATE_PINNED) return MediaCloudBadge.LOCAL_AVAILABLE",
-             "固定态错显示为本地可用，应被 Pinned 用例抓住"),
+            # 固定态 · 单图级（badgeForImage）。带上后一行，避免与相册级同名守卫撞串。
+            ("    if (cloudStateOfAlbum == MediaCloudActions.STATE_PINNED) return MediaCloudBadge.PINNED\n    return if (isCloudLinkedLocal || image.remoteId != null) MediaCloudBadge.LOCAL_AVAILABLE else null",
+             "    if (cloudStateOfAlbum == MediaCloudActions.STATE_PINNED) return MediaCloudBadge.LOCAL_AVAILABLE\n    return if (isCloudLinkedLocal || image.remoteId != null) MediaCloudBadge.LOCAL_AVAILABLE else null",
+             "单图级固定态错显示为本地可用，应被 Pinned 用例抓住"),
+            # 固定态 · 相册级（badgeForAlbum）。带上后一行 when，避免与单图级同名守卫撞串。
+            ("    if (cloudStateOfAlbum == MediaCloudActions.STATE_PINNED) return MediaCloudBadge.PINNED\n    return when {",
+             "    if (cloudStateOfAlbum == MediaCloudActions.STATE_PINNED) return MediaCloudBadge.LOCAL_AVAILABLE\n    return when {",
+             "相册级固定态错显示为本地可用，应被『固定相册显示 Pinned』用例抓住"),
             # 落点表确认
             ("isCloudLinkedLocal || image.remoteId != null",
              "image.remoteId != null",
@@ -183,8 +187,42 @@ def gradle_cmd(*args):
     return [os.path.join(REPO_ROOT, "gradlew"), *args]
 
 
+def classify(returncode, out):
+    """Pure decision: turn a Gradle result into 'pass' | 'fail' | 'compile-error'.
+
+    Kept pure and separate from run_tests so it can be self-checked without
+    running Gradle at all (see --selfcheck). 'pass'/'fail' is the signal that
+    decides KILLED vs SURVIVED, so this function is part of the harness's own
+    trust base — a bug here silently corrupts every verdict.
+    """
+    if returncode == 0:
+        return "pass"
+    low = out.lower()
+    # Kotlin compile errors print `e: <file>:<line>` at line start, and Gradle
+    # marks the compiler task FAILED as `> Task :app:compileXxx FAILED`.
+    #
+    # Both are matched at line start / task-line granularity on purpose. Two
+    # substring checks that would otherwise look "obviously fine" are wrong on
+    # real output:
+    #   - `"e: " in out`: a failing test's assertion message can contain `e: `
+    #     mid-line, which would turn a real KILLED into INVALID.
+    #   - `"compile" in low and "failed" in low`: a pure test-failure run still
+    #     prints the (successful) `> Task :app:compileDebugKotlin` line AND
+    #     `> Task :app:testDebugUnitTest FAILED`, so both substrings appear and
+    #     every real KILLED would be misread as a compile error.
+    if (re.search(r"^e: ", out, re.M)
+            or re.search(r"^> Task :.*[Cc]ompile.* FAILED", out, re.M)
+            or "compilation error" in low
+            or "unresolved reference" in low):
+        return "compile-error"
+    return "fail"
+
+
 def run_tests(test_class, timeout=900):
-    """Run the targeted test class. Returns one of: 'pass', 'fail', 'compile-error'."""
+    """Run the targeted test class. Returns (status, output).
+
+    status is one of: 'pass', 'fail', 'compile-error' (decided by classify).
+    """
     cmd = gradle_cmd(":app:testDebugUnitTest", "--tests", test_class,
                      "--console=plain", "-q")
     try:
@@ -196,13 +234,58 @@ def run_tests(test_class, timeout=900):
     except subprocess.TimeoutExpired:
         return "compile-error", "timeout"
     out = proc.stdout or ""
-    if proc.returncode == 0:
-        return "pass", out
-    low = out.lower()
-    if ("e: " in out or "compilation error" in low or "unresolved reference" in low
-            or "compile" in low and "failed" in low):
-        return "compile-error", out
-    return "fail", out
+    return classify(proc.returncode, out), out
+
+
+def run_selfcheck():
+    """Positive controls for the harness itself. No Gradle, ~instant.
+
+    This is the answer to "who tests the mutation tester?" — we do NOT recurse
+    (the harness rests on the compiler and process exit codes, which is where
+    the infinite regress terminates). Instead we pin the one part we wrote:
+    classify(), the function that turns a Gradle result into pass/fail/
+    compile-error and therefore decides every KILLED/SURVIVED verdict.
+
+    Each case is (name, returncode, output, expected). Cases 1 and 3 are
+    adversarial: a real test failure whose output contains the substring "e: "
+    and the word "compile", which naive substring matching would misclassify.
+    """
+    cases = [
+        ("rc0 无输出 -> pass",
+         0, "", "pass"),
+        ("rc0 但输出含 e: 干扰 -> 仍 pass",
+         0, "e: some log line from a test", "pass"),
+        ("对抗：断言失败，输出含成功编译行 + FAILED + 消息含 'e: '",
+         1,
+         "> Task :app:compileDebugKotlin\n"
+         "> Task :app:testDebugUnitTest FAILED\n"
+         "  java.lang.AssertionError: expected true but e: was false\n",
+         "fail"),
+        ("真编译错（行首 e:）-> compile-error",
+         1,
+         "e: file:///src/CloudStatusBadge.kt:10:12 Unresolved reference: Foo\n",
+         "compile-error"),
+        ("编译任务 FAILED -> compile-error",
+         1,
+         "> Task :app:compileDebugKotlin FAILED\n"
+         "> Task :app:compileDebugUnitTestKotlin FAILED\n",
+         "compile-error"),
+        ("unresolved reference -> compile-error",
+         1, "error: unresolved reference: MediaCloudBadge\n", "compile-error"),
+    ]
+    failures = 0
+    for name, rc, out, expected in cases:
+        got = classify(rc, out)
+        ok = got == expected
+        if not ok:
+            failures += 1
+        print(f"  [{'PASS' if ok else 'FAIL'}] {name}  -> {got!r}"
+              + ("" if ok else f" (expected {expected!r})"))
+    if failures:
+        print(f"[selfcheck] {failures}/{len(cases)} failed")
+        return 2
+    print(f"[selfcheck] {len(cases)}/{len(cases)} passed")
+    return 0
 
 
 def write(path, text):
@@ -216,11 +299,16 @@ def read(path):
 
 
 def apply_mutation(src, find, replace):
-    """Return (mutated_text, count). Requires exactly one occurrence."""
+    """Return (mutated_text, occurrence_count) for the pattern `find`.
+
+    occurrence_count is the TRUE number of hits, not capped at 1: the caller
+    must reject count>1 because only the first hit is replaced here. Returns
+    (src, 0) unchanged when the pattern is absent.
+    """
     n = src.count(find)
     if n == 0:
         return src, 0
-    return src.replace(find, replace, 1), 1
+    return src.replace(find, replace, 1), n
 
 
 def main():
@@ -229,7 +317,12 @@ def main():
     ap.add_argument("--list", action="store_true", help="list targets and exit")
     ap.add_argument("--limit", type=int, default=0, help="max mutants to run")
     ap.add_argument("--json", default="", help="write JSON report to this path")
+    ap.add_argument("--selfcheck", action="store_true",
+                    help="run harness self-checks (no Gradle) and exit")
     args = ap.parse_args()
+
+    if args.selfcheck:
+        return run_selfcheck()
 
     if args.list:
         for k, v in TARGETS.items():
@@ -247,6 +340,7 @@ def main():
 
     report = []
     any_survived = False
+    any_rejected = False
 
     for key in keys:
         t = TARGETS[key]
@@ -276,11 +370,21 @@ def main():
             for idx, (find, replace, why) in enumerate(t["mutations"], 1):
                 if args.limit and len(results) >= args.limit:
                     break
-                mutated, cnt = apply_mutation(original, find, replace)
-                if cnt == 0:
+                mutated, n_occurrences = apply_mutation(original, find, replace)
+                if n_occurrences == 0:
                     print(f"  [{idx}] SKIP (pattern not found): {find[:60]}")
                     results.append({"idx": idx, "status": "pattern-not-found",
                                     "why": why, "find": find, "replace": replace})
+                    continue
+                if n_occurrences > 1:
+                    # apply_mutation only replaces the FIRST hit, so a non-unique
+                    # pattern silently tests a fragment of what it claims to.
+                    # Reject it: never counts toward the score, and fails the run.
+                    print(f"  [{idx}] REJECTED (not-unique, {n_occurrences}x): {find[:60]}")
+                    results.append({"idx": idx, "status": "REJECTED",
+                                    "why": why, "find": find, "replace": replace,
+                                    "count": n_occurrences})
+                    any_rejected = True
                     continue
 
                 write(src_path, mutated)
@@ -310,17 +414,27 @@ def main():
             except OSError:
                 pass
 
+        # Idempotency proof: the source file must be byte-identical to before.
+        # Internal string compare (not `git diff`): zero subprocess cost, and it
+        # cannot be fooled by .gitattributes newline normalization. A mismatch
+        # means the harness itself is broken — the most severe state, so ret=2.
+        if read(src_path) != original:
+            print(f"[ERR] source not restored after target {key}: {t['source']}")
+            return 2
+
         killed = sum(1 for r in results if r["status"] == "KILLED")
         survived = sum(1 for r in results if r["status"] == "SURVIVED")
         invalid = sum(1 for r in results if r["status"].startswith("INVALID"))
+        rejected = sum(1 for r in results if r["status"] == "REJECTED")
         skipped = sum(1 for r in results if r["status"] == "pattern-not-found")
         total_valid = killed + survived
         score = (killed / total_valid * 100.0) if total_valid else 0.0
         print(f"  -> killed={killed} survived={survived} invalid={invalid} "
-              f"skipped={skipped}  mutation score={score:.0f}%")
+              f"rejected={rejected} skipped={skipped}  mutation score={score:.0f}%")
         report.append({"target": key, "score": round(score, 1),
                        "killed": killed, "survived": survived,
-                       "invalid": invalid, "skipped": skipped,
+                       "invalid": invalid, "rejected": rejected,
+                       "skipped": skipped,
                        "mutants": results})
 
     if args.json:
@@ -328,7 +442,7 @@ def main():
             json.dump(report, f, ensure_ascii=False, indent=2)
         print(f"[report] {args.json}")
 
-    return 1 if any_survived else 0
+    return 1 if (any_survived or any_rejected) else 0
 
 
 if __name__ == "__main__":
