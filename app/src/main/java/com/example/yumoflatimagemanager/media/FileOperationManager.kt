@@ -130,34 +130,10 @@ object FileOperationManager {
         }
     }
 
-    /** 按文件路径查 MediaStore 记录 id；Q+ 用 RELATIVE_PATH + DISPLAY_NAME，低版本用 DATA。 */
-    private fun queryMediaIdByPath(context: Context, collection: Uri, path: String): Long? {
-        val file = File(path)
-        val (selection, args) = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-            val relative = path.substringBeforeLast('/', "")
-                .substringAfter("storage/emulated/0", "")
-                .trimStart('/')
-                .let { if (it.isEmpty()) "" else "$it/" }
-            "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.DISPLAY_NAME} = ?" to
-                arrayOf(relative, file.name)
-        } else {
-            "${MediaStore.MediaColumns.DATA} = ?" to arrayOf(path)
-        }
-        return try {
-            context.contentResolver.query(
-                collection,
-                arrayOf("_id"),
-                selection,
-                args,
-                null
-            )?.use { cursor ->
-                if (cursor.moveToFirst()) cursor.getLong(0) else null
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "查询 MediaStore id 失败: ${e.message}")
-            null
-        }
-    }
+    /** 按文件路径查 MediaStore 记录 id；Q+/旧版的 selection 分支收口到 MediaStoreQueries。 */
+    private fun queryMediaIdByPath(context: Context, collection: Uri, path: String): Long? =
+        com.example.yumoflatimagemanager.data.local.MediaStoreQueries
+            .queryMediaIdByPath(context, collection, path)
     
     /**
      * 移动文件（保留元数据）

@@ -55,18 +55,13 @@ object TemporaryUriIndex {
 
     private fun collectTemporary(context: Context, collection: Uri, into: MutableSet<String>) {
         try {
-            context.contentResolver.query(
-                collection,
-                arrayOf(MediaStore.MediaColumns._ID),
-                "${MediaStore.MediaColumns.DATA} LIKE ?",
-                arrayOf("%/${SyncRoot.ROOT_NAME}/temporary/%"),
-                null
-            )?.use { cursor ->
-                val idColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
-                while (cursor.moveToNext()) {
-                    val id = cursor.getLong(idColumn)
-                    into.add(ContentUris.withAppendedId(collection, id).toString())
-                }
+            // selection 的 Q+/旧版分支收口到 MediaStoreQueries（Q+ 用 RELATIVE_PATH，不再读已弃用的 _DATA）
+            val (selection, args) = com.example.yumoflatimagemanager.data.local.MediaStoreQueries
+                .temporarySelection(android.os.Build.VERSION.SDK_INT, SyncRoot.ROOT_NAME)
+            val ids = com.example.yumoflatimagemanager.data.local.MediaStoreQueries
+                .queryIds(context, collection, selection, args)
+            for (id in ids) {
+                into.add(ContentUris.withAppendedId(collection, id).toString())
             }
         } catch (e: Exception) {
             Log.w(TAG, "[DBG-temp] 查询临时媒体失败(collection=${collection.lastPathSegment}): ${e.message}")
