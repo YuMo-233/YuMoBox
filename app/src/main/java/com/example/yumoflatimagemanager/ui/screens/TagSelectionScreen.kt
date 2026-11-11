@@ -422,7 +422,10 @@ fun TagSelectionScreen(
             
             // 底部操作栏
             BottomAppBar(
-                modifier = Modifier.height(72.dp),
+                // 手势导航条会遮住底部按钮，补 nav inset（边到边后必需）
+                modifier = Modifier
+                    .height(72.dp)
+                    .navigationBarsPadding(),
                 containerColor = MaterialTheme.colorScheme.surface
             ) {
                 Row(

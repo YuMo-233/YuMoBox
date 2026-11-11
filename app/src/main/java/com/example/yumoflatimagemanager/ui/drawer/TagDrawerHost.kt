@@ -20,7 +20,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.example.yumoflatimagemanager.ui.components.AppScrim
 import com.example.yumoflatimagemanager.MainViewModel
-import androidx.compose.ui.platform.LocalDensity
 
 @Composable
 fun TagDrawerHost(
@@ -36,7 +35,6 @@ fun TagDrawerHost(
 ) {
     // 用 ViewTreeObserver 监听键盘高度（覆盖层也能感知）
     val keyboardHeightState = rememberKeyboardHeight()
-    val imeBottomDp = with(LocalDensity.current) { keyboardHeightState.value.toDp() }
 
     BackHandler(enabled = isOpen) {
         onClose()
@@ -81,7 +79,6 @@ fun TagDrawerHost(
             onClose = onClose,
             showSubTagAlbumButton = showSubTagAlbumButton,
             showScrim = false,
-            imeBottomDp = imeBottomDp,
             modifier = Modifier.zIndex(10f)
         )
     }

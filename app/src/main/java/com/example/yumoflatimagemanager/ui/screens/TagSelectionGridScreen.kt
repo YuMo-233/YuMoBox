@@ -188,7 +188,10 @@ fun TagSelectionGridScreen(
 
         // 底部操作栏：与树形列表选择页完全一致的「移除/取消/确定」
         BottomAppBar(
-            modifier = Modifier.height(72.dp),
+            // 手势导航条会遮住底部按钮，补 nav inset（边到边后必需）
+            modifier = Modifier
+                .height(72.dp)
+                .navigationBarsPadding(),
             containerColor = MaterialTheme.colorScheme.surface
         ) {
             Row(

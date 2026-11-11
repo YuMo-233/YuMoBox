@@ -111,8 +111,7 @@ fun TagManagerDrawer(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     showSubTagAlbumButton: Boolean = true,
-    showScrim: Boolean = true,
-    imeBottomDp: Dp = 0.dp
+    showScrim: Boolean = true
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -173,8 +172,7 @@ fun TagManagerDrawer(
             drawerController = drawerController,
             onClose = onClose,
             dragChannel = dragChannel,
-            showSubTagAlbumButton = showSubTagAlbumButton,
-            imeBottomDp = imeBottomDp
+            showSubTagAlbumButton = showSubTagAlbumButton
         )
     }
 }
@@ -188,8 +186,7 @@ private fun TagManagerContent(
     drawerController: DrawerController,
     onClose: () -> Unit,
     dragChannel: Channel<Float>,
-    showSubTagAlbumButton: Boolean = true,
-    imeBottomDp: Dp = 0.dp
+    showSubTagAlbumButton: Boolean = true
 ) {
     val coroutineScope = rememberCoroutineScope()
     val tags by viewModel.tagsFlow.collectAsState(initial = emptyList())
@@ -354,9 +351,7 @@ private fun TagManagerContent(
             
             // 搜索栏和创建标签按钮
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = imeBottomDp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {

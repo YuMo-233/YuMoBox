@@ -111,6 +111,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.activity.compose.BackHandler
+import androidx.activity.enableEdgeToEdge
 import android.app.Activity
 import com.example.yumoflatimagemanager.ui.components.AlbumDetailTopAppBar
 import com.example.yumoflatimagemanager.ui.components.SelectionBottomBar
@@ -216,6 +217,10 @@ class MainActivity : ComponentActivity() {
     
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // 统一边到边：系统栏透明、内容延伸到栏后，系统栏图标按明暗自动取反色。
+        // 各 Composable 负责消费 inset（Scaffold / navigationBarsPadding / statusBarsPadding）。
+        enableEdgeToEdge()
         
         // debug 下屏幕常亮：AI 截图+坐标操作有延迟，防止调试中途自动锁屏打断时序
         if (DebugEnv.isDebug) {
