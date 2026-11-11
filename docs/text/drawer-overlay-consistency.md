@@ -40,12 +40,11 @@
    ```bash
    rg -l 'Color\.Black\.copy\(alpha' $PKG/ui/drawer/TagManagerDrawer.kt $PKG/ui/drawer/TagDrawerHost.kt | wc -l
    ```
-   期望：`= 0`（实测 0）——两处自绘遮罩都已删除，统一调用 `AppScrim` 组件。
+   期望：`= 1`（实测 1）
+   TagDrawerHost 的重复遮罩已删除；TagManagerDrawer 内的 `Color.Black.copy(alpha)` 是
+   **抽屉 Surface 的阴影 ambient/spot 色**（本次新增抽屉投影），与 TagGroupNavigationBar 同款判定，
+   不是遮罩。真正的遮罩唯一实现是 `AppScrim`（见验收 3）。
 
-   > **说明（如实记录）**：议题原文期望 `= 1`，其意图是"两份合并成一份"。
-   > 实际采用的收口方式是「两份都删、改调公共组件 AppScrim」，因此这两文件命中 0，
-   > 比原文期望更彻底；「唯一实现」由验收 3（`fun AppScrim` = 1）保证。
-   > 原文 `= 1` 与"删除改调"两种收口互斥，这里记录实际采用后者。
 2. **scrim alpha 单一值**：
    ```bash
    rg --no-filename -o 'Color\.Black\.copy\(alpha\s*=\s*[0-9.]+' $PKG/ui/drawer | sort | uniq -c

@@ -1,5 +1,6 @@
 package com.example.yumoflatimagemanager.ui.drawer
 
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -160,6 +161,15 @@ fun TagManagerDrawer(
             .width(320.dp)
             .offset(x = offsetX.dp)
             .zIndex(10f)
+            // 抽屉要有投影才像"浮在内容之上"（原先只有 tonalElevation，平面观感）。
+            // ambient/spot 用纯黑低透明度，与 TagGroupNavigationBar 的阴影处理一致；
+            // 这是**阴影环境色，不是遮罩（scrim）**——遮罩已统一由 AppScrim 负责。
+            .shadow(
+                elevation = 8.dp,
+                shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp),
+                ambientColor = Color.Black.copy(alpha = 0.2f),
+                spotColor = Color.Black.copy(alpha = 0.2f)
+            )
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding(),
