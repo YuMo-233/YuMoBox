@@ -81,6 +81,7 @@ class SlideSelectionHandler(
         // 震动反馈 - 提示用户进入拖动选择模式（可选）
         if (triggerHaptic) {
             println("🔊 触发长按震动反馈")
+            // 保留自研 VibrationHelper：滑动多选手势在 pointerInput 内，无 Compose Haptic 实例（见 feedback-instant）
             VibrationHelper.performLongPressVibration(context)
         }
         
@@ -126,6 +127,7 @@ class SlideSelectionHandler(
         // 只有当位置真正改变且不是起始位置时才震动
         if (oldEndIndex != -1 && oldEndIndex != newPosition && newPosition != lastHapticPosition) {
             println("🔊 触发拖动震动反馈 - 从 $oldEndIndex 到 $newPosition")
+            // 同上：手势轨道内的轻震，走 VibrationHelper 以控制时长/幅度
             VibrationHelper.performSelectionVibration(context)
             lastHapticPosition = newPosition
         }

@@ -67,11 +67,7 @@ fun SelectionMoreOverlay(
                     .background(
                         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.30f)
                     )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onDismiss
-                    )
+                    .clickable(onClick = onDismiss)
             )
         }
 

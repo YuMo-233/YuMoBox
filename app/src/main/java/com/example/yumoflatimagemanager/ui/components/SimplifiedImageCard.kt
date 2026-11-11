@@ -9,6 +9,7 @@ Copyright (c) 2025 YuMo
 */
 package com.example.yumoflatimagemanager.ui.components
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -145,15 +146,20 @@ fun SimplifiedImageCard(
     // 预览按钮点击标志，用于防止事件冒泡到父级
     var isPreviewButtonClicked by remember { mutableStateOf(false) }
     
+    // 按下反馈：裸 pointerInput 没有涟漪，这里自绘"按下即轻微缩小"（下方手势内更新 isPressed）
+    var isPressed by remember { mutableStateOf(false) }
+
     // 自定义手势检测，支持长按后立即拖动
     val pointerModifier = modifier
         .fillMaxWidth()
         .forceSquare() // 使用强制正方形 Modifier，确保容器在测量时就是 1:1
+
         .pointerInput(isSelectionMode) { // 根据选择模式改变行为
             awaitPointerEventScope {
                 while (true) {
                     // 等待按下事件（不消费事件，让其他处理器也能接收）
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    isPressed = true
                     val downTime = System.currentTimeMillis()
                     var isLongPressTriggered = false
                     var wasMoved = false
@@ -164,7 +170,9 @@ fun SimplifiedImageCard(
                         if (!wasMoved) {
                             isLongPressTriggered = true
                             println("🔔 SimplifiedImageCard - 长按触发，触发震动反馈")
-                            // 立即触发强烈的震动反馈，确保用户能感知到进入多选模式
+                            // 保留自研 VibrationHelper 而不用 Compose LocalHapticFeedback：
+                            // 本卡片是裸 pointerInput 手势（非可点击控件），拿不到 Compose 的
+                            // HapticFeedback 实例；且需要精确 50ms 时长（见 feedback-instant 议题）。
                             VibrationHelper.performLongPressVibration(context)
                             // 长按触发 - 在这里触发长按回调
                             onImageLongClick(image)
@@ -194,6 +202,7 @@ fun SimplifiedImageCard(
                         } else {
                             // 手指抬起
                             isUp = true
+                            isPressed = false
                             longPressJob.cancel()
                             
                             // 如果没有移动且没有触发长按，则是点击
@@ -208,6 +217,7 @@ fun SimplifiedImageCard(
                             }
                         }
                     }
+                    isPressed = false
                 }
             }
         }
@@ -236,7 +246,7 @@ fun SimplifiedImageCard(
 
     Box(
         modifier = (if (interactive) pointerModifier else modifier.fillMaxWidth().forceSquare())
-            .scale(animatedScale)
+            .scale(animatedScale * if (isPressed) 0.97f else 1f)
             .clipToBounds()
             .then(if (flashBorderColor != null) Modifier.border(3.dp, flashBorderColor, RoundedCornerShape(4.dp)) else Modifier)
     ) {
