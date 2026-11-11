@@ -44,33 +44,33 @@
 
 | # | 文件 | 标题 | 优先级 | 依赖 | 触架构 | 状态 |
 |---|---|---|---|---|---|---|
-| 0 | `tokens-spacing-radius.md` | 间距/圆角/尺寸 Token 层 | P0 | — | 否 | 待办 |
-| 1 | `color-semantic-mapping.md` | 语义色收口（映射不全 + 硬编码色） | P0 | — | 否 | 待办 |
-| 2 | `theme-reactivity-fix.md` | 主题切换响应式（疑真 bug） | P0 | color-semantic-mapping | 是 | 待办 |
-| 3 | `typography-unification.md` | 字体排版统一（字族/缺失层级/自造字号） | P1 | tokens-spacing-radius | 否 | 待办 |
-| 4 | `icon-system.md` | 图标体系（别名并存 + 尺寸档） | P1 | tokens-spacing-radius | 否 | 待办 |
-| 5 | `elevation-shadow.md` | 高度/阴影统一 | P1 | tokens-spacing-radius | 否 | 待办 |
-| 6 | `borders-outline.md` | 边框统一（宽度/色源） | P2 | color-semantic-mapping | 否 | 待办 |
-| 7 | `feedback-instant.md` | 即时反馈（按下态/涟漪/轻震动） | P1 | — | 否 | 待办 |
-| 8 | `feedback-channel.md` | 反馈渠道统一（Toast → Snackbar） | P2 | — | 否 | 待办 |
-| 9 | `loading-placeholder.md` | 加载态/占位/骨架 | P1 | — | 否 | 待办 |
-| 10 | `empty-error-states.md` | 空态与错误态 | P2 | loading-placeholder | 否 | 待办 |
-| 11 | `fab-hierarchy.md` | 主屏 FAB 主次 | P1 | tokens-spacing-radius | 否 | 待办 |
-| 12 | `selection-bottom-bar.md` | 多选操作栏溢出（5 → ≤4） | P1 | tokens-spacing-radius | 否 | 待办 |
-| 13 | `appbar-menu-structure.md` | 菜单结构（排序混设置/分组） | P2 | — | 否 | 待办 |
-| 14 | `dialog-consistency.md` | 对话框一致性 | P2 | tokens-spacing-radius, color-semantic-mapping | 否 | 待办 |
-| 15 | `drawer-overlay-consistency.md` | 抽屉与覆盖层一致 | P2 | tokens-spacing-radius | 否 | 待办 |
-| 16 | `system-bars-insets.md` | 系统栏与边到边 | P2 | tokens-spacing-radius | 否 | 待办 |
-| 17 | `scroll-indicator.md` | 滚动指示一致性 | P2 | tokens-spacing-radius | 否 | 待办 |
-| 18 | `accessibility-semantics.md` | 无障碍 + 字体缩放 + 大字体截断 | P2 | tokens-spacing-radius | 否 | 待办 |
-| 19 | `screen-transition.md` | 屏幕切换动画统一 | P2 | — | 否 | 待办 |
-| 20 | `list-item-animation.md` | 列表增删动画 | P2 | — | 否 | 待办 |
-| 21 | `undo-delete.md` | 照片删除撤销 | P2 | feedback-channel | 否 | 待办 |
-| 22 | `list-performance.md` | 网格性能（contentType / 分页） | P1 | — | 是 | 待办 |
-| 23 | `gesture-drag-dismiss.md` | 上下滑返回 + Compose 缩放/双击 | P3 | — | 否 | 待办 |
-| 24 | `navigation-backstack.md` | 导航/返回栈统一 | P2 | — | 是 | 待办 |
-| 25 | `photoviewer-incremental.md` | 看图层增量优化（顶底栏/下滑关/渐显） | P1 | tokens-spacing-radius | 否 | 待办 |
-| 26 | `photoviewer-compose-rewrite.md` | 看图层重写为 Compose（候选） | P3 | photoviewer-incremental | 是 | 待定 |
+| 0 | `tokens-spacing-radius.md` | 间距/圆角/尺寸 Token 层 | P0 | — | 否 | 已完成 |
+| 1 | `color-semantic-mapping.md` | 语义色收口（映射不全 + 硬编码色） | P0 | — | 否 | 已完成 |
+| 2 | `theme-reactivity-fix.md` | 主题切换响应式（疑真 bug） | P0 | color-semantic-mapping | 是 | 已完成 |
+| 3 | `typography-unification.md` | 字体排版统一（字族/缺失层级/自造字号） | P1 | tokens-spacing-radius | 否 | 已完成 |
+| 4 | `icon-system.md` | 图标体系（别名并存 + 尺寸档） | P1 | tokens-spacing-radius | 否 | 已完成 |
+| 5 | `elevation-shadow.md` | 高度/阴影统一 | P1 | tokens-spacing-radius | 否 | 已完成 |
+| 6 | `borders-outline.md` | 边框统一（宽度/色源） | P2 | color-semantic-mapping | 否 | 已完成 |
+| 7 | `feedback-instant.md` | 即时反馈（按下态/涟漪/轻震动） | P1 | — | 否 | 已完成 |
+| 8 | `feedback-channel.md` | 反馈渠道统一（Toast → Snackbar） | P2 | — | 否 | 已完成 |
+| 9 | `loading-placeholder.md` | 加载态/占位/骨架 | P1 | — | 否 | 已完成 |
+| 10 | `empty-error-states.md` | 空态与错误态 | P2 | loading-placeholder | 否 | 已完成 |
+| 11 | `fab-hierarchy.md` | 主屏 FAB 主次 | P1 | tokens-spacing-radius | 否 | 已完成 |
+| 12 | `selection-bottom-bar.md` | 多选操作栏溢出（5 → ≤4） | P1 | tokens-spacing-radius | 否 | 挂起 |
+| 13 | `appbar-menu-structure.md` | 菜单结构（排序混设置/分组） | P2 | — | 否 | 已完成 |
+| 14 | `dialog-consistency.md` | 对话框一致性 | P2 | tokens-spacing-radius, color-semantic-mapping | 否 | 已完成 |
+| 15 | `drawer-overlay-consistency.md` | 抽屉与覆盖层一致 | P2 | tokens-spacing-radius | 否 | 已完成 |
+| 16 | `system-bars-insets.md` | 系统栏与边到边 | P2 | tokens-spacing-radius | 否 | 已完成 |
+| 17 | `scroll-indicator.md` | 滚动指示一致性 | P2 | tokens-spacing-radius | 否 | 已完成 |
+| 18 | `accessibility-semantics.md` | 无障碍 + 字体缩放 + 大字体截断 | P2 | tokens-spacing-radius | 否 | 已完成 |
+| 19 | `screen-transition.md` | 屏幕切换动画统一 | P2 | — | 否 | 已完成 |
+| 20 | `list-item-animation.md` | 列表增删动画 | P2 | — | 否 | 已完成 |
+| 21 | `undo-delete.md` | 照片删除撤销 | P2 | feedback-channel | 否 | 已完成 |
+| 22 | `list-performance.md` | 网格性能（contentType / 分页） | P1 | — | 是 | 已完成 |
+| 23 | `gesture-drag-dismiss.md` | 上下滑返回 + Compose 缩放/双击 | P3 | — | 否 | 已完成 |
+| 24 | `navigation-backstack.md` | 导航/返回栈统一 | P2 | — | 是 | 已完成 |
+| 25 | `photoviewer-incremental.md` | 看图层增量优化（顶底栏/下滑关/渐显） | P1 | tokens-spacing-radius | 否 | 已完成 |
+| 26 | `photoviewer-compose-rewrite.md` | 看图层重写为 Compose（候选） | P3 | photoviewer-incremental | 是 | 挂起 |
 
 ## 四、落地批次
 
@@ -80,43 +80,34 @@
 - **批次 3**：第 2 层组件与结构类（可并行）。
 - **批次 4**：第 3 层动效/手势/性能，含两个触架构项（另立 ADR）。
 
-## 五、基线快照（2026-11-10 实测，供验收对比）
+## 五、基线快照（2026-11-11 本轮完成后实测）
 
 ```
 # 口径：rg -o '<正则>' <路径> | wc -l  （出现次数）
-ui 全部硬编码色 Color(0x            = 52
-ui 主题外硬编码色（排除 ui/theme）   = 38
-ui 圆角 RoundedCornerShape(         = 59
-ui 字号 fontSize = N.sp             = 82
-ui 间距字面量 N.dp                  = 769
-data/ThemeConfig.kt 色值 Color(0xFF = 70   # 必须保持不变
-ui/theme/Color.kt 色值              = 14   # 待清理的双份色
-间距非档位(padding/spacedBy)         = 47
-圆角非档位 RoundedCornerShape        = 8
-散字号(18/13 等)                     = 12
-Icons.Default.*                     = 100  # 应并入 Filled
-elevation 非 {0,2,8}                = 1
-border 非 {1,2,3}                   = 2
-indication = null                   = 2
-placeholder(ic_launcher_foreground) = 8
-Toast.makeText                      = 95
-contentDescription = null           = 30
-animateItem()                       = 5
-contentType =                       = 2
-enableEdgeToEdge                    = 0
-NavHost                             = 0
-shimmer/skeleton                    = 0
+data/ThemeConfig.kt 色值 Color(0xFF = 70   # 未变（硬约束）
+ui 主题外硬编码色 Color(0x            = 2    # 原 34；仅 CloudStatusBadge 品牌色豁免
+ui/theme/Color.kt                    = 0    # 文件已删除（原 14）
+间距非档位(padding/spacedBy/PaddingValues) = 0   # 原 49
+圆角非档位 RoundedCornerShape         = 0    # 原 9
+业务 fontSize = N.sp（排除 theme 定义层）= 0    # 原 69
+Icons.Default.*                       = 0    # 原 102
+elevation 非 {0,2,8}                  = 0    # 原 2
+border 非 {1,2,3}                     = 0    # 原 2
+indication = null                     = 0    # 原 2
+placeholder(ic_launcher_foreground)   = 0    # 原 8
+Toast.makeText                        = 100  # 原 101（本批仅迁移可安全迁移项，见 feedback-channel）
+contentType =                         = 9    # 原 2
+animateItem()                         = 8    # 原 5
+enableEdgeToEdge                      = 1    # 原 0
 ```
 
-主要分布（前几名）：
-
-| 维度 | 高频值 | 混入的「不合群」值 |
-|---|---|---|
-| dp | 8(160) 16(153) 4(77) 12(64) 20(55) 24(32) | 6(35) 2(34) 18(15) 3(12) 14(12) 10(10) |
-| 圆角 | 4(11) 8(9) 20(9) 16(9) 12(7) | 6(3) 14(3) 10(2) |
-| fontSize | 14(27) 12(26) | 18(7) 13(5) —— **根本不在 Type.kt 体系内** |
+主要收口成果：间距/圆角/字号/图标别名/占位/边框/阴影/涟漪 全部清零散值；
+语义色全走主题（仅 2 处品牌色豁免）；新增 Dimens / StatusColors / MediaPlaceholder /
+AppDialog / AppScrim / AppSnackbar / EmptyState / ErrorState / ScreenTransitions /
+NavStack / GestureModifiers 等统一组件。
 
 测试出口：`run-tests.bat`（AI/CI 用 `CI=1 ./run-tests.bat`，返回退出码）。
+变异测试：`python scripts/mutation_test.py --target all`（声明式单测强度体检）。
 
 ## 六、待郁酱确认的分叉（开工前需拍板）
 
@@ -141,3 +132,16 @@ shimmer/skeleton                    = 0
 |---|---|---|
 | `color-semantic-mapping` | `error` 用**固定统一错误红**，不随主题/预设派生 | 2026-11-10 |
 | `theme-reactivity-fix` | 深色模式手动开关属**加功能**，本轮不做 | 2026-11-10 |
+| `fab-hierarchy` | **方向 B**：保留双 FAB，统一形态（左下改 Small，圆形+primary） | 2026-11-11 |
+| `selection-bottom-bar` | **本轮挂起**：5 个按钮均为高频功能，不收纳 | 2026-11-11 |
+| `elevation-shadow` | 选中态改用**边框**表达，不再用 elevation 浮起 | 2026-11-11 |
+| `borders-outline` | 静态描边唯一色源 = `outline` | 2026-11-11 |
+| `typography-unification` | Monospace 字体族**刻意保留**（标题/计数视觉语言） | 2026-11-11 |
+| `drawer-overlay-consistency` | 全屏覆盖层关闭图标 = **返回箭头** | 2026-11-11 |
+| `scroll-indicator` | 自绘滚动指示**仅照片网格** | 2026-11-11 |
+| `undo-delete` | **延迟真删 5s**（窗口内可撤销） | 2026-11-11 |
+| `empty-error-states` | `OperationResultDialog` 死代码按「删除」处置 | 2026-11-11 |
+| `list-performance` | **只补 contentType，不做 Paging**（ADR 0034） | 2026-11-11 |
+| `navigation-backstack` | **方案 B**：自研轻量决策层（ADR 0035） | 2026-11-11 |
+| `gesture-drag-dismiss` | 双击放大**不做**（与点击进全屏冲突） | 2026-11-11 |
+| `photoviewer-compose-rewrite` | **挂起**，保留 View 实现 | 2026-11-11 |
