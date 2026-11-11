@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.yumoflatimagemanager.ui.theme.Radius
 import com.example.yumoflatimagemanager.data.Album
 
 /**
@@ -119,7 +120,8 @@ private fun MoveCopyOption(
         modifier = modifier
             .fillMaxWidth()
             .clickable { onClick() },
-        shape = RoundedCornerShape(12.dp),
+        // 这是对话框内部的列表行，不是对话框容器：保持 12dp，用 Token 表达
+        shape = RoundedCornerShape(Radius.md),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
         ),

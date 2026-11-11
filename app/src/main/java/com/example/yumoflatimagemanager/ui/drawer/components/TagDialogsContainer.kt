@@ -1,9 +1,7 @@
 package com.example.yumoflatimagemanager.ui.drawer.components
 
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import com.example.yumoflatimagemanager.ui.components.ConfirmActionDialog
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.ui.components.DeleteTagDialog
 import com.example.yumoflatimagemanager.ui.components.RenameTagDialog
@@ -64,79 +62,48 @@ fun TagDialogsContainer(
         )
     }
     
-    // 重置确认对话框
+    // 重置确认对话框（三处重复统一为 ConfirmActionDialog）
     if (showResetDialog) {
-        AlertDialog(
-            onDismissRequest = onResetDismiss,
-            title = { Text("重置标签状态") },
-            text = { Text("要重置你的标签树展开和选择吗？") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.tagViewModel.clearAllTagFilters()
-                        onResetDismiss()
-                        onClose()
-                    }
-                ) {
-                    Text("重置")
-                }
+        ConfirmActionDialog(
+            title = "重置标签状态",
+            message = "要重置你的标签树展开和选择吗？",
+            confirmLabel = "重置",
+            onConfirm = {
+                viewModel.tagViewModel.clearAllTagFilters()
+                onResetDismiss()
+                onClose()
             },
-            dismissButton = {
-                TextButton(onClick = onResetDismiss) {
-                    Text("取消")
-                }
-            }
+            onDismiss = onResetDismiss,
         )
     }
-    
+
     // 相册详情页的重置确认对话框
     if (showAlbumResetDialog) {
-        AlertDialog(
-            onDismissRequest = onAlbumResetDismiss,
-            title = { Text("重置标签状态") },
-            text = { Text("要重置你的标签树展开和选择吗？") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.tagViewModel.clearAllTagFilters()
-                        onAlbumResetDismiss()
-                    }
-                ) {
-                    Text("重置")
-                }
+        ConfirmActionDialog(
+            title = "重置标签状态",
+            message = "要重置你的标签树展开和选择吗？",
+            confirmLabel = "重置",
+            onConfirm = {
+                viewModel.tagViewModel.clearAllTagFilters()
+                onAlbumResetDismiss()
             },
-            dismissButton = {
-                TextButton(onClick = onAlbumResetDismiss) {
-                    Text("取消")
-                }
-            }
+            onDismiss = onAlbumResetDismiss,
         )
     }
-    
+
     // 来自相册详情页的重置确认对话框
     if (viewModel.tagViewModel.showResetConfirmationDialog) {
-        AlertDialog(
-            onDismissRequest = { viewModel.tagViewModel.hideResetConfirmationDialog() },
-            title = { Text("重置标签状态") },
-            text = { Text("要重置你的标签树展开和选择吗？") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.tagViewModel.clearAllTagFilters()
-                        viewModel.tagViewModel.hideResetConfirmationDialog()
-                        onClose()
-                    }
-                ) {
-                    Text("重置")
-                }
+        ConfirmActionDialog(
+            title = "重置标签状态",
+            message = "要重置你的标签树展开和选择吗？",
+            confirmLabel = "重置",
+            onConfirm = {
+                viewModel.tagViewModel.clearAllTagFilters()
+                viewModel.tagViewModel.hideResetConfirmationDialog()
+                onClose()
             },
-            dismissButton = {
-                TextButton(onClick = { viewModel.tagViewModel.hideResetConfirmationDialog() }) {
-                    Text("取消")
-                }
-            }
+            onDismiss = { viewModel.tagViewModel.hideResetConfirmationDialog() },
         )
     }
-    
 }
 
