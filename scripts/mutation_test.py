@@ -110,6 +110,20 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "media_deletion": {
+        "source": f"{PKG}/feature/mediaops/manager/MediaDeletion.kt",
+        "test_class": "*MediaDeletionTest*",
+        "description": "删除顺序不变量（归档 → 删文件 → 刷新）",
+        "mutations": [
+            ("        archive(images)\n        val result = fileDeleter(images)\n        onDeleted(result)",
+             "        val result = fileDeleter(images)\n        archive(images)\n        onDeleted(result)",
+             "归档挪到删文件之后 → 应被『归档早于删文件』抓住"),
+            ("        archive(images)\n        return fileDeleter(images)",
+             "        val r = fileDeleter(images)\n        archive(images)\n        return r",
+             "deleteFilesOnly 里归档挪到删文件之后 → 应被『只归档与删文件』顺序断言抓住"),
+        ],
+        "auto": False,
+    },
     "nav_stack": {
         "source": f"{PKG}/ui/NavStack.kt",
         "test_class": "*NavStackTest*",

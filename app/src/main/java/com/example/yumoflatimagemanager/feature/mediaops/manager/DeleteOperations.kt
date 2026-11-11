@@ -30,7 +30,9 @@ class DeleteOperations(
     private val onArchiveDeletedImages: suspend (List<ImageItem>) -> Unit,
     private val onTriggerFilterUpdate: () -> Unit,
     private val onRefreshMedia: () -> Unit,
-    private val onUpdateAllTagStatistics: () -> Unit
+    private val onUpdateAllTagStatistics: () -> Unit,
+    /** 删除顺序不变量（归档 → 删文件 → 刷新），由 MainComponents 装配。 */
+    private val mediaDeletion: MediaDeletion
 ) {
 
     // ===== 延迟真删（undo-delete 议题）=====
@@ -87,7 +89,9 @@ class DeleteOperations(
         // 立即退出多选模式并隐藏要删除的图片
         val imagesToDelete = localOnly.toList()
 
-        // 先缓存已删除图片的信息（缩略图 + 哈希 + 标签关联）— 必须在文件删除前完成
+        // 先缓存已删除图片的信息（缩略图 + 哈希 + 标签关联）— 必须在文件删除前完成。
+        // 注意：此处与真删窗口（5 秒可撤销）不同步——即便撤销，标签关联已归档（复活窗口会兜住）。
+        // 真删走 deleteFilesArchived（已归档），避免重复归档。
         runBlocking(Dispatchers.IO) {
             onArchiveDeletedImages(imagesToDelete)
         }
@@ -128,26 +132,19 @@ class DeleteOperations(
         pendingDelete.schedule(imagesToDelete) { batch ->
             scope.launch(Dispatchers.IO) {
                 try {
-                    FileOperationManager.deleteFiles(
-                        context = context,
-                        images = batch,
-                        callback = object : FileOperationManager.OperationProgressCallback {
-                            override fun onProgress(current: Int, total: Int, fileName: String) {}
-                            override fun onCompleted(result: FileOperationManager.OperationResult) {
-                                onRefreshMedia()
-                                if (result.success) {
-                                    onUpdateAllTagStatistics()
-                                    scope.launch(Dispatchers.Main) {
-                                        AppMessageBus.show("已删除${batch.size}张图片")
-                                    }
-                                } else {
-                                    scope.launch(Dispatchers.Main) {
-                                        AppMessageBus.show("删除操作失败: ${result.message}")
-                                    }
-                                }
-                            }
+                    // 归档已在乐观隐藏时完成，这里只删文件；删除顺序仍由 MediaDeletion 兜底（归档幂等）。
+                    val result = mediaDeletion.deleteFilesArchived(batch)
+                    onRefreshMedia()
+                    if (result.success) {
+                        onUpdateAllTagStatistics()
+                        scope.launch(Dispatchers.Main) {
+                            AppMessageBus.show("已删除${batch.size}张图片")
                         }
-                    )
+                    } else {
+                        scope.launch(Dispatchers.Main) {
+                            AppMessageBus.show("删除操作失败: ${result.message}")
+                        }
+                    }
                 } catch (e: Exception) {
                     onRefreshMedia()
                     scope.launch(Dispatchers.Main) {

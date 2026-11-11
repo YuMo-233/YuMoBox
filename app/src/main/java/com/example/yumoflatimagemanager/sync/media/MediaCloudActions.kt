@@ -317,6 +317,12 @@ class MediaCloudActions(
         }.onFailure { Log.w(TAG, "释放前 cloudId 登记失败（继续释放）", it) }
     }
 
+    /**
+     * 释放空间用的**单文件删除**：只删本地、云端保留。
+     *
+     * 刻意不并入 [com.example.yumoflatimagemanager.feature.mediaops.manager.MediaDeletion]：
+     * 「释放空间」与「删除」是不同动作（见 CONTEXT），前者不归档标签、不删云端、无需刷新口径统一。
+     */
     private fun deleteLocal(img: ImageItem): Boolean {
         val f = if (img.uri.scheme == "file") img.uri.path?.let { File(it) } else null
         return try {

@@ -59,7 +59,9 @@ class AlbumMetadataManager(
     /** 删除相册后重扫媒体（此时目录已删，相册卡不会复活）。 */
     private val onRefreshMedia: (() -> Unit)? = null,
     /** 相册删除确认框状态（与图片删除分开）。 */
-    private val mediaOpState: com.example.yumoflatimagemanager.ui.MediaOperationStateManager? = null
+    private val mediaOpState: com.example.yumoflatimagemanager.ui.MediaOperationStateManager? = null,
+    /** 删除顺序不变量（归档 → 删文件），供删相册复用。可空：未装配时退回原有分写逻辑。 */
+    private val mediaDeletion: com.example.yumoflatimagemanager.feature.mediaops.manager.MediaDeletion? = null
 ) {
 
     // ==================== 相册增删改 ====================
@@ -141,20 +143,21 @@ class AlbumMetadataManager(
             for (album in selectedAlbums) {
                 try {
                     val locals = localsToDelete[album] ?: emptyList()
-                    // a) 标签归档（在文件删除前建档；走复活窗口）
+                    // a) 标签归档 + b) 本地文件永久删除：顺序由 MediaDeletion 固化（归档必须早于删文件）。
+                    //    走 deleteFilesOnly（不刷新）——多个相册要删完后统一刷新，见下方末尾。
                     if (locals.isNotEmpty()) {
-                        onArchiveDeletedImages?.invoke(locals)
-                    }
-                    // b) 本地文件永久删除
-                    if (locals.isNotEmpty()) {
-                        com.example.yumoflatimagemanager.media.FileOperationManager.deleteFiles(
-                            context = context,
-                            images = locals,
-                            callback = object : com.example.yumoflatimagemanager.media.FileOperationManager.OperationProgressCallback {
-                                override fun onProgress(current: Int, total: Int, fileName: String) {}
-                                override fun onCompleted(result: com.example.yumoflatimagemanager.media.FileOperationManager.OperationResult) {}
+                        mediaDeletion?.deleteFilesOnly(locals)
+                            ?: run {
+                                onArchiveDeletedImages?.invoke(locals)
+                                com.example.yumoflatimagemanager.media.FileOperationManager.deleteFiles(
+                                    context = context,
+                                    images = locals,
+                                    callback = object : com.example.yumoflatimagemanager.media.FileOperationManager.OperationProgressCallback {
+                                        override fun onProgress(current: Int, total: Int, fileName: String) {}
+                                        override fun onCompleted(result: com.example.yumoflatimagemanager.media.FileOperationManager.OperationResult) {}
+                                    }
+                                )
                             }
-                        )
                     }
                     // c) 云端：用**隐藏前的快照**判断是否已接入（隐藏后 isCloudLinked 会误判 false）
                     if (album in cloudLinkedSet) {

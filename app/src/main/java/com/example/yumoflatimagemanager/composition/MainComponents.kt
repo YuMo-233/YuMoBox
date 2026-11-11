@@ -79,6 +79,26 @@ internal class MainComponents(
         tagRepo = vm.tagRepo
     )
 
+    // 删除的**顺序不变量**（归档必须早于删文件）：删图片与删相册共用，见 CONTEXT「删除档案」。
+    val mediaDeletion = com.example.yumoflatimagemanager.feature.mediaops.manager.MediaDeletion(
+        archive = { images -> tagRecycleArchiver.archiveDeletedImages(images) },
+        fileDeleter = { images ->
+            val result = com.example.yumoflatimagemanager.media.FileOperationManager.deleteFiles(
+                context = vm.context,
+                images = images,
+                callback = object : com.example.yumoflatimagemanager.media.FileOperationManager.OperationProgressCallback {
+                    override fun onProgress(current: Int, total: Int, fileName: String) {}
+                    override fun onCompleted(result: com.example.yumoflatimagemanager.media.FileOperationManager.OperationResult) {}
+                }
+            )
+            com.example.yumoflatimagemanager.feature.mediaops.manager.DeletionResult(
+                success = result.success,
+                message = result.message
+            )
+        },
+        onDeleted = { /* 删图片的刷新/提示由 DeleteOperations 按原时机处理 */ }
+    )
+
     // 水印（feature/watermark）
     val watermarkOps = WatermarkOperations(
         context = vm.context,
@@ -138,7 +158,8 @@ internal class MainComponents(
         onArchiveDeletedImages = { imagesToDelete -> tagRecycleArchiver.archiveDeletedImages(imagesToDelete) },
         onTriggerFilterUpdate = { vm.triggerFilterUpdate() },
         onRefreshMedia = { mediaActions.refreshMedia() },
-        onUpdateAllTagStatistics = { vm.updateAllTagStatistics() }
+        onUpdateAllTagStatistics = { vm.updateAllTagStatistics() },
+        mediaDeletion = mediaDeletion
     )
 
     // 本地相册接入云端（阶段二 P2a）
@@ -230,7 +251,9 @@ internal class MainComponents(
         // 相册删除：标签归档（复用图片删除同一实现）+ 删后重扫媒体
         onArchiveDeletedImages = { images -> tagRecycleArchiver.archiveDeletedImages(images) },
         onRefreshMedia = { mediaActions.refreshMedia() },
-        mediaOpState = vm.mediaOpState
+        mediaOpState = vm.mediaOpState,
+        // 删除顺序不变量：归档必须早于删文件，与图片删除共用
+        mediaDeletion = mediaDeletion
     )
 
     // 启动编排（ADR 0022 ⑤1）
