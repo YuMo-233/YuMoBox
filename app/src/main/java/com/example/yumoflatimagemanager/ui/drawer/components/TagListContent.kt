@@ -2,6 +2,7 @@ package com.example.yumoflatimagemanager.ui.drawer.components
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -91,15 +92,18 @@ private fun SearchResultTagList(
             items = tags,
             key = { it.tag.id }
         ) { tagWithChildren ->
-            SwipeToDeleteTagItem(
-                tagWithChildren = tagWithChildren,
-                viewModel = viewModel,
-                onDelete = { tag -> viewModel.deleteTagWithUndo(tag) },
-                useReferencedTagExpansion = false,
-                isDragging = false,
-                reorderableScope = null,
-                onOpenSubTagAlbum = onOpenSubTagAlbum
-            )
+            // 标签删除/重排时平滑过渡
+            Box(modifier = Modifier.animateItem()) {
+                SwipeToDeleteTagItem(
+                    tagWithChildren = tagWithChildren,
+                    viewModel = viewModel,
+                    onDelete = { tag -> viewModel.deleteTagWithUndo(tag) },
+                    useReferencedTagExpansion = false,
+                    isDragging = false,
+                    reorderableScope = null,
+                    onOpenSubTagAlbum = onOpenSubTagAlbum
+                )
+            }
         }
     }
 }

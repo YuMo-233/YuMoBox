@@ -226,16 +226,19 @@ fun AlbumsScreen(
                 }
 
                 items(mainAlbums) {
-                    AlbumCard(
-                        album = it,
-                        onAlbumClick = onAlbumClick,
-                        onAlbumSelect = onAlbumSelect,
-                        onAlbumLongClick = onAlbumLongClick,
-                        isSelectionMode = isSelectionMode,
-                        isSelected = isAlbumSelected(it),
-                        allAlbumCoverImages = if (it.id == "all") allAlbumCoverImages.value else null,
-                        cloudBadge = badgeFor(it)
-                    )
+                    // 增删/重排时平滑过渡，避免相册列表整屏闪变
+                    Box(modifier = Modifier.animateItem()) {
+                        AlbumCard(
+                            album = it,
+                            onAlbumClick = onAlbumClick,
+                            onAlbumSelect = onAlbumSelect,
+                            onAlbumLongClick = onAlbumLongClick,
+                            isSelectionMode = isSelectionMode,
+                            isSelected = isAlbumSelected(it),
+                            allAlbumCoverImages = if (it.id == "all") allAlbumCoverImages.value else null,
+                            cloudBadge = badgeFor(it)
+                        )
+                    }
                 }
 
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -260,15 +263,17 @@ fun AlbumsScreen(
                 }
 
                 items(customAlbums) {
-                    AlbumCard(
-                        album = it,
-                        onAlbumClick = onAlbumClick,
-                        onAlbumSelect = onAlbumSelect,
-                        onAlbumLongClick = onAlbumLongClick,
-                        isSelectionMode = isSelectionMode,
-                        isSelected = isAlbumSelected(it),
-                        cloudBadge = badgeFor(it)
-                    )
+                    Box(modifier = Modifier.animateItem()) {
+                        AlbumCard(
+                            album = it,
+                            onAlbumClick = onAlbumClick,
+                            onAlbumSelect = onAlbumSelect,
+                            onAlbumLongClick = onAlbumLongClick,
+                            isSelectionMode = isSelectionMode,
+                            isSelected = isAlbumSelected(it),
+                            cloudBadge = badgeFor(it)
+                        )
+                    }
                 }
 
                 if (!isSelectionMode) {
