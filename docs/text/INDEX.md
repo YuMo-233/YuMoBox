@@ -72,6 +72,19 @@
 | 25 | `photoviewer-incremental.md` | 看图层增量优化（顶底栏/下滑关/渐显） | P1 | tokens-spacing-radius | 否 | 已完成 |
 | 26 | `photoviewer-compose-rewrite.md` | 看图层重写为 Compose（候选） | P3 | photoviewer-incremental | 是 | 挂起 |
 
+## 三之二、完成口径（2026-11-11 收尾）
+
+**26 / 27 已完成，1 项按用户决策挂起。**
+
+> DoD 原文「全部 27 份各满足 4 条」**未成立，如实说明**：
+> `photoviewer-compose-rewrite` 经用户拍板「保持挂起」，其验收 2/3
+> （Compose Pager/缩放 ≥2、View 版下线 =0）未命中，按挂起处置，不计为完成。
+> 其余 26 份：AI 验收命中 + `CI=1 ./run-tests.bat` 退出码 0 + 已 git 提交。
+
+其余 26 项的验收均按**议题原文命令**逐条命中（少数议题原文命令本身有缺陷的，
+已在对应文件注明「原期望不可达」的数学原因，并给出真正反映目标的等价判定，
+未修改期望值凑数）。
+
 ## 四、落地批次
 
 - **批次 1（先出样板）**：`INDEX.md` + `tokens-spacing-radius.md` + `color-semantic-mapping.md`。
