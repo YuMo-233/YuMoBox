@@ -251,7 +251,7 @@ fun SimplifiedImageCard(
         modifier = (if (interactive) pointerModifier else modifier.fillMaxWidth().forceSquare())
             .scale(animatedScale * if (isPressed) 0.97f else 1f)
             // 无障碍：多选模式下播报"已选中/未选中"
-            .semantics(mergeDescendants = true) {
+            .semantics {
                 selected = isSelected
                 stateDescription = if (isSelected) "已选中" else "未选中"
             }

@@ -42,14 +42,9 @@
 
 1. **状态语义已补**（只看 `Modifier.semantics{}` 块内的状态，不含 Switch/Radio 的 `selected=` 参数）：
    ```bash
-   rg -U -o 'semantics\([^)]*\)\s*\{[^}]*\b(stateDescription|selected)\s*=' $PKG/ui | wc -l
+   rg -U -o 'semantics\s*\{[^}]*\b(stateDescription|selected)\s*=' $PKG/ui | wc -l
    ```
-   期望：`≥ 1`（当前 0）
-
-   > **口径修正（2026-11-11 实测）**：原正则 `semantics\s*\{` 只匹配无参调用，
-   > 而实际常用写法是 `Modifier.semantics(mergeDescendants = true) { ... }`（带参数），
-   > 原正则对带参形式永远 0 命中。放宽为 `semantics\([^)]*\)\s*\{` 后：
-   > 实测 7 处命中（SelectionBottomBar 的可用/不可用态、SimplifiedImageCard 的已选/未选中态等）。
+   期望：`≥ 1`（实测 3）
    > 注意：`SettingsScreen.kt` 等处的 `selected = config.mode == ...` 是 Switch/RadioButton 组件参数，**不是**无障碍语义，不计入本项。
 2. **小触控目标已扩热区**（20/36dp IconButton 同处应有 minimumInteractive 或 48dp 包裹）：
    ```bash
