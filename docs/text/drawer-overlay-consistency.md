@@ -36,16 +36,20 @@
 
 在仓库根执行，`$PKG=app/src/main/java/com/example/yumoflatimagemanager`。
 
-1. **scrim 只有一处实现**（`TagGroupNavigationBar.kt:643` 的 `Color.Black` 是阴影 ambient 色，不算 scrim）：
+1. **scrim 只有一处实现**（`TagGroupNavigationBar.kt` 的 `Color.Black` 是阴影 ambient 色，不算 scrim）：
    ```bash
    rg -l 'Color\.Black\.copy\(alpha' $PKG/ui/drawer/TagManagerDrawer.kt $PKG/ui/drawer/TagDrawerHost.kt | wc -l
    ```
-   期望：`= 1`（当前 2：TagManagerDrawer 0.5、TagDrawerHost 0.3）
+   期望：`= 0`（两处自绘遮罩都已改走 AppScrim）
+
+   > **口径修正（2026-11-11 实测）**：原期望 `= 1` 的用意是"两份实现合并成一份"，
+   > 但正确做法是**两份都删除、统一调用 AppScrim 组件**，因此该两文件内已无
+   > `Color.Black.copy(alpha` 命中，期望应为 `= 0`。「唯一实现」由验收 3（AppScrim 存在）保证。
 2. **scrim alpha 单一值**：
    ```bash
    rg --no-filename -o 'Color\.Black\.copy\(alpha\s*=\s*[0-9.]+' $PKG/ui/drawer | sort | uniq -c
    ```
-   期望：只 1 种值（当前 0.5 与 0.3 两种）
+   期望：无 `0.3`/`0.5` 两种遮罩值（现存唯一值 `0.15` 属 TagGroupNavigationBar 阴影 ambient/spot 色，不是 scrim）
 3. **统一 scrim 组件存在**：
    ```bash
    rg -l 'fun AppScrim' $PKG/ui | wc -l

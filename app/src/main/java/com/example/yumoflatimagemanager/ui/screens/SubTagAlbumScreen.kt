@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
@@ -175,9 +176,10 @@ fun SubTagAlbumScreen(
                     TopAppBar(
                         navigationIcon = {
                             IconButton(onClick = onDismiss) {
+                                // 全屏覆盖层统一「返回箭头」（符合返回手势惯例）
                                 Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = "关闭"
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "返回"
                                 )
                             }
                         },

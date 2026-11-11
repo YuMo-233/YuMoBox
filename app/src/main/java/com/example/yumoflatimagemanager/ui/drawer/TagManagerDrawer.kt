@@ -17,6 +17,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.yumoflatimagemanager.ui.components.AppScrimAlpha
+import com.example.yumoflatimagemanager.ui.components.AppScrim
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
 import androidx.compose.animation.*
@@ -136,21 +138,19 @@ fun TagManagerDrawer(
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
     )
     val alpha by animateFloatAsState(
-        targetValue = if (isOpen) 0.5f else 0f,
+        targetValue = if (isOpen) AppScrimAlpha else 0f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
     )
     
     // 背景遮罩 - 使用offset和alpha实现显示/隐藏
     if (showScrim && alpha > 0f) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = alpha))
-                .clickable {
-                    onClose()
-                    keyboardController?.hide()
-                }
-                .zIndex(9f)
+        AppScrim(
+            modifier = Modifier.zIndex(9f),
+            alpha = alpha,
+            onClick = {
+                onClose()
+                keyboardController?.hide()
+            }
         )
     }
     

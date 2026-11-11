@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.example.yumoflatimagemanager.ui.components.AppScrim
 import com.example.yumoflatimagemanager.MainViewModel
 import androidx.compose.ui.platform.LocalDensity
 
@@ -67,12 +68,9 @@ fun TagDrawerHost(
             enter = fadeIn(animationSpec = tween(200)),
             exit = fadeOut(animationSpec = tween(200))
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.3f))
-                    .clickable(onClick = onClose)
-                    .zIndex(9f)
+            AppScrim(
+                modifier = Modifier.zIndex(9f),
+                onClick = onClose
             )
         }
 

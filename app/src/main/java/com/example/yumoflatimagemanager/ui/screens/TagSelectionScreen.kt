@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -209,9 +210,10 @@ fun TagSelectionScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = dismissWithKeyboard) {
+                        // 全屏覆盖层统一「返回箭头」
                         Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "关闭"
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "返回"
                         )
                     }
                 },
