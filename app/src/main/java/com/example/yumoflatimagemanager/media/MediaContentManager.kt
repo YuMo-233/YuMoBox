@@ -252,6 +252,34 @@ class MediaContentManager(private val context: Context) {
     }
 
     /**
+     * **立即**从内存视图移除若干相册（含其本地图片与云相册条目），随后重建相册列表。
+     *
+     * 用途：删除相册的**乐观隐藏**——用户点确认后卡片当场消失，不必等后台真删完（真删要删几十个
+     * 文件 + 调 Graph 删云端目录，数秒级）。后台删完后调用方再 `loadAllMedia()` 校准一次。
+     *
+     * 为什么先剔图片再重建：`scanAlbums()` 是按 `allImages` 的 `albumId` 分组的，图片还在就会把
+     * 同名自定义相册重新建出来（删了又复活）。云相册那几份缓存也要一并剔除，否则 `cloudAlbums`
+     * 里同名条目会把它加回来。
+     */
+    fun removeAlbumsImmediately(albums: List<Album>) {
+        if (albums.isEmpty()) return
+        val names = albums.map { it.name }.toSet()
+        val ids = albums.map { it.id }.toSet()
+        // 1) 移除这些相册的本地图片/视频（按 albumId 命中：albumId 通常是文件夹名 = 相册名）
+        allImages = allImages.filterNot { it.albumId in names || it.albumId in ids }
+        allVideos = allVideos.filterNot { it.albumId in names || it.albumId in ids }
+        allPrivateImages = allPrivateImages.filterNot { it.albumId in names || it.albumId in ids }
+        // 2) 移除云相册条目与其云图缓存
+        cloudAlbums = cloudAlbums.filterNot { it.name in names || it.id in ids }
+        cloudImagesByAlbum = cloudImagesByAlbum.filterKeys { it !in ids }
+        cloudImagesByName = cloudImagesByName.filterKeys { it !in names }
+        cloudAlbumNames = cloudAlbumNames - names
+        allCloudImages = cloudImagesByAlbum.values.flatten()
+        // 3) 基于已剔除的媒体重建相册列表（此时分组里不会再出现它们）
+        scanAlbums()
+    }
+
+    /**
      * 初始化媒体内容管理器
      */
     fun initialize() {

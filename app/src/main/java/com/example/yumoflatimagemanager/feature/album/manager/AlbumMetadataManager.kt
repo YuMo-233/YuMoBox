@@ -114,20 +114,38 @@ class AlbumMetadataManager(
         mediaOpState?.hideDeleteAlbumConfirm()
         if (selectedAlbums.isEmpty()) return
 
+        // **先取快照（必须在乐观隐藏之前）**：
+        // 1) 待删照片——隐藏后相册里就取不到了；
+        // 2) 是否已接入云端——`removeAlbumsImmediately` 会剔除云缓存，之后再判 `isCloudLinked` 会
+        //    误判 false，导致云端漏删。
+        val localsToDelete = selectedAlbums.associateWith { album ->
+            mediaContentManager.getImagesByAlbumId(album.id, SortConfig()).filterNot { it.isCloudOnly }
+        }
+        val cloudLinkedSet = selectedAlbums.filter {
+            it.cloudDriveId != null || mediaContentManager.isCloudLinked(it)
+        }.toSet()
+
         selectionManager.clearSelection()
         selectionManager.toggleSelectionMode()
 
+        // **乐观隐藏**：先让卡片当场消失，不等后台真删（真删要删几十个文件 + 调 Graph，数秒级）。
+        // 用户反馈"删除有阻塞感、不能立刻看到变化"就是因为它此前把全部 IO 做完才刷新。
+        // 注意：这里**不提示"已删除"**——此时还没删完，提前报"已删除"是假话；提示放到真删完成后
+        // （与图片删除 DeleteOperations 的口径一致：先隐藏、删完才 Toast）。
+        selectedAlbums.forEach { albumManager.deleteAlbum(it) }
+        mediaContentManager.removeAlbumsImmediately(selectedAlbums)
+        onLoadAlbumData()
+
+        // **后台真删**：删文件 → 归档标签 → 删云端。失败只记日志，界面已按用户意图隐藏。
         scope.launch(Dispatchers.IO) {
             for (album in selectedAlbums) {
                 try {
-                    // a) 该相册全部本地照片（纯云占位无本地文件，剔除）
-                    val locals = mediaContentManager.getImagesByAlbumId(album.id, SortConfig())
-                        .filterNot { it.isCloudOnly }
-                    // b) 标签归档（在文件删除前建档；走复活窗口）
+                    val locals = localsToDelete[album] ?: emptyList()
+                    // a) 标签归档（在文件删除前建档；走复活窗口）
                     if (locals.isNotEmpty()) {
                         onArchiveDeletedImages?.invoke(locals)
                     }
-                    // c) 本地文件进系统回收站（照片删除的统一路径）
+                    // b) 本地文件永久删除
                     if (locals.isNotEmpty()) {
                         com.example.yumoflatimagemanager.media.FileOperationManager.deleteFiles(
                             context = context,
@@ -138,28 +156,35 @@ class AlbumMetadataManager(
                             }
                         )
                     }
-                    // d) 云端：已接入才删（纯云相册 / 混合相册都走这里）
-                    if (album.cloudDriveId != null || mediaContentManager.isCloudLinked(album)) {
+                    // c) 云端：用**隐藏前的快照**判断是否已接入（隐藏后 isCloudLinked 会误判 false）
+                    if (album in cloudLinkedSet) {
                         onDeleteCloudAlbum?.invoke(album)
                     }
-                    // e) 内存移除卡片（保留：即使文件删失败也不显示死卡）
-                    albumManager.deleteAlbum(album)
+                    // d) 清理已空的相册目录（内容删完但目录壳还在，否则下次会看到空相册）。
+                    // 用 getAlbumPhysicalPath 而非 getAlbumRealPath：后者查 MediaStore，照片删完后记录已没、
+                    // 返回 null 就删不掉目录（真机实测的坑）。
+                    if (album.type == AlbumType.CUSTOM) {
+                        runCatching {
+                            val path = com.example.yumoflatimagemanager.media.FileOperationManager
+                                .getAlbumPhysicalPath(context, album.name, album.isPrivate)
+                            val dir = java.io.File(path)
+                            if (dir.isDirectory && dir.list()?.isEmpty() == true) dir.delete()
+                        }
+                    }
                 } catch (e: Exception) {
                     android.util.Log.w("AlbumMetadataManager", "删除相册失败：${album.name}", e)
                 }
             }
-
+            // 真删完成后：重扫校准（此时目录/文件确已删，卡片不会复活）+ **此刻才提示**"已删除"
             withContext(Dispatchers.Main) {
                 Toast.makeText(
                     context,
                     "已删除 ${selectedAlbums.size} 个相册",
                     Toast.LENGTH_SHORT
                 ).show()
-                // 重扫媒体：此时目录/文件已删，同名相册卡不会复活
                 onRefreshMedia?.invoke()
-                onLoadAlbumData()
             }
-            android.util.Log.i("AlbumMetadataManager", "删除相册：${selectedAlbums.size} 个（已删本地文件+云端）")
+            android.util.Log.i("AlbumMetadataManager", "删除相册：${selectedAlbums.size} 个（后台已删本地文件+云端）")
         }
     }
 
