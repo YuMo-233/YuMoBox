@@ -572,6 +572,9 @@ private fun ReferenceSnackbar(
                 )
             }
         }
+        // 主页顶栏透明过渡：与相册详情页同款，由主页网格上报「是否接近顶部」
+        var isAlbumsNearTop by remember { mutableStateOf(true) }
+
         // 全应用统一 Snackbar 宿主（AppSnackbar 议题）
         val appSnackbarState = com.example.yumoflatimagemanager.ui.components.rememberAppSnackbarState()
         // 订阅全局消息总线：非 Compose 层（VM/Manager/同步层）发的短暂反馈在这里转成 Snackbar
@@ -587,7 +590,8 @@ private fun ReferenceSnackbar(
             topBar = {
                 if (currentScreen is Screen.Albums) {
                     AlbumsTopAppBar(
-                        viewModel = viewModel
+                        viewModel = viewModel,
+                        isAlbumsNearTop = isAlbumsNearTop
                     )
                 } else if (currentScreen is Screen.AlbumDetail) {
                     AlbumDetailTopAppBar(
@@ -633,6 +637,7 @@ private fun ReferenceSnackbar(
                     onAlbumSelect = { viewModel.onAlbumSelect(it) },
                     onAlbumLongClick = { viewModel.onAlbumLongClick(it) },
                     isAlbumSelected = { viewModel.isAlbumSelected(it) },
+                    onScrollPositionChange = { isAlbumsNearTop = it },
                     modifier = Modifier.padding(innerPadding)
                 )
             }

@@ -190,6 +190,9 @@ fun AlbumDetailScreen(
     }
     
     Scaffold(
+        // 内层 Scaffold：inset 已由外层（MainActivity 的 Scaffold + innerPadding）消费，
+        // 这里置零，避免 edge-to-edge 下状态栏/导航栏留白被算两遍（顶部大空白）。
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             // 使用AnimatedVisibility为底部栏添加过渡动画，与主页面保持一致
             AnimatedVisibility(

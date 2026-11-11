@@ -23,6 +23,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import android.content.res.Configuration
+import com.example.yumoflatimagemanager.ui.components.TopGradientScrim
 import com.example.yumoflatimagemanager.ui.components.EmptyState
 import com.example.yumoflatimagemanager.ui.theme.Elevation
 import com.example.yumoflatimagemanager.ui.theme.Radius
@@ -59,6 +60,8 @@ fun AlbumsScreen(
     onAlbumSelect: (Album) -> Unit,
     onAlbumLongClick: (Album) -> Boolean,
     isAlbumSelected: (Album) -> Boolean,
+    // 与相册详情页同款：把「是否接近顶部」上报给顶栏，用于透明/变色过渡
+    onScrollPositionChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val showRenameDialog = remember { mutableStateOf(false) }
@@ -91,6 +94,8 @@ fun AlbumsScreen(
     }
 
     val gridState = rememberLazyGridState()
+    // 顶部渐变遮罩显隐（与 onScrollPositionChange 同步）
+    val nearTopForGradient = remember { mutableStateOf(true) }
     val configuration = LocalConfiguration.current
 
     // "所有"相册封面预览：合并公开+私密图片，响应式更新
@@ -114,6 +119,18 @@ fun AlbumsScreen(
 
     LaunchedEffect(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset) {
         viewModel.saveGridScroll(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset)
+        // 接近顶部：第一项且滚动偏移很小 —— 与详情页同一口径
+        val nearTop = gridState.firstVisibleItemIndex == 0 &&
+            gridState.firstVisibleItemScrollOffset < 100
+        onScrollPositionChange(nearTop)
+        nearTopForGradient.value = nearTop
+    }
+
+    // 进页面先按当前状态上报一次，避免首帧顶栏颜色错
+    LaunchedEffect(Unit) {
+        val nearTop = gridState.firstVisibleItemIndex == 0 &&
+            gridState.firstVisibleItemScrollOffset < 100
+        onScrollPositionChange(nearTop)
     }
 
     val privacyButtonState = remember { derivedStateOf {
@@ -137,6 +154,9 @@ fun AlbumsScreen(
 
 
     Scaffold(
+        // 内层 Scaffold：inset 已由外层（MainActivity 的 Scaffold + innerPadding）消费，
+        // 这里置零，避免 edge-to-edge 下状态栏/导航栏留白被算两遍（顶部大空白）。
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             AnimatedVisibility(
                 visible = isSelectionMode,
@@ -294,6 +314,9 @@ fun AlbumsScreen(
                 }
             }
         )
+
+            // 与相册详情页同款的顶部渐变遮罩（共用 TopGradientScrim，参数完全一致）
+            TopGradientScrim(isNearTop = nearTopForGradient.value)
 
             // “更多”浮层：淡遮罩 + 悬浮于底部操作栏上方
             SelectionMoreOverlay(

@@ -75,6 +75,9 @@ fun AlbumEditScreen(
     var showConfirmDialog by remember { mutableStateOf(false) }
 
     Scaffold(
+        // 内层 Scaffold：inset 已由外层（MainActivity 的 Scaffold + innerPadding）消费，
+        // 这里置零，避免 edge-to-edge 下状态栏/导航栏留白被算两遍（顶部大空白）。
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
                 title = { Text("编辑分类相册") },

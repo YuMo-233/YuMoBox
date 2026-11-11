@@ -167,48 +167,7 @@ fun AlbumDetailLayout(
             }
         }
 
-        // 添加调试日志，跟踪isAlbumDetailNearTop状态
-        LaunchedEffect(isAlbumDetailNearTop) {
-            println("渐变层调试 - isAlbumDetailNearTop: $isAlbumDetailNearTop, 渐变层应显示: ${!isAlbumDetailNearTop}")
-        }
-        
-        // 首次加载标志位
-        val isFirstLoad = remember { mutableStateOf(true) }
-        
-        // 使用新的渐变标题组件替换原有的渐变背景层
-        // 注意：这里不再需要单独的渐变层，因为 AlbumDetailTopAppBar 已经处理了颜色变化
-        // 如果需要在内容区域添加渐变效果，可以在 AlbumDetailScreen 内部处理
-        AnimatedVisibility(
-            visible = !isAlbumDetailNearTop, // 当不在顶部时显示渐变层
-            enter = if (isFirstLoad.value) {
-                // 首次加载时，不使用动画
-                fadeIn(animationSpec = tween(durationMillis = 0))
-            } else {
-                // 后续状态变化时，使用动画
-                fadeIn(animationSpec = tween(durationMillis = 300))
-            },
-            exit = fadeOut(animationSpec = tween(durationMillis = 300)),
-            modifier = Modifier
-        ) {
-            // 动画完成后，标记为非首次加载
-            LaunchedEffect(Unit) {
-                isFirstLoad.value = false
-            }
-            
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Black.copy(alpha = 0.6f),  // 降低透明度使渐变更明显
-                                Color.Transparent
-                            ),
-                            startY = 0f,
-                            endY = 800f  // 增加渐变范围
-                        )
-                    )
-            ) {}
-        }
+        // 顶部渐变遮罩：与主页共用同一实现（TopGradientScrim），参数一致
+        TopGradientScrim(isNearTop = isAlbumDetailNearTop)
     }
 }
