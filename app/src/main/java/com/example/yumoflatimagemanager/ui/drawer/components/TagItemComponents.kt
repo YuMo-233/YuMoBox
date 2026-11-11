@@ -210,7 +210,7 @@ fun TagItem(
                 if (directImageCount > 0) {
                     Text(
                         text = "($directImageCount)",
-                        fontSize = 12.sp,
+                        fontSize = MaterialTheme.typography.labelMedium.fontSize,
                         color = StatusColors.Gold, // 使用固定的金黄色
                         modifier = Modifier.padding(end = 4.dp)
                     )
@@ -220,7 +220,7 @@ fun TagItem(
                 if (totalImageCount > 0) {
                     Text(
                         text = "($totalImageCount)",
-                        fontSize = 12.sp,
+                        fontSize = MaterialTheme.typography.labelMedium.fontSize,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                         modifier = Modifier.padding(horizontal = 4.dp)
                     )
@@ -361,7 +361,7 @@ fun PendingReferenceItem(name: String, level: Int) {
         Spacer(modifier = Modifier.width(4.dp))
         Text(
             text = name,
-            fontSize = 13.sp,
+            fontSize = MaterialTheme.typography.bodyMedium.fontSize,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
             fontStyle = FontStyle.Italic
         )
@@ -401,7 +401,7 @@ fun ReferencedTagTreeItem(
             Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = "#${childTagId}",
-                fontSize = 12.sp,
+                fontSize = MaterialTheme.typography.labelMedium.fontSize,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                 fontStyle = FontStyle.Italic
             )

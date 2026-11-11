@@ -295,7 +295,7 @@ fun SimplifiedImageCard(
                     text = videoDuration,
                     style = TextStyle(
                         color = Color.White,
-                        fontSize = 10.sp,
+                        fontSize = MaterialTheme.typography.labelSmall.fontSize,
                         fontWeight = FontWeight.Bold
                     ),
                     modifier = Modifier.padding(Spacing.xs)

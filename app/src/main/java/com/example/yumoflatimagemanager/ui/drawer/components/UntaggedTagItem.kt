@@ -72,7 +72,7 @@ fun UntaggedTagItem(
             // 标签名称
             Text(
                 text = "未分类",
-                fontSize = 16.sp,
+                fontSize = MaterialTheme.typography.bodyLarge.fontSize,
                 fontWeight = FontWeight.Normal,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
@@ -90,7 +90,7 @@ fun UntaggedTagItem(
             if (untaggedCount > 0) {
                 Text(
                     text = "($untaggedCount)",
-                    fontSize = 12.sp,
+                    fontSize = MaterialTheme.typography.labelMedium.fontSize,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )

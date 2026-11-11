@@ -36,7 +36,7 @@ import androidx.compose.ui.unit.sp
  * @param title 标题文本
  * @param isNearTop 是否在顶部（滚动位置接近顶部时为 true）
  * @param onScrollPositionChange 滚动位置变化回调
- * @param fontSize 字体大小，默认 18.sp
+ * @param fontSize 字体大小，默认取 Typography.titleMedium（16sp）
  * @param fontWeight 字体粗细，默认 FontWeight.Bold
  * @param topPadding 顶部内边距，默认 8.dp
  * @param bottomPadding 底部内边距，默认 8.dp
@@ -51,7 +51,7 @@ fun GradientTitleHeader(
     title: String,
     isNearTop: Boolean,
     onScrollPositionChange: (Boolean) -> Unit = {},
-    fontSize: TextUnit = 18.sp,
+    fontSize: TextUnit = MaterialTheme.typography.titleMedium.fontSize,
     fontWeight: FontWeight = FontWeight.Bold,
     topPadding: Dp = 8.dp,
     bottomPadding: Dp = 8.dp,
@@ -122,7 +122,7 @@ fun GradientTitleHeader(
  * @param title 标题文本
  * @param isNearTop 是否在顶部（滚动位置接近顶部时为 true）
  * @param onScrollPositionChange 滚动位置变化回调
- * @param fontSize 字体大小
+ * @param fontSize 字体大小，默认取 Typography.titleMedium（16sp）
  * @param fontWeight 字体粗细
  * @param topPadding 顶部内边距
  * @param bottomPadding 底部内边距
@@ -137,7 +137,7 @@ fun GradientTitleHeaderContainer(
     title: String,
     isNearTop: Boolean,
     onScrollPositionChange: (Boolean) -> Unit = {},
-    fontSize: TextUnit = 18.sp,
+    fontSize: TextUnit = MaterialTheme.typography.titleMedium.fontSize,
     fontWeight: FontWeight = FontWeight.Bold,
     topPadding: Dp = 8.dp,
     bottomPadding: Dp = 8.dp,

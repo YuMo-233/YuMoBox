@@ -57,7 +57,7 @@ fun MoveCopyDialog(
                 // 标题
                 Text(
                     text = "选择操作",
-                    fontSize = 20.sp,
+                    fontSize = MaterialTheme.typography.titleLarge.fontSize,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -67,7 +67,7 @@ fun MoveCopyDialog(
                 // 描述
                 Text(
                     text = "将 $selectedCount 个项目添加到「${targetAlbum.name}」",
-                    fontSize = 14.sp,
+                    fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 
@@ -155,7 +155,7 @@ private fun MoveCopyOption(
             ) {
                 Text(
                     text = title,
-                    fontSize = 16.sp,
+                    fontSize = MaterialTheme.typography.bodyLarge.fontSize,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -164,7 +164,7 @@ private fun MoveCopyOption(
                 
                 Text(
                     text = description,
-                    fontSize = 12.sp,
+                    fontSize = MaterialTheme.typography.labelMedium.fontSize,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }

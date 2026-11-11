@@ -52,7 +52,7 @@ fun OperationResultDialog(
                 // 结果消息
                 Text(
                     text = result.message,
-                    fontSize = 14.sp,
+                    fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 
@@ -62,7 +62,7 @@ fun OperationResultDialog(
                     
                     Text(
                         text = "失败的文件:",
-                        fontSize = 14.sp,
+                        fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -86,7 +86,7 @@ fun OperationResultDialog(
                             result.failedFiles.forEach { failedFile ->
                                 Text(
                                     text = "• $failedFile",
-                                    fontSize = 12.sp,
+                                    fontSize = MaterialTheme.typography.labelMedium.fontSize,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(vertical = Spacing.xs)
                                 )

@@ -70,7 +70,7 @@ fun AddTagReferenceDialog(
             Column(modifier = Modifier.padding(24.dp)) {
                 Text(
                     text = "选择要引用的标签",
-                    fontSize = 20.sp,
+                    fontSize = MaterialTheme.typography.titleLarge.fontSize,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )

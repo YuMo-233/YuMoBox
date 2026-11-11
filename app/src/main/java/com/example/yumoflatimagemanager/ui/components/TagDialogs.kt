@@ -30,7 +30,7 @@ fun RenameTagDialog(
         title = { 
             Text(
                 text = "重命名标签",
-                fontSize = 18.sp,
+                fontSize = MaterialTheme.typography.titleMedium.fontSize,
                 fontWeight = FontWeight.Bold
             )
         },
@@ -41,7 +41,7 @@ fun RenameTagDialog(
             ) {
                 Text(
                     text = "将 \"${tag.name}\" 重命名为：",
-                    fontSize = 14.sp,
+                    fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 
@@ -61,7 +61,7 @@ fun RenameTagDialog(
                     Text(
                         text = error!!,
                         color = MaterialTheme.colorScheme.error,
-                        fontSize = 12.sp
+                        fontSize = MaterialTheme.typography.labelMedium.fontSize
                     )
                 }
             }
@@ -112,7 +112,7 @@ fun DeleteTagDialog(
         title = { 
             Text(
                 text = "删除标签",
-                fontSize = 18.sp,
+                fontSize = MaterialTheme.typography.titleMedium.fontSize,
                 fontWeight = FontWeight.Bold
             )
         },
@@ -123,7 +123,7 @@ fun DeleteTagDialog(
             ) {
                 Text(
                     text = "确定要删除标签 \"${tag.name}\" 吗？",
-                    fontSize = 14.sp,
+                    fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 
@@ -142,7 +142,7 @@ fun DeleteTagDialog(
                 if (imageCount > 0) {
                     Text(
                         text = "注意：该标签关联了 $imageCount 张图片，删除后这些图片将不再有此标签。",
-                        fontSize = 12.sp,
+                        fontSize = MaterialTheme.typography.labelMedium.fontSize,
                         color = MaterialTheme.colorScheme.error
                     )
                 }

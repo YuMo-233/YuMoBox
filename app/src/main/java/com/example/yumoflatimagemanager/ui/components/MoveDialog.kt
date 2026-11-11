@@ -68,8 +68,8 @@ fun MoveDialog(
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
-                            Text(text = album.name, fontSize = 14.sp)
-                            Text(text = "${album.count} 个项目", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(text = album.name, fontSize = MaterialTheme.typography.bodyMedium.fontSize)
+                            Text(text = "${album.count} 个项目", fontSize = MaterialTheme.typography.labelMedium.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (selectedAlbum == album.id) {
                             Icon(

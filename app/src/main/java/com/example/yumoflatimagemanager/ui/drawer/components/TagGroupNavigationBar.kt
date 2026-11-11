@@ -526,13 +526,13 @@ private fun HelpItem(
         Text(
             text = title,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 14.sp,
+            fontSize = MaterialTheme.typography.bodyMedium.fontSize,
             color = MaterialTheme.colorScheme.primary
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = description,
-            fontSize = 13.sp,
+            fontSize = MaterialTheme.typography.bodyMedium.fontSize,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
@@ -687,7 +687,7 @@ private fun TagGroupCard(
                     Text(
                         text = tagGroup.name,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
+                        fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -704,7 +704,7 @@ private fun TagGroupCard(
                     ) {
                         Text(
                             text = "${tagGroup.tagIds.size} 标签",
-                            fontSize = 11.sp,
+                            fontSize = MaterialTheme.typography.labelSmall.fontSize,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                         )
 
@@ -782,7 +782,7 @@ private fun TagGroupChip(
             Text(
                 text = tagGroup.name,
                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                fontSize = 13.sp,
+                fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                 color = if (isSelected) MaterialTheme.colorScheme.onPrimary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -790,7 +790,7 @@ private fun TagGroupChip(
             )
             Text(
                 text = "${tagGroup.tagIds.size}",
-                fontSize = 11.sp,
+                fontSize = MaterialTheme.typography.labelSmall.fontSize,
                 color = if (isSelected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f)
                 else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
             )

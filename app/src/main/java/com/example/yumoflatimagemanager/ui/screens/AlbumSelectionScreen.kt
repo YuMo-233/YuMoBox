@@ -71,7 +71,7 @@ fun AlbumSelectionScreen(
             title = {
                 Text(
                     text = "选择目标相册",
-                    fontSize = 18.sp,
+                    fontSize = MaterialTheme.typography.titleMedium.fontSize,
                     fontWeight = FontWeight.Medium
                 )
             },
@@ -117,7 +117,7 @@ fun AlbumSelectionScreen(
                             Spacer(modifier = Modifier.height(16.dp))
                             Text(
                                 text = "没有可选择的相册",
-                                fontSize = 16.sp,
+                                fontSize = MaterialTheme.typography.bodyLarge.fontSize,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -237,7 +237,7 @@ private fun AlbumSelectionItem(
             ) {
                 Text(
                     text = album.name,
-                    fontSize = 16.sp,
+                    fontSize = MaterialTheme.typography.bodyLarge.fontSize,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -248,7 +248,7 @@ private fun AlbumSelectionItem(
                 
                 Text(
                     text = "${album.count} 个项目",
-                    fontSize = 14.sp,
+                    fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }

@@ -105,7 +105,7 @@ fun TagSelectionDialog(
             title = { 
                 Text(
                     text = "选择标签",
-                    fontSize = 18.sp,
+                    fontSize = MaterialTheme.typography.titleMedium.fontSize,
                     fontWeight = FontWeight.Bold
                 )
             },
@@ -164,7 +164,7 @@ fun TagSelectionDialog(
                         Text(
                             text = "暂无标签，请先创建标签",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 14.sp
+                            fontSize = MaterialTheme.typography.bodyMedium.fontSize
                         )
                     }
                 } else {
@@ -406,7 +406,7 @@ private fun TagSelectionItem(
             // 标签名称
             Text(
                 text = tag.name,
-                fontSize = 14.sp,
+                fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                 fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
                 modifier = Modifier.weight(1f)
             )
@@ -426,7 +426,7 @@ private fun TagSelectionItem(
             if (imageCount > 0) {
                 Text(
                     text = "($imageCount)",
-                    fontSize = 12.sp,
+                    fontSize = MaterialTheme.typography.labelMedium.fontSize,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -508,7 +508,7 @@ private fun TagSelectionTreeItem(
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = tag.name,
-                fontSize = 14.sp,
+                fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -524,7 +524,7 @@ private fun TagSelectionTreeItem(
             if (imageCount > 0) {
                 Text(
                     text = "($imageCount)",
-                    fontSize = 12.sp,
+                    fontSize = MaterialTheme.typography.labelMedium.fontSize,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -651,7 +651,7 @@ private fun TagSelectionLeafItem(
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = tag.name,
-                fontSize = 14.sp,
+                fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -661,7 +661,7 @@ private fun TagSelectionLeafItem(
                 tagStats.value?.totalImageCount ?: 0
             } else tag.imageCount
             if (imageCount > 0) {
-                Text(text = "($imageCount)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(text = "($imageCount)", fontSize = MaterialTheme.typography.labelMedium.fontSize, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (isSelected) {
                 Spacer(modifier = Modifier.width(6.dp))

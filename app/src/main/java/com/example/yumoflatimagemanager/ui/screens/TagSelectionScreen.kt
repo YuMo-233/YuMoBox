@@ -202,7 +202,7 @@ fun TagSelectionScreen(
                 title = {
                     Text(
                         text = "选择标签",
-                        fontSize = 18.sp,
+                        fontSize = MaterialTheme.typography.titleMedium.fontSize,
                         fontWeight = FontWeight.Medium
                     )
                 },
@@ -271,7 +271,7 @@ fun TagSelectionScreen(
                     Text(
                         text = "暂无标签，请先创建标签",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 14.sp
+                        fontSize = MaterialTheme.typography.bodyMedium.fontSize
                     )
                 }
             } else {
@@ -651,7 +651,7 @@ private fun TagSelectionTreeItem(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = tag.name,
-                        fontSize = 14.sp,
+                        fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -675,7 +675,7 @@ private fun TagSelectionTreeItem(
                     if (directImageCount > 0) {
                         Text(
                             text = "($directImageCount)",
-                            fontSize = 12.sp,
+                            fontSize = MaterialTheme.typography.labelMedium.fontSize,
                             color = StatusColors.Gold, // 使用固定的金黄色
                             modifier = Modifier.padding(end = 4.dp)
                         )
@@ -685,7 +685,7 @@ private fun TagSelectionTreeItem(
                     if (totalImageCount > 0) {
                         Text(
                             text = "($totalImageCount)",
-                            fontSize = 12.sp,
+                            fontSize = MaterialTheme.typography.labelMedium.fontSize,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -825,7 +825,7 @@ private fun TagSelectionLeafItem(
         Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = tag.name,
-            fontSize = 14.sp,
+            fontSize = MaterialTheme.typography.bodyMedium.fontSize,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
@@ -844,7 +844,7 @@ private fun TagSelectionLeafItem(
         if (directImageCount > 0) {
             Text(
                 text = "($directImageCount)",
-                fontSize = 12.sp,
+                fontSize = MaterialTheme.typography.labelMedium.fontSize,
                 color = StatusColors.Gold, // 使用固定的金黄色
                 modifier = Modifier.padding(end = 4.dp)
             )
@@ -854,7 +854,7 @@ private fun TagSelectionLeafItem(
         if (totalImageCount > 0) {
             Text(
                 text = "($totalImageCount)",
-                fontSize = 12.sp,
+                fontSize = MaterialTheme.typography.labelMedium.fontSize,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
@@ -961,7 +961,7 @@ private fun TagSelectionTreeItemWithGrayText(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = tag.name,
-                    fontSize = 14.sp,
+                    fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                     color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f), // 灰色
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -986,7 +986,7 @@ private fun TagSelectionTreeItemWithGrayText(
                 if (directImageCount > 0) {
                     Text(
                         text = "($directImageCount)",
-                        fontSize = 12.sp,
+                        fontSize = MaterialTheme.typography.labelMedium.fontSize,
                         color = StatusColors.Gold, // 使用固定的金黄色
                         modifier = Modifier.padding(end = 4.dp)
                     )
@@ -996,7 +996,7 @@ private fun TagSelectionTreeItemWithGrayText(
                 if (totalImageCount > 0) {
                     Text(
                         text = "($totalImageCount)",
-                        fontSize = 12.sp,
+                        fontSize = MaterialTheme.typography.labelMedium.fontSize,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) // 更浅的灰色
                     )
                 }
@@ -1140,7 +1140,7 @@ private fun TagSelectionLeafItemWithGrayText(
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = tag.name,
-                fontSize = 14.sp,
+                fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                 color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f), // 灰色
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1160,7 +1160,7 @@ private fun TagSelectionLeafItemWithGrayText(
             if (directImageCount > 0) {
                 Text(
                     text = "($directImageCount)",
-                    fontSize = 12.sp,
+                    fontSize = MaterialTheme.typography.labelMedium.fontSize,
                     color = StatusColors.Gold, // 使用固定的金黄色
                     modifier = Modifier.padding(end = 4.dp)
                 )
@@ -1170,7 +1170,7 @@ private fun TagSelectionLeafItemWithGrayText(
             if (totalImageCount > 0) {
                 Text(
                     text = "($totalImageCount)",
-                    fontSize = 12.sp,
+                    fontSize = MaterialTheme.typography.labelMedium.fontSize,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) // 更浅的灰色
                 )
             }

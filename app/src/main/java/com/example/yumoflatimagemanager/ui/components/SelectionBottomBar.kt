@@ -233,7 +233,11 @@ fun SelectionActionButton(
 ) {
     val iconBox = if (compact) 32.dp else 40.dp
     val iconSize = if (compact) 20.dp else 24.dp
-    val fontSize = if (compact) 11.sp else 12.sp
+    val fontSize = if (compact) {
+        MaterialTheme.typography.labelSmall.fontSize
+    } else {
+        MaterialTheme.typography.labelMedium.fontSize
+    }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,

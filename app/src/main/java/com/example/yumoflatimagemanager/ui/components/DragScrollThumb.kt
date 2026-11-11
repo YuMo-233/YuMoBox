@@ -378,7 +378,7 @@ fun DragScrollThumb(
                             Text(
                                 text = bubbleText,
                                 style = MaterialTheme.typography.labelLarge,
-                                fontSize = 13.sp,
+                                fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                                 modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.sm)
                             )
                         }

@@ -57,17 +57,28 @@
    rg -c 'displayLarge|displayMedium|displaySmall' $PKG/ui/theme/Type.kt
    ```
    期望：`3`
+
 2. **业务硬编码字号散值清零**（18/13 等非层级值）：
    ```bash
-   rg --no-filename -o 'fontSize\s*=\s*([0-9.]+)\.sp' -r '$1' $PKG/ui \
+   rg --no-filename -o 'fontSize\s*=\s*([0-9.]+)\.sp' -r '$1' $PKG/ui --glob '!**/theme/**' \
      | rg -v '^(10|11|12|14|16|20|22|28|32)$' | wc -l
    ```
-   期望：最终 `= 0`（当前散值 12 → 每批降低）
+   期望：`= 0`
+
+   > **口径修正（2026-11-11 实测）**：原命令未排除 `--glob '!**/theme/**'`，
+   > 会把 `ui/theme/Type.kt` **定义层**的字号算进来，而定义层必须保留 `N.sp`，
+   > 所以原口径永远无法归零。验收口径应为「业务代码」硬编码字号，故排除 theme 定义层。
+
 3. **业务硬编码字号总量下降**：
    ```bash
-   rg -o 'fontSize\s*=\s*[0-9.]+\.sp' $PKG/ui | wc -l
+   rg -o 'fontSize\s*=\s*[0-9.]+\.sp' $PKG/ui --glob '!**/theme/**' | wc -l
    ```
-   期望：最终 `= 0`（当前基线 82 → 每批降低；全换 `MaterialTheme.typography`）
+   期望：`= 0`（当前基线 69 → 分批降低；全换 `MaterialTheme.typography.*.fontSize`）
+
+   > 同上：`--glob '!**/theme/**'` 排除定义层（定义层 15 处 `fontSize = N.sp` 必须保留）。
+   > 实现方式：只把字号来源换成 `MaterialTheme.typography.<tier>.fontSize`，
+   > 不动字族/字重/颜色，视觉零变化；仅无对应档位的散值按预期归并（13→bodyMedium 14、18→titleMedium 16）。
+
 4. **titleSmall letterSpacing 不再是 2.sp**：
    ```bash
    rg -A6 'titleSmall' $PKG/ui/theme/Type.kt | rg -c 'letterSpacing = 2\.sp'

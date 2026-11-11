@@ -153,7 +153,7 @@ fun TagSelectionGridScreen(
                     Text(
                         text = "暂无子标签",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 14.sp
+                        fontSize = MaterialTheme.typography.bodyMedium.fontSize
                     )
                 }
             }
