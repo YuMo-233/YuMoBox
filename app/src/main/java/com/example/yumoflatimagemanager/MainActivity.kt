@@ -321,50 +321,42 @@ class MainActivity : ComponentActivity() {
             override fun handleOnBackPressed() {
                 // 如果ViewModel还未初始化，直接返回
                 val currentViewModel = viewModel ?: return
-                
-                // 优先检查虚拟相册是否打开
-                if (drawerController.isVirtualAlbumOpen) {
-                    drawerController.closeVirtualAlbum()
-                    return
+
+                // 统一返回优先级（ADR 0035）：由纯函数决策，行为与原 if 链一致
+                val atRoot = currentViewModel.currentScreen is Screen.Albums
+                when (com.example.yumoflatimagemanager.ui.resolveBackAction(
+                    isVirtualAlbumOpen = drawerController.isVirtualAlbumOpen,
+                    isSubTagAlbumOpen = drawerController.isSubTagAlbumOpen,
+                    isTagManagerOpen = drawerController.isTagManagerOpen,
+                    isAtRootScreen = atRoot,
+                )) {
+                    com.example.yumoflatimagemanager.ui.BackAction.CLOSE_VIRTUAL_ALBUM -> {
+                        drawerController.closeVirtualAlbum(); return
+                    }
+                    com.example.yumoflatimagemanager.ui.BackAction.CLOSE_SUB_TAG_ALBUM -> {
+                        drawerController.closeSubTagAlbum(); return
+                    }
+                    com.example.yumoflatimagemanager.ui.BackAction.CLOSE_TAG_MANAGER -> {
+                        drawerController.closeTagManager(); return
+                    }
+                    else -> { /* 落到下面的屏幕/多选/退后台逻辑 */ }
                 }
 
-                // 检查子标签相册是否打开
-                if (drawerController.isSubTagAlbumOpen) {
-                    drawerController.closeSubTagAlbum()
-                    return
-                }
-                
-                // 优先检查标签抽屉是否打开，如果打开则先关闭抽屉
-                if (drawerController.isTagManagerOpen) {
-                    drawerController.closeTagManager()
-                    return
-                }
-                
-                // 检查当前屏幕
-                val currentScreen = currentViewModel.currentScreen
-                
                 // 如果在相册详情页
-                if (currentScreen is Screen.AlbumDetail) {
-                    // 直接调用 navigateToAlbums，与顶部栏返回按钮保持一致
+                if (currentViewModel.currentScreen is Screen.AlbumDetail) {
                     currentViewModel.navigateToAlbums()
                 } else {
-                    // 检查是否处于多选模式
-                    val wasInSelectionMode = currentViewModel.isSelectionMode
-                    
-                    // 如果处于多选模式，只退出多选模式，不将应用退到后台
-                    if (wasInSelectionMode) {
+                    // 多选模式：只退出多选，不把应用退后台
+                    if (currentViewModel.isSelectionMode) {
                         currentViewModel.handleBackPress()
                         return
                     }
-                    
-                            // 先尝试处理应用内的返回逻辑（如关闭对话框等）
-                            val initialScreen = currentViewModel.currentScreen
-                            currentViewModel.handleBackPress()
 
-                            // 只有当初始就是主页面且处理后仍在主页面时，才放到后台
-                            if (initialScreen is Screen.Albums && currentViewModel.currentScreen is Screen.Albums) {
-                                moveTaskToBack(true)
-                            }
+                    val initialScreen = currentViewModel.currentScreen
+                    currentViewModel.handleBackPress()
+                    if (initialScreen is Screen.Albums && currentViewModel.currentScreen is Screen.Albums) {
+                        moveTaskToBack(true)
+                    }
                 }
             }
         }
