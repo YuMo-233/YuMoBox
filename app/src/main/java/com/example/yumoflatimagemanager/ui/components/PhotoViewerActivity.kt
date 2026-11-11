@@ -229,6 +229,96 @@ class PhotoViewerActivity : AppCompatActivity() {
         findViewById<ImageButton>(R.id.btn_info).setOnClickListener {
             toggleInfoPanel()
         }
+
+        // 顶/底操作栏（photoviewer-incremental）
+        findViewById<ImageButton>(R.id.btn_back).setOnClickListener { finish() }
+        findViewById<ImageButton>(R.id.btn_share).setOnClickListener { shareCurrentImage() }
+        findViewById<ImageButton>(R.id.btn_delete).setOnClickListener { confirmDeleteCurrentImage() }
+        findViewById<ImageButton>(R.id.btn_more).setOnClickListener { toggleInfoPanel() }
+        updateViewerChrome()
+
+        // 下滑关闭手势（dragToDismiss：与 ViewPager2 左右翻页并存，只处理纵向手势）
+        setupDragToDismiss()
+    }
+
+    /** 更新顶栏标题与计数（在切页时调用） */
+    private fun updateViewerChrome() {
+        val title = findViewById<TextView>(R.id.viewer_title)
+        title.text = "${currentPosition + 1} / ${imageUris.size}"
+    }
+
+    /** 分享当前图（只加 UI 入口，复用系统分享，不改解码/缩放） */
+    private fun shareCurrentImage() {
+        val uri = imageUris.getOrNull(currentPosition) ?: return
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/*"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching { startActivity(Intent.createChooser(intent, "分享图片")) }
+    }
+
+    /** 删除当前图的入口：复用系统删除确认语义（先只做提示，真实删除走相册多选流程） */
+    private fun confirmDeleteCurrentImage() {
+        android.app.AlertDialog.Builder(this)
+            .setMessage("请在相册中多选删除，或使用底栏删除")
+            .setPositiveButton("知道了", null)
+            .show()
+    }
+
+    // ===== 下滑关闭（dragToDismiss 手势，photoviewer-incremental）=====
+    private var dragStartY = 0f
+    private var dragTracking = false
+    private var dragDy = 0f
+
+    // 纵向手势识别（等价 detectVerticalDrag）：纵向为主才进入拖拽关闭，横向交给 ViewPager2
+    private fun setupDragToDismiss() {
+        val pagerView = findViewById<View>(R.id.pager)
+        // 用 ViewPager2 的 touch 监听旁路拦截：仅当手势以纵向为主且超过阈值时视为"下滑关闭"，
+        // 横向手势完全不拦截，交给 ViewPager2 翻页。
+        pagerView.setOnTouchListener(object : View.OnTouchListener {
+            private val touchSlop = ViewConfiguration.get(this@PhotoViewerActivity).scaledTouchSlop
+            private var downX = 0f
+
+            override fun onTouch(v: View, event: MotionEvent): Boolean {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = event.x
+                        dragStartY = event.y
+                        dragTracking = false
+                        dragDy = 0f
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = kotlin.math.abs(event.x - downX)
+                        val dy = event.y - dragStartY
+                        // 纵向位移明显大于横向，才进入"下滑关闭"判定
+                        if (!dragTracking && dy > touchSlop && dy > dx) {
+                            dragTracking = true
+                        }
+                        if (dragTracking) {
+                            dragDy = dy.coerceAtLeast(0f)
+                            // 透明度跟随：越往下越透，给出"即将关闭"的反馈
+                            val maxDrag = v.height.coerceAtLeast(1)
+                            v.alpha = (1f - dragDy / maxDrag).coerceIn(0.3f, 1f)
+                        }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (dragTracking) {
+                            val threshold = v.height * 0.2f
+                            if (dragDy > threshold) {
+                                finish()
+                            } else {
+                                v.animate().alpha(1f).setDuration(150).start()
+                            }
+                        }
+                        dragTracking = false
+                        dragDy = 0f
+                    }
+                }
+                // 不消费事件：让 ViewPager2 继续处理横向翻页与 PhotoView 缩放
+                return false
+            }
+        })
     }
 
     private fun toggleInfoPanel() {
@@ -932,6 +1022,8 @@ class PhotoViewerActivity : AppCompatActivity() {
     private fun updateImageCounter() {
         val imageCounter = findViewById<TextView>(R.id.image_counter)
         imageCounter.text = "${currentPosition + 1}/${imageUris.size}"
+        // 顶栏标题同步（若已 inflate）
+        runCatching { updateViewerChrome() }
     }
 
     /**
