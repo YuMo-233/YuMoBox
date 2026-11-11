@@ -90,6 +90,22 @@ ui 圆角 RoundedCornerShape(         = 59
 ui 字号 fontSize = N.sp             = 82
 ui 间距字面量 N.dp                  = 769
 data/ThemeConfig.kt 色值 Color(0xFF = 70   # 必须保持不变
+ui/theme/Color.kt 色值              = 14   # 待清理的双份色
+间距非档位(padding/spacedBy)         = 47
+圆角非档位 RoundedCornerShape        = 8
+散字号(18/13 等)                     = 12
+Icons.Default.*                     = 100  # 应并入 Filled
+elevation 非 {0,2,8}                = 1
+border 非 {1,2,3}                   = 2
+indication = null                   = 2
+placeholder(ic_launcher_foreground) = 8
+Toast.makeText                      = 95
+contentDescription = null           = 30
+animateItem()                       = 5
+contentType =                       = 2
+enableEdgeToEdge                    = 0
+NavHost                             = 0
+shimmer/skeleton                    = 0
 ```
 
 主要分布（前几名）：
@@ -101,3 +117,27 @@ data/ThemeConfig.kt 色值 Color(0xFF = 70   # 必须保持不变
 | fontSize | 14(27) 12(26) | 18(7) 13(5) —— **根本不在 Type.kt 体系内** |
 
 测试出口：`run-tests.bat`（AI/CI 用 `CI=1 ./run-tests.bat`，返回退出码）。
+
+## 六、待郁酱确认的分叉（开工前需拍板）
+
+| # | 议题 | 待确认 | 当前默认 |
+|---|---|---|---|
+| 1 | `color-semantic-mapping` | `CloudStatusBadge.kt` 6 处硬编码色是品牌色保留还是主题化 | 标待确认，暂不计入清零 |
+| 2 | `typography-unification` | Monospace 字体族是标题/数字的刻意风格还是随手写 | 确认前不改字体族 |
+| 3 | `elevation-shadow` | 选中态用「浮起(elevation)」还是「边框」表达 | 建议边框；保留浮起则固定 2dp |
+| 4 | `borders-outline` | 卡片描边唯一色源：`outline` 还是 `primaryStrokeColor` | 建议 `outline` |
+| 5 | `fab-hierarchy` | 主屏双 FAB 方向 A(标签移顶栏)/B(统一双小)/C(收进更多) | 推荐 A |
+| 6 | `selection-bottom-bar` | 相册详情把哪项收进「更多」 | 建议「添加到」 |
+| 7 | `drawer-overlay-consistency` | 全屏覆盖层关闭图标：X 还是返回箭头 | 建议返回箭头 |
+| 8 | `scroll-indicator` | 哪些列表该有自绘指示 | 建议仅照片网格 |
+| 9 | `undo-delete` | 延迟真删 vs 回收站 | 推荐延迟真删(5s) |
+| 10 | `list-performance` | 主网格是否改 Paging（触数据层） | 可先只补 contentType |
+| 11 | `navigation-backstack` | A(Navigation Compose)/B(自研轻量栈)/C(仅统一返回优先级) | 推荐 B，须立 ADR |
+| 12 | `photoviewer-compose-rewrite` | 是否重写看图层 | 长期挂起，先做增量 |
+
+## 七、已确认的决策
+
+| 议题 | 决策 | 日期 |
+|---|---|---|
+| `color-semantic-mapping` | `error` 用**固定统一错误红**，不随主题/预设派生 | 2026-11-10 |
+| `theme-reactivity-fix` | 深色模式手动开关属**加功能**，本轮不做 | 2026-11-10 |

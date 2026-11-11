@@ -31,33 +31,53 @@ colorScheme.inverseSurface   × 1
 
 ## 期望
 
-1. **补全 M3 语义槽映射**：在 `Theme.kt` 把 `error` / `errorContainer` / `secondaryContainer` / `surfaceContainer` / `inverseSurface` / `scrim` / `outlineVariant` 等也接到 `ActiveTheme` 的 14 色上。
-   - `error` 一系应来自预设（马卡龙体系里没有独立 error 色 → 建议由 `secondaryStrokeColor` 或 `accentColor` 派生，**需先确认取哪个色，不得引入新色值**）。
+1. **补全 M3 语义槽映射**：在 `Theme.kt` 把 `error` / `errorContainer` / `secondaryContainer` / `surfaceContainer` / `inverseSurface` / `scrim` / `outlineVariant` 等也接入。
+   - **`error` 一系用固定统一错误红**（已确认）：不随主题/预设变化，固定一个统一的错误色（如 M3 标准红），保证「错误」语义在所有主题下都一眼可辨。这 15 处 `colorScheme.error` 保持默认红即可，本议题不替换它，只需在 `Theme.kt` 显式声明一次以免被未来改动误伤。
 2. **消灭硬编码色**：逐处替换为 `MaterialTheme.colorScheme.*` 或 `ActiveTheme`。
-   - 替换后颜色会**跟随主题变化**（这正是目标）；但若某处是**品牌色**（如 `CloudStatusBadge.kt` 的 Google 云品牌色），**保留并注释说明**，不做替换。
+   - 替换后颜色会**跟随主题变化**（这正是目标）。
 3. **清理 `ui/theme/Color.kt`**：确认无引用后删除，或标注其用途；禁止与 `data/ThemeConfig.kt` 双份色值。
 
-## 边界与确认项（勿擅动）
+## 边界与确认项
 
 - **不改任何色值**：`data/ThemeConfig.kt` 的 14 色必须逐字节不变。
-- `CloudStatusBadge.kt` 的 6 处疑为云端品牌色 → 逐处确认「品牌色保留 / 主题色替换」。
-- `error` 色来源未定 → 需郁酱拍板（选项：`secondaryStrokeColor` / `accentColor` / 新增），**先确认再改**。
+- **`CloudStatusBadge.kt` 的 6 处硬编码色：待确认**（疑为 Google 云品牌色）。开工时逐个判定「品牌色保留 + 注释」还是「换主题色」，并把最终豁免清单写回本节。在这之前，`CloudStatusBadge.kt` 不计入「硬编码色清零」验收。
+- `error` 色：已定「固定统一错误红」，**不派生自预设**。
 
 ## AI 验收（自动可判）
 
 在仓库根执行，`$PKG=app/src/main/java/com/example/yumoflatimagemanager`。
 
-1. **色值未变**（最硬的约束）：
-   - `rg -o 'Color\(0xFF' $PKG/data/ThemeConfig.kt | wc -l` → **`= 70`**（与基线一致，一个都不许少）
-2. **主题外硬编码色清零**（品牌色保留项除外，需在文档中列出豁免清单）：
-   - `rg -o 'Color\(0x' $PKG/ui --glob '!**/theme/**' | wc -l` → 最终 `= 豁免数`（当前基线 38 → 目标 = 豁免清单条数）
-3. **语义槽全部映射**（`Theme.kt` 中出现的 M3 参数名覆盖约定集合）：
-   - `rg -c 'error\s*=' $PKG/ui/theme/Theme.kt` → `≥ 1`
-   - `rg -c 'errorContainer\s*=' $PKG/ui/theme/Theme.kt` → `≥ 1`
-   - `rg -c 'surfaceContainer\s*=' $PKG/ui/theme/Theme.kt` → `≥ 1`
-4. **Color.kt 双重色值消除**：
-   - `rg -o 'Color\(0xFF' $PKG/ui/theme/Color.kt | wc -l` → `= 0`（文件已删或已清空）
-5. **不破功能**：
-   - `CI=1 ./run-tests.bat` → 退出码 0
+在仓库根执行，`$PKG=app/src/main/java/com/example/yumoflatimagemanager`。
 
-> 豁免清单：待确认后写入本节（如 `CloudStatusBadge.kt` 的 N 处品牌色），验收 2 的期望值 = 豁免条数。
+1. **色值未变**（最硬的约束）：
+   ```bash
+   rg -o 'Color\(0xFF' $PKG/data/ThemeConfig.kt | wc -l
+   ```
+   期望：`= 70`（与基线一致，一个都不许少）
+2. **error 固定统一红，不被主题化**：
+   ```bash
+   rg -c 'error\s*=' $PKG/ui/theme/Theme.kt
+   ```
+   期望：`≥ 1`（`Theme.kt` 显式声明一次 error，值固定不随主题）
+3. **主题外硬编码色清零**（品牌色豁免项除外）：
+   ```bash
+   rg -o 'Color\(0x' $PKG/ui --glob '!**/theme/**' | wc -l
+   ```
+   期望：最终 `= 豁免数`（当前基线 38 → 目标 = 豁免清单条数）
+4. **语义槽全部映射**（`Theme.kt` 中 M3 参数名覆盖约定集合）：
+   ```bash
+   rg -c 'errorContainer\s*=' $PKG/ui/theme/Theme.kt; rg -c 'surfaceContainer\s*=' $PKG/ui/theme/Theme.kt
+   ```
+   期望：各 `≥ 1`
+5. **Color.kt 双重色值消除**：
+   ```bash
+   rg -o 'Color\(0xFF' $PKG/ui/theme/Color.kt | wc -l
+   ```
+   期望：`= 0`（文件已删或已清空；当前 14）
+6. **不破功能**：
+   ```bash
+   CI=1 ./run-tests.bat; echo $?
+   ```
+   期望：`0`
+
+> 豁免清单：待确认后写入本节（如 `CloudStatusBadge.kt` 的 6 处品牌色），验收 3 的期望值 = 豁免条数。
