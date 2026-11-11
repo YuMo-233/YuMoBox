@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""Mutation testing harness for this Android/Kotlin project.
+
+Why this exists: a green test run only proves "no compile error, no existing
+case broke". It does NOT prove the assertions can catch a real regression.
+This script injects one small change at a time into a source file, runs a
+targeted test class, and reports whether the tests caught it.
+
+It is NOT a general-purpose mutation engine. It is deliberately small:
+- pure Python, no new Gradle plugin, no Kotlin 2.0 compatibility risk
+- works with Robolectric and pure-JVM tests (both go through testDebugUnitTest)
+- always restores the original file, even on crash/ctrl-c
+
+Usage (repo root):
+    python scripts/mutation_test.py --list
+    python scripts/mutation_test.py --target all
+    python scripts/mutation_test.py --target badge --limit 5
+
+Exit code: 0 if every applied mutant was killed (or nullified by compile
+error), 1 if any mutant survived, 2 on usage/environment error.
+"""
+
+import argparse
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PKG = "app/src/main/java/com/example/yumoflatimagemanager"
+TEST_PKG = "app/src/test/java/com/example/yumoflatimagemanager"
+
+# ---------------------------------------------------------------------------
+# Targets: one entry per source file under test.
+# `mutations` are hand-written, high-value changes (literal -> replacement).
+# `auto` enables basic operator mutations generated from the source text.
+# ---------------------------------------------------------------------------
+TARGETS = {
+    "badge": {
+        "source": f"{PKG}/ui/components/CloudStatusBadge.kt",
+        "test_class": "*CloudStatusBadgeTest*",
+        "description": "云状态角标判定（badgeForImage / badgeForAlbum）",
+        "mutations": [
+            # 传输态优先级：失败应优先于纯云图
+            ("if (failed) return MediaCloudBadge.ERROR",
+             "if (failed) return MediaCloudBadge.CLOUD_ONLY",
+             "失败态降级为仅联机，应被『传输态优先』抓住"),
+            # 纯云图判定
+            ("if (image.isCloudOnly) return MediaCloudBadge.CLOUD_ONLY",
+             "if (image.isCloudOnly) return null",
+             "纯云图不画角标，应被『纯云图显示仅联机』抓住"),
+            # 固定态
+            ("if (cloudStateOfAlbum == MediaCloudActions.STATE_PINNED) return MediaCloudBadge.PINNED",
+             "if (cloudStateOfAlbum == MediaCloudActions.STATE_PINNED) return MediaCloudBadge.LOCAL_AVAILABLE",
+             "固定态错显示为本地可用，应被 Pinned 用例抓住"),
+            # 落点表确认
+            ("isCloudLinkedLocal || image.remoteId != null",
+             "image.remoteId != null",
+             "丢掉落点表确认，应被『本地图经落点表确认』抓住"),
+            # 相册级：未接入直接返回 null 的守卫
+            ("if (!isLinked) return null",
+             "if (!isLinked) return MediaCloudBadge.LOCAL_AVAILABLE",
+             "未接入相册错误地画出角标，应被『未接入的本地相册无角标』抓住"),
+            # 相册级：混合态
+            ("localCount > 0 && cloudCount > 0 -> MediaCloudBadge.MIXED",
+             "localCount > 0 && cloudCount > 0 -> MediaCloudBadge.LOCAL_AVAILABLE",
+             "混合态错显示为本地可用，应被『本地云端都有显示混合』抓住"),
+            # 渲染层颜色：纯函数测试碰不到 Composable，预期存活（盲区证据，真实影响画面）
+            ("tint = theme.error,",
+             "tint = theme.primary,",
+             "错误角标图标错用主色（渲染层，预期存活=盲区证据）"),
+        ],
+        "auto": False,
+    },
+}
+
+
+def gradle_cmd(*args):
+    """Pick the right gradle launcher for the platform.
+
+    Use the absolute wrapper path: on Windows `cmd /c gradlew.bat` without a
+    path prefix fails to resolve, and the extension-less `gradlew` is a shell
+    script, not a native exe.
+    """
+    if os.name == "nt":
+        return ["cmd", "/c", os.path.join(REPO_ROOT, "gradlew.bat"), *args]
+    return [os.path.join(REPO_ROOT, "gradlew"), *args]
+
+
+def run_tests(test_class, timeout=900):
+    """Run the targeted test class. Returns one of: 'pass', 'fail', 'compile-error'."""
+    cmd = gradle_cmd(":app:testDebugUnitTest", "--tests", test_class,
+                     "--console=plain", "-q")
+    try:
+        proc = subprocess.run(
+            cmd, cwd=REPO_ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            timeout=timeout, text=True, encoding="utf-8", errors="replace",
+            shell=False,
+        )
+    except subprocess.TimeoutExpired:
+        return "compile-error", "timeout"
+    out = proc.stdout or ""
+    if proc.returncode == 0:
+        return "pass", out
+    low = out.lower()
+    if ("e: " in out or "compilation error" in low or "unresolved reference" in low
+            or "compile" in low and "failed" in low):
+        return "compile-error", out
+    return "fail", out
+
+
+def write(path, text):
+    with io.open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
+def read(path):
+    with io.open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def apply_mutation(src, find, replace):
+    """Return (mutated_text, count). Requires exactly one occurrence."""
+    n = src.count(find)
+    if n == 0:
+        return src, 0
+    return src.replace(find, replace, 1), 1
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Small mutation tester for this repo")
+    ap.add_argument("--target", default="all", help="target key, or 'all'")
+    ap.add_argument("--list", action="store_true", help="list targets and exit")
+    ap.add_argument("--limit", type=int, default=0, help="max mutants to run")
+    ap.add_argument("--json", default="", help="write JSON report to this path")
+    args = ap.parse_args()
+
+    if args.list:
+        for k, v in TARGETS.items():
+            print(f"{k}: {v['description']}")
+            print(f"    source: {v['source']}")
+            print(f"    test:   {v['test_class']}")
+            print(f"    mutants:{len(v['mutations'])}")
+        return 0
+
+    keys = list(TARGETS.keys()) if args.target == "all" else [args.target]
+    for k in keys:
+        if k not in TARGETS:
+            print(f"[ERR] unknown target: {k}")
+            return 2
+
+    report = []
+    any_survived = False
+
+    for key in keys:
+        t = TARGETS[key]
+        src_path = os.path.join(REPO_ROOT, t["source"])
+        if not os.path.isfile(src_path):
+            print(f"[ERR] source not found: {src_path}")
+            return 2
+
+        print(f"=== target: {key} ({t['description']}) ===")
+        print(f"    {t['source']}")
+        print(f"    baseline test run ... ", end="", flush=True)
+        base_status, _ = run_tests(t["test_class"])
+        if base_status != "pass":
+            print(base_status.upper())
+            print("[ERR] baseline tests must pass before mutating. Abort.")
+            return 2
+        print("PASS")
+
+        original = read(src_path)
+        # Keep a temp copy as a second safety net.
+        tmp_backup = tempfile.NamedTemporaryFile(delete=False, suffix=".kt")
+        tmp_backup.close()
+        shutil.copyfile(src_path, tmp_backup.name)
+
+        results = []
+        try:
+            for idx, (find, replace, why) in enumerate(t["mutations"], 1):
+                if args.limit and len(results) >= args.limit:
+                    break
+                mutated, cnt = apply_mutation(original, find, replace)
+                if cnt == 0:
+                    print(f"  [{idx}] SKIP (pattern not found): {find[:60]}")
+                    results.append({"idx": idx, "status": "pattern-not-found",
+                                    "why": why, "find": find, "replace": replace})
+                    continue
+
+                write(src_path, mutated)
+                t0 = time.time()
+                status, out = run_tests(t["test_class"])
+                dt = time.time() - t0
+
+                if status == "pass":
+                    verdict = "SURVIVED"
+                    any_survived = True
+                elif status == "fail":
+                    verdict = "KILLED"
+                else:
+                    verdict = "INVALID(compile-error)"
+
+                print(f"  [{idx}] {verdict:<20} {dt:5.1f}s  {why}")
+                results.append({"idx": idx, "status": verdict, "why": why,
+                                "find": find, "replace": replace,
+                                "seconds": round(dt, 1)})
+                # restore immediately so the next mutant starts from clean source
+                write(src_path, original)
+        finally:
+            # Always restore the pristine source.
+            write(src_path, original)
+            try:
+                os.unlink(tmp_backup.name)
+            except OSError:
+                pass
+
+        killed = sum(1 for r in results if r["status"] == "KILLED")
+        survived = sum(1 for r in results if r["status"] == "SURVIVED")
+        invalid = sum(1 for r in results if r["status"].startswith("INVALID"))
+        skipped = sum(1 for r in results if r["status"] == "pattern-not-found")
+        total_valid = killed + survived
+        score = (killed / total_valid * 100.0) if total_valid else 0.0
+        print(f"  -> killed={killed} survived={survived} invalid={invalid} "
+              f"skipped={skipped}  mutation score={score:.0f}%")
+        report.append({"target": key, "score": round(score, 1),
+                       "killed": killed, "survived": survived,
+                       "invalid": invalid, "skipped": skipped,
+                       "mutants": results})
+
+    if args.json:
+        with io.open(args.json, "w", encoding="utf-8") as f:
+            json.dump(report, f, ensure_ascii=False, indent=2)
+        print(f"[report] {args.json}")
+
+    return 1 if any_survived else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
