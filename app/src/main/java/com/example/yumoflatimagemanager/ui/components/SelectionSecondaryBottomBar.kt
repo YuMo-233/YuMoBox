@@ -59,7 +59,7 @@ fun SelectionSecondaryBottomBar(
             val dl = dlProgress
             if (orderedSelected.any { it.isCloudOnly } || dl != null) {
                 SelectionActionButton(
-                    icon = Icons.Default.Download,
+                    icon = Icons.Filled.Download,
                     label = if (dl != null) "下载中 ${dl.first}/${dl.second}" else "下载",
                     enabled = dl == null,
                     onClick = {
@@ -75,7 +75,7 @@ fun SelectionSecondaryBottomBar(
             }
             if (releasable.isNotEmpty()) {
                 SelectionActionButton(
-                    icon = Icons.Default.CloudOff,
+                    icon = Icons.Filled.CloudOff,
                     label = "释放空间",
                     onClick = {
                         onDismiss()
@@ -86,7 +86,7 @@ fun SelectionSecondaryBottomBar(
             // ── 其余按钮靠右 ──
             // 添加水印按钮
             SelectionActionButton(
-                icon = Icons.Default.Brush,
+                icon = Icons.Filled.Brush,
                 label = "添加水印",
                 onClick = {
                     onDismiss()
@@ -95,7 +95,7 @@ fun SelectionSecondaryBottomBar(
             )
             // 临时展示按钮
             SelectionActionButton(
-                icon = Icons.Default.Visibility,
+                icon = Icons.Filled.Visibility,
                 label = "临时展示",
                 onClick = {
                     onDismiss()
@@ -105,7 +105,7 @@ fun SelectionSecondaryBottomBar(
             // 设为当前修改时间按钮（仅在存在图片多选上下文时显示）
             if (orderedImages.isNotEmpty()) {
                 SelectionActionButton(
-                    icon = Icons.Default.DateRange,
+                    icon = Icons.Filled.DateRange,
                     label = "设为当前时间",
                     onClick = {
                         showSetTimeConfirm = true

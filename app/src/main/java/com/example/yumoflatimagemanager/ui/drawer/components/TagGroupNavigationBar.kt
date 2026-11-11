@@ -164,12 +164,12 @@ fun TagGroupNavigationBar(
                 IconButton(
                     onClick = { showCreateDialog = true },
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primaryContainer)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Add,
+                        imageVector = Icons.Filled.Add,
                         contentDescription = "新建标签组",
                         tint = MaterialTheme.colorScheme.primary
                     )
@@ -178,12 +178,12 @@ fun TagGroupNavigationBar(
                 IconButton(
                     onClick = { isManagementExpanded = !isManagementExpanded },
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primaryContainer)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.ExpandMore,
+                        imageVector = Icons.Filled.ExpandMore,
                         contentDescription = if (isManagementExpanded) "收起管理" else "展开管理",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.rotate(expandButtonRotation)
@@ -223,7 +223,7 @@ fun TagGroupNavigationBar(
                             imageVector = Icons.AutoMirrored.Filled.HelpOutline,
                             contentDescription = "帮助",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                     TextButton(
@@ -710,7 +710,7 @@ private fun TagGroupCard(
 
                         if (reorderableScope != null) {
                             Icon(
-                                imageVector = Icons.Default.DragHandle,
+                                imageVector = Icons.Filled.DragHandle,
                                 contentDescription = "拖拽排序",
                                 modifier = Modifier.size(16.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
@@ -731,10 +731,10 @@ private fun TagGroupCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Check,
+                        imageVector = Icons.Filled.Check,
                         contentDescription = "已选中",
                         tint = Color.White,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }

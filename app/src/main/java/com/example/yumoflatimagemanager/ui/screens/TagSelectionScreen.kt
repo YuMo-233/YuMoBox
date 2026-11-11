@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -209,7 +210,7 @@ fun TagSelectionScreen(
                 navigationIcon = {
                     IconButton(onClick = dismissWithKeyboard) {
                         Icon(
-                            imageVector = Icons.Default.Close,
+                            imageVector = Icons.Filled.Close,
                             contentDescription = "关闭"
                         )
                     }
@@ -237,7 +238,7 @@ fun TagSelectionScreen(
                         if (searchQuery.isNotEmpty()) {
                             IconButton(onClick = { searchQuery = "" }) {
                                 Icon(
-                                    imageVector = Icons.Default.Clear,
+                                    imageVector = Icons.Filled.Clear,
                                     contentDescription = "清除搜索"
                                 )
                             }
@@ -252,7 +253,7 @@ fun TagSelectionScreen(
                     modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Add,
+                        imageVector = Icons.Filled.Add,
                         contentDescription = "创建标签"
                     )
                 }
@@ -615,9 +616,9 @@ private fun TagSelectionTreeItem(
                     if (onOpenGrid != null) {
                         IconButton(onClick = { onOpenGrid(tag.id, tag.name) }, modifier = Modifier.size(20.dp)) {
                             Icon(
-                                imageVector = Icons.Default.GridView,
+                                imageVector = Icons.Filled.GridView,
                                 contentDescription = "子标签网格选择",
-                                modifier = Modifier.size(14.dp),
+                                modifier = Modifier.size(16.dp),
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }
@@ -631,7 +632,7 @@ private fun TagSelectionTreeItem(
                             label = "arrow_rotation"
                         )
                         Icon(
-                            imageVector = Icons.Filled.KeyboardArrowRight,
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                             contentDescription = if (isExpanded) "折叠" else "展开",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.rotate(rotation)
@@ -643,9 +644,9 @@ private fun TagSelectionTreeItem(
 
                     // 标签图标与名称
                     Icon(
-                        imageVector = Icons.Default.Tag,
+                        imageVector = Icons.Filled.Tag,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(20.dp),
                         tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -817,9 +818,9 @@ private fun TagSelectionLeafItem(
     ) {
         Spacer(modifier = Modifier.width(20.dp))
         Icon(
-            imageVector = Icons.Default.Tag,
+            imageVector = Icons.Filled.Tag,
             contentDescription = null,
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(20.dp),
             tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.width(8.dp))
@@ -925,9 +926,9 @@ private fun TagSelectionTreeItemWithGrayText(
                     if (onOpenGrid != null) {
                         IconButton(onClick = { onOpenGrid(tag.id, tag.name) }, modifier = Modifier.size(20.dp)) {
                             Icon(
-                                imageVector = Icons.Default.GridView,
+                                imageVector = Icons.Filled.GridView,
                                 contentDescription = "子标签网格选择",
-                                modifier = Modifier.size(14.dp),
+                                modifier = Modifier.size(16.dp),
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }
@@ -941,7 +942,7 @@ private fun TagSelectionTreeItemWithGrayText(
                             label = "arrow_rotation"
                         )
                         Icon(
-                            imageVector = Icons.Filled.KeyboardArrowRight,
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                             contentDescription = if (isExpanded) "折叠" else "展开",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f), // 灰色
                             modifier = Modifier.rotate(rotation)
@@ -953,9 +954,9 @@ private fun TagSelectionTreeItemWithGrayText(
 
                 // 标签图标与名称（灰色）
                 Icon(
-                    imageVector = Icons.Default.Tag,
+                    imageVector = Icons.Filled.Tag,
                     contentDescription = null,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(20.dp),
                     tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f) // 灰色
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -1132,9 +1133,9 @@ private fun TagSelectionLeafItemWithGrayText(
         ) {
             Spacer(modifier = Modifier.width(20.dp))
             Icon(
-                imageVector = Icons.Default.Tag,
+                imageVector = Icons.Filled.Tag,
                 contentDescription = null,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(20.dp),
                 tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f) // 灰色
             )
             Spacer(modifier = Modifier.width(8.dp))

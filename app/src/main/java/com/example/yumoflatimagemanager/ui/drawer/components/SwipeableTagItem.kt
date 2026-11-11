@@ -95,7 +95,7 @@ fun SwipeToDeleteTagItem(
                     }
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Delete,
+                        imageVector = Icons.Filled.Delete,
                         contentDescription = "删除",
                         tint = Color.White
                     )

@@ -106,7 +106,7 @@ fun ExpandableSearchButton(
                     placeholder = { Text("搜索标签...") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = "搜索") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "搜索") },
                 shape = RoundedCornerShape(20.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = MaterialTheme.colorScheme.primary,
@@ -122,7 +122,7 @@ fun ExpandableSearchButton(
             }
         ) {
             Icon(
-                imageVector = Icons.Default.Search,
+                imageVector = Icons.Filled.Search,
                 contentDescription = if (isExpanded) "关闭搜索" else "搜索标签"
             )
         }

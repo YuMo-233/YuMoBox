@@ -119,9 +119,9 @@ fun TagItem(
                         modifier = Modifier.size(20.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.GridView,
+                            imageVector = Icons.Filled.GridView,
                             contentDescription = "子标签相册",
-                            modifier = Modifier.size(14.dp),
+                            modifier = Modifier.size(16.dp),
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
@@ -164,7 +164,7 @@ fun TagItem(
                     when (reorderableScope) {
                         is ReorderableCollectionItemScope -> {
                             Icon(
-                                imageVector = Icons.Default.DragIndicator,
+                                imageVector = Icons.Filled.DragIndicator,
                                 contentDescription = "拖拽排序",
                                 modifier = with(reorderableScope) {
                                     Modifier
@@ -177,7 +177,7 @@ fun TagItem(
                         }
                         is ReorderableListItemScope -> {
                             Icon(
-                                imageVector = Icons.Default.DragIndicator,
+                                imageVector = Icons.Filled.DragIndicator,
                                 contentDescription = "拖拽排序",
                                 modifier = with(reorderableScope) {
                                     Modifier
@@ -260,14 +260,14 @@ fun TagItem(
                 
                 if (isExcluded) {
                     Icon(
-                        imageVector = Icons.Default.Close,
+                        imageVector = Icons.Filled.Close,
                         contentDescription = "已排除",
                         tint = StatusColors.Danger,
                         modifier = Modifier.size(16.dp)
                     )
                 } else if (isActive) {
                     Icon(
-                        imageVector = Icons.Default.Check,
+                        imageVector = Icons.Filled.Check,
                         contentDescription = "已激活",
                         tint = StatusColors.Active,
                         modifier = Modifier.size(16.dp)
@@ -393,7 +393,7 @@ fun ReferencedTagTreeItem(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = Icons.Default.Tag,
+                imageVector = Icons.Filled.Tag,
                 contentDescription = null,
                 modifier = Modifier.size(12.dp),
                 tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
@@ -473,7 +473,7 @@ fun SwipeToRemoveReferenceItem(
                     reset()
                 }) {
                     Icon(
-                        imageVector = Icons.Default.Delete,
+                        imageVector = Icons.Filled.Delete,
                         contentDescription = "移除引用",
                         tint = Color.White
                     )

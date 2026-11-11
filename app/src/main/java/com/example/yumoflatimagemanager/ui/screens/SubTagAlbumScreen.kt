@@ -176,7 +176,7 @@ fun SubTagAlbumScreen(
                         navigationIcon = {
                             IconButton(onClick = onDismiss) {
                                 Icon(
-                                    imageVector = Icons.Default.Close,
+                                    imageVector = Icons.Filled.Close,
                                     contentDescription = "关闭"
                                 )
                             }
@@ -184,10 +184,10 @@ fun SubTagAlbumScreen(
                         title = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
-                                    imageVector = Icons.Default.Dashboard,
+                                    imageVector = Icons.Filled.Dashboard,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
@@ -479,7 +479,7 @@ private fun SubTagAlbumCard(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Dashboard,
+                            imageVector = Icons.Filled.Dashboard,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
                             modifier = Modifier.size(32.dp)
@@ -505,7 +505,7 @@ private fun SubTagAlbumCard(
                         if (hasGrandChildren) {
                             IconButton(
                                 onClick = onGridClick,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,

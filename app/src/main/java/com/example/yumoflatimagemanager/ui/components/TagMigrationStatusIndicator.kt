@@ -79,7 +79,7 @@ private fun MigrationNotStartedIndicator(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            imageVector = Icons.Default.Info,
+            imageVector = Icons.Filled.Info,
             contentDescription = "需要迁移",
             tint = StatusColors.Warning, // 橙色
             modifier = Modifier.size(20.dp)
@@ -160,7 +160,7 @@ private fun MigrationCompletedIndicator(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            imageVector = Icons.Default.CheckCircle,
+            imageVector = Icons.Filled.CheckCircle,
             contentDescription = "迁移完成",
             tint = StatusColors.Success, // 绿色
             modifier = Modifier.size(20.dp)
@@ -193,7 +193,7 @@ private fun MigrationFailedIndicator(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            imageVector = Icons.Default.Error,
+            imageVector = Icons.Filled.Error,
             contentDescription = if (isPartialSuccess) "部分失败" else "迁移失败",
             tint = StatusColors.Danger, // 红色
             modifier = Modifier.size(20.dp)
@@ -247,7 +247,7 @@ fun MigrationInfoDialog(
     AlertDialog(
         icon = {
             Icon(
-                imageVector = Icons.Default.Warning,
+                imageVector = Icons.Filled.Warning,
                 contentDescription = "迁移提示"
             )
         },

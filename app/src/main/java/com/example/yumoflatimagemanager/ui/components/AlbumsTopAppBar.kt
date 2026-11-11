@@ -98,7 +98,7 @@ fun AlbumsTopAppBar(
             } else {
                 IconButton(onClick = { viewModel.toggleSelectionMode() }) {
                     Icon(
-                        imageVector = Icons.Default.Check,
+                        imageVector = Icons.Filled.Check,
                         contentDescription = "选择",
                         tint = animatedContentColor
                     )

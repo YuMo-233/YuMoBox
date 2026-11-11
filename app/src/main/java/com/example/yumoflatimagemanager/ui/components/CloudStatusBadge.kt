@@ -146,15 +146,15 @@ fun CloudStatusBadge(
     val isError = badge == MediaCloudBadge.ERROR
     // 右下标记：本地可用→对钩；已固定→图钉；仅联机→无
     val markerIcon = when (badge) {
-        MediaCloudBadge.LOCAL_AVAILABLE -> Icons.Default.Check
-        MediaCloudBadge.PINNED -> Icons.Default.PushPin
+        MediaCloudBadge.LOCAL_AVAILABLE -> Icons.Filled.Check
+        MediaCloudBadge.PINNED -> Icons.Filled.PushPin
         else -> null
     }
 
     Box(modifier = modifier.size(sizeDp.dp)) {
         if (isError) {
             Icon(
-                imageVector = Icons.Default.Close,
+                imageVector = Icons.Filled.Close,
                 contentDescription = "云状态:$badge",
                 tint = theme.error,
                 modifier = Modifier.align(Alignment.Center).size((sizeDp - 2).dp)
@@ -162,14 +162,14 @@ fun CloudStatusBadge(
         } else {
             // 云朵：描边层（满尺寸）+ 填充层（内缩 1.dp）→ 露边 = 细描边
             Icon(
-                imageVector = if (badge == MediaCloudBadge.SYNCING) Icons.Default.CloudSync
+                imageVector = if (badge == MediaCloudBadge.SYNCING) Icons.Filled.CloudSync
                 else CustomIcons.CloudFill,
                 contentDescription = "云状态:$badge",
                 tint = strokeColor,
                 modifier = Modifier.matchParentSize()
             )
             Icon(
-                imageVector = if (badge == MediaCloudBadge.SYNCING) Icons.Default.CloudSync
+                imageVector = if (badge == MediaCloudBadge.SYNCING) Icons.Filled.CloudSync
                 else CustomIcons.CloudFill,
                 contentDescription = null,
                 tint = CloudFillColor,

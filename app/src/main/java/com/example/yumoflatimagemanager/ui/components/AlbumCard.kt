@@ -215,10 +215,10 @@ fun AlbumCard(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            Icons.Default.Check,
+                            Icons.Filled.Check,
                             contentDescription = "已选中",
                             tint = Color.White,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }

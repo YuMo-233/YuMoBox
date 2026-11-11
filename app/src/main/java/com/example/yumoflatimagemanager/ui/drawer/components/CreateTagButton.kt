@@ -28,7 +28,7 @@ fun CreateTagButton(
             containerColor = MaterialTheme.colorScheme.primary
         )
     ) {
-        Icon(Icons.Default.Add, contentDescription = "添加")
+        Icon(Icons.Filled.Add, contentDescription = "添加")
         Spacer(modifier = Modifier.width(8.dp))
         Text("创建新标签")
     }

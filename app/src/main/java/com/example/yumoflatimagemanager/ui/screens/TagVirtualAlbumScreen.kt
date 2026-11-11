@@ -280,7 +280,7 @@ fun TagVirtualAlbumScreen(
                         // 非只读且非选择模式：选择入口
                         if (!readOnly) {
                             IconButton(onClick = { selectionManager.toggleSelectionMode() }) {
-                                Icon(Icons.Default.Check, contentDescription = "选择", tint = contentColor)
+                                Icon(Icons.Filled.Check, contentDescription = "选择", tint = contentColor)
                             }
                         }
                         AppBarMenuHelper.SortMenuButton(
@@ -291,7 +291,7 @@ fun TagVirtualAlbumScreen(
                         )
                         Box {
                             IconButton(onClick = { showMoreMenu = true }) {
-                                Icon(Icons.Default.MoreVert, contentDescription = "更多", tint = contentColor)
+                                Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = contentColor)
                             }
                             DropdownMenu(
                                 expanded = showMoreMenu,
@@ -319,7 +319,7 @@ fun TagVirtualAlbumScreen(
                                                     modifier = Modifier.size(20.dp)
                                                 ) {
                                                     Icon(
-                                                        Icons.Default.Help,
+                                                        Icons.Filled.Help,
                                                         contentDescription = "安全模式说明",
                                                         modifier = Modifier.size(16.dp),
                                                         tint = MaterialTheme.colorScheme.onSurfaceVariant

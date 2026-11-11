@@ -8,7 +8,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -132,7 +132,7 @@ fun TagSelectionDialog(
                             if (searchQuery.isNotEmpty()) {
                                 IconButton(onClick = { searchQuery = "" }) {
                                     Icon(
-                                        imageVector = Icons.Default.Clear,
+                                        imageVector = Icons.Filled.Clear,
                                         contentDescription = "清除搜索"
                                     )
                                 }
@@ -147,7 +147,7 @@ fun TagSelectionDialog(
                         modifier = Modifier.size(40.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Add,
+                            imageVector = Icons.Filled.Add,
                             contentDescription = "创建标签"
                         )
                     }
@@ -391,7 +391,7 @@ private fun TagSelectionItem(
         ) {
             // 标签图标
             Icon(
-                imageVector = Icons.Default.Tag,
+                imageVector = Icons.Filled.Tag,
                 contentDescription = "标签",
                 modifier = Modifier.size(20.dp),
                 tint = if (isSelected) {
@@ -435,7 +435,7 @@ private fun TagSelectionItem(
             if (isSelected) {
                 Spacer(modifier = Modifier.width(8.dp))
                 Icon(
-                    imageVector = Icons.Default.Check,
+                    imageVector = Icons.Filled.Check,
                     contentDescription = "已选中",
                     modifier = Modifier.size(16.dp),
                     tint = MaterialTheme.colorScheme.primary
@@ -489,7 +489,7 @@ private fun TagSelectionTreeItem(
             if (hasChildren) {
                 IconButton(onClick = { onToggleExpand(tag.id) }, modifier = Modifier.size(20.dp)) {
                     Icon(
-                        imageVector = if (isExpanded) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight,
+                        imageVector = if (isExpanded) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = if (isExpanded) "折叠" else "展开",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -500,9 +500,9 @@ private fun TagSelectionTreeItem(
 
             // 标签图标与名称
             Icon(
-                imageVector = Icons.Default.Tag,
+                imageVector = Icons.Filled.Tag,
                 contentDescription = null,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(20.dp),
                 tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.width(8.dp))
@@ -532,7 +532,7 @@ private fun TagSelectionTreeItem(
             if (isSelected) {
                 Spacer(modifier = Modifier.width(6.dp))
                 Icon(
-                    imageVector = Icons.Default.Check,
+                    imageVector = Icons.Filled.Check,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
                     tint = MaterialTheme.colorScheme.primary
@@ -643,9 +643,9 @@ private fun TagSelectionLeafItem(
         ) {
             Spacer(modifier = Modifier.width(20.dp))
             Icon(
-                imageVector = Icons.Default.Tag,
+                imageVector = Icons.Filled.Tag,
                 contentDescription = null,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(20.dp),
                 tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.width(8.dp))
@@ -665,7 +665,7 @@ private fun TagSelectionLeafItem(
             }
             if (isSelected) {
                 Spacer(modifier = Modifier.width(6.dp))
-                Icon(imageVector = Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                Icon(imageVector = Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
             }
         }
     }

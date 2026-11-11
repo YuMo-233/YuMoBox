@@ -129,7 +129,7 @@ fun AlbumDetailTopAppBar(
                     // 修改为方块勾图标表示多选功能
                     IconButton(onClick = { viewModel.toggleSelectionMode() }) {
                         Icon(
-                            imageVector = Icons.Default.Check,
+                            imageVector = Icons.Filled.Check,
                             contentDescription = "选择",
                             tint = contentColor
                         )

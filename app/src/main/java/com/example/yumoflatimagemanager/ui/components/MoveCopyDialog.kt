@@ -75,7 +75,7 @@ fun MoveCopyDialog(
                 
                 // 操作选项
                 MoveCopyOption(
-                    icon = Icons.Default.DriveFileMove,
+                    icon = Icons.Filled.DriveFileMove,
                     title = "移动",
                     description = "将文件移动到目标相册（原位置删除）",
                     onClick = onMove
@@ -84,7 +84,7 @@ fun MoveCopyDialog(
                 Spacer(modifier = Modifier.height(12.dp))
                 
                 MoveCopyOption(
-                    icon = Icons.Default.ContentCopy,
+                    icon = Icons.Filled.ContentCopy,
                     title = "复制",
                     description = "将文件复制到目标相册（原位置保留）",
                     onClick = onCopy
@@ -171,7 +171,7 @@ private fun MoveCopyOption(
             
             // 箭头
             Icon(
-                imageVector = Icons.Default.ChevronRight,
+                imageVector = Icons.Filled.ChevronRight,
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant

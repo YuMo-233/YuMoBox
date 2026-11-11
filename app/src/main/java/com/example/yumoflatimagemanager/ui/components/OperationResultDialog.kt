@@ -36,7 +36,7 @@ fun OperationResultDialog(
         onDismissRequest = onDismiss,
         icon = {
             Icon(
-                imageVector = if (result.success) Icons.Default.CheckCircle else Icons.Default.Error,
+                imageVector = if (result.success) Icons.Filled.CheckCircle else Icons.Filled.Error,
                 contentDescription = null,
                 tint = if (result.success) StatusColors.Success else StatusColors.Danger
             )

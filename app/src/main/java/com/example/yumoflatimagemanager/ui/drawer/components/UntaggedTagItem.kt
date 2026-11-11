@@ -100,14 +100,14 @@ fun UntaggedTagItem(
         // 激活状态图标
         if (isExcluded) {
             Icon(
-                imageVector = Icons.Default.Close,
+                imageVector = Icons.Filled.Close,
                 contentDescription = "已排除",
                 tint = StatusColors.Danger,
                 modifier = Modifier.size(16.dp)
             )
         } else if (isActive) {
             Icon(
-                imageVector = Icons.Default.Check,
+                imageVector = Icons.Filled.Check,
                 contentDescription = "已激活",
                 tint = StatusColors.Active,
                 modifier = Modifier.size(16.dp)

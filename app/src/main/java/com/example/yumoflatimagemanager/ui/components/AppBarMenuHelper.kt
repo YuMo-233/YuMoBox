@@ -308,7 +308,7 @@ object AppBarMenuHelper {
         Box {
             IconButton(onClick = { showMoreMenu = true }) {
                 Icon(
-                    imageVector = Icons.Default.MoreVert,
+                    imageVector = Icons.Filled.MoreVert,
                     contentDescription = "更多",
                     tint = contentColor
                 )
@@ -335,7 +335,7 @@ object AppBarMenuHelper {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("安全模式")
                             Icon(
-                                imageVector = Icons.Default.Help,
+                                imageVector = Icons.Filled.Help,
                                 contentDescription = "安全模式说明",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp).padding(start = 4.dp)

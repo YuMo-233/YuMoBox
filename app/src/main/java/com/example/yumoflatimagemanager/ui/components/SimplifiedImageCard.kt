@@ -371,7 +371,7 @@ fun SimplifiedImageCard(
                     imageVector = Icons.AutoMirrored.Filled.Reply,
                     contentDescription = "已移动",
                     tint = Color.White,
-                    modifier = Modifier.size(14.dp)
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
@@ -621,7 +621,7 @@ private fun LoadingPlaceholder() {
         contentAlignment = Alignment.Center
     ) {
         Icon(
-            imageVector = Icons.Default.VideoFile,
+            imageVector = Icons.Filled.VideoFile,
             contentDescription = "加载中",
             modifier = Modifier.size(20.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)

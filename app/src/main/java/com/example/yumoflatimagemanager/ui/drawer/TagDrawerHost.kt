@@ -55,7 +55,7 @@ fun TagDrawerHost(
                 contentColor = MaterialTheme.colorScheme.onSurface
             ) {
                 Icon(
-                    imageVector = Icons.Default.Menu,
+                    imageVector = Icons.Filled.Menu,
                     contentDescription = "标签抽屉",
                     modifier = Modifier.size(24.dp)
                 )

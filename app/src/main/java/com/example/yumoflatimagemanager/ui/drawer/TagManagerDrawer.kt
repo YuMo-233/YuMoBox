@@ -369,7 +369,7 @@ private fun TagManagerContent(
                         if (searchQuery.isNotEmpty()) {
                             IconButton(onClick = { searchQuery = "" }) {
                                 Icon(
-                                    imageVector = Icons.Default.Clear,
+                                    imageVector = Icons.Filled.Clear,
                                     contentDescription = "清除搜索"
                                 )
                             }
@@ -384,7 +384,7 @@ private fun TagManagerContent(
                     modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Add,
+                        imageVector = Icons.Filled.Add,
                         contentDescription = "创建标签"
                     )
                 }

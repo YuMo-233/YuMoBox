@@ -5,7 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.platform.LocalUriHandler
@@ -53,7 +53,7 @@ fun AboutScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
             title = { Text(text = "关于") },
             navigationIcon = {
                 IconButton(onClick = { viewModel.navigateToAlbums() }) {
-                    Icon(imageVector = Icons.Default.ArrowBack, contentDescription = "返回")
+                    Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                 }
             },
             colors = TopAppBarDefaults.topAppBarColors(

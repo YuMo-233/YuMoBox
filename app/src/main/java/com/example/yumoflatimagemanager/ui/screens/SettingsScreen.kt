@@ -22,7 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -75,7 +75,7 @@ fun SettingsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = { viewModel.navigateToAlbums() }) {
-                    Icon(imageVector = Icons.Default.ArrowBack, contentDescription = "返回")
+                    Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                 }
 
                 Spacer(modifier = Modifier.width(8.dp))
@@ -204,7 +204,7 @@ private fun RandomSortConfigSection(viewModel: MainViewModel) {
                 modifier = Modifier.weight(1f)
             )
             Icon(
-                imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
                 contentDescription = if (expanded) "收起" else "展开"
             )
         }
@@ -300,9 +300,9 @@ private fun RandomSortConfigSection(viewModel: MainViewModel) {
                 shape = MaterialTheme.shapes.medium
             ) {
                 Icon(
-                    Icons.Default.Refresh,
+                    Icons.Filled.Refresh,
                     contentDescription = null,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("重新随机排序")
@@ -527,7 +527,7 @@ private fun ThemeSection(viewModel: MainViewModel) {
                         if (isSelected) {
                             Spacer(modifier = Modifier.height(4.dp))
                             Icon(
-                                imageVector = Icons.Default.Check,
+                                imageVector = Icons.Filled.Check,
                                 contentDescription = "当前主题",
                                 tint = preset.accentColor,
                                 modifier = Modifier.size(16.dp)
@@ -794,7 +794,7 @@ private fun MicrosoftAuthSection() {
                                             imageVector = Icons.Filled.Warning,
                                             contentDescription = "刷新失败",
                                             tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(14.dp)
+                                            modifier = Modifier.size(16.dp)
                                         )
                                     }
                                 }
@@ -932,7 +932,7 @@ private fun CloudSyncSection(viewModel: MainViewModel) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(20.dp),
                         strokeWidth = 2.dp
                     )
                     Spacer(modifier = Modifier.width(8.dp))

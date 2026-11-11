@@ -195,7 +195,7 @@ private fun MoreToggleButton(
     onClick: () -> Unit
 ) {
     SelectionActionButton(
-        icon = if (expanded) Icons.Default.Close else Icons.Filled.MoreVert,
+        icon = if (expanded) Icons.Filled.Close else Icons.Filled.MoreVert,
         label = "更多",
         onClick = onClick
     )

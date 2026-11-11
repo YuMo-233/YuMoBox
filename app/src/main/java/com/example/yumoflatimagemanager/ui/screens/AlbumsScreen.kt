@@ -209,10 +209,10 @@ fun AlbumsScreen(
                         modifier = Modifier.padding(bottom = 12.dp, top = 8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Dashboard,
+                            imageVector = Icons.Filled.Dashboard,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
@@ -243,10 +243,10 @@ fun AlbumsScreen(
                         modifier = Modifier.padding(bottom = 12.dp, top = 24.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Image,
+                            imageVector = Icons.Filled.Image,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
@@ -316,7 +316,7 @@ fun AlbumsScreen(
                         ) {
                             if (anyLinked && !attaching) {
                                 SelectionActionButton(
-                                    icon = Icons.Default.CloudOff,
+                                    icon = Icons.Filled.CloudOff,
                                     label = "取消接入",
                                     compact = true,
                                     onClick = {
@@ -326,7 +326,7 @@ fun AlbumsScreen(
                                 )
                             } else {
                                 SelectionActionButton(
-                                    icon = Icons.Default.CloudUpload,
+                                    icon = Icons.Filled.CloudUpload,
                                     label = if (progress != null) {
                                         "接入中 ${progress.first}/${progress.second}"
                                     } else "接入云端",
@@ -351,7 +351,7 @@ fun AlbumsScreen(
                                 }
                                 if (anyPinned) {
                                     SelectionActionButton(
-                                        icon = Icons.Default.PushPin,
+                                        icon = Icons.Filled.PushPin,
                                         label = "取消固定",
                                         compact = true,
                                         onClick = {
@@ -361,7 +361,7 @@ fun AlbumsScreen(
                                     )
                                 } else {
                                     SelectionActionButton(
-                                        icon = Icons.Default.PushPin,
+                                        icon = Icons.Filled.PushPin,
                                         label = "固定到设备",
                                         compact = true,
                                         onClick = {
@@ -371,7 +371,7 @@ fun AlbumsScreen(
                                     )
                                 }
                                 SelectionActionButton(
-                                    icon = Icons.Default.CloudDownload,
+                                    icon = Icons.Filled.CloudDownload,
                                     label = "释放空间",
                                     compact = true,
                                     onClick = {
