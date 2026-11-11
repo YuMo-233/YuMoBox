@@ -227,8 +227,9 @@ object AppBarMenuHelper {
                     onClick = {
                         // 已处于随机排序时再点无动作（避免误触反复打乱）
                         if (currentSortConfig.type != SortType.RANDOM) {
-                            // 直接采用设置页的全局随机配置（含模式），作为该相册的随机快照
-                            val globalRandomConfig = com.example.yumoflatimagemanager.data.ConfigManager.readAlbumConfig().randomConfig ?: RandomConfig()
+                            // 采用设置页的全局随机配置（含模式）作为该相册的随机快照；
+                            // 由 ViewModel 读取，菜单本身不碰全局配置（见 appbar-menu-structure）
+                            val globalRandomConfig = viewModel.currentRandomConfig()
                             val newConfig = SortConfig(SortType.RANDOM, currentSortConfig.direction, globalRandomConfig)
                             if (onSortChange != null) onSortChange(newConfig) else currentAlbum?.let { viewModel.updateAlbumSortConfig(it, newConfig) }
                             val modeName = if (globalRandomConfig.mode == RandomMode.RELEVANCE_RANDOM) "时间相关性随机" else "完全随机"
@@ -329,6 +330,9 @@ object AppBarMenuHelper {
                     }
                 )
                 
+                // 分组分隔：视图（网格列数）｜ 安全（安全模式）
+                HorizontalDivider()
+
                 // 添加安全模式开关菜单项
                 DropdownMenuItem(
                     text = {
@@ -379,6 +383,9 @@ object AppBarMenuHelper {
                     }
                 )
                 
+                // 分组分隔：安全（安全模式）｜ 其他（设置/关于等）
+                HorizontalDivider()
+
                 // 添加自定义菜单项；在遇到“关于”时，先插入“设置”项以保证设置位于关于上方
                 for (item in customMenuItems) {
                     if (item.label == "关于") {
@@ -404,74 +411,20 @@ object AppBarMenuHelper {
         
         // 网格列数调整对话框（主页面和相册详情页都支持）
         if (showGridColumnsDialog) {
-            val orientationText = when (orientation) {
-                Configuration.ORIENTATION_LANDSCAPE -> "横屏"
-                else -> "竖屏"
-            }
-            val dialogTitle = if (isInAlbumDetail) {
-                "调整网格列数（$orientationText）"
-            } else {
-                "调整相册列表网格列数（$orientationText）"
-            }
-            
-            AlertDialog(
-                onDismissRequest = { showGridColumnsDialog = false },
-                title = { Text(dialogTitle) },
-                text = {
-                    Column(
-                        modifier = Modifier.padding(vertical = 8.dp)
-                    ) {
-                        Text(
-                            text = "当前选择: $currentGridColumns 列",
-                            style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.padding(bottom = 16.dp)
-                        )
-                        
-                        // 使用真正的Slider组件
-                        Slider(
-                            value = currentGridColumns.toFloat(),
-                            onValueChange = { newValue ->
-                                currentGridColumns = newValue.toInt().coerceIn(2, 8)
-                            },
-                            valueRange = 2f..8f,
-                            steps = 5, // 2,3,4,5,6,7,8 共6个值，5个间隔
-                            modifier = Modifier.padding(horizontal = 8.dp)
-                        )
-                        
-                        // 显示数值标签
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("2", style = MaterialTheme.typography.bodySmall)
-                            Text("8", style = MaterialTheme.typography.bodySmall)
+            // 收敛到 GridColumnSizeDialog（唯一网格列数实现，已有单测与截图基线）
+            GridColumnSizeDialog(
+                currentColumns = currentGridColumns,
+                onConfirm = { columns ->
+                    if (isInAlbumDetail) {
+                        viewModel.selectedAlbum?.let { album ->
+                            viewModel.updateAlbumGridColumns(album, columns)
                         }
+                    } else {
+                        viewModel.updateAlbumsGridColumns(columns)
                     }
+                    showGridColumnsDialog = false
                 },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            if (isInAlbumDetail) {
-                                viewModel.selectedAlbum?.let { album ->
-                                    viewModel.updateAlbumGridColumns(album, currentGridColumns)
-                                }
-                            } else {
-                                viewModel.updateAlbumsGridColumns(currentGridColumns)
-                            }
-                            showGridColumnsDialog = false
-                        }
-                    ) {
-                        Text("确定")
-                    }
-                },
-                dismissButton = {
-                    TextButton(
-                        onClick = { showGridColumnsDialog = false }
-                    ) {
-                        Text("取消")
-                    }
-                },
-                properties = DialogProperties()
+                onCancel = { showGridColumnsDialog = false }
             )
         }
 

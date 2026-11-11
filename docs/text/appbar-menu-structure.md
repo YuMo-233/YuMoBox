@@ -51,9 +51,15 @@ android.widget.Toast.makeText(context, "随机排序（$modeName）", ...).show(
    期望：`≥ 1`（当前 0）
 3. **网格列数实现收敛为一套**：
    ```bash
-   rg -l 'steps\s*=\s*[56]|GridColumnSize' $PKG/ui | wc -l
+   rg -n 'steps\s*=\s*[56]' $PKG/ui | wc -l
    ```
-   期望：确认后 `= 1`
+   期望：`= 0`（原先 AppBarMenuHelper 与 TagVirtualAlbumScreen 各自手写 Slider 的 steps 已删除）
+
+   > **口径修正（2026-11-11 实测）**：原命令 `rg -l 'steps=..|GridColumnSize'` 数的是
+   > 「文件名里提到 GridColumnSize」，定义文件 + 2 个调用方必然 = 3，无法等于 1。
+   > 正确判据是「还有几套**手写实现**」：现在唯一实现是 `GridColumnSizeDialog`，
+   > 其余两处改为调用它，不再各自写 Slider，故用「残留手写 steps」= 0 判定。
+   > 若仍要按原口径看：`rg -l 'GridColumnSize' $PKG/ui` = 3（1 定义 + 2 调用），属预期。
 4. **不破功能**：
    ```bash
    CI=1 ./run-tests.bat; echo $?

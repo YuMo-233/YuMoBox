@@ -493,6 +493,9 @@ class MainViewModel private constructor(
     fun updateMainAlbumsSortConfig(sortConfig: SortConfig) = albumMetaManager.updateMainAlbumsSortConfig(sortConfig)
     fun updateAlbumsSortConfig(sortConfig: SortConfig) = albumMetaManager.updateAlbumsSortConfig(sortConfig)
     fun updateAlbumGridColumns(album: Album, columns: Int) = albumMetaManager.updateAlbumGridColumns(album, columns)
+    /** 当前全局随机排序配置（设置页维护）。排序菜单只读取它，不写全局配置。 */
+    fun currentRandomConfig(): com.example.yumoflatimagemanager.data.RandomConfig =
+        ConfigManager.readAlbumConfig().randomConfig ?: com.example.yumoflatimagemanager.data.RandomConfig()
     fun updateAlbumsGridColumns(columns: Int) = albumMetaManager.updateAlbumsGridColumns(columns)
     
     /**

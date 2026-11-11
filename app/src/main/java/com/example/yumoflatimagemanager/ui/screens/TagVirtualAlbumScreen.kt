@@ -32,6 +32,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import com.example.yumoflatimagemanager.ui.components.GridColumnSizeDialog
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.ConfigManager
@@ -375,47 +376,25 @@ fun TagVirtualAlbumScreen(
         }
 
         if (showGridDialog) {
-            AlertDialog(
-                onDismissRequest = { showGridDialog = false },
-                title = {
-                    Text(
-                        if (orientation == Configuration.ORIENTATION_LANDSCAPE) "调整网格列数（横屏）" else "调整网格列数（竖屏）"
-                    )
-                },
-                text = {
-                    Column {
-                        Text("当前列数: $gridColumns")
-                        Slider(
-                            value = gridColumns.toFloat(),
-                            onValueChange = { gridColumns = it.toInt() },
-                            valueRange = 2f..8f,
-                            steps = 6
-                        )
+            // 收敛到 GridColumnSizeDialog（唯一网格列数实现）
+            GridColumnSizeDialog(
+                currentColumns = gridColumns,
+                onConfirm = { columns ->
+                    gridColumns = columns
+                    val config = ConfigManager.readAlbumConfig()
+                    val orientationColumns = config.gridColumns.getOrPut(albumId) {
+                        com.example.yumoflatimagemanager.data.OrientationGridColumns()
                     }
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        val config = ConfigManager.readAlbumConfig()
-                        val orientationColumns = config.gridColumns.getOrPut(albumId) {
-                            com.example.yumoflatimagemanager.data.OrientationGridColumns()
-                        }
-                        if (orientation == Configuration.ORIENTATION_LANDSCAPE) {
-                            orientationColumns.landscape = gridColumns
-                        } else {
-                            orientationColumns.portrait = gridColumns
-                        }
-                        config.gridColumns[albumId] = orientationColumns
-                        ConfigManager.writeAlbumConfig(config)
-                        showGridDialog = false
-                    }) {
-                        Text("确定")
+                    if (orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                        orientationColumns.landscape = columns
+                    } else {
+                        orientationColumns.portrait = columns
                     }
+                    config.gridColumns[albumId] = orientationColumns
+                    ConfigManager.writeAlbumConfig(config)
+                    showGridDialog = false
                 },
-                dismissButton = {
-                    TextButton(onClick = { showGridDialog = false }) {
-                        Text("取消")
-                    }
-                }
+                onCancel = { showGridDialog = false }
             )
         }
     }
