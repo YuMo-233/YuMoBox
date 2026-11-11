@@ -23,6 +23,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import android.content.res.Configuration
+import com.example.yumoflatimagemanager.ui.theme.Elevation
 import com.example.yumoflatimagemanager.ui.theme.Radius
 import com.example.yumoflatimagemanager.ui.theme.Spacing
 import com.example.yumoflatimagemanager.MainViewModel
@@ -292,7 +293,7 @@ fun AlbumsScreen(
                     modifier = panelModifier.padding(horizontal = 24.dp),
                     shape = RoundedCornerShape(Radius.lg),
                     color = MaterialTheme.colorScheme.surface,
-                    shadowElevation = 14.dp
+                    shadowElevation = Elevation.Overlay
                 ) {
                     // 浮层只放**云相关动作**（接入/取消接入、固定到设备、释放空间）一行。
                     // 「删除/重命名/设为私密」底栏已有，不在此重复。

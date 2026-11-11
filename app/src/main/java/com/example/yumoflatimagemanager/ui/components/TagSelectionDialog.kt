@@ -1,5 +1,6 @@
 package com.example.yumoflatimagemanager.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -20,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import com.example.yumoflatimagemanager.ui.theme.Elevation
 import com.example.yumoflatimagemanager.ui.theme.Spacing
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagEntity
@@ -380,7 +382,10 @@ private fun TagSelectionItem(
         } else {
             MaterialTheme.colorScheme.surface
         },
-        tonalElevation = if (isSelected) 2.dp else 0.dp,
+        tonalElevation = Elevation.Flat,
+        border = if (isSelected) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+        } else null,
         onClick = onClick
     ) {
         Row(
@@ -476,7 +481,9 @@ private fun TagSelectionTreeItem(
             .padding(start = (level * 16).dp, bottom = 4.dp),
         shape = MaterialTheme.shapes.small,
         color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-        tonalElevation = if (isSelected) 2.dp else 0.dp,
+        // 选中改用边框表达，不再用 elevation 浮起（与 TagGroupNavigationBar 一致）
+        tonalElevation = Elevation.Flat,
+        border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
         onClick = { onSelect(tag.id) }
     ) {
         Row(
@@ -632,7 +639,9 @@ private fun TagSelectionLeafItem(
             .padding(start = (level * 16).dp, bottom = 4.dp),
         shape = MaterialTheme.shapes.small,
         color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-        tonalElevation = if (isSelected) 2.dp else 0.dp,
+        // 选中改用边框表达，不再用 elevation 浮起（与 TagGroupNavigationBar 一致）
+        tonalElevation = Elevation.Flat,
+        border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
         onClick = { onSelect(tag.id) }
     ) {
         Row(

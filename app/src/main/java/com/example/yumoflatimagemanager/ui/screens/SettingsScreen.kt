@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.yumoflatimagemanager.ui.theme.Elevation
 import com.example.yumoflatimagemanager.ui.theme.Spacing
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
@@ -482,7 +483,7 @@ private fun ThemeSection(viewModel: MainViewModel) {
                         null
                     },
                     elevation = CardDefaults.cardElevation(
-                        defaultElevation = if (isSelected) 4.dp else 0.dp
+                        defaultElevation = Elevation.Flat
                     )
                 ) {
                     Column(

@@ -3,6 +3,7 @@ package com.example.yumoflatimagemanager.ui.drawer.components
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -34,6 +35,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.yumoflatimagemanager.ui.theme.Elevation
 import com.example.yumoflatimagemanager.ui.theme.Radius
 import com.example.yumoflatimagemanager.ui.theme.Spacing
 import com.example.yumoflatimagemanager.MainViewModel
@@ -378,8 +380,11 @@ fun TagGroupNavigationBar(
                                     shape = MaterialTheme.shapes.medium,
                                     color = backgroundColor,
                                     contentColor = contentColor,
-                                    tonalElevation = if (isSelected) 2.dp else 0.dp,
-                                    shadowElevation = 0.dp,
+                                    tonalElevation = Elevation.Flat,
+                                    shadowElevation = Elevation.Flat,
+                                    border = if (isSelected) {
+                                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                                    } else null,
                                     onClick = {
                                         selectedTags = if (isSelected) {
                                             selectedTags - tag.id
@@ -623,8 +628,9 @@ private fun TagGroupCard(
 
     val (accentColor, bgColor) = remember(index) { tagGroupColor(index) }
 
+    // 选中不再改变层级（改用边框表达）；只有拖拽时浮起，凸显"正在移动"
     val cardElevation by animateDpAsState(
-        targetValue = if (isDragging) 8.dp else if (isSelected) 4.dp else 2.dp,
+        targetValue = if (isDragging) Elevation.Overlay else Elevation.Raised,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
     )
 
@@ -647,8 +653,11 @@ private fun TagGroupCard(
             ),
         shape = RoundedCornerShape(Radius.lg),
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = if (isSelected) 4.dp else 1.dp,
-        shadowElevation = 0.dp
+        tonalElevation = Elevation.Flat,
+        shadowElevation = Elevation.Flat,
+        border = if (isSelected) {
+            BorderStroke(1.dp, accentColor)
+        } else null
     ) {
         Box(
             modifier = Modifier
@@ -756,10 +765,13 @@ private fun TagGroupChip(
         shape = RoundedCornerShape(20.dp),
         color = if (isSelected) MaterialTheme.colorScheme.primary
         else MaterialTheme.colorScheme.surfaceVariant,
-        tonalElevation = if (isSelected) 4.dp else 0.dp,
+        tonalElevation = Elevation.Flat,
+        border = if (isSelected) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+        } else null,
         modifier = Modifier
             .shadow(
-                elevation = if (isSelected) 4.dp else 0.dp,
+                elevation = Elevation.Flat,
                 shape = RoundedCornerShape(20.dp),
                 ambientColor = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else Color.Transparent,
                 spotColor = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else Color.Transparent

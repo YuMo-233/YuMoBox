@@ -32,6 +32,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import com.example.yumoflatimagemanager.ui.theme.Elevation
 import com.example.yumoflatimagemanager.ui.theme.Spacing
 import com.example.yumoflatimagemanager.ui.theme.Radius
 import com.example.yumoflatimagemanager.DebugEnv
@@ -373,7 +374,7 @@ fun DragScrollThumb(
                             shape = RoundedCornerShape(Radius.sm),
                             color = MaterialTheme.colorScheme.inverseSurface,
                             contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                            shadowElevation = 6.dp
+                            shadowElevation = Elevation.Overlay
                         ) {
                             Text(
                                 text = bubbleText,
