@@ -77,6 +77,19 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "pending_delete": {
+        "source": f"{PKG}/feature/mediaops/manager/PendingDeleteManager.kt",
+        "test_class": "*PendingDeleteManagerTest*",
+        "description": "照片延迟真删状态机（撤销/到期落盘/连删不泄漏）",
+        "mutations": [
+            ("            oldCommit(oldBatch)\n", "", "连删时上一批不立即落盘 → 应被『不泄漏』用例抓住"),
+            ("            clear()\n            c?.invoke(batch)", "            c?.invoke(batch)", "到期落盘前不清状态 → 应被『到期落盘』或『落盘后不能撤销』抓住"),
+            ("        if (job == null) return null", "        if (job == null) return pending", "无可撤销批次却返回非 null → 应被『无待删批次撤销返回 null』抓住"),
+            ("        canUndo = true", "        canUndo = false", "安排后不可撤销 → 应被『窗口内撤销』抓住"),
+            ("            delay(windowMillis)", "            delay(0)", "窗口缩短为 0（立即删）→ 应被『窗口内撤销不落盘』抓住"),
+        ],
+        "auto": False,
+    },
 }
 
 

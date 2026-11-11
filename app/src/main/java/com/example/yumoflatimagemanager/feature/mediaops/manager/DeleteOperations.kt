@@ -34,33 +34,18 @@ class DeleteOperations(
 ) {
 
     // ===== 延迟真删（undo-delete 议题）=====
-    // 用户点删除 → 立刻从列表隐藏并弹「撤销」，窗口期（5s）内不落盘；
-    // 窗口结束才真正 deleteFiles。撤销则把图片放回列表、取消 Job。
-    /** 撤销窗口时长：与标签删除的 5s 保持一致 */
-    private val undoWindowMillis = 5_000L
-    /** 待真删的图片（窗口期内可撤销） */
-    private var pendingDeleteImages: List<ImageItem> = emptyList()
-    /** 窗口定时任务：到点执行真删 */
-    private var pendingDeleteJob: kotlinx.coroutines.Job? = null
-    /** 最近一次待删的照片名（供 Snackbar 文案） */
-    var pendingDeleteCount: Int = 0
-        private set
+    // 状态机抽到 PendingDeleteManager（纯 JVM 可测，见 PendingDeleteManagerTest）。
+    private val pendingDelete = PendingDeleteManager(scope = scope, windowMillis = 5_000L)
+
+    /** 待删数量（供 Snackbar 文案） */
+    val pendingDeleteCount: Int get() = pendingDelete.pendingCount
     /** 是否有可撤销的删除 */
-    var canUndoPhotoDelete: Boolean = false
-        private set
+    val canUndoPhotoDelete: Boolean get() = pendingDelete.canUndo
 
     /** 撤销上一次照片删除：取消定时任务并把图片放回列表。 */
     fun undoDelete(): Boolean {
-        val job = pendingDeleteJob ?: return false
-        job.cancel()
-        pendingDeleteJob = null
-        val restored = pendingDeleteImages
-        pendingDeleteImages = emptyList()
-        canUndoPhotoDelete = false
-        pendingDeleteCount = 0
+        val restored = pendingDelete.undo() ?: return false
         if (restored.isNotEmpty()) {
-            // 放回列表（保持原有顺序：直接与当前列表合并后按 data 里顺序由刷新保证）
-            // 把恢复项加回，按 uri 去重
             val merged = (imagesProvider() + restored).distinctBy { it.uri }
             onImagesChanged(merged)
             onTriggerFilterUpdate()
@@ -139,90 +124,38 @@ class DeleteOperations(
         // 触发过滤更新，确保删除后的图片列表正确应用标签过滤
         onTriggerFilterUpdate()
 
-        // ===== 延迟真删：先挂起 5s，窗口内可撤销 =====
-        // 若上一批删还在窗口内，先把它立即落盘（否则会被覆盖 → 永远不真删 = 泄漏）
-        val previousPending = pendingDeleteImages
-        if (previousPending.isNotEmpty()) {
+        // ===== 延迟真删：交给状态机（窗口内可撤销，连删也不会泄漏）=====
+        pendingDelete.schedule(imagesToDelete) { batch ->
             scope.launch(Dispatchers.IO) {
-                runCatching {
+                try {
                     FileOperationManager.deleteFiles(
                         context = context,
-                        images = previousPending,
+                        images = batch,
                         callback = object : FileOperationManager.OperationProgressCallback {
                             override fun onProgress(current: Int, total: Int, fileName: String) {}
-                            override fun onCompleted(result: FileOperationManager.OperationResult) {}
-                        }
-                    )
-                }
-            }
-        }
-        pendingDeleteJob?.cancel()
-        pendingDeleteImages = imagesToDelete
-        pendingDeleteCount = imagesToDelete.size
-        canUndoPhotoDelete = true
-        pendingDeleteJob = scope.launch(Dispatchers.IO) {
-            try {
-                kotlinx.coroutines.delay(undoWindowMillis)
-                // 窗口结束仍未撤销 → 真正落盘删除
-                canUndoPhotoDelete = false
-                pendingDeleteImages = emptyList()
-                pendingDeleteCount = 0
-                FileOperationManager.deleteFiles(
-                    context = context,
-                    images = imagesToDelete,
-                    callback = object : FileOperationManager.OperationProgressCallback {
-                        override fun onProgress(current: Int, total: Int, fileName: String) {
-                            // 静默执行，不更新UI
-                        }
-
-                        override fun onCompleted(result: FileOperationManager.OperationResult) {
-                            // 删除完成后刷新媒体内容和标签统计
-                            if (result.success) {
-                                // 注意：不再自动删除标签关联，用户可在"标签回收站"中手动管理
-
-                                // 刷新媒体内容（包括标签同步）
+                            override fun onCompleted(result: FileOperationManager.OperationResult) {
                                 onRefreshMedia()
-
-                                // 刷新标签统计信息
-                                onUpdateAllTagStatistics()
-
-                                // 在主线程显示删除成功提示
-                                scope.launch(Dispatchers.Main) {
-                                    Toast.makeText(
-                                        context,
-                                        "已删除${imagesToDelete.size}张图片",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            } else {
-                                // 删除失败，重新加载媒体内容恢复图片显示
-                                onRefreshMedia()
-
-                                // 在主线程显示删除失败提示
-                                scope.launch(Dispatchers.Main) {
-                                    Toast.makeText(
-                                        context,
-                                        "删除操作失败: ${result.message}",
-                                        Toast.LENGTH_LONG
-                                    ).show()
+                                if (result.success) {
+                                    onUpdateAllTagStatistics()
+                                    scope.launch(Dispatchers.Main) {
+                                        Toast.makeText(context, "已删除${batch.size}张图片", Toast.LENGTH_SHORT).show()
+                                    }
+                                } else {
+                                    scope.launch(Dispatchers.Main) {
+                                        Toast.makeText(context, "删除操作失败: ${result.message}", Toast.LENGTH_LONG).show()
+                                    }
                                 }
                             }
                         }
+                    )
+                } catch (e: Exception) {
+                    onRefreshMedia()
+                    scope.launch(Dispatchers.Main) {
+                        Toast.makeText(context, "删除操作失败: ${e.message}", Toast.LENGTH_LONG).show()
                     }
-                )
-            } catch (e: Exception) {
-                // 删除异常，重新加载媒体内容恢复图片显示
-                onRefreshMedia()
-
-                // 在主线程显示异常提示
-                scope.launch(Dispatchers.Main) {
-                    Toast.makeText(
-                        context,
-                        "删除操作失败: ${e.message}",
-                        Toast.LENGTH_LONG
-                    ).show()
                 }
             }
         }
+
     }
 }
