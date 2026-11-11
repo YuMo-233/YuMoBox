@@ -24,6 +24,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.yumoflatimagemanager.ui.theme.Spacing
+import com.example.yumoflatimagemanager.ui.theme.StatusColors
 import com.example.yumoflatimagemanager.MainViewModel
 
 /**
@@ -57,7 +59,7 @@ fun UntaggedTagItem(
                     viewModel.toggleTagFilter(-1L)
                 }
             }
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -100,14 +102,14 @@ fun UntaggedTagItem(
             Icon(
                 imageVector = Icons.Default.Close,
                 contentDescription = "已排除",
-                tint = Color(0xFFF44336),
+                tint = StatusColors.Danger,
                 modifier = Modifier.size(16.dp)
             )
         } else if (isActive) {
             Icon(
                 imageVector = Icons.Default.Check,
                 contentDescription = "已激活",
-                tint = Color(0xFF22C55E),
+                tint = StatusColors.Active,
                 modifier = Modifier.size(16.dp)
             )
         }

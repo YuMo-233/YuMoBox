@@ -34,6 +34,9 @@ import androidx.compose.ui.zIndex
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import com.example.yumoflatimagemanager.ui.theme.Radius
+import com.example.yumoflatimagemanager.ui.theme.Spacing
+import com.example.yumoflatimagemanager.ui.theme.StatusColors
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
@@ -347,7 +350,7 @@ fun TagSelectionScreen(
                                     color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 6.dp)
+                                        .padding(vertical = Spacing.sm)
                                 )
                             }
 
@@ -389,7 +392,7 @@ fun TagSelectionScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 6.dp)
+                                        .padding(vertical = Spacing.sm)
                                 )
                             }
 
@@ -583,7 +586,7 @@ private fun TagSelectionTreeItem(
             .fillMaxWidth()
             .padding(start = (level * 16).dp, bottom = 4.dp)
             .background(
-                Color.White,
+                MaterialTheme.colorScheme.surface,
                 RoundedCornerShape(8.dp)
             )
             .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -596,9 +599,9 @@ private fun TagSelectionTreeItem(
                     .clickable { onSelect(tag.id) }
                     .background(
                         if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                        RoundedCornerShape(6.dp)
+                        RoundedCornerShape(Radius.sm)
                     )
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -673,7 +676,7 @@ private fun TagSelectionTreeItem(
                         Text(
                             text = "($directImageCount)",
                             fontSize = 12.sp,
-                            color = Color(0xFFFFC107), // 使用固定的金黄色
+                            color = StatusColors.Gold, // 使用固定的金黄色
                             modifier = Modifier.padding(end = 4.dp)
                         )
                     }
@@ -808,7 +811,7 @@ private fun TagSelectionLeafItem(
                 if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                 MaterialTheme.shapes.small
             )
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -842,7 +845,7 @@ private fun TagSelectionLeafItem(
             Text(
                 text = "($directImageCount)",
                 fontSize = 12.sp,
-                color = Color(0xFFFFC107), // 使用固定的金黄色
+                color = StatusColors.Gold, // 使用固定的金黄色
                 modifier = Modifier.padding(end = 4.dp)
             )
         }
@@ -895,7 +898,7 @@ private fun TagSelectionTreeItemWithGrayText(
             .fillMaxWidth()
             .padding(start = (level * 16).dp, bottom = 4.dp)
             .background(
-                Color.White,
+                MaterialTheme.colorScheme.surface,
                 RoundedCornerShape(8.dp)
             )
             .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -906,9 +909,9 @@ private fun TagSelectionTreeItemWithGrayText(
                 .clickable { onSelect(tag.id) }
                 .background(
                     if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                    RoundedCornerShape(6.dp)
+                    RoundedCornerShape(Radius.sm)
                 )
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -984,7 +987,7 @@ private fun TagSelectionTreeItemWithGrayText(
                     Text(
                         text = "($directImageCount)",
                         fontSize = 12.sp,
-                        color = Color(0xFFFFC107), // 使用固定的金黄色
+                        color = StatusColors.Gold, // 使用固定的金黄色
                         modifier = Modifier.padding(end = 4.dp)
                     )
                 }
@@ -1110,7 +1113,7 @@ private fun TagSelectionLeafItemWithGrayText(
             .fillMaxWidth()
             .padding(start = (level * 16).dp, bottom = 4.dp)
             .background(
-                Color.White,
+                MaterialTheme.colorScheme.surface,
                 RoundedCornerShape(8.dp)
             )
             .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -1121,9 +1124,9 @@ private fun TagSelectionLeafItemWithGrayText(
                 .clickable { onSelect(tag.id) }
                 .background(
                     if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                    RoundedCornerShape(6.dp)
+                    RoundedCornerShape(Radius.sm)
                 )
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1158,7 +1161,7 @@ private fun TagSelectionLeafItemWithGrayText(
                 Text(
                     text = "($directImageCount)",
                     fontSize = 12.sp,
-                    color = Color(0xFFFFC107), // 使用固定的金黄色
+                    color = StatusColors.Gold, // 使用固定的金黄色
                     modifier = Modifier.padding(end = 4.dp)
                 )
             }

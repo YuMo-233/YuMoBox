@@ -127,7 +127,7 @@ fun AddTagReferenceDialog(
                         },
                         modifier = Modifier
                             .size(40.dp),
-                        contentPadding = PaddingValues(0.dp)
+                        contentPadding = PaddingValues()
                     ) {
                         Icon(
                             imageVector = Icons.Default.Add,

@@ -30,6 +30,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.yumoflatimagemanager.ui.theme.Spacing
+import com.example.yumoflatimagemanager.ui.theme.StatusColors
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.SortConfig
@@ -114,7 +116,7 @@ fun TagSelectionGridScreen(
                         Text(
                             text = "($direct)",
                             style = MaterialTheme.typography.titleSmall,
-                            color = Color(0xFFFFC107),
+                            color = StatusColors.Gold,
                             fontWeight = FontWeight.Medium
                         )
                     }
@@ -349,7 +351,7 @@ private fun TagSelectionGridCard(
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(6.dp)
+                            .padding(Spacing.xs)
                             .size(24.dp)
                             .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(50)),
                         contentAlignment = Alignment.Center

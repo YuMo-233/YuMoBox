@@ -32,6 +32,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import com.example.yumoflatimagemanager.ui.theme.Spacing
+import com.example.yumoflatimagemanager.ui.theme.Radius
 import com.example.yumoflatimagemanager.DebugEnv
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -368,7 +370,7 @@ fun DragScrollThumb(
                     // 信息气泡：仅按住时出现，位于胶囊左侧
                     if (dragging) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(Radius.sm),
                             color = MaterialTheme.colorScheme.inverseSurface,
                             contentColor = MaterialTheme.colorScheme.inverseOnSurface,
                             shadowElevation = 6.dp
@@ -377,7 +379,7 @@ fun DragScrollThumb(
                                 text = bubbleText,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontSize = 13.sp,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.sm)
                             )
                         }
                         Spacer(Modifier.width(6.dp))

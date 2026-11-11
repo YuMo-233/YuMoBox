@@ -38,6 +38,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.yumoflatimagemanager.ui.theme.Spacing
+import com.example.yumoflatimagemanager.ui.theme.StatusColors
 import com.example.yumoflatimagemanager.data.ImageItem
 import android.net.Uri
 import com.example.yumoflatimagemanager.media.SimpleImageEngine
@@ -287,7 +289,7 @@ fun SimplifiedImageCard(
                     .align(Alignment.BottomStart)
                     .padding(4.dp)
                     .background(Color.Black.copy(alpha = 0.7f))
-                    .padding(2.dp)
+                    .padding(Spacing.xs)
             ) {
                 Text(
                     text = videoDuration,
@@ -296,7 +298,7 @@ fun SimplifiedImageCard(
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold
                     ),
-                    modifier = Modifier.padding(2.dp)
+                    modifier = Modifier.padding(Spacing.xs)
                 )
             }
         }
@@ -435,7 +437,7 @@ fun SimplifiedImageCard(
                     .matchParentSize()
                     .drawBehind {
                         drawRoundRect(
-                            color = Color(0xFF9E9E9E),
+                            color = StatusColors.Placeholder,
                             style = Stroke(
                                 width = 3.dp.toPx(),
                                 pathEffect = PathEffect.dashPathEffect(

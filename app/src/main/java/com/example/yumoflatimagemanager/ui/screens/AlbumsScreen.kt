@@ -23,6 +23,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import android.content.res.Configuration
+import com.example.yumoflatimagemanager.ui.theme.Radius
+import com.example.yumoflatimagemanager.ui.theme.Spacing
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.data.AlbumType
@@ -288,14 +290,14 @@ fun AlbumsScreen(
                 Surface(
                     // 与底部主操作栏区分：左右各缩 24dp、描边 + 更高阴影，视觉上"浮起"且更扁
                     modifier = panelModifier.padding(horizontal = 24.dp),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(Radius.lg),
                     color = MaterialTheme.colorScheme.surface,
                     shadowElevation = 14.dp
                 ) {
                     // 浮层只放**云相关动作**（接入/取消接入、固定到设备、释放空间）一行。
                     // 「删除/重命名/设为私密」底栏已有，不在此重复。
                     // 与底栏区分：更窄（左右各缩）、更扁（上下/图标/字号收紧）、加描边+升阴影。
-                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.xs)) {
                         val attachProgress by viewModel.cloudAttachProgress.collectAsState()
                         val progress = attachProgress
                         val attaching = progress != null

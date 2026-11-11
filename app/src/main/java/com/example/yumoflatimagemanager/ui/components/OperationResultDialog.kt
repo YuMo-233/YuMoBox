@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.yumoflatimagemanager.ui.theme.Spacing
+import com.example.yumoflatimagemanager.ui.theme.StatusColors
 import com.example.yumoflatimagemanager.media.FileOperationManager
 
 /**
@@ -36,7 +38,7 @@ fun OperationResultDialog(
             Icon(
                 imageVector = if (result.success) Icons.Default.CheckCircle else Icons.Default.Error,
                 contentDescription = null,
-                tint = if (result.success) Color(0xFF4CAF50) else Color(0xFFF44336)
+                tint = if (result.success) StatusColors.Success else StatusColors.Danger
             )
         },
         title = {
@@ -86,7 +88,7 @@ fun OperationResultDialog(
                                     text = "• $failedFile",
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(vertical = 2.dp)
+                                    modifier = Modifier.padding(vertical = Spacing.xs)
                                 )
                             }
                         }

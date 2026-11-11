@@ -21,6 +21,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import com.example.yumoflatimagemanager.ui.theme.Spacing
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.ui.components.DragScrollThumb
@@ -191,13 +192,13 @@ fun AlbumGridScreen(
                         ) {
                             LazyVerticalGrid(
                                 columns = GridCells.Fixed(gridColumnCount),
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                                verticalArrangement = Arrangement.spacedBy(Spacing.xs),
                                 state = lazyGridState,
                                 contentPadding = PaddingValues(top = topContentPadding),
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(start = 3.dp, end = 3.dp, bottom = 3.dp)
+                                    .padding(start = Spacing.xs, end = Spacing.xs, bottom = Spacing.xs)
                             ) {
                                 itemsIndexed(images, key = { _, image -> image.uri.toString() }) { index, image ->
                                     SimplifiedImageCard(

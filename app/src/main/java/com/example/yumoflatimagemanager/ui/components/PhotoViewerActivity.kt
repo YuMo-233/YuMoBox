@@ -148,6 +148,9 @@ class PhotoViewerActivity : AppCompatActivity() {
         const val PIXEL_FADE_TO_RATIO = 0.65f
         // 调试按钮的步进：1.3 让一次点击也能看到 2–3 个中间态
         const val DEBUG_ZOOM_STEP = 1.3f
+        // 调试缩放面板配色（仅 debug 包可见，不进正式 UI；提取为具名常量便于识别与清理）
+        const val DEBUG_PANEL_SCRIM = 0x99000000.toInt()
+        const val DEBUG_BUTTON_SCRIM = 0x33FFFFFF
         // 深度解码护栏：解码大小超过它就不再追求原图（沿用 ADR 0010 的保真档阈值）
         const val DEEP_DECODE_MAX_BYTES = 128L * 1024 * 1024
 
@@ -2250,7 +2253,7 @@ class PhotoViewerActivity : AppCompatActivity() {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(0x99000000.toInt())
+            setBackgroundColor(DEBUG_PANEL_SCRIM)
             setPadding(dp(6), dp(6), dp(6), dp(6))
         }
 
@@ -2267,7 +2270,7 @@ class PhotoViewerActivity : AppCompatActivity() {
             setTextColor(Color.WHITE)
             textSize = 22f
             gravity = Gravity.CENTER
-            setBackgroundColor(0x33FFFFFF)
+            setBackgroundColor(DEBUG_BUTTON_SCRIM)
             setOnClickListener { debugZoomBy(DEBUG_ZOOM_STEP) }
         }
         val buttonOut = TextView(this).apply {
@@ -2275,7 +2278,7 @@ class PhotoViewerActivity : AppCompatActivity() {
             setTextColor(Color.WHITE)
             textSize = 22f
             gravity = Gravity.CENTER
-            setBackgroundColor(0x33FFFFFF)
+            setBackgroundColor(DEBUG_BUTTON_SCRIM)
             setOnClickListener { debugZoomBy(1f / DEBUG_ZOOM_STEP) }
         }
 

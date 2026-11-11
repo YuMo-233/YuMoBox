@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.yumoflatimagemanager.ui.theme.StatusColors
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.ui.components.PixelArtAsyncImage
 import com.example.yumoflatimagemanager.data.ConfigManager
@@ -202,7 +203,7 @@ fun SubTagAlbumScreen(
                                     Text(
                                         text = "($direct)",
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = Color(0xFFFFC107),
+                                        color = StatusColors.Gold,
                                         fontWeight = FontWeight.Medium
                                     )
                                 }

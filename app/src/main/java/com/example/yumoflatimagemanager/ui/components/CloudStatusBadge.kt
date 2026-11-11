@@ -96,11 +96,28 @@ fun badgeForAlbum(
     }
 }
 
-/** 云朵填充色：近白（用户指定"白云朵"）——描边提供对比，故内部用白。 */
+/**
+ * 云朵填充色：近白（用户指定"白云朵"）——描边提供对比，故内部用白。
+ *
+ * **硬编码色豁免（品牌/功能色）**：必须是固定的近白，才能与任意主题背景形成对比；
+ * 若改主题色，「白云朵」的 OneDrive 图示语义就丢了。
+ */
 private val CloudFillColor = Color(0xFFFAFAFA)
 
-/** 仅联机（纯云，未下载）的描边色：**固定蓝**（OneDrive 风格，不随主题）。 */
+/**
+ * 仅联机（纯云，未下载）的描边色：**固定蓝**（OneDrive 风格，不随主题）。
+ *
+ * **硬编码色豁免（品牌/功能色）**：对齐 OneDrive Files On-Demand 的「仅联机」蓝，
+ * 主题化会与其他云状态（主题色描边）混淆。
+ */
 private val CloudOnlyStrokeColor = Color(0xFF2B7CD3)
+
+/**
+ * 云朵描边内缩量：**功能常数，不是间距**。
+ * 外层云图标满尺寸、内层白色云缩进此值 → 露出的那一圈就是"描边"。
+ * 改它等于改描边粗细，与 Spacing 档位无关。
+ */
+private val CloudStrokeInset = 1.2.dp
 
 /**
  * 云状态角标（形如 OneDrive）：**不画外圈圆**，云朵直接撑满角标；云有描边、内部留白（白云）。
@@ -156,7 +173,7 @@ fun CloudStatusBadge(
                 else CustomIcons.CloudFill,
                 contentDescription = null,
                 tint = CloudFillColor,
-                modifier = Modifier.matchParentSize().padding(1.2.dp)
+                modifier = Modifier.matchParentSize().padding(CloudStrokeInset)
             )
             // 右下小标记：对钩 / 图钉（在云外右下角，带描边底板使其在任意背景可辨）
             if (markerIcon != null) {

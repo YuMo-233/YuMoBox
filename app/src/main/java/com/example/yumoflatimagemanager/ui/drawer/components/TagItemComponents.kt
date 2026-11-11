@@ -30,6 +30,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.yumoflatimagemanager.ui.theme.Spacing
+import com.example.yumoflatimagemanager.ui.theme.StatusColors
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagReferenceEntity
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
@@ -75,7 +77,7 @@ fun TagItem(
     
     // 关键：为"本体/引用"两类同 id 标签提供不同的组合键，防止 Compose 复用状态导致两者联动
     androidx.compose.runtime.key("${if (useReferencedTagExpansion) "ref" else "base"}-${tag.id}") {
-    Column(modifier = Modifier.padding(vertical = 2.dp)) {
+    Column(modifier = Modifier.padding(vertical = Spacing.xs)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -100,7 +102,7 @@ fun TagItem(
                         viewModel.toggleTagFilter(tag.id)
                     }
                 }
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -209,7 +211,7 @@ fun TagItem(
                     Text(
                         text = "($directImageCount)",
                         fontSize = 12.sp,
-                        color = Color(0xFFFFC107), // 使用固定的金黄色
+                        color = StatusColors.Gold, // 使用固定的金黄色
                         modifier = Modifier.padding(end = 4.dp)
                     )
                 }
@@ -260,14 +262,14 @@ fun TagItem(
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = "已排除",
-                        tint = Color(0xFFF44336),
+                        tint = StatusColors.Danger,
                         modifier = Modifier.size(16.dp)
                     )
                 } else if (isActive) {
                     Icon(
                         imageVector = Icons.Default.Check,
                         contentDescription = "已激活",
-                        tint = Color(0xFF22C55E),
+                        tint = StatusColors.Active,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -462,7 +464,7 @@ fun SwipeToRemoveReferenceItem(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xFFFFA000))
+                    .background(StatusColors.Warning)
                     .padding(end = 16.dp),
                 contentAlignment = Alignment.CenterEnd
             ) {

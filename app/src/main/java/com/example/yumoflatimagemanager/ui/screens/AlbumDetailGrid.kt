@@ -20,6 +20,8 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import com.example.yumoflatimagemanager.ui.theme.Spacing
+import com.example.yumoflatimagemanager.ui.theme.StatusColors
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.ui.components.SimplifiedImageCard
 import com.example.yumoflatimagemanager.ui.components.gridReleaseStaggerMs
@@ -208,9 +210,9 @@ fun AlbumDetailGrid(
             LazyVerticalGrid(
                 state = lazyGridState,
                 columns = GridCells.Fixed(gridColumnCount),
-                contentPadding = PaddingValues(top = 120.dp, bottom = extraBottomScroll),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                contentPadding = PaddingValues(top = GridTopContentInset, bottom = extraBottomScroll),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
                 modifier = Modifier
                     .fillMaxSize()
                     .nestedScroll(nestedScrollConnection)
@@ -273,8 +275,8 @@ fun AlbumDetailGrid(
                     showMovingSpinner = movingInPlaceImageIds.contains(image.id),
                     cloudBadge = cloudBadgeProvider(image),
                     flashColor = when {
-                        tagFlashGreen.contains(image.uri.toString()) -> Color(0xFF4CAF50)
-                        tagFlashRed.contains(image.uri.toString()) -> Color(0xFFF44336)
+                        tagFlashGreen.contains(image.uri.toString()) -> StatusColors.Success
+                        tagFlashRed.contains(image.uri.toString()) -> StatusColors.Danger
                         else -> null
                     },
                     modifier = Modifier
@@ -288,9 +290,9 @@ fun AlbumDetailGrid(
             LazyVerticalGrid(
         state = lazyGridState,
         columns = GridCells.Fixed(gridColumnCount),
-        contentPadding = PaddingValues(top = 120.dp, bottom = extraBottomScroll),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        contentPadding = PaddingValues(top = GridTopContentInset, bottom = extraBottomScroll),
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
         // 性能优化配置 - 参考 PictureSelector
         userScrollEnabled = true,
         // 减少预加载页数，提高滑动性能
@@ -352,8 +354,8 @@ fun AlbumDetailGrid(
                 showMovingSpinner = movingInPlaceImageIds.contains(image.id),
                 cloudBadge = cloudBadgeProvider(image),
                 flashColor = when {
-                    tagFlashGreen.contains(image.uri.toString()) -> Color(0xFF4CAF50)
-                    tagFlashRed.contains(image.uri.toString()) -> Color(0xFFF44336)
+                    tagFlashGreen.contains(image.uri.toString()) -> StatusColors.Success
+                    tagFlashRed.contains(image.uri.toString()) -> StatusColors.Danger
                     else -> null
                 },
                 modifier = Modifier
@@ -576,6 +578,13 @@ private fun findNearestColumn(
  * 列表越界由 coerce 收口；空屏/无可视 item 直接跳过。
  */
 private const val PREFETCH_SETTLE_DELAY_MS = 600L // 停稳后先让首屏格子发起解码，再开始预取
+
+/**
+ * 网格顶部留白：**内容偏移，不是间距档位**。
+ * 顶部导航/标题是叠加在网格上的，格子需要让出这块高度才不会被挡住。
+ * 它随顶部栏高度变化，不在 4dp 间距体系内。
+ */
+private val GridTopContentInset = 120.dp
 
 @Composable
 private fun AlbumGridClearImagePreloader(

@@ -34,6 +34,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.yumoflatimagemanager.ui.theme.Radius
+import com.example.yumoflatimagemanager.ui.theme.Spacing
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.data.model.TagGroupData
@@ -204,7 +206,7 @@ fun TagGroupNavigationBar(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                        .padding(horizontal = Spacing.xs, vertical = Spacing.sm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -580,8 +582,8 @@ private fun ReorderableTagGroupGrid(
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(3),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
         modifier = modifier
     ) {
         items(
@@ -639,18 +641,18 @@ private fun TagGroupCard(
             )
             .shadow(
                 elevation = cardElevation,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(Radius.lg),
                 ambientColor = if (isSelected) accentColor.copy(alpha = 0.3f) else Color.Black.copy(alpha = 0.15f),
                 spotColor = if (isSelected) accentColor.copy(alpha = 0.3f) else Color.Black.copy(alpha = 0.15f)
             ),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(Radius.lg),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = if (isSelected) 4.dp else 1.dp,
         shadowElevation = 0.dp
     ) {
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(Radius.lg))
                 .then(
                     if (reorderableScope != null) {
                         with(reorderableScope) {
@@ -679,7 +681,7 @@ private fun TagGroupCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                        .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
@@ -722,7 +724,7 @@ private fun TagGroupCard(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(6.dp)
+                        .padding(Spacing.xs)
                         .size(20.dp)
                         .clip(CircleShape)
                         .background(accentColor),
@@ -774,7 +776,7 @@ private fun TagGroupChip(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
             Text(

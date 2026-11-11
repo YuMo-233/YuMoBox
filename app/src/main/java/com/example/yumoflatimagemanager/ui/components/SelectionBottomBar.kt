@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import com.example.yumoflatimagemanager.ui.theme.Spacing
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -240,7 +241,10 @@ fun SelectionActionButton(
             .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .semantics(mergeDescendants = true) { contentDescription = label }
-            .padding(horizontal = if (compact) 6.dp else 8.dp, vertical = if (compact) 2.dp else 4.dp)
+            .padding(
+                horizontal = if (compact) Spacing.xs else Spacing.sm,
+                vertical = Spacing.xs
+            )
     ) {
         // 纯展示：点击由外层 Column 统一处理（整块可点），这里不再放可点控件
         Box(modifier = Modifier.size(iconBox), contentAlignment = Alignment.Center) {

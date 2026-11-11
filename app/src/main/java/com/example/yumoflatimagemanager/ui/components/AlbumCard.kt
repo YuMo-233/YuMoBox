@@ -16,6 +16,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
+import com.example.yumoflatimagemanager.ui.theme.Radius
+import com.example.yumoflatimagemanager.ui.theme.Spacing
+import com.example.yumoflatimagemanager.ui.theme.StatusColors
 import com.example.yumoflatimagemanager.R
 import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.data.AlbumType
@@ -174,7 +177,7 @@ fun AlbumCard(
                         badge = cloudBadge,
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(6.dp)
+                            .padding(Spacing.xs)
                     )
                 }
 
@@ -182,11 +185,11 @@ fun AlbumCard(
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(6.dp)
+                            .padding(Spacing.xs)
                             .size(20.dp)
                             .background(
-                                color = Color(0xFFFF6B6B),
-                                shape = RoundedCornerShape(10.dp)
+                                color = StatusColors.PrivateBadge,
+                                shape = RoundedCornerShape(Radius.sm)
                             ),
                         contentAlignment = Alignment.Center
                     ) {
@@ -203,7 +206,7 @@ fun AlbumCard(
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(6.dp)
+                            .padding(Spacing.xs)
                             .size(24.dp)
                             .background(
                                 color = MaterialTheme.colorScheme.primary,
