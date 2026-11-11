@@ -55,3 +55,19 @@ Compose 侧 Insets 只有 4 处：
    CI=1 ./run-tests.bat; echo $?
    ```
    期望：`0`
+
+## 回归说明（2026-11-11）
+
+**已做**：
+- `EdgeToEdgeLayoutSmokeTest`：断言系统栏内边距存在时内容仍能正常测量且可见（不崩、不被挤出）。
+  覆盖 statusBarsPadding + navigationBarsPadding 同时作用的场景。
+- 结构断言：`enableEdgeToEdge` 命中 1；BottomAppBar 缺 inset 文件 = 0；imeBottomDp = 0。
+
+**未做（如实说明，能力边界）**：
+- **真机/模拟器逐屏目视回归**。无头环境无法看到实际留白效果；
+  Roborazzi 目前只有 2 个对话框基线，未覆盖各屏全貌。
+- 议题边界要求「尤其 View 侧 PhotoViewerActivity」。该页是沉浸式全屏（主动 hide 系统栏），
+  与 edge-to-edge 的常规消费逻辑不同，需在真机上单独确认状态栏/导航栏显隐切换。
+
+**建议**：合入真机前，人工过一遍以下屏的顶/底留白：相册列表、相册详情、设置、关于、
+标签抽屉、标签选择（全屏）、看图页。重点是底部按钮是否被手势导航条遮挡。
