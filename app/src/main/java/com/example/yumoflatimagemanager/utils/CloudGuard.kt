@@ -1,8 +1,8 @@
 package com.example.yumoflatimagemanager.utils
 
 import android.content.Context
-import android.widget.Toast
 import com.example.yumoflatimagemanager.data.ImageItem
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 
 /**
  * 云图守卫（阶段二，仅图片）。
@@ -25,11 +25,7 @@ object CloudGuard {
         val cloudCount = items.count { it.isCloudOnly }
         if (cloudCount == 0) return items
         if (context != null) {
-            Toast.makeText(
-                context,
-                "已跳过 $cloudCount 张云图（尚未下载，$action 需要本地文件）",
-                Toast.LENGTH_SHORT
-            ).show()
+            AppMessageBus.show("已跳过 $cloudCount 张云图（尚未下载，$action 需要本地文件）")
         }
         return items.filterNot { it.isCloudOnly }
     }

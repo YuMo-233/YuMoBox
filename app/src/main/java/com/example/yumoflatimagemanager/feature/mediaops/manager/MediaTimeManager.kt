@@ -1,8 +1,8 @@
 package com.example.yumoflatimagemanager.feature.mediaops.manager
 
 import android.content.Context
-import android.widget.Toast
 import com.example.yumoflatimagemanager.data.ImageItem
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.media.TimeMetadataUpdater
 import com.example.yumoflatimagemanager.ui.SelectionManager
 import com.example.yumoflatimagemanager.utils.CloudGuard
@@ -73,7 +73,7 @@ class MediaTimeManager(
                 else -> "更新成功 $modifyOk 张，失败 $failed 张"
             }
             withContext(Dispatchers.Main) {
-                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                AppMessageBus.show(msg)
                 // 时间戳变化后重新读取媒体并应用当前排序，等价于手动"刷新"，否则列表顺序不会更新
                 if (modifyOk > 0) onRefreshMedia()
             }

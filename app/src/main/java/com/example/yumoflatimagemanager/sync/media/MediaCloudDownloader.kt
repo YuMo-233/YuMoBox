@@ -3,8 +3,8 @@ package com.example.yumoflatimagemanager.sync.media
 import android.content.Context
 import android.net.Uri
 import android.util.Log
-import android.widget.Toast
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.GraphResult
@@ -50,18 +50,18 @@ class MediaCloudDownloader(
     fun downloadSelected(orderedItems: List<ImageItem>, onDone: () -> Unit) {
         val cloudItems = orderedItems.filter { it.isCloudOnly && it.remoteId != null }
         if (cloudItems.isEmpty()) {
-            Toast.makeText(context, "没有可下载的云图", Toast.LENGTH_SHORT).show()
+            AppMessageBus.show("没有可下载的云图")
             return
         }
         val total = cloudItems.size
-        Toast.makeText(context, "正在下载 $total 张云图…", Toast.LENGTH_SHORT).show()
+        AppMessageBus.show("正在下载 $total 张云图…")
         _downloadProgress.value = 0 to total
         Log.i(TAG, "下载开始：$total 张（进度 StateFlow 置为 0/$total，按钮应显示并禁用）")
         scope.launch(Dispatchers.IO) {
           try {
             val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "请先登录 Microsoft 账户", Toast.LENGTH_SHORT).show()
+                    AppMessageBus.show("请先登录 Microsoft 账户")
                 }
                 return@launch
             }
@@ -136,13 +136,13 @@ class MediaCloudDownloader(
                     ok == 0 -> "下载失败 $fail 张"
                     else -> "下载完成 $ok 张，失败 $fail 张"
                 }
-                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                AppMessageBus.show(msg)
                 if (ok > 0) onDone()
             }
           } catch (e: Exception) {
             Log.e(TAG, "下载异常", e)
             withContext(Dispatchers.Main) {
-                Toast.makeText(context, "下载失败：${e.message}", Toast.LENGTH_LONG).show()
+                AppMessageBus.show("下载失败：${e.message}")
             }
           } finally {
             // 无论成功/失败/异常都清进度，否则按钮永久停在"下载中"

@@ -2,8 +2,8 @@ package com.example.yumoflatimagemanager.sync.media
 
 import android.content.Context
 import android.util.Log
-import android.widget.Toast
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.GraphResult
@@ -48,30 +48,26 @@ class MediaCloudUploader(
         if (albums.isEmpty()) return
         // 防重入：已有接入在跑 → 直接拒绝，避免重复点击产生并发上传任务互相撞名（真机 409 根因）
         if (!inProgress.compareAndSet(false, true)) {
-            Toast.makeText(context, "正在接入中，请稍候…", Toast.LENGTH_SHORT).show()
+            AppMessageBus.show("正在接入中，请稍候…")
             return
         }
         val total = albums.values.sumOf { it.size }
         Log.i(TAG, "接入开始：${albums.size} 个相册，共 $total 张")
         // 即时反馈：让用户知道已开始（缺此反馈是重复点击的诱因）
-        Toast.makeText(context, "正在接入 ${albums.size} 个相册（共 $total 张）…", Toast.LENGTH_SHORT).show()
+        AppMessageBus.show("正在接入 ${albums.size} 个相册（共 $total 张）…")
         // 私密相册接入 = 明文上云（用户已决策，放宽 UploadTargets 的"绝不传私密"红线），明告。
         val hasPrivate = albums.keys.any { name ->
             com.example.yumoflatimagemanager.secure.SecureModeManager.getPrivateAlbumIds(context)
                 .any { name == it || name == ".$it" || it == name.removePrefix(".") }
         }
         if (hasPrivate) {
-            Toast.makeText(
-                context,
-                "注意：私密相册将明文上传到 OneDrive（云端可读），不做加密",
-                Toast.LENGTH_LONG
-            ).show()
+            AppMessageBus.show("注意：私密相册将明文上传到 OneDrive（云端可读），不做加密")
         }
         scope.launch(Dispatchers.IO) {
           try {
             val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "请先登录 Microsoft 账户", Toast.LENGTH_SHORT).show()
+                    AppMessageBus.show("请先登录 Microsoft 账户")
                 }
                 return@launch
             }
@@ -168,13 +164,13 @@ class MediaCloudUploader(
 
             withContext(Dispatchers.Main) {
                 val msg = "接入完成：上传 $uploaded，跳过 $skipped，失败 $failed"
-                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                AppMessageBus.show(msg)
                 onDone()
             }
           } catch (e: Exception) {
             Log.e(TAG, "接入异常", e)
             withContext(Dispatchers.Main) {
-                Toast.makeText(context, "接入失败：${e.message}", Toast.LENGTH_LONG).show()
+                AppMessageBus.show("接入失败：${e.message}")
                 onDone()
             }
           } finally {

@@ -6,7 +6,6 @@ import android.graphics.Bitmap
 import android.os.Bundle
 import android.view.View
 import android.widget.FrameLayout
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
@@ -33,6 +32,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.example.yumoflatimagemanager.ui.components.showMessage
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.ui.theme.Elevation
 import com.example.yumoflatimagemanager.ui.ScreenTransitions
 import com.example.yumoflatimagemanager.ui.theme.Spacing
@@ -153,11 +153,7 @@ class MainActivity : ComponentActivity() {
             }
         } else {
             // 权限被拒绝，显示提示
-            Toast.makeText(
-                this,
-                "需要存储权限来显示图片",
-                Toast.LENGTH_LONG
-            ).show()
+            AppMessageBus.show("需要存储权限来显示图片")
         }
     }
     
@@ -171,11 +167,7 @@ class MainActivity : ComponentActivity() {
                 viewModel?.loadMediaData()
             }
         } else {
-            Toast.makeText(
-                this,
-                "需要“管理所有文件”权限以使用完整功能，请在设置中授权",
-                Toast.LENGTH_LONG
-            ).show()
+            AppMessageBus.show("需要“管理所有文件”权限以使用完整功能，请在设置中授权")
         }
     }
     
@@ -584,6 +576,12 @@ private fun ReferenceSnackbar(
         }
         // 全应用统一 Snackbar 宿主（AppSnackbar 议题）
         val appSnackbarState = com.example.yumoflatimagemanager.ui.components.rememberAppSnackbarState()
+        // 订阅全局消息总线：非 Compose 层（VM/Manager/同步层）发的短暂反馈在这里转成 Snackbar
+        LaunchedEffect(Unit) {
+            com.example.yumoflatimagemanager.ui.components.AppMessageBus.messages.collect { msg ->
+                appSnackbarState.showSnackbar(msg)
+            }
+        }
         Scaffold(
             snackbarHost = {
                 androidx.compose.material3.SnackbarHost(hostState = appSnackbarState)

@@ -1,8 +1,8 @@
 package com.example.yumoflatimagemanager.feature.secure.manager
 
 import android.content.Context
-import android.widget.Toast
 import com.example.yumoflatimagemanager.data.Album
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.AlbumType
 import com.example.yumoflatimagemanager.media.AlbumPathManager
 import com.example.yumoflatimagemanager.media.MediaContentManager
@@ -78,11 +78,7 @@ class AlbumPrivacyManager(
                 mediaContentManager.suspendReload = false
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        context,
-                        "设置失败：${e.message ?: "未知错误"}",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    AppMessageBus.show("设置失败：${e.message ?: "未知错误"}")
                 }
             }
         }
@@ -250,11 +246,7 @@ class AlbumPrivacyManager(
                     } catch (e: Exception) {
                         ando.file.core.FileLogger.e("Error making albums private: ${e.message}")
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(
-                                context,
-                                "操作失败：${e.message ?: "未知错误"}",
-                                Toast.LENGTH_LONG
-                            ).show()
+                            AppMessageBus.show("操作失败：${e.message ?: "未知错误"}")
                         }
                     }
                 }
@@ -293,18 +285,14 @@ class AlbumPrivacyManager(
 
     private fun showToggleResult(allPrivate: Boolean, successCount: Int, failureCount: Int) {
         if (failureCount > 0) {
-            Toast.makeText(
-                context,
-                "操作部分失败：成功${successCount}个，失败${failureCount}个",
-                Toast.LENGTH_LONG
-            ).show()
+            AppMessageBus.show("操作部分失败：成功${successCount}个，失败${failureCount}个")
         } else if (successCount > 0) {
             val message = if (allPrivate) {
                 "成功公开${successCount}个相册"
             } else {
                 "成功设置${successCount}个相册为私密"
             }
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            AppMessageBus.show(message)
         }
     }
 }

@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import androidx.activity.result.ActivityResultLauncher
 import kotlinx.coroutines.launch
 import com.example.yumoflatimagemanager.data.Album
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.TagConfig
@@ -625,7 +626,7 @@ class MainViewModel private constructor(
     fun pinSelectedAlbumsToDevice() {
         val targets = getSelectedAlbumsList().filter { mediaContentManager.isCloudLinked(it) }
         if (targets.isEmpty()) {
-            android.widget.Toast.makeText(context, "所选相册未接入云端", android.widget.Toast.LENGTH_SHORT).show()
+            AppMessageBus.show("所选相册未接入云端")
             return
         }
         selectionManager.exitSelectionMode()
@@ -636,7 +637,7 @@ class MainViewModel private constructor(
     fun unpinSelectedAlbumsFromDevice() {
         val targets = getSelectedAlbumsList().filter { mediaContentManager.isCloudLinked(it) }
         if (targets.isEmpty()) {
-            android.widget.Toast.makeText(context, "所选相册未接入云端", android.widget.Toast.LENGTH_SHORT).show()
+            AppMessageBus.show("所选相册未接入云端")
             return
         }
         selectionManager.exitSelectionMode()
@@ -652,7 +653,7 @@ class MainViewModel private constructor(
     fun releaseSelectedAlbumsSpace() {
         val targets = getSelectedAlbumsList().filter { mediaContentManager.isCloudLinked(it) }
         if (targets.isEmpty()) {
-            android.widget.Toast.makeText(context, "所选相册未接入云端", android.widget.Toast.LENGTH_SHORT).show()
+            AppMessageBus.show("所选相册未接入云端")
             return
         }
         selectionManager.exitSelectionMode()
@@ -853,9 +854,7 @@ class MainViewModel private constructor(
             "接入云端：选中 ${all.size} 个，可接入 ${selected.size} 个"
         )
         if (selected.isEmpty()) {
-            android.widget.Toast.makeText(
-                context, "请选择本地相册（相机/截图/录屏等系统相册不参与接入）", android.widget.Toast.LENGTH_SHORT
-            ).show()
+            AppMessageBus.show("请选择本地相册（相机/截图/录屏等系统相册不参与接入）")
             return
         }
         val albums = selected.associate { album ->
@@ -886,7 +885,7 @@ class MainViewModel private constructor(
                 (it.cloudDriveId != null || mediaContentManager.isCloudLinked(it))
         }
         if (selected.isEmpty()) {
-            android.widget.Toast.makeText(context, "所选相册未接入云端", android.widget.Toast.LENGTH_SHORT).show()
+            AppMessageBus.show("所选相册未接入云端")
             return
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -899,11 +898,7 @@ class MainViewModel private constructor(
             com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(context, mediaContentManager).refresh()
             val done = ok
             withContext(Dispatchers.Main) {
-                android.widget.Toast.makeText(
-                    context,
-                    if (done > 0) "已取消接入 $done 个相册（本地保留）" else "取消接入失败",
-                    android.widget.Toast.LENGTH_LONG
-                ).show()
+                AppMessageBus.show(if (done > 0) "已取消接入 $done 个相册（本地保留）" else "取消接入失败")
                 selectionManager.clearSelection()
                 selectionManager.toggleSelectionMode()
                 refreshCloudAlbumState()

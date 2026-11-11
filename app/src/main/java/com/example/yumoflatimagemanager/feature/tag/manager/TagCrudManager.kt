@@ -1,9 +1,9 @@
 package com.example.yumoflatimagemanager.feature.tag.manager
 
 import android.content.Context
-import android.widget.Toast
 import androidx.lifecycle.viewModelScope
 import com.example.yumoflatimagemanager.common.DebounceHelper
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.data.local.TagReferenceEntity
 import com.example.yumoflatimagemanager.data.model.TagGroupFileManager
@@ -61,11 +61,7 @@ class TagCrudManager(
         val validationError = validateTagName(trimmedName)
         if (validationError != null) {
             scope.launch(Dispatchers.Main) {
-                Toast.makeText(
-                    context,
-                    validationError,
-                    Toast.LENGTH_SHORT
-                ).show()
+                AppMessageBus.show(validationError)
             }
             return
         }
@@ -82,11 +78,7 @@ class TagCrudManager(
                 println("ERROR: 创建标签失败: ${e.message}")
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        context,
-                        "创建标签失败: ${e.message}",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    AppMessageBus.show("创建标签失败: ${e.message}")
                 }
             }
         }
@@ -137,11 +129,7 @@ class TagCrudManager(
         val validationError = validateTagName(trimmedNewName)
         if (validationError != null) {
             scope.launch(Dispatchers.Main) {
-                Toast.makeText(
-                    context,
-                    validationError,
-                    Toast.LENGTH_SHORT
-                ).show()
+                AppMessageBus.show(validationError)
             }
             return
         }
@@ -154,11 +142,7 @@ class TagCrudManager(
                 println("ERROR: 重命名标签失败: ${e.message}")
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        context,
-                        "重命名失败: ${e.message}",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    AppMessageBus.show("重命名失败: ${e.message}")
                 }
             }
         }
@@ -193,11 +177,7 @@ class TagCrudManager(
             } catch (e: Exception) {
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        context,
-                        "删除失败: ${e.message}",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    AppMessageBus.show("删除失败: ${e.message}")
                 }
             }
         }
@@ -360,20 +340,12 @@ class TagCrudManager(
                 }
                 
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        context,
-                        "已恢复标签 ${cache.tag.name}",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    AppMessageBus.show("已恢复标签 ${cache.tag.name}")
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        context,
-                        "恢复标签失败: ${e.message}",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    AppMessageBus.show("恢复标签失败: ${e.message}")
                 }
             }
         }
@@ -399,11 +371,7 @@ class TagCrudManager(
             val success = tagRepo.addTagReference(parentTagId, childTagId)
             if (!success) {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        context,
-                        "添加引用失败：检测到自循环/祖先-子孙循环",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    AppMessageBus.show("添加引用失败：检测到自循环/祖先-子孙循环")
                 }
             } else {
                 tagState.triggerTagReferenceRefresh()

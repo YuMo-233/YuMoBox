@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.example.yumoflatimagemanager.data.Album
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.ui.MediaOperationStateManager
 import com.example.yumoflatimagemanager.ui.SelectionManager
@@ -163,12 +164,8 @@ class CopyMoveOperations(
         }
 
         val isQueued = operationInProgress.get() && operationQueue.isNotEmpty()
-        android.widget.Toast.makeText(
-            context,
-            if (isQueued) "已排队移动${snapshotImages.size}张图片到${targetAlbum.name}…"
-            else "正在移动${snapshotImages.size}张图片到${targetAlbum.name}…",
-            android.widget.Toast.LENGTH_SHORT
-        ).show()
+        AppMessageBus.show(if (isQueued) "已排队移动${snapshotImages.size}张图片到${targetAlbum.name}…"
+            else "正在移动${snapshotImages.size}张图片到${targetAlbum.name}…")
 
         enqueueOperation {
             executeMoveOperation(targetAlbum, snapshotImages, leavingIds, inPlaceIds)
@@ -210,21 +207,13 @@ class CopyMoveOperations(
                                     if (leavingIds.isNotEmpty()) onRemovePendingOperationImageIds(leavingIds)
                                     if (inPlaceIds.isNotEmpty()) onRemoveMovingInPlaceImageIds(inPlaceIds)
                                     onRefreshMedia(null)
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        "已移动${snapshotImages.size}张图片到${targetAlbum.name}",
-                                        android.widget.Toast.LENGTH_SHORT
-                                    ).show()
+                                    AppMessageBus.show("已移动${snapshotImages.size}张图片到${targetAlbum.name}")
                                 } else {
                                     // 失败：先解除标记再刷新，让重扫把图片按真实状态恢复
                                     if (leavingIds.isNotEmpty()) onRemovePendingOperationImageIds(leavingIds)
                                     if (inPlaceIds.isNotEmpty()) onRemoveMovingInPlaceImageIds(inPlaceIds)
                                     onRefreshMedia(null)
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        "移动操作失败: ${result.message}",
-                                        android.widget.Toast.LENGTH_LONG
-                                    ).show()
+                                    AppMessageBus.show("移动操作失败: ${result.message}")
                                 }
                             }
                         }
@@ -235,11 +224,7 @@ class CopyMoveOperations(
                     if (leavingIds.isNotEmpty()) onRemovePendingOperationImageIds(leavingIds)
                     if (inPlaceIds.isNotEmpty()) onRemoveMovingInPlaceImageIds(inPlaceIds)
                     onRefreshMedia(null)
-                    android.widget.Toast.makeText(
-                        context,
-                        "移动操作失败: ${e.message}",
-                        android.widget.Toast.LENGTH_LONG
-                    ).show()
+                    AppMessageBus.show("移动操作失败: ${e.message}")
                 }
             } finally {
                 // ★ 解锁并处理下一个排队操作
@@ -267,12 +252,8 @@ class CopyMoveOperations(
         // ★ 乐观更新：立即反馈，不等文件处理完（排队时也立即生效）
         selectionManager.toggleSelectionMode()
         val isQueued = operationInProgress.get() && operationQueue.isNotEmpty()
-        android.widget.Toast.makeText(
-            context,
-            if (isQueued) "已排队复制${snapshotImages.size}张图片到${targetAlbum.name}…"
-            else "正在复制${snapshotImages.size}张图片到${targetAlbum.name}…",
-            android.widget.Toast.LENGTH_SHORT
-        ).show()
+        AppMessageBus.show(if (isQueued) "已排队复制${snapshotImages.size}张图片到${targetAlbum.name}…"
+            else "正在复制${snapshotImages.size}张图片到${targetAlbum.name}…")
 
         enqueueOperation {
             executeCopyOperation(targetAlbum, snapshotImages)
@@ -300,17 +281,9 @@ class CopyMoveOperations(
                             scope.launch(Dispatchers.Main) {
                                 if (result.success) {
                                     onRefreshMedia(null)
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        "已复制${snapshotImages.size}张图片到${targetAlbum.name}",
-                                        android.widget.Toast.LENGTH_SHORT
-                                    ).show()
+                                    AppMessageBus.show("已复制${snapshotImages.size}张图片到${targetAlbum.name}")
                                 } else {
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        "复制操作失败: ${result.message}",
-                                        android.widget.Toast.LENGTH_LONG
-                                    ).show()
+                                    AppMessageBus.show("复制操作失败: ${result.message}")
                                 }
                             }
                         }
@@ -318,11 +291,7 @@ class CopyMoveOperations(
                 )
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
-                    android.widget.Toast.makeText(
-                        context,
-                        "复制操作失败: ${e.message}",
-                        android.widget.Toast.LENGTH_LONG
-                    ).show()
+                    AppMessageBus.show("复制操作失败: ${e.message}")
                 }
             } finally {
                 // ★ 解锁并处理下一个排队操作

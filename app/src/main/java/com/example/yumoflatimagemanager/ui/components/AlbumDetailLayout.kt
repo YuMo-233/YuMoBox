@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import android.app.Activity
 import com.example.yumoflatimagemanager.MainViewModel
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.ui.screens.AlbumDetailScreen
 import com.example.yumoflatimagemanager.ui.components.PhotoViewerActivity
 import com.example.yumoflatimagemanager.ui.drawer.DrawerController
@@ -101,10 +102,7 @@ fun AlbumDetailLayout(
                                         PhotoViewerActivity.cloudOriginalResolver = null
                                         PhotoViewerActivity.start(activity, uris, position)
                                     } else {
-                                        android.widget.Toast.makeText(
-                                            activity, "云端视频加载失败（可能是网络或直链过期）",
-                                            android.widget.Toast.LENGTH_SHORT
-                                        ).show()
+                                        AppMessageBus.show("云端视频加载失败（可能是网络或直链过期）")
                                     }
                                 }
                             } else if (image.isCloudOnly) {

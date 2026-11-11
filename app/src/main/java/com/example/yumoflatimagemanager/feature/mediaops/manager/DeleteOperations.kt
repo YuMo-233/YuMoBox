@@ -1,8 +1,8 @@
 package com.example.yumoflatimagemanager.feature.mediaops.manager
 
 import android.content.Context
-import android.widget.Toast
 import com.example.yumoflatimagemanager.data.ImageItem
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.media.FileOperationManager
 import com.example.yumoflatimagemanager.ui.MediaOperationStateManager
 import com.example.yumoflatimagemanager.ui.SelectionManager
@@ -138,11 +138,11 @@ class DeleteOperations(
                                 if (result.success) {
                                     onUpdateAllTagStatistics()
                                     scope.launch(Dispatchers.Main) {
-                                        Toast.makeText(context, "已删除${batch.size}张图片", Toast.LENGTH_SHORT).show()
+                                        AppMessageBus.show("已删除${batch.size}张图片")
                                     }
                                 } else {
                                     scope.launch(Dispatchers.Main) {
-                                        Toast.makeText(context, "删除操作失败: ${result.message}", Toast.LENGTH_LONG).show()
+                                        AppMessageBus.show("删除操作失败: ${result.message}")
                                     }
                                 }
                             }
@@ -151,7 +151,7 @@ class DeleteOperations(
                 } catch (e: Exception) {
                     onRefreshMedia()
                     scope.launch(Dispatchers.Main) {
-                        Toast.makeText(context, "删除操作失败: ${e.message}", Toast.LENGTH_LONG).show()
+                        AppMessageBus.show("删除操作失败: ${e.message}")
                     }
                 }
             }

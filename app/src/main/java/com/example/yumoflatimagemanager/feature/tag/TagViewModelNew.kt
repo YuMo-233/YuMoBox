@@ -1,10 +1,10 @@
 package com.example.yumoflatimagemanager.feature.tag
 
 import android.content.Context
-import android.widget.Toast
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.yumoflatimagemanager.data.ImageItem
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.data.local.TagStatistics
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
@@ -290,11 +290,7 @@ class TagViewModelNew(
             val success = crudManager.addTagReference(parentTagId, childTagId)
             if (!success) {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        context,
-                        "添加引用失败：检测到自循环/祖先-子孙循环",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    AppMessageBus.show("添加引用失败：检测到自循环/祖先-子孙循环")
                 }
             } else {
                 statisticsManager.updateTagStatistics(parentTagId)
@@ -332,7 +328,7 @@ class TagViewModelNew(
             onError = { errorMsg ->
                 // 失败回滚
                 tagState.removePendingReference(parentTagId, tempPendingTag.id)
-                android.widget.Toast.makeText(context, errorMsg, android.widget.Toast.LENGTH_SHORT).show()
+                AppMessageBus.show(errorMsg)
             }
         )
     }
@@ -394,11 +390,7 @@ class TagViewModelNew(
                     else -> "选中的图片都已有标签 ${tagName}"
                 }
                 
-                Toast.makeText(
-                    context,
-                    message,
-                    if (result.failureCount > 0) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
-                ).show()
+                AppMessageBus.show(message)
             }
         }
     }
@@ -427,11 +419,7 @@ class TagViewModelNew(
                     "已从${result.successCount}张图片移除${tagName}"
                 }
                 
-                Toast.makeText(
-                    context,
-                    message,
-                    if (result.failureCount > 0) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
-                ).show()
+                AppMessageBus.show(message)
             }
         }
     }
@@ -446,7 +434,7 @@ class TagViewModelNew(
         val downloader = cloudDownloaderProvider?.invoke() ?: return targets.filterNot { it.isCloudOnly }
         val cloudCount = targets.count { it.isCloudOnly }
         withContext(Dispatchers.Main) {
-            Toast.makeText(context, "正在下载 $cloudCount 张云图以便$action…", Toast.LENGTH_SHORT).show()
+            AppMessageBus.show("正在下载 $cloudCount 张云图以便$action…")
         }
         return downloader.ensureLocal(targets)
     }
@@ -611,7 +599,7 @@ class TagViewModelNew(
             } catch (e: Exception) {
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "创建标签组失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                    AppMessageBus.show("创建标签组失败: ${e.message}")
                 }
             }
         }
@@ -628,7 +616,7 @@ class TagViewModelNew(
             } catch (e: Exception) {
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "重命名标签组失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                    AppMessageBus.show("重命名标签组失败: ${e.message}")
                 }
             }
         }
@@ -643,7 +631,7 @@ class TagViewModelNew(
             } catch (e: Exception) {
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "删除标签组失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                    AppMessageBus.show("删除标签组失败: ${e.message}")
                 }
             }
         }
@@ -659,7 +647,7 @@ class TagViewModelNew(
                 val tagGroupData = TagGroupFileManager.readTagGroup(tagGroup.id)
                 if (tagGroupData == null) {
                     withContext(Dispatchers.Main) {
-                        Toast.makeText(context, "未找到标签组数据，删除失败", Toast.LENGTH_SHORT).show()
+                        AppMessageBus.show("未找到标签组数据，删除失败")
                     }
                     return@launch
                 }
@@ -694,13 +682,13 @@ class TagViewModelNew(
                     }
                 } else {
                     withContext(Dispatchers.Main) {
-                        Toast.makeText(context, "删除标签组失败", Toast.LENGTH_SHORT).show()
+                        AppMessageBus.show("删除标签组失败")
                     }
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "删除标签组失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                    AppMessageBus.show("删除标签组失败: ${e.message}")
                 }
             }
         }
@@ -721,12 +709,12 @@ class TagViewModelNew(
                 }
 
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "已恢复标签组 ${cache.tagGroupData.name}", Toast.LENGTH_SHORT).show()
+                    AppMessageBus.show("已恢复标签组 ${cache.tagGroupData.name}")
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "恢复标签组失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                    AppMessageBus.show("恢复标签组失败: ${e.message}")
                 }
             } finally {
                 withContext(Dispatchers.Main) {
@@ -747,7 +735,7 @@ class TagViewModelNew(
             } catch (e: Exception) {
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "添加标签到标签组失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                    AppMessageBus.show("添加标签到标签组失败: ${e.message}")
                 }
             }
         }
@@ -760,7 +748,7 @@ class TagViewModelNew(
             } catch (e: Exception) {
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "从标签组移除标签失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                    AppMessageBus.show("从标签组移除标签失败: ${e.message}")
                 }
             }
         }
@@ -778,7 +766,7 @@ class TagViewModelNew(
             } catch (e: Exception) {
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "更新标签组排序失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                    AppMessageBus.show("更新标签组排序失败: ${e.message}")
                 }
             }
         }
@@ -798,7 +786,7 @@ class TagViewModelNew(
             } catch (e: Exception) {
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "重新排序标签组失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                    AppMessageBus.show("重新排序标签组失败: ${e.message}")
                 }
             }
         }

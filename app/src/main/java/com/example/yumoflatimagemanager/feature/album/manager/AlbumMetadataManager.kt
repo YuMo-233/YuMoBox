@@ -2,8 +2,8 @@ package com.example.yumoflatimagemanager.feature.album.manager
 
 import android.content.Context
 import android.content.res.Configuration
-import android.widget.Toast
 import com.example.yumoflatimagemanager.data.Album
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.AlbumType
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.OrientationGridColumns
@@ -78,7 +78,7 @@ class AlbumMetadataManager(
         val selectedAlbums = selectionManager.selectedAlbums
         if (selectedAlbums.isEmpty()) return
         if (!canDeleteSelectedAlbums()) {
-            Toast.makeText(context, "内置相册（所有/相机/分类等）不能删除", Toast.LENGTH_SHORT).show()
+            AppMessageBus.show("内置相册（所有/相机/分类等）不能删除")
             return
         }
         val names = selectedAlbums.joinToString("、") { "「${it.name}」" }
@@ -177,11 +177,7 @@ class AlbumMetadataManager(
             }
             // 真删完成后：重扫校准（此时目录/文件确已删，卡片不会复活）+ **此刻才提示**"已删除"
             withContext(Dispatchers.Main) {
-                Toast.makeText(
-                    context,
-                    "已删除 ${selectedAlbums.size} 个相册",
-                    Toast.LENGTH_SHORT
-                ).show()
+                AppMessageBus.show("已删除 ${selectedAlbums.size} 个相册")
                 onRefreshMedia?.invoke()
             }
             android.util.Log.i("AlbumMetadataManager", "删除相册：${selectedAlbums.size} 个（后台已删本地文件+云端）")
@@ -340,7 +336,7 @@ class AlbumMetadataManager(
         config.groupedAlbumChildIds.addAll(ids)
         ConfigManager.writeAlbumConfig(config)
         onLoadAlbumData()
-        Toast.makeText(context, "分类相册已保存", Toast.LENGTH_SHORT).show()
+        AppMessageBus.show("分类相册已保存")
     }
 
     /**

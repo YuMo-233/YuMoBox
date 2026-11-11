@@ -2,8 +2,8 @@ package com.example.yumoflatimagemanager.sync.media
 
 import android.content.Context
 import android.util.Log
-import android.widget.Toast
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.ImageItem
@@ -52,7 +52,7 @@ class MediaCloudActions(
     fun releaseImages(images: List<ImageItem>, onDone: () -> Unit) {
         val locals = images.filterNot { it.isCloudOnly }
         if (locals.isEmpty()) {
-            Toast.makeText(context, "选中的图片本机没有文件可释放", Toast.LENGTH_SHORT).show()
+            AppMessageBus.show("选中的图片本机没有文件可释放")
             return
         }
         scope.launch(Dispatchers.IO) {
@@ -82,7 +82,7 @@ class MediaCloudActions(
             }
             ConfigManager.writeMediaSyncState(state)
             withContext(Dispatchers.Main) {
-                Toast.makeText(context, "已释放 $deleted 张图片的本地文件（云端保留）", Toast.LENGTH_LONG).show()
+                AppMessageBus.show("已释放 $deleted 张图片的本地文件（云端保留）")
                 onDone()
             }
             Log.i(TAG, "释放图片级：本地删除=$deleted 清理云占位记录=${remoteIdsToClear.size}")
@@ -95,7 +95,7 @@ class MediaCloudActions(
     fun releaseSpace(album: Album, localImages: List<ImageItem>, onDone: () -> Unit) {
         val locals = localImages.filterNot { it.isCloudOnly }
         if (locals.isEmpty()) {
-            Toast.makeText(context, "该相册没有本地文件可释放", Toast.LENGTH_SHORT).show()
+            AppMessageBus.show("该相册没有本地文件可释放")
             return
         }
         scope.launch(Dispatchers.IO) {
@@ -124,7 +124,7 @@ class MediaCloudActions(
             ConfigManager.writeMediaSyncState(state)
 
             withContext(Dispatchers.Main) {
-                Toast.makeText(context, "已释放 $deleted 个本地文件（云端保留）", Toast.LENGTH_LONG).show()
+                AppMessageBus.show("已释放 $deleted 个本地文件（云端保留）")
                 onDone()
             }
             Log.i(TAG, "释放空间：相册=${album.name} 本地删除=$deleted 清理记录=${remoteIdsToClear.size}")
@@ -148,7 +148,7 @@ class MediaCloudActions(
             state.localCloudState.remove(key)
             ConfigManager.writeMediaSyncState(state)
             withContext(Dispatchers.Main) {
-                Toast.makeText(context, "已取消固定（本地文件保留）", Toast.LENGTH_SHORT).show()
+                AppMessageBus.show("已取消固定（本地文件保留）")
                 onDone()
             }
             Log.i(TAG, "取消固定：相册=${album.name}")
@@ -160,7 +160,7 @@ class MediaCloudActions(
             val token = MsalAuthManager.acquireTokenSilentSuspend()
             if (token == null) {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "请先登录 Microsoft 账户", Toast.LENGTH_SHORT).show()
+                    AppMessageBus.show("请先登录 Microsoft 账户")
                 }
                 return@launch
             }
@@ -201,7 +201,7 @@ class MediaCloudActions(
                 }
             }
             withContext(Dispatchers.Main) {
-                Toast.makeText(context, "已固定到本机，下载 $ok 张云图", Toast.LENGTH_LONG).show()
+                AppMessageBus.show("已固定到本机，下载 $ok 张云图")
                 onDone()
             }
             Log.i(TAG, "固定到本机：相册=${album.name} 下载=$ok")
@@ -217,7 +217,7 @@ class MediaCloudActions(
             val token = MsalAuthManager.acquireTokenSilentSuspend()
             if (token == null) {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "请先登录 Microsoft 账户", Toast.LENGTH_SHORT).show()
+                    AppMessageBus.show("请先登录 Microsoft 账户")
                 }
                 return@launch
             }
@@ -230,11 +230,7 @@ class MediaCloudActions(
                 ConfigManager.writeMediaSyncState(state)
             }
             withContext(Dispatchers.Main) {
-                Toast.makeText(
-                    context,
-                    if (ok) "已删除云端备份（本地保留）" else "删除云端失败",
-                    Toast.LENGTH_LONG
-                ).show()
+                AppMessageBus.show(if (ok) "已删除云端备份（本地保留）" else "删除云端失败")
                 if (ok) onDone()
             }
             Log.i(TAG, "删除云端：相册=${album.name} ok=$ok")

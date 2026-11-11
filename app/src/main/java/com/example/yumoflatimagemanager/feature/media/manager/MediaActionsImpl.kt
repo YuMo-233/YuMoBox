@@ -2,8 +2,8 @@ package com.example.yumoflatimagemanager.feature.media.manager
 
 import android.content.Context
 import android.os.Build
-import android.widget.Toast
 import com.example.yumoflatimagemanager.data.Album
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.ScrollPosition
@@ -103,7 +103,7 @@ class MediaActionsImpl(
             val updatedConfig = album.sortConfig.copy(randomConfig = mergedRandomConfig)
             onUpdateAlbumSortConfig(album, updatedConfig)
         }
-        Toast.makeText(context, "已刷新随机排序", Toast.LENGTH_SHORT).show()
+        AppMessageBus.show("已刷新随机排序")
     }
 
     // ── 存储权限 ────────────────────────────────────────────────────
@@ -136,11 +136,7 @@ class MediaActionsImpl(
     internal fun ensureManageAllFilesPermissionForFileOps(): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !PermissionsManager.isManageAllFilesGranted()) {
             scope.launch(Dispatchers.Main) {
-                Toast.makeText(
-                    context,
-                    "需要“管理所有文件”权限才能执行此操作，请在设置中授权",
-                    Toast.LENGTH_LONG
-                ).show()
+                AppMessageBus.show("需要“管理所有文件”权限才能执行此操作，请在设置中授权")
                 PermissionsManager.openManageAllFilesPermissionSettings(context)
             }
             return false
@@ -148,7 +144,7 @@ class MediaActionsImpl(
 
         if (!PermissionsManager.hasRequiredPermissions(context)) {
             scope.launch(Dispatchers.Main) {
-                Toast.makeText(context, "存储权限不足，请授予后重试", Toast.LENGTH_LONG).show()
+                AppMessageBus.show("存储权限不足，请授予后重试")
             }
             return false
         }

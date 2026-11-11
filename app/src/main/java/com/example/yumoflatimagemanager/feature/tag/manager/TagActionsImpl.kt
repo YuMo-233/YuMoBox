@@ -2,8 +2,8 @@ package com.example.yumoflatimagemanager.feature.tag.manager
 
 import android.content.Context
 import android.util.Log
-import android.widget.Toast
 import com.example.yumoflatimagemanager.data.ImageItem
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
 import com.example.yumoflatimagemanager.data.repo.TagRepository
@@ -91,11 +91,7 @@ class TagActionsImpl(
                     addedCount > 0 -> "已添加${addedCount}张图片到${names}"
                     else -> "选中的图片都已有标签 ${names}"
                 }
-                Toast.makeText(
-                    contextProvider(),
-                    message,
-                    if (result.failureCount > 0) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
-                ).show()
+                AppMessageBus.show(message)
             }
             tagVm.clearTagSelection()
             tagVm.hideTagSelectionDialog()
@@ -214,11 +210,7 @@ class TagActionsImpl(
             val success = tagRepoProvider().addTagReference(parentTagId, childTagId)
             if (!success) {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        contextProvider(),
-                        "添加引用失败：检测到自循环/祖先-子孙循环",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    AppMessageBus.show("添加引用失败：检测到自循环/祖先-子孙循环")
                 }
             } else {
                 // 触发引用刷新
