@@ -69,8 +69,9 @@ fun SelectionBottomBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(64.dp)
-                    .padding(horizontal = 16.dp),
+                    // 最小值而非固定高度：写死 64dp 会把按钮文字底部裁出"切割感"
+                    .heightIn(min = 64.dp)
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceAround,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -222,8 +223,13 @@ fun SelectionActionButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     onClick: () -> Unit,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    /** 紧凑模式：更小的图标/内边距/字号，用于与底部主操作栏区分（浮层用）。 */
+    compact: Boolean = false
 ) {
+    val iconBox = if (compact) 32.dp else 40.dp
+    val iconSize = if (compact) 20.dp else 24.dp
+    val fontSize = if (compact) 11.sp else 12.sp
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -231,20 +237,20 @@ fun SelectionActionButton(
             .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .semantics(mergeDescendants = true) { contentDescription = label }
-            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .padding(horizontal = if (compact) 6.dp else 8.dp, vertical = if (compact) 2.dp else 4.dp)
     ) {
         // 纯展示：点击由外层 Column 统一处理（整块可点），这里不再放可点控件
-        Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.size(iconBox), contentAlignment = Alignment.Center) {
             Icon(
                 icon,
                 contentDescription = null, // 由外层 semantics 统一提供，避免重复节点
                 tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(iconSize)
             )
         }
         Text(
             text = label,
-            fontSize = 12.sp,
+            fontSize = fontSize,
             color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
         )
     }

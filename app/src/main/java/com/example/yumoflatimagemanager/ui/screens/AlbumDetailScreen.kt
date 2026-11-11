@@ -87,6 +87,9 @@ fun AlbumDetailScreen(
 
     // “更多”浮层展开状态
     var moreExpanded by remember { mutableStateOf(false) }
+
+    // 云状态角标用："本地也在云端"的路径键集合。随图片列表变化重算（一次读盘 + 归一）。
+    val cloudLinkedKeys = remember(images) { viewModel.cloudLinkedPathKeys() }
     
     // 滚动状态
     val scrollProgress = remember { mutableStateOf(0f) }
@@ -246,14 +249,18 @@ fun AlbumDetailScreen(
                             },
                             movedImageNames = viewModel.movedImageNames,
                             movingInPlaceImageIds = viewModel.movingInPlaceImageIds,
-                            // 云状态角标：仅联机（未下载云图）/ 本地可用 / 已固定
+                            // 云状态角标：仅联机（未下载云图）/ 本地可用 / 已固定。
+                            // 本地图是否"云端也有"用落点表反查（一次性取键集合，逐图 O(1)）。
                             cloudBadgeProvider = { img ->
                                 val albumState = viewModel.selectedAlbum?.let { alb ->
                                     val key = alb.cloudDriveId ?: alb.name
                                     viewModel.cloudAlbumStateFlow.value[key]
                                 }
+                                val linkedLocal = !img.isCloudOnly &&
+                                    cloudLinkedKeys.contains(viewModel.localPathKeyOf(img))
                                 com.example.yumoflatimagemanager.ui.components.badgeForImage(
-                                    img, cloudStateOfAlbum = albumState
+                                    img, cloudStateOfAlbum = albumState,
+                                    isCloudLinkedLocal = linkedLocal
                                 )
                             },
                             tagFlashGreen = viewModel.tagFlashGreen,

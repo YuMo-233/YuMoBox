@@ -1,17 +1,18 @@
 package com.example.yumoflatimagemanager.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,19 +48,25 @@ enum class MediaCloudBadge {
 /**
  * 单张图的角标判定（纯函数）。
  * @param cloudStateOfAlbum 该图所属相册的意图状态（PINNED/RELEASED/其它）
+ * @param isCloudLinkedLocal 该**本地图**是否"云端也有"（由调用方用落点表反查得出）。
+ *   本地图（MediaStore 加载）从不带 `remoteId`，故不能靠 `image.remoteId` 判"本地+云"——
+ *   那是旧实现的 bug：本地+云同存的图永远拿不到对钩（真机反馈）。改由调用方传入。
  */
 fun badgeForImage(
     image: ImageItem,
     cloudStateOfAlbum: String? = null,
     syncing: Boolean = false,
-    failed: Boolean = false
+    failed: Boolean = false,
+    isCloudLinkedLocal: Boolean = false
 ): MediaCloudBadge? {
     if (failed) return MediaCloudBadge.ERROR
     if (syncing) return MediaCloudBadge.SYNCING
+    // 纯云图（本机无文件）**永远显示云**：相册是否固定不影响"这张还没下载"的事实。
+    // （旧实现让 PINNED 抢先，导致整册未下载云图都显示成固定态——真机反馈。）
     if (image.isCloudOnly) return MediaCloudBadge.CLOUD_ONLY
-    // 本地有文件：若所属相册被"固定到本机"→ Pinned；否则若与云有关联（已下载的云图）→ 本地可用
+    // 本地有文件：相册被"固定到设备"→ 实心绿勾；否则若云端也有这张 → 白圈绿勾
     if (cloudStateOfAlbum == MediaCloudActions.STATE_PINNED) return MediaCloudBadge.PINNED
-    return if (image.remoteId != null) MediaCloudBadge.LOCAL_AVAILABLE else null
+    return if (isCloudLinkedLocal || image.remoteId != null) MediaCloudBadge.LOCAL_AVAILABLE else null
 }
 
 /**
@@ -89,20 +96,22 @@ fun badgeForAlbum(
     }
 }
 
-/** 角标配色与图标（按状态）。 */
-private fun badgeStyle(badge: MediaCloudBadge): Triple<Color, androidx.compose.ui.graphics.vector.ImageVector, Color> =
-    when (badge) {
-        MediaCloudBadge.CLOUD_ONLY -> Triple(Color(0xFF2B7CD3), Icons.Default.Cloud, Color.White)
-        MediaCloudBadge.LOCAL_AVAILABLE -> Triple(Color(0xFF34A853), Icons.Default.Check, Color.White)
-        MediaCloudBadge.PINNED -> Triple(Color(0xFF1E8E3E), Icons.Default.Star, Color.White)
-        MediaCloudBadge.SYNCING -> Triple(Color(0xFF2B7CD3), Icons.Default.CloudSync, Color.White)
-        MediaCloudBadge.ERROR -> Triple(Color(0xFFD93025), Icons.Default.Close, Color.White)
-        MediaCloudBadge.MIXED -> Triple(Color(0xFF2B7CD3), Icons.Default.Cloud, Color.White)
-    }
+/** 云朵填充色：近白（用户指定"白云朵"）——描边提供对比，故内部用白。 */
+private val CloudFillColor = Color(0xFFFAFAFA)
+
+/** 仅联机（纯云，未下载）的描边色：**固定蓝**（OneDrive 风格，不随主题）。 */
+private val CloudOnlyStrokeColor = Color(0xFF2B7CD3)
 
 /**
- * 云状态角标：小圆形底 + 白色图标。挂在卡片/网格单元的一角。
- * `contentDescription` 带状态名，便于无人调试 dump 断言。
+ * 云状态角标（形如 OneDrive）：**不画外圈圆**，云朵直接撑满角标；云有描边、内部留白（白云）。
+ *
+ * 三态（用户口径）：
+ * - **仅联机**   = 蓝描边 + 白云，**无**右下标记
+ * - **本地可用**（已下载）= 主题色描边 + 白云 + 右下**对钩**
+ * - **已固定**   = 主题色描边 + 白云 + 右下**图钉**
+ *
+ * 实现：双层云叠加出"描边+填充"（外层描边色、内层略小的白色）；右下标记是独立小图标，
+ * **叠在云朵外侧**（不压云轮廓）。云形左重右轻，见 [CustomIcons.CloudFill]。
  */
 @Composable
 fun CloudStatusBadge(
@@ -110,18 +119,62 @@ fun CloudStatusBadge(
     modifier: Modifier = Modifier,
     sizeDp: Int = 18
 ) {
-    val (bg, icon, tint) = badgeStyle(badge)
-    Box(
-        modifier = modifier
-            .size(sizeDp.dp)
-            .background(color = bg, shape = CircleShape),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = "云状态:$badge",
-            tint = tint,
-            modifier = Modifier.size((sizeDp - 6).dp)
-        )
+    val theme = MaterialTheme.colorScheme
+    // 描边色：仅联机=固定蓝；其余=主题色；错误=红
+    val strokeColor = when (badge) {
+        MediaCloudBadge.CLOUD_ONLY, MediaCloudBadge.MIXED, MediaCloudBadge.SYNCING -> CloudOnlyStrokeColor
+        MediaCloudBadge.ERROR -> theme.error
+        else -> theme.primary
+    }
+    val isError = badge == MediaCloudBadge.ERROR
+    // 右下标记：本地可用→对钩；已固定→图钉；仅联机→无
+    val markerIcon = when (badge) {
+        MediaCloudBadge.LOCAL_AVAILABLE -> Icons.Default.Check
+        MediaCloudBadge.PINNED -> Icons.Default.PushPin
+        else -> null
+    }
+
+    Box(modifier = modifier.size(sizeDp.dp)) {
+        if (isError) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = "云状态:$badge",
+                tint = theme.error,
+                modifier = Modifier.align(Alignment.Center).size((sizeDp - 2).dp)
+            )
+        } else {
+            // 云朵：描边层（满尺寸）+ 填充层（内缩 1.dp）→ 露边 = 细描边
+            Icon(
+                imageVector = if (badge == MediaCloudBadge.SYNCING) Icons.Default.CloudSync
+                else CustomIcons.CloudFill,
+                contentDescription = "云状态:$badge",
+                tint = strokeColor,
+                modifier = Modifier.matchParentSize()
+            )
+            Icon(
+                imageVector = if (badge == MediaCloudBadge.SYNCING) Icons.Default.CloudSync
+                else CustomIcons.CloudFill,
+                contentDescription = null,
+                tint = CloudFillColor,
+                modifier = Modifier.matchParentSize().padding(1.2.dp)
+            )
+            // 右下小标记：对钩 / 图钉（在云外右下角，带描边底板使其在任意背景可辨）
+            if (markerIcon != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size((sizeDp * 0.58f).dp)
+                        .background(color = strokeColor, shape = CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = markerIcon,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size((sizeDp * 0.40f).dp)
+                    )
+                }
+            }
+        }
     }
 }

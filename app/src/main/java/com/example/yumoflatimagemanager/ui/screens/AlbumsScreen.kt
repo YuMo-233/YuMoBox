@@ -38,8 +38,10 @@ import com.example.yumoflatimagemanager.ui.components.SelectionPageType
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.ui.text.font.FontWeight
 
 @Composable
@@ -283,49 +285,96 @@ fun AlbumsScreen(
                 onDismiss = { moreExpanded.value = false }
             ) { panelModifier ->
                 Surface(
-                    modifier = panelModifier,
-                    shape = RoundedCornerShape(16.dp),
+                    // 与底部主操作栏区分：左右各缩 24dp、描边 + 更高阴影，视觉上"浮起"且更扁
+                    modifier = panelModifier.padding(horizontal = 24.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    shadowElevation = 8.dp
+                    shadowElevation = 14.dp
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(64.dp)
-                            .padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    // 浮层只放**云相关动作**（接入/取消接入、固定到设备、释放空间）一行。
+                    // 「删除/重命名/设为私密」底栏已有，不在此重复。
+                    // 与底栏区分：更窄（左右各缩）、更扁（上下/图标/字号收紧）、加描边+升阴影。
+                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
                         val attachProgress by viewModel.cloudAttachProgress.collectAsState()
                         val progress = attachProgress
                         val attaching = progress != null
-                        // 选中相册是否**已接入云端**：已接入则菜单切为"取消接入"（本地保留、删云端备份）
+                        // 选中相册是否**已接入云端**：已接入则菜单切为"取消接入"、并显示固定/释放
                         val selectedAlbums = viewModel.getSelectedAlbumsList()
                         val anyLinked = selectedAlbums.isNotEmpty() && selectedAlbums.all {
                             viewModel.mediaContentManager.isCloudLinked(it) || it.cloudDriveId != null
                         }
-                        if (anyLinked && !attaching) {
-                            SelectionActionButton(
-                                icon = Icons.Default.CloudOff,
-                                label = "取消接入",
-                                onClick = {
-                                    moreExpanded.value = false
-                                    viewModel.detachSelectedAlbumsFromCloud()
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 32.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (anyLinked && !attaching) {
+                                SelectionActionButton(
+                                    icon = Icons.Default.CloudOff,
+                                    label = "取消接入",
+                                    compact = true,
+                                    onClick = {
+                                        moreExpanded.value = false
+                                        viewModel.detachSelectedAlbumsFromCloud()
+                                    }
+                                )
+                            } else {
+                                SelectionActionButton(
+                                    icon = Icons.Default.CloudUpload,
+                                    label = if (progress != null) {
+                                        "接入中 ${progress.first}/${progress.second}"
+                                    } else "接入云端",
+                                    compact = true,
+                                    // 接入进行中禁用：只弹 Toast 不够，按钮必须变灰（真机反馈）
+                                    enabled = !attaching,
+                                    onClick = {
+                                        moreExpanded.value = false
+                                        viewModel.attachSelectedAlbumsToCloud()
+                                    }
+                                )
+                            }
+                            // 固定/取消固定 + 释放空间：仅对**已接入云端**的相册显示（相册级，持续生效）
+                            if (anyLinked && !attaching) {
+                                // 已固定 → 显示"取消固定"；否则显示"固定到设备"
+                                val anyPinned = selectedAlbums.any { alb ->
+                                    val k = alb.cloudDriveId ?: alb.name
+                                    viewModel.cloudAlbumStateFlow.value[k] ==
+                                        com.example.yumoflatimagemanager.sync.media.MediaCloudActions.STATE_PINNED
                                 }
-                            )
-                        } else {
-                            SelectionActionButton(
-                                icon = Icons.Default.CloudUpload,
-                                label = if (progress != null) {
-                                    "接入中 ${progress.first}/${progress.second}"
-                                } else "接入云端",
-                                // 接入进行中禁用：只弹 Toast 不够，按钮必须变灰（真机反馈）
-                                enabled = !attaching,
-                                onClick = {
-                                    moreExpanded.value = false
-                                    viewModel.attachSelectedAlbumsToCloud()
+                                if (anyPinned) {
+                                    SelectionActionButton(
+                                        icon = Icons.Default.PushPin,
+                                        label = "取消固定",
+                                        compact = true,
+                                        onClick = {
+                                            moreExpanded.value = false
+                                            viewModel.unpinSelectedAlbumsFromDevice()
+                                        }
+                                    )
+                                } else {
+                                    SelectionActionButton(
+                                        icon = Icons.Default.PushPin,
+                                        label = "固定到设备",
+                                        compact = true,
+                                        onClick = {
+                                            moreExpanded.value = false
+                                            viewModel.pinSelectedAlbumsToDevice()
+                                        }
+                                    )
                                 }
-                            )
+                                SelectionActionButton(
+                                    icon = Icons.Default.CloudDownload,
+                                    label = "释放空间",
+                                    compact = true,
+                                    onClick = {
+                                        moreExpanded.value = false
+                                        viewModel.releaseSelectedAlbumsSpace()
+                                    }
+                                )
+                            }
                         }
                     }
                 }

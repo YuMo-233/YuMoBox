@@ -507,28 +507,45 @@ class MainViewModel private constructor(
     // 时间属性更新（委托到 mediaTimeManager，见 ADR 0022 ⑤6）
     private val mediaTimeManager get() = components.mediaTimeManager
 
-    // 时间属性更新入口：对选中图片批量更新拍摄或修改时间
-    fun updateSelectedTakenTime(takenTimeMillis: Long) = mediaTimeManager.updateSelectedTakenTime(takenTimeMillis)
+    // 时间属性更新入口：对选中图片批量更新拍摄或修改时间。先触发（内部读选中项）再退出多选。
+    fun updateSelectedTakenTime(takenTimeMillis: Long) {
+        mediaTimeManager.updateSelectedTakenTime(takenTimeMillis)
+        selectionManager.exitSelectionMode()
+    }
 
     // 将选中图片的修改时间与拍摄时间批量设为当前时间（按网格顺序每秒递减，保持原有先后）
-    fun updateSelectedModifyTimeToNow(orderedTargets: List<ImageItem>) =
+    fun updateSelectedModifyTimeToNow(orderedTargets: List<ImageItem>) {
         mediaTimeManager.updateSelectedModifyTimeToNow(orderedTargets)
+        selectionManager.exitSelectionMode()
+    }
     
     // ==================== 分享与临时展示（委托到 shareActions，见 ADR 0022 ⑤6） ====================
 
     private val shareActions get() = components.shareActions
 
-    fun shareSelectedImages() = shareActions.shareSelectedImages()
+    fun shareSelectedImages() {
+        // 先触发分享（内部要读选中项），再退出多选——顺序不能反，否则选区被清空
+        shareActions.shareSelectedImages()
+        selectionManager.exitSelectionMode()
+    }
 
-    fun temporaryExposeSelectedImages() = shareActions.temporaryExposeSelectedImages()
+    fun temporaryExposeSelectedImages() {
+        shareActions.temporaryExposeSelectedImages()
+        selectionManager.exitSelectionMode()
+    }
 
     // ==================== 云图按需下载（阶段二 P1） ====================
 
     private val mediaCloudDownloader get() = components.mediaCloudDownloader
 
-    /** 下载选中的云图到本地，完成后刷新媒体（新文件入列、云占位消失）。 */
-    fun downloadSelectedCloudImages(orderedItems: List<ImageItem>) =
+    /** 下载进行中进度（已处理, 总数）；null = 空闲。UI 据此把"下载"按钮显示进度并变灰。 */
+    val cloudDownloadProgress get() = mediaCloudDownloader.downloadProgress
+
+    /** 下载选中的云图到本地，完成后刷新媒体（新文件入列、云占位消失）。发起即退出多选。 */
+    fun downloadSelectedCloudImages(orderedItems: List<ImageItem>) {
+        selectionManager.exitSelectionMode()
         mediaCloudDownloader.downloadSelected(orderedItems) { refreshMedia() }
+    }
 
     // ==================== 本地相册接入云端（阶段二 P2a） ====================
 
@@ -556,20 +573,80 @@ class MainViewModel private constructor(
 
     private val mediaCloudActions get() = components.mediaCloudActions
 
-    /** 释放空间（图片级）：删除选中图片的本地文件、云端保留（不改相册级 RELEASED 意图）。 */
+    /** 释放空间（图片级）：删除选中图片的本地文件、云端保留（不改相册级 RELEASED 意图）。发起即退出多选。 */
     fun releaseSelectedImages(images: List<ImageItem>) {
+        selectionManager.exitSelectionMode()
         mediaCloudActions.releaseImages(images) {
             refreshCloudAlbumState()
-            refreshMedia(); loadAlbumData()
+            refreshMedia()
+            // 重跑 applyCached 让刚释放的图**当场**变回云占位（否则内存云清单停在过滤后的旧快照，
+            // 要重启才恢复——真机反馈）。
+            refreshCloudInventory()
+            loadAlbumData()
         }
     }
 
     /** 释放空间（相册级）：删本地文件、云端保留。 */
     fun releaseSpaceForAlbum(album: Album) {
+        selectionManager.exitSelectionMode()
         val locals = mediaContentManager.getImagesByAlbumId(album.id, SortConfig()).filterNot { it.isCloudOnly }
         mediaCloudActions.releaseSpace(album, locals) {
             refreshCloudAlbumState() // 意图状态变了，让角标实时变"已释放"
+            refreshCloudInventory()
             loadAlbumData()
+        }
+    }
+
+    /** 主页相册多选：把选中的已接入相册逐个**固定到设备**（持续下载保持同步）。 */
+    fun pinSelectedAlbumsToDevice() {
+        val targets = getSelectedAlbumsList().filter { mediaContentManager.isCloudLinked(it) }
+        if (targets.isEmpty()) {
+            android.widget.Toast.makeText(context, "所选相册未接入云端", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        selectionManager.exitSelectionMode()
+        targets.forEach { pinAlbumToDevice(it) }
+    }
+
+    /** 主页相册多选：把选中的已固定相册逐个**取消固定**（保留本地文件、停止自动回拉）。 */
+    fun unpinSelectedAlbumsFromDevice() {
+        val targets = getSelectedAlbumsList().filter { mediaContentManager.isCloudLinked(it) }
+        if (targets.isEmpty()) {
+            android.widget.Toast.makeText(context, "所选相册未接入云端", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        selectionManager.exitSelectionMode()
+        targets.forEach { album ->
+            mediaCloudActions.unpinAlbum(album) {
+                refreshCloudAlbumState()
+                loadAlbumData()
+            }
+        }
+    }
+
+    /** 主页相册多选：把选中的已接入相册逐个**释放空间**（删本地、云端保留）。 */
+    fun releaseSelectedAlbumsSpace() {
+        val targets = getSelectedAlbumsList().filter { mediaContentManager.isCloudLinked(it) }
+        if (targets.isEmpty()) {
+            android.widget.Toast.makeText(context, "所选相册未接入云端", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        selectionManager.exitSelectionMode()
+        targets.forEach { releaseSpaceForAlbum(it) }
+    }
+
+    /**
+     * 重跑一次云端清单刷新并重建内存云图表（`MediaCloudRepository.refresh` → `applyCached`）。
+     * 释放/取消固定等改变"本地↔云端"关系的操作后调用，让云占位当场回来。
+     */
+    private fun refreshCloudInventory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(
+                    context, mediaContentManager
+                ).refresh()
+            }
+            withContext(Dispatchers.Main) { loadAlbumData() }
         }
     }
 
@@ -636,6 +713,25 @@ class MainViewModel private constructor(
         }
     }
 
+    /**
+     * 构建"本地也在云端"的路径键集合（一次读盘 + 归一，供网格逐图 O(1) 查询）。
+     *
+     * 本地图从不带 `remoteId`，故用落点表 `downloadedLocations`（remoteId → 本机落点）反查：
+     * 把落点归一成磁盘路径键。只认"经本 App 下载/上传过的图"——你手动放进相册又被同步上去的图
+     * 落点表里没有（可接受：宁可少画勾，不误画）。
+     */
+    fun cloudLinkedPathKeys(): Set<String> {
+        val locations = ConfigManager.readMediaSyncState().downloadedLocations
+        if (locations.isEmpty()) return emptySet()
+        return locations.values.mapTo(HashSet()) {
+            com.example.yumoflatimagemanager.sync.media.CloudTagLinker.pathKeyOf(context, it)
+        }
+    }
+
+    /** 本地图的路径键（与 [cloudLinkedPathKeys] 同口径）。 */
+    fun localPathKeyOf(image: ImageItem): String =
+        com.example.yumoflatimagemanager.sync.media.CloudTagLinker.pathKeyOf(context, image.uri.toString())
+
     /** 云图已缓存缩略图（网格档）的本地 uri；未缓存返回 null。供查看器相邻页填充。 */
     fun cachedCloudThumbUri(image: ImageItem): android.net.Uri? {
         val remoteId = image.remoteId ?: return null
@@ -657,7 +753,9 @@ class MainViewModel private constructor(
     fun openCloudImage(
         image: ImageItem,
         onThumb: (android.net.Uri?) -> Unit,
-        onFull: (android.net.Uri?) -> Unit = {}
+        onFull: (android.net.Uri?) -> Unit = {},
+        /** 是否需要后台拉原图。默认 false：只有确实要"两档"的调用方（查看器）才开，避免白占带宽。 */
+        wantFull: Boolean = false
     ) {
         viewModelScope.launch(Dispatchers.IO) {
             val remoteId = image.remoteId
@@ -666,24 +764,38 @@ class MainViewModel private constructor(
                 return@launch
             }
             val eTag = com.example.yumoflatimagemanager.sync.media.CloudThumbIndex.eTagOf(remoteId)
-            // 1) 大档缩略图（秒开）
-            val thumb = com.example.yumoflatimagemanager.sync.media.CloudThumbCache
-                .ensure(context, remoteId, eTag, com.example.yumoflatimagemanager.sync.media.CloudThumbCache.SIZE_VIEW)
+            val cache = com.example.yumoflatimagemanager.sync.media.CloudThumbCache
+
+            // 1) **优先复用网格档缓存**（网格显示时已落盘）→ 立即回调，**不联网、不阻塞**。
+            //    真机反馈：此前无条件 ensure(SIZE_VIEW)（token + HTTP + 写盘）才打开，明显滞后。
+            var thumb = cache.cached(context, remoteId, eTag, cache.SIZE_GRID)
+            // 2) 网格档没缓存 → 退而求其次看大档缓存
+            if (thumb == null) thumb = cache.cached(context, remoteId, eTag, cache.SIZE_VIEW)
             if (thumb != null) {
-                // 登记缩略图 uri → remoteId，供查看器放大超档时反查原图
                 com.example.yumoflatimagemanager.sync.media.CloudViewUriMap
                     .register(android.net.Uri.fromFile(thumb).toString(), remoteId)
+                withContext(Dispatchers.Main) { onThumb(android.net.Uri.fromFile(thumb)) }
+            } else {
+                // 3) 两档都没缓存 → 才拉大档（冷启动首次打开）
+                val fetched = cache.ensure(context, remoteId, eTag, cache.SIZE_VIEW)
+                if (fetched != null) {
+                    com.example.yumoflatimagemanager.sync.media.CloudViewUriMap
+                        .register(android.net.Uri.fromFile(fetched).toString(), remoteId)
+                }
+                withContext(Dispatchers.Main) { onThumb(fetched?.let { android.net.Uri.fromFile(it) }) }
             }
-            withContext(Dispatchers.Main) { onThumb(thumb?.let { android.net.Uri.fromFile(it) }) }
-            // 2) 原图（后台；成功才替换）
-            val token = com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
-            if (token != null) {
-                val dir = java.io.File(context.cacheDir, "cloud_view").apply { mkdirs() }
-                val sink = java.io.File(dir, "full_${remoteId.hashCode()}.img")
-                val ok = sink.exists() || com.example.yumoflatimagemanager.graph.GraphClientManager
-                    .downloadFile(token, remoteId, sink) is com.example.yumoflatimagemanager.graph.GraphResult.Ok
-                withContext(Dispatchers.Main) {
-                    onFull(if (ok && sink.exists()) android.net.Uri.fromFile(sink) else null)
+
+            // 4) 原图：仅当调用方**确实要**（wantFull）才后台拉，避免白占带宽。
+            if (wantFull) {
+                val token = com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
+                if (token != null) {
+                    val dir = java.io.File(context.cacheDir, "cloud_view").apply { mkdirs() }
+                    val sink = java.io.File(dir, "full_${remoteId.hashCode()}.img")
+                    val ok = sink.exists() || com.example.yumoflatimagemanager.graph.GraphClientManager
+                        .downloadFile(token, remoteId, sink) is com.example.yumoflatimagemanager.graph.GraphResult.Ok
+                    withContext(Dispatchers.Main) {
+                        onFull(if (ok && sink.exists()) android.net.Uri.fromFile(sink) else null)
+                    }
                 }
             }
         }
@@ -845,7 +957,8 @@ class MainViewModel private constructor(
                 onApplyTagFlash = { green, red -> ref.vm.applyTagFlashState(green, red) },
                 onInvalidateFilterCache = { ref.vm.filterEngine.clearFilterCache() },
                 onRemoveTagCover = { tagId -> ref.vm.removeTagCoverPersistence(tagId) },
-                onTagGroupSwitch = { tagId, hasRefs -> ref.vm.handleTagGroupSwitch(tagId, hasRefs) }
+                onTagGroupSwitch = { tagId, hasRefs -> ref.vm.handleTagGroupSwitch(tagId, hasRefs) },
+                onExitSelection = { ref.vm.selectionManager.exitSelectionMode() }
             )
             val mediaActions = com.example.yumoflatimagemanager.feature.media.manager.MediaActionsImpl(
                 contextProvider = { ref.vm.context },

@@ -39,7 +39,9 @@ class TagActionsImpl(
     private val onApplyTagFlash: (green: Set<String>, red: Set<String>) -> Unit,
     private val onInvalidateFilterCache: () -> Unit,
     private val onRemoveTagCover: (tagId: Long) -> Unit,
-    private val onTagGroupSwitch: (tagId: Long, hasReferences: Boolean) -> Unit
+    private val onTagGroupSwitch: (tagId: Long, hasReferences: Boolean) -> Unit,
+    /** 施加/移除标签发起后退出多选（宿主传入，避免反向依赖 MainViewModel）。 */
+    private val onExitSelection: () -> Unit = {}
 ) : TagActions {
 
     private val tagVm get() = tagViewModelProvider()
@@ -97,6 +99,7 @@ class TagActionsImpl(
             }
             tagVm.clearTagSelection()
             tagVm.hideTagSelectionDialog()
+            onExitSelection()
             // 4.2 秒后清除边框闪烁（比淡出时长 4 秒稍长，保证动画播完）
             launch {
                 delay(4200)

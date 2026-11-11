@@ -123,6 +123,26 @@ class MediaCloudActions(
      * 固定到本机（相册级）：标记 PINNED 并立即下载该相册的全部云端图片到本地；之后 reconcile
      * 会持续把云端新增图下拉到本机。与"释放空间"相反（RELEASED 不回拉，PINNED 一定回拉）。
      */
+    /**
+     * **取消固定到设备**：清除相册的 PINNED 标记（reconcile 不再自动回拉云端新增图）。
+     *
+     * 与"释放空间"的区别：**不删本地文件**——只解除"持续保留 + 自动下拉"的意图，已下载的文件留着。
+     * 想同时腾空间，用户可再点"释放空间"。
+     */
+    fun unpinAlbum(album: Album, onDone: () -> Unit) {
+        scope.launch(Dispatchers.IO) {
+            val state = ConfigManager.readMediaSyncState()
+            val key = album.cloudDriveId ?: album.name
+            state.localCloudState.remove(key)
+            ConfigManager.writeMediaSyncState(state)
+            withContext(Dispatchers.Main) {
+                Toast.makeText(context, "已取消固定（本地文件保留）", Toast.LENGTH_SHORT).show()
+                onDone()
+            }
+            Log.i(TAG, "取消固定：相册=${album.name}")
+        }
+    }
+
     fun pinAlbum(album: Album, onDone: () -> Unit) {
         scope.launch(Dispatchers.IO) {
             val token = MsalAuthManager.acquireTokenSilentSuspend()

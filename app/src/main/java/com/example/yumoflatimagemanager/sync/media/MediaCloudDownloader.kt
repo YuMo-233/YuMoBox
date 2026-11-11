@@ -36,6 +36,13 @@ class MediaCloudDownloader(
 ) {
 
     /**
+     * 下载进行中进度（已处理, 总数）；null = 空闲。供 UI 把"下载"按钮显示进度并变灰。
+     * 真机反馈：下载此前全程无反馈（点击瞬间面板就关了、什么也没发生），大相册耗时久易被当成卡死。
+     */
+    private val _downloadProgress = kotlinx.coroutines.flow.MutableStateFlow<Pair<Int, Int>?>(null)
+    val downloadProgress: kotlinx.coroutines.flow.StateFlow<Pair<Int, Int>?> = _downloadProgress
+
+    /**
      * 下载选中的云图到其所属本地相册目录。
      * @param orderedItems 当前网格顺序的选中项（保持顺序）
      * @param onDone 全部完成后回调（刷新媒体/相册，使新文件入列、去掉云图占位）
@@ -46,7 +53,11 @@ class MediaCloudDownloader(
             Toast.makeText(context, "没有可下载的云图", Toast.LENGTH_SHORT).show()
             return
         }
+        val total = cloudItems.size
+        Toast.makeText(context, "正在下载 $total 张云图…", Toast.LENGTH_SHORT).show()
+        _downloadProgress.value = 0 to total
         scope.launch(Dispatchers.IO) {
+          try {
             val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
                 withContext(Dispatchers.Main) {
                     Toast.makeText(context, "请先登录 Microsoft 账户", Toast.LENGTH_SHORT).show()
@@ -55,6 +66,7 @@ class MediaCloudDownloader(
             }
             var ok = 0
             var fail = 0
+            var processed = 0
             // 相册 → 该相册云端子项（按 id 查文件名与拍摄时间），一次列目录供本相册复用
             val albumChildrenCache = HashMap<String, Map<String, com.example.yumoflatimagemanager.graph.DriveItemDto>>()
 
@@ -77,6 +89,8 @@ class MediaCloudDownloader(
                 if (dto == null) {
                     Log.w(TAG, "云端找不到 $remoteId（$albumName）")
                     fail++
+                    processed++
+                    _downloadProgress.value = processed to total
                     continue
                 }
                 val fileName = dto.name ?: "cloud_$remoteId"
@@ -113,6 +127,8 @@ class MediaCloudDownloader(
                         fail++
                     }
                 }
+                processed++
+                _downloadProgress.value = processed to total
             }
 
             withContext(Dispatchers.Main) {
@@ -124,6 +140,15 @@ class MediaCloudDownloader(
                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                 if (ok > 0) onDone()
             }
+          } catch (e: Exception) {
+            Log.e(TAG, "下载异常", e)
+            withContext(Dispatchers.Main) {
+                Toast.makeText(context, "下载失败：${e.message}", Toast.LENGTH_LONG).show()
+            }
+          } finally {
+            // 无论成功/失败/异常都清进度，否则按钮永久停在"下载中"
+            _downloadProgress.value = null
+          }
         }
     }
 

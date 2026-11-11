@@ -45,6 +45,21 @@ class CloudStatusBadgeTest {
     }
 
     @Test
+    fun `本地图经落点表确认云端也有时显示本地可用`() {
+        // 真机回归：本地图不带 remoteId，旧实现永远拿不到对钩。改由调用方用落点表反查后传入。
+        assertThat(
+            badgeForImage(localImage(remoteId = null), isCloudLinkedLocal = true)
+        ).isEqualTo(MediaCloudBadge.LOCAL_AVAILABLE)
+    }
+
+    @Test
+    fun `本地图未被确认为云端有则不画角标`() {
+        assertThat(
+            badgeForImage(localImage(remoteId = null), isCloudLinkedLocal = false)
+        ).isNull()
+    }
+
+    @Test
     fun `固定相册内的本地图显示 Pinned`() {
         assertThat(
             badgeForImage(localImage(remoteId = "R1"), cloudStateOfAlbum = MediaCloudActions.STATE_PINNED)

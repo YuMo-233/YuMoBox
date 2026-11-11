@@ -42,7 +42,16 @@ interface SelectionManager {
     
     // 清除所有选择
     fun clearSelection()
-    
+
+    /**
+     * 退出多选模式并清空选择（幂等）。
+     *
+     * 统一"操作发起后退出多选"的出口：此前各动作手工成对调用
+     * `clearSelection(); toggleSelectionMode()`，漏调即残留多选态（真机反馈：下载/释放/临时展示/
+     * 设时间/打标签/分享后仍停在多选）。抽成一处，新动作直接调它。
+     */
+    fun exitSelectionMode()
+
     // 检查图片是否被选中
     fun isImageSelected(image: ImageItem): Boolean
     
@@ -141,6 +150,12 @@ class SelectionManagerImpl : SelectionManager {
     override fun clearSelection() {
         selectedImages = emptyList()
         selectedAlbums = emptyList()
+    }
+
+    override fun exitSelectionMode() {
+        // 先清空再关模式；即便当前不在多选态也安全（幂等）
+        clearSelection()
+        if (isSelectionMode) isSelectionMode = false
     }
     
     override fun isImageSelected(image: ImageItem): Boolean {

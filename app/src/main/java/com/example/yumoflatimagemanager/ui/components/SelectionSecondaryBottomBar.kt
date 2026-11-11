@@ -47,34 +47,21 @@ fun SelectionSecondaryBottomBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp)
-                .padding(horizontal = 16.dp),
+                // 最小值而非固定高度：按钮内容(图标40+文字)恰好 64dp，写死会把文字底裁出"切割感"
+                .heightIn(min = 64.dp)
+                .padding(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 添加水印按钮
-            SelectionActionButton(
-                icon = Icons.Default.Brush,
-                label = "添加水印",
-                onClick = {
-                    onDismiss()
-                    viewModel.showWatermarkDialog()
-                }
-            )
-            // 临时展示按钮
-            SelectionActionButton(
-                icon = Icons.Default.Visibility,
-                label = "临时展示",
-                onClick = {
-                    onDismiss()
-                    viewModel.temporaryExposeSelectedImages()
-                }
-            )
-            // 云图下载：仅当选中项里含未下载云图时显示
-            if (orderedSelected.any { it.isCloudOnly }) {
+            // ── 云相关按钮靠左 ──
+            // 云图下载：仅当选中项里含未下载云图时显示；下载中显示进度并禁用
+            val dlProgress by viewModel.cloudDownloadProgress.collectAsState()
+            val dl = dlProgress
+            if (orderedSelected.any { it.isCloudOnly } || dl != null) {
                 SelectionActionButton(
                     icon = Icons.Default.Download,
-                    label = "下载",
+                    label = if (dl != null) "下载中 ${dl.first}/${dl.second}" else "下载",
+                    enabled = dl == null,
                     onClick = {
                         onDismiss()
                         viewModel.downloadSelectedCloudImages(orderedSelected)
@@ -96,6 +83,25 @@ fun SelectionSecondaryBottomBar(
                     }
                 )
             }
+            // ── 其余按钮靠右 ──
+            // 添加水印按钮
+            SelectionActionButton(
+                icon = Icons.Default.Brush,
+                label = "添加水印",
+                onClick = {
+                    onDismiss()
+                    viewModel.showWatermarkDialog()
+                }
+            )
+            // 临时展示按钮
+            SelectionActionButton(
+                icon = Icons.Default.Visibility,
+                label = "临时展示",
+                onClick = {
+                    onDismiss()
+                    viewModel.temporaryExposeSelectedImages()
+                }
+            )
             // 设为当前修改时间按钮（仅在存在图片多选上下文时显示）
             if (orderedImages.isNotEmpty()) {
                 SelectionActionButton(
