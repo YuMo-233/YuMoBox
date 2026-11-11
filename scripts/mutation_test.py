@@ -124,6 +124,20 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "cloud_orchestrator": {
+        "source": f"{PKG}/feature/cloud/manager/CloudMediaOrchestrator.kt",
+        "test_class": "*CloudMediaOrchestratorTest*",
+        "description": "云编排时序（接入后刷清单、取消接入先删后退出选择）",
+        "mutations": [
+            ("                cloudInventorySync()\n                withContext(Dispatchers.Main) { loadAlbumData() }",
+             "                withContext(Dispatchers.Main) { loadAlbumData() }",
+             "接入完成后不刷云端清单 → 应被『接入完成后必须刷新云端清单』抓住"),
+            ("                // 删除已完成，此刻才清理选择态（顺序固定，勿上移）\n                exitSelectionAfterDetach()",
+             "                // 删除已完成，此刻才清理选择态（顺序固定，勿上移）",
+             "取消接入不退出选择态 → 应被『取消接入先删云端再退出选择』抓住"),
+        ],
+        "auto": False,
+    },
     "nav_stack": {
         "source": f"{PKG}/ui/NavStack.kt",
         "test_class": "*NavStackTest*",

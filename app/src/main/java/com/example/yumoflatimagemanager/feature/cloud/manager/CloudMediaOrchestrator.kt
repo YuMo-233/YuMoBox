@@ -48,6 +48,32 @@ class CloudMediaOrchestrator(
     private val loadAlbumData: () -> Unit,
     /** 用户提示文案。 */
     private val notify: (String) -> Unit,
+    /** 接入上传：默认走 [MediaCloudUploader.attachAlbums]；测试可注入假实现并立即回调完成。 */
+    private val attachRunner: (Map<String, List<ImageItem>>, () -> Unit) -> Unit = { albums, onDone ->
+        mediaCloudUploader.attachAlbums(albums, onDone)
+    },
+    /**
+     * 接入/取消接入后同步云端清单：先刷库存，再重建内存云图表。
+     * 提成注入点后，单测可就近观察「接入完成后必须刷库存」这条不变量。
+     */
+    private val cloudInventorySync: suspend () -> Unit = {
+        runCatching {
+            com.example.yumoflatimagemanager.sync.media.MediaCloudInventory.refresh(context)
+        }
+        com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(context, mediaContentManager).refresh()
+    },
+    /** 取消接入：删除单个相册的云端备份目录。默认走 [MediaCloudActions.deleteCloudAlbumAwait]。 */
+    private val detachAlbumRunner: suspend (Album) -> Boolean = { album ->
+        mediaCloudActions.deleteCloudAlbumAwait(album)
+    },
+    /**
+     * 取消接入后清理选择态。默认与旧行为一致：清空选择并切一次选择模式。
+     * 提成注入点后，单测可观察调用顺序（必须在删除之后）。
+     */
+    private val exitSelectionAfterDetach: () -> Unit = {
+        selectionManager.clearSelection()
+        selectionManager.toggleSelectionMode()
+    },
 ) {
 
     // ==================== 云图按需下载（阶段二 P1） ====================
@@ -347,16 +373,11 @@ class CloudMediaOrchestrator(
         val albums = selected.associate { album ->
             album.name to mediaContentManager.getImagesByAlbumId(album.id, SortConfig())
         }
-        mediaCloudUploader.attachAlbums(albums) {
+        attachRunner(albums) {
             // 上传完成后必须**刷新云端清单**（只 loadAlbumData 只重扫本地，新云相册不会出现——
             // 真机实测："接入成功但设置页/主页看不到"的直接原因）。
             scope.launch(Dispatchers.IO) {
-                runCatching {
-                    com.example.yumoflatimagemanager.sync.media.MediaCloudInventory.refresh(context)
-                }
-                com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(
-                    context, mediaContentManager
-                ).refresh()
+                cloudInventorySync()
                 withContext(Dispatchers.Main) { loadAlbumData() }
             }
         }
@@ -378,16 +399,15 @@ class CloudMediaOrchestrator(
         scope.launch(Dispatchers.IO) {
             var ok = 0
             for (album in selected) {
-                if (mediaCloudActions.deleteCloudAlbumAwait(album)) ok++
+                if (detachAlbumRunner(album)) ok++
             }
             // 删完刷新云端清单 + 本地列表，卡片会退回纯本地态
-            runCatching { com.example.yumoflatimagemanager.sync.media.MediaCloudInventory.refresh(context) }
-            com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(context, mediaContentManager).refresh()
+            cloudInventorySync()
             val done = ok
             withContext(Dispatchers.Main) {
                 notify(if (done > 0) "已取消接入 $done 个相册（本地保留）" else "取消接入失败")
-                selectionManager.clearSelection()
-                selectionManager.toggleSelectionMode()
+                // 删除已完成，此刻才清理选择态（顺序固定，勿上移）
+                exitSelectionAfterDetach()
                 refreshCloudAlbumState()
                 loadAlbumData()
             }

@@ -1,0 +1,126 @@
+package com.example.yumoflatimagemanager.feature.cloud.manager
+
+import android.app.Application
+import android.os.Looper
+import androidx.test.core.app.ApplicationProvider
+import com.example.yumoflatimagemanager.data.Album
+import com.example.yumoflatimagemanager.data.AlbumType
+import com.example.yumoflatimagemanager.media.MediaContentManager
+import com.example.yumoflatimagemanager.sync.media.MediaCloudActions
+import com.example.yumoflatimagemanager.sync.media.MediaCloudDownloader
+import com.example.yumoflatimagemanager.sync.media.MediaCloudUploader
+import com.example.yumoflatimagemanager.ui.SelectionManagerImpl
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+
+/**
+ * 云编排的两条时序不变量（ADR 0038）：
+ * 1. 取消接入：先删完云端，**再**退出选择态（删除未完成就清选择会让用户以为已生效）。
+ * 2. 接入无可接入相册时只提示，不做清单刷新。
+ *
+ * 用跟踪 lambda 记录调用顺序；真实网络/存储一律不进。编排器内部用 Dispatchers.IO/Main，
+ * 故用轮询 + 驱动主线程 looper 等待异步段完成。
+ */
+@RunWith(RobolectricTestRunner::class)
+class CloudMediaOrchestratorTest {
+
+    private val app: Application = ApplicationProvider.getApplicationContext()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    private class Tracker {
+        val calls = mutableListOf<String>()
+    }
+
+    private fun album(name: String, type: AlbumType = AlbumType.CUSTOM, driveId: String? = null) =
+        Album(
+            id = "id-$name",
+            name = name,
+            coverImage = 0,
+            count = 0,
+            type = type,
+            cloudDriveId = driveId,
+        )
+
+    private fun build(selected: List<Album>, tracker: Tracker): CloudMediaOrchestrator {
+        val mcm = MediaContentManager(app)
+        return CloudMediaOrchestrator(
+            context = app,
+            scope = scope,
+            mediaContentManager = mcm,
+            selectionManager = SelectionManagerImpl(),
+            mediaCloudDownloader = MediaCloudDownloader(app, scope, mcm),
+            mediaCloudUploader = MediaCloudUploader(app, scope),
+            mediaCloudActions = MediaCloudActions(app, scope, mcm),
+            selectedAlbumsProvider = { selected },
+            refreshMedia = {},
+            loadAlbumData = {},
+            notify = { tracker.calls.add("notify") },
+            attachRunner = { _, onDone ->
+                tracker.calls.add("attach")
+                onDone()
+            },
+            cloudInventorySync = suspend { tracker.calls.add("inventory"); Unit },
+            detachAlbumRunner = { a: Album ->
+                tracker.calls.add("detach:${a.name}")
+                true
+            },
+            exitSelectionAfterDetach = { tracker.calls.add("exitSelection") },
+        )
+    }
+
+    /** 轮询直到条件满足或超时，期间反复驱动 Robolectric 主线程。 */
+    private fun awaitUntil(cond: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (cond()) return
+            Thread.sleep(10)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun `取消接入先删云端再退出选择`() = runBlocking {
+        val t = Tracker()
+        val orch = build(listOf(album("A", driveId = "d1")), t)
+        orch.detachSelectedAlbumsFromCloud()
+        awaitUntil { t.calls.contains("exitSelection") }
+        assertTrue("实际顺序=${t.calls}", t.calls.indexOf("detach:A") < t.calls.indexOf("exitSelection"))
+        assertTrue("应刷新云端清单，实际=${t.calls}", t.calls.contains("inventory"))
+    }
+
+    @Test
+    fun `取消接入空选集只提示 不删除`() {
+        val t = Tracker()
+        build(emptyList(), t).detachSelectedAlbumsFromCloud()
+        awaitUntil { t.calls.isNotEmpty() }
+        assertEquals(listOf("notify"), t.calls)
+    }
+
+    @Test
+    fun `接入完成后必须刷新云端清单`() {
+        val t = Tracker()
+        // 一个可接入的自定义相册
+        build(listOf(album("A", AlbumType.CUSTOM)), t).attachSelectedAlbumsToCloud()
+        awaitUntil { t.calls.contains("inventory") }
+        assertTrue("接入完成后应刷新库存，实际=${t.calls}", t.calls.contains("inventory"))
+        assertEquals("attach", t.calls.first())
+    }
+
+    @Test
+    fun `接入无可用相册只提示 不刷清单`() {
+        val t = Tracker()
+        // 只有主相册：不可接入
+        build(listOf(album("所有", AlbumType.MAIN)), t).attachSelectedAlbumsToCloud()
+        awaitUntil { t.calls.isNotEmpty() }
+        assertEquals(listOf("notify"), t.calls)
+    }
+}
