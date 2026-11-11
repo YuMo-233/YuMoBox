@@ -94,11 +94,22 @@ https://support.microsoft.com/en-us/office/save-disk-space-with-onedrive-files-o
 | 本地 + 云端都有（需标识时） | 云 + 勾 |
 | 已固定到本机 | 绿色实心圆 + 白勾（或等价"固定"标记） |
 
-> **实现现状（已落地）**：`ui/components/CloudStatusBadge.kt` 定义 `MediaCloudBadge` 六态
-> （CLOUD_ONLY / LOCAL_AVAILABLE / PINNED / SYNCING / ERROR / MIXED）与统一角标组件。
-> `AlbumCard` 封面右上画相册级角标（与"私"角标错位），`SimplifiedImageCard` 加可选 `cloudBadge`
-> 参数在右下画图级角标。状态源：`MainViewModel.cloudAlbumStateFlow`（可观察的 PINNED/RELEASED）。
-> 判定口径以源码 `CloudStatusBadge` 为准（本节为目标口径）。
+> **实现现状（已落地，2026-11-11 定稿口径）**：`ui/components/CloudStatusBadge.kt` 定义
+> `MediaCloudBadge` 六态（CLOUD_ONLY / LOCAL_AVAILABLE / PINNED / SYNCING / ERROR / MIXED）。
+>
+> **实际画法（与 §4 目标口径的差异，以源码为准）**：**不画外圈圆**，云朵撑满角标且**自绘**
+> （`CustomIcons.CloudFill`，左重右轻的不对称）；云双层叠加出"细描边 + 白云"；右下叠小标记：
+>
+> | 状态 | 描边 | 右下标记 |
+> |---|---|---|
+> | 仅联机（纯云） | 固定蓝 | 无 |
+> | 本地可用（已下载） | 主题色 | 对钩 |
+> | 已固定 | 主题色 | 图钉 |
+>
+> 判定顺序：**纯云图永远显示云**（相册固定态不覆盖它）；"本地+云"对钩用落点表
+> `downloadedLocations` 反查（本地图不带 `remoteId`）。状态源 `MainViewModel.cloudAlbumStateFlow`。
+> 接入点：`AlbumCard`（相册级）、`SimplifiedImageCard`（图级，可选 `cloudBadge`）。
+> 相册级动作（固定/取消固定/释放）在**主页多选"更多"浮层**（单行云动作）。
 
 ---
 

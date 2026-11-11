@@ -56,27 +56,32 @@ class MediaCloudActions(
             return
         }
         scope.launch(Dispatchers.IO) {
+            // **先建"本次要清的 remoteId 集合"，再删文件**——顺序不能反：
+            // deleteLocal 会移除 MediaStore 记录，之后 `pathKeyOf(content://…)` 反查不到路径，
+            // 落点表匹配失败 → remoteId 清不掉 → 刷新云清单时被 downloadedIds 过滤 → 云占位不显示
+            // （真机实测：释放 50 张后相册里只剩 1 张云图占位，本应 50 张）。
+            val state = ConfigManager.readMediaSyncState()
+            val keyToRemote = state.downloadedLocations.entries
+                .associate { (rid, loc) -> CloudTagLinker.pathKeyOf(context, loc) to rid }
+            val remoteIdsToClear = locals.mapNotNull { img ->
+                img.remoteId ?: keyToRemote[CloudTagLinker.pathKeyOf(context, img.uri.toString())]
+            }.toSet()
+
             var deleted = 0
             for (img in locals) {
                 if (deleteLocal(img)) deleted++
             }
-            // 清"已下载"记录：落点存 file://、此处为 content://，靠 pathKeyOf 归一（按路径不按名字）
-            val state = ConfigManager.readMediaSyncState()
-            val keyToRemote = state.downloadedLocations.entries
-                .associate { (rid, loc) -> CloudTagLinker.pathKeyOf(context, loc) to rid }
-            locals.forEach { img ->
-                val key = CloudTagLinker.pathKeyOf(context, img.uri.toString())
-                (img.remoteId ?: keyToRemote[key])?.let {
-                    state.downloadedIds.remove(it)
-                    state.downloadedLocations.remove(it)
-                }
+
+            remoteIdsToClear.forEach {
+                state.downloadedIds.remove(it)
+                state.downloadedLocations.remove(it)
             }
             ConfigManager.writeMediaSyncState(state)
             withContext(Dispatchers.Main) {
                 Toast.makeText(context, "已释放 $deleted 张图片的本地文件（云端保留）", Toast.LENGTH_LONG).show()
                 onDone()
             }
-            Log.i(TAG, "释放图片级：本地删除=$deleted 云端保留")
+            Log.i(TAG, "释放图片级：本地删除=$deleted 清理云占位记录=${remoteIdsToClear.size}")
         }
     }
 
@@ -90,23 +95,23 @@ class MediaCloudActions(
             return
         }
         scope.launch(Dispatchers.IO) {
+            // 同 releaseImages：**先反查 remoteId 再删文件**（删文件后 MediaStore 记录消失、
+            // pathKeyOf 反查失败，会漏清 downloadedIds → 云占位不显示）。
+            val state = ConfigManager.readMediaSyncState()
+            val keyToRemote = state.downloadedLocations.entries
+                .associate { (rid, loc) -> CloudTagLinker.pathKeyOf(context, loc) to rid }
+            val remoteIdsToClear = locals.mapNotNull { img ->
+                img.remoteId ?: keyToRemote[CloudTagLinker.pathKeyOf(context, img.uri.toString())]
+            }.toSet()
+
             var deleted = 0
             for (img in locals) {
                 if (deleteLocal(img)) deleted++
             }
-            val state = ConfigManager.readMediaSyncState()
-            // 本地文件已删：把对应 remoteId 从"已下载"清单移除，否则刷新云端清单时会被当作
-            // "本地已有"而跳过，云占位不显示 → 释放后图片彻底消失（既不本地也不云）。
-            // locals 是 MediaStore 项、remoteId 为空，故用 downloadedLocations 的落点反查；
-            // 落点存 file://、此处为 content://，须经 pathKeyOf 归一（靠路径非名字）。
-            val keyToRemote = state.downloadedLocations.entries
-                .associate { (rid, loc) -> CloudTagLinker.pathKeyOf(context, loc) to rid }
-            locals.forEach { img ->
-                val key = CloudTagLinker.pathKeyOf(context, img.uri.toString())
-                (img.remoteId ?: keyToRemote[key])?.let {
-                    state.downloadedIds.remove(it)
-                    state.downloadedLocations.remove(it)
-                }
+
+            remoteIdsToClear.forEach {
+                state.downloadedIds.remove(it)
+                state.downloadedLocations.remove(it)
             }
             state.localCloudState[album.cloudDriveId ?: album.name] = STATE_RELEASED
             ConfigManager.writeMediaSyncState(state)
@@ -115,7 +120,7 @@ class MediaCloudActions(
                 Toast.makeText(context, "已释放 $deleted 个本地文件（云端保留）", Toast.LENGTH_LONG).show()
                 onDone()
             }
-            Log.i(TAG, "释放空间：相册=${album.name} 本地删除=$deleted 云端保留")
+            Log.i(TAG, "释放空间：相册=${album.name} 本地删除=$deleted 清理记录=${remoteIdsToClear.size}")
         }
     }
 
