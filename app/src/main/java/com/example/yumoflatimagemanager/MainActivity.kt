@@ -32,7 +32,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import com.example.yumoflatimagemanager.ui.theme.Elevation
 import com.example.yumoflatimagemanager.ui.ScreenTransitions
+import com.example.yumoflatimagemanager.ui.theme.Spacing
 import com.example.yumoflatimagemanager.debug.DebugAlbumGenerator
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Column
@@ -102,6 +104,7 @@ import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -598,12 +601,14 @@ private fun ReferenceSnackbar(
             },
             floatingActionButton = {
                 if (!isSelectionMode && currentScreen is Screen.Albums) {
+                    // 主 FAB（创建相册）：标准尺寸 + 圆形 + primary。
+                    // 方向 B 的"主"侧；左下标签入口是同一形态的 Small 版本。
                     FloatingActionButton(
                         onClick = { showCreateAlbumDialog = true },
                         containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = Color.White,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
                         shape = androidx.compose.foundation.shape.CircleShape,
-                        elevation = FloatingActionButtonDefaults.elevation(6.dp)
+                        elevation = FloatingActionButtonDefaults.elevation(Elevation.Overlay)
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = "添加")
                     }
@@ -755,19 +760,21 @@ private fun ReferenceSnackbar(
         }
         
         if (!isSelectionMode && currentScreen is Screen.Albums) {
-            FloatingActionButton(
+            // 方向 B：保留双 FAB，但统一形态——左下用 SmallFloatingActionButton 明确从属地位，
+            // 形状与配色和右下主 FAB 一致（圆形 + primary 实心），只靠尺寸区分主次。
+            SmallFloatingActionButton(
                 onClick = { drawerController.openTagManager() },
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(16.dp),
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
-                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
-                contentColor = MaterialTheme.colorScheme.onSurface
+                    .padding(Spacing.lg),
+                shape = androidx.compose.foundation.shape.CircleShape,
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
             ) {
                 Icon(
                     imageVector = Icons.Filled.Menu,
                     contentDescription = "标签抽屉",
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
