@@ -182,6 +182,10 @@ TARGETS = {
             ("        position == entryPageIndex && !hasLeftEntryPage",
              "        position == entryPageIndex",
              "去掉『已滑离』条件（滑回入场页仍播）→ 应被『滑离后不再播放』抓住"),
+            # 像素画不参与过渡（CONTEXT 不变量）
+            ("        if (isPixelArt) 1f else pixelMix(scale, ceiling)",
+             "        if (isPixelArt) 0f else pixelMix(scale, ceiling)",
+             "像素画在过渡带前被当成平滑（0）→ 应被『像素画不参与像素化过渡』抓住"),
         ],
         "auto": False,
     },

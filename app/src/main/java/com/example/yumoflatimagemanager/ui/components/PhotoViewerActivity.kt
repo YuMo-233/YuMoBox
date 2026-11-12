@@ -2546,7 +2546,7 @@ class PhotoViewerActivity : AppCompatActivity() {
             val fadeStart = ceiling * PIXEL_FADE_FROM_RATIO
             val fadeEnd = ceiling * PIXEL_FADE_TO_RATIO
             val mix = com.example.yumoflatimagemanager.feature.viewer.ViewerPolicy
-                .pixelMix(photoView.scale, ceiling)
+                .pixelMixFor(isPixelArt = false, scale = photoView.scale, ceiling = ceiling)
             controllable?.nearestMix = mix
 
             val fullyPixel = mix >= 0.999f
@@ -2651,6 +2651,7 @@ class PhotoViewerActivity : AppCompatActivity() {
             ?: 0
         if (!force && currentWidth > 0 && currentWidth >= (meta.width * 0.9f).toInt()) return
         if (!deepDecodeInFlight.add(photoView)) return
+        android.util.Log.d("PhotoViewer", "Deep decode start: uri=${meta.uri} force=$force currentWidth=$currentWidth targetWidth=${meta.width}")
 
         Thread {
             try {

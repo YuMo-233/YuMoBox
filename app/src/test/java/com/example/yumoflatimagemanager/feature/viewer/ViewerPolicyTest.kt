@@ -74,6 +74,17 @@ class ViewerPolicyTest {
         assertEquals(1f, ViewerPolicy.pixelMix(100f, 10f), 1e-4f)
     }
 
+    @Test
+    fun `像素画不参与像素化过渡 任何缩放都满档`() {
+        // CONTEXT「像素画」：本来就恒定最近邻，不能跟着普通照片走"平滑→方块"渐变。
+        val ceiling = 10f
+        assertEquals(1f, ViewerPolicy.pixelMixFor(isPixelArt = true, scale = 1f, ceiling = ceiling), 1e-4f)
+        assertEquals(1f, ViewerPolicy.pixelMixFor(isPixelArt = true, scale = 5.75f, ceiling = ceiling), 1e-4f)
+        assertEquals(1f, ViewerPolicy.pixelMixFor(isPixelArt = true, scale = 100f, ceiling = ceiling), 1e-4f)
+        // 普通图不受影响：过渡带前仍为 0
+        assertEquals(0f, ViewerPolicy.pixelMixFor(isPixelArt = false, scale = 1f, ceiling = ceiling), 1e-4f)
+    }
+
     // ==================== 入场页自动播放（CONTEXT 不变量） ====================
 
     @Test

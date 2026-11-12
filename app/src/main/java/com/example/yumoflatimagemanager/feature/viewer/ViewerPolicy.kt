@@ -79,6 +79,15 @@ object ViewerPolicy {
         return ((scale - fadeStart) / span).coerceIn(0f, 1f)
     }
 
+    /**
+     * 整幅图该用的最近邻混合度（含"像素画"不变量）。
+     *
+     * 像素画（[isPixelArt]）本就恒定最近邻，**不参与**过渡带——直接满档，任何缩放都保持方块，
+     * 不能跟着普通照片走"平滑→方块"的渐变（CONTEXT「像素画」语义）。
+     */
+    fun pixelMixFor(isPixelArt: Boolean, scale: Float, ceiling: Float): Float =
+        if (isPixelArt) 1f else pixelMix(scale, ceiling)
+
     /** 是否接近过渡带（提前触发深解码，让换图发生在方块观感变化之前）。 */
     fun shouldDeepDecode(scale: Float, fadeStart: Float): Boolean =
         scale > fadeStart * DEEP_DECODE_TRIGGER_RATIO
