@@ -73,6 +73,20 @@ fun badgeForImage(
 }
 
 /**
+ * 该图此刻是否属于"正在下载的目标"——决定是否给它画"同步中"角标（纯函数）。
+ *
+ * **不能**只判"有下载在跑 && 这是纯云图"：那样同页**所有**未下载云图都会一起变"下载中"，
+ * 而用户只下了选中的几张（真机反馈 bug）。必须再限定"这张是本次下载目标"。
+ *
+ * @param targetRemoteIds 本次下载目标的 remoteId 集合（调用方由选中项算出）
+ */
+fun isSyncingTarget(
+    image: ImageItem,
+    downloadInProgress: Boolean,
+    targetRemoteIds: Set<String>
+): Boolean = downloadInProgress && image.remoteId != null && image.remoteId in targetRemoteIds
+
+/**
  * 相册卡片的角标判定（纯函数）。
  * @param localCount 相册内本地文件数
  * @param cloudCount 相册内云图（未下载）数

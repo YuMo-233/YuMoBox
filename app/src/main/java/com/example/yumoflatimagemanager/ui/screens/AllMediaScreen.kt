@@ -26,6 +26,7 @@ import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.paging.MediaPagingSource
 import com.example.yumoflatimagemanager.ui.components.DragScrollThumb
 import com.example.yumoflatimagemanager.ui.components.SimplifiedImageCard
+import com.example.yumoflatimagemanager.ui.components.badgeForImage
 import kotlinx.coroutines.launch
 
 @Composable
@@ -39,6 +40,7 @@ fun AllMediaScreen(viewModel: MainViewModel, onImageClick: (ImageItem) -> Unit) 
 			if (from >= to) emptyList() else all.subList(from, to)
 		}
 	}
+	// 云角标：本地有文件的图不画；纯云图显示蓝云（本页无多选下载，不显示"同步中"）。
 	val lazyItems = pager.flow.collectAsLazyPagingItems()
 	val listState = rememberLazyListState()
 	val scope = rememberCoroutineScope()
@@ -72,6 +74,7 @@ fun AllMediaScreen(viewModel: MainViewModel, onImageClick: (ImageItem) -> Unit) 
 				if (image != null) {
 					SimplifiedImageCard(
 						image = image,
+						cloudBadge = badgeForImage(image),
 						onImageClick = onImageClick,
 						onImageLongClick = { },
 						isSelected = false,

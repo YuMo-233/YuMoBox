@@ -58,6 +58,10 @@ TARGETS = {
             ("    // 本地有文件（下载来的、上传上去的、固定到本机的）→ 一律不画。\n    return null",
              "    // 本地有文件（下载来的、上传上去的、固定到本机的）→ 一律不画。\n    return MediaCloudBadge.LOCAL_AVAILABLE",
              "本地有文件仍画「本地可用」，应被『本地有文件的图一律不画角标』抓住"),
+            # 「同步中」只能给本次下载目标（真机 bug：条件太宽 → 整页未下载云图都变下载中）
+            ("downloadInProgress && image.remoteId != null && image.remoteId in targetRemoteIds",
+             "downloadInProgress && image.remoteId != null",
+             "丢掉『本次目标』限定，整页云图都会显示同步中，应被『只有下载目标才显示同步中』抓住"),
             # 固定态 · 相册级（badgeForAlbum）。带上后一行 when，避免与单图级同名守卫撞串。
             ("    if (cloudStateOfAlbum == MediaCloudActions.STATE_PINNED) return MediaCloudBadge.PINNED\n    return when {",
              "    if (cloudStateOfAlbum == MediaCloudActions.STATE_PINNED) return MediaCloudBadge.LOCAL_AVAILABLE\n    return when {",

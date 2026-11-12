@@ -58,6 +58,17 @@ class CloudStatusBadgeTest {
         assertThat(badgeForImage(cloudImage(), failed = true)).isEqualTo(MediaCloudBadge.ERROR)
     }
 
+    @Test
+    fun `只有下载目标才显示同步中`() {
+        val img = cloudImage() // remoteId = R1
+        assertThat(isSyncingTarget(img, downloadInProgress = true, targetRemoteIds = setOf("R1"))).isTrue()
+        // 同页其它未下载云图（非本次目标）→ 不显示：否则整页云图都会变"下载中"（真机 bug）
+        assertThat(isSyncingTarget(img, downloadInProgress = true, targetRemoteIds = setOf("R9"))).isFalse()
+        // 没在下载 / 本地图（无 remoteId）→ 不显示
+        assertThat(isSyncingTarget(img, downloadInProgress = false, targetRemoteIds = setOf("R1"))).isFalse()
+        assertThat(isSyncingTarget(localImage(), downloadInProgress = true, targetRemoteIds = setOf("R1"))).isFalse()
+    }
+
     // ==================== 相册级 ====================
 
     @Test

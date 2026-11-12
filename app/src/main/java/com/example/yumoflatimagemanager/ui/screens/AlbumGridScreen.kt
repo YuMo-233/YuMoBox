@@ -32,6 +32,8 @@ import com.example.yumoflatimagemanager.ui.components.SelectionSecondaryBottomBa
 import com.example.yumoflatimagemanager.ui.components.PrivacyButtonState
 import com.example.yumoflatimagemanager.ui.components.SelectionPageType
 import com.example.yumoflatimagemanager.ui.components.SimplifiedImageCard
+import com.example.yumoflatimagemanager.ui.components.badgeForImage
+import com.example.yumoflatimagemanager.ui.components.isSyncingTarget
 import com.example.yumoflatimagemanager.ui.components.gridReleaseStaggerMs
 import com.example.yumoflatimagemanager.ui.components.PhotoViewerActivity
 import com.example.yumoflatimagemanager.ui.selection.SelectionManagerFacade
@@ -61,6 +63,10 @@ fun AlbumGridScreen(
     // 顶部占位：让首行图片不顶入透明标题栏（与普通相册详情页 120dp 一致）；默认 0 保持原行为
     topContentPadding: Dp = 0.dp
 ) {
+    // 云角标：本地有文件的图不画；纯云图显示蓝云；下载中**只对本次选中的云图**显示"同步中"。
+    val downloadingCloud by viewModel.cloudDownloadProgress.collectAsState()
+    val downloadTargets: Set<String> = if (downloadingCloud == null) emptySet()
+        else selectionManager.selectedImages.mapNotNull { it.remoteId }.toHashSet()
     val scrollProgress = remember { mutableFloatStateOf(0f) }
     val lazyGridState = rememberLazyGridState()
     val context = LocalContext.current
@@ -222,6 +228,10 @@ fun AlbumGridScreen(
                                 ) { index, image ->
                                     SimplifiedImageCard(
                                         image = image,
+                                        cloudBadge = badgeForImage(
+                                            image,
+                                            syncing = isSyncingTarget(image, downloadingCloud != null, downloadTargets)
+                                        ),
                                         onImageClick = {
                                             if (selectionManager.isSelectionMode) {
                                                 selectionManager.selectImage(image)
