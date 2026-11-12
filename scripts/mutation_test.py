@@ -54,18 +54,14 @@ TARGETS = {
             ("if (image.isCloudOnly) return MediaCloudBadge.CLOUD_ONLY",
              "if (image.isCloudOnly) return null",
              "纯云图不画角标，应被『纯云图显示仅联机』抓住"),
-            # 固定态 · 单图级（badgeForImage）。带上后一行，避免与相册级同名守卫撞串。
-            ("    if (cloudStateOfAlbum == MediaCloudActions.STATE_PINNED) return MediaCloudBadge.PINNED\n    return if (isCloudLinkedLocal || image.remoteId != null) MediaCloudBadge.LOCAL_AVAILABLE else null",
-             "    if (cloudStateOfAlbum == MediaCloudActions.STATE_PINNED) return MediaCloudBadge.LOCAL_AVAILABLE\n    return if (isCloudLinkedLocal || image.remoteId != null) MediaCloudBadge.LOCAL_AVAILABLE else null",
-             "单图级固定态错显示为本地可用，应被 Pinned 用例抓住"),
+            # 图片级：本地有文件必须不画（2026-11-12 统一口径的核心）
+            ("    // 本地有文件（下载来的、上传上去的、固定到本机的）→ 一律不画。\n    return null",
+             "    // 本地有文件（下载来的、上传上去的、固定到本机的）→ 一律不画。\n    return MediaCloudBadge.LOCAL_AVAILABLE",
+             "本地有文件仍画「本地可用」，应被『本地有文件的图一律不画角标』抓住"),
             # 固定态 · 相册级（badgeForAlbum）。带上后一行 when，避免与单图级同名守卫撞串。
             ("    if (cloudStateOfAlbum == MediaCloudActions.STATE_PINNED) return MediaCloudBadge.PINNED\n    return when {",
              "    if (cloudStateOfAlbum == MediaCloudActions.STATE_PINNED) return MediaCloudBadge.LOCAL_AVAILABLE\n    return when {",
              "相册级固定态错显示为本地可用，应被『固定相册显示 Pinned』用例抓住"),
-            # 落点表确认
-            ("isCloudLinkedLocal || image.remoteId != null",
-             "image.remoteId != null",
-             "丢掉落点表确认，应被『本地图经落点表确认』抓住"),
             # 相册级：未接入直接返回 null 的守卫
             ("if (!isLinked) return null",
              "if (!isLinked) return MediaCloudBadge.LOCAL_AVAILABLE",

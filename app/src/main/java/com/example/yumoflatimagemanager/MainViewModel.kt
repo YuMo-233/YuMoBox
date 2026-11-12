@@ -579,8 +579,6 @@ class MainViewModel private constructor(
     fun resolveCloudOriginal(thumbUri: Uri): java.io.File? = cloudOrchestrator.resolveCloudOriginal(thumbUri)
     fun openCloudVideo(image: ImageItem, onReady: (Uri?) -> Unit) =
         cloudOrchestrator.openCloudVideo(image, onReady)
-    fun cloudLinkedPathKeys(): Set<String> = cloudOrchestrator.cloudLinkedPathKeys()
-    fun localPathKeyOf(image: ImageItem): String = cloudOrchestrator.localPathKeyOf(image)
     fun cachedCloudThumbUri(image: ImageItem): Uri? = cloudOrchestrator.cachedCloudThumbUri(image)
     fun openCloudImage(
         image: ImageItem,

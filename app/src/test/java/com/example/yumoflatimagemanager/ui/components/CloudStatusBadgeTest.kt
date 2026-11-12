@@ -12,7 +12,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /**
- * 云状态角标判定（阶段二）：口径见 docs/cloud-media-icon-standard.md §4。
+ * 云状态角标判定（阶段二）。
+ *
+ * **图片级口径于 2026-11-12 统一**：本地有文件的图一律不画角标（"本地+云"是常态）。
+ * 此前只有"经本 App 下载过"的图（落点表有记录）画勾、上传上去的不画，同一状态两种表现，
+ * 用户反馈"不统一"。现只标"纯云未下载"与传输态。
  */
 @RunWith(RobolectricTestRunner::class)
 class CloudStatusBadgeTest {
@@ -35,39 +39,21 @@ class CloudStatusBadgeTest {
     }
 
     @Test
-    fun `已下载的云图显示本地可用`() {
-        assertThat(badgeForImage(localImage(remoteId = "R1"))).isEqualTo(MediaCloudBadge.LOCAL_AVAILABLE)
-    }
-
-    @Test
-    fun `纯本地图无角标`() {
+    fun `本地有文件的图一律不画角标`() {
+        // 统一口径：下载来的（带 remoteId）与上传上去的（无 remoteId）表现一致——都不画。
+        assertThat(badgeForImage(localImage(remoteId = "R1"))).isNull()
         assertThat(badgeForImage(localImage(remoteId = null))).isNull()
     }
 
     @Test
-    fun `本地图经落点表确认云端也有时显示本地可用`() {
-        // 真机回归：本地图不带 remoteId，旧实现永远拿不到对钩。改由调用方用落点表反查后传入。
-        assertThat(
-            badgeForImage(localImage(remoteId = null), isCloudLinkedLocal = true)
-        ).isEqualTo(MediaCloudBadge.LOCAL_AVAILABLE)
+    fun `本地图不再因固定态画角标`() {
+        // 固定到本机也是"本地有文件"，与其它本地图统一为不画。
+        assertThat(badgeForImage(localImage(remoteId = "R1"))).isNull()
     }
 
     @Test
-    fun `本地图未被确认为云端有则不画角标`() {
-        assertThat(
-            badgeForImage(localImage(remoteId = null), isCloudLinkedLocal = false)
-        ).isNull()
-    }
-
-    @Test
-    fun `固定相册内的本地图显示 Pinned`() {
-        assertThat(
-            badgeForImage(localImage(remoteId = "R1"), cloudStateOfAlbum = MediaCloudActions.STATE_PINNED)
-        ).isEqualTo(MediaCloudBadge.PINNED)
-    }
-
-    @Test
-    fun `传输态优先`() {
+    fun `传输态优先且为临时态`() {
+        // 下载进行中临时显示"同步中"；失败显示错误。下完变本地后角标消失。
         assertThat(badgeForImage(cloudImage(), syncing = true)).isEqualTo(MediaCloudBadge.SYNCING)
         assertThat(badgeForImage(cloudImage(), failed = true)).isEqualTo(MediaCloudBadge.ERROR)
     }

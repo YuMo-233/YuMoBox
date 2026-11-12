@@ -88,8 +88,9 @@ fun AlbumDetailScreen(
     // “更多”浮层展开状态
     var moreExpanded by remember { mutableStateOf(false) }
 
-    // 云状态角标用："本地也在云端"的路径键集合。随图片列表变化重算（一次读盘 + 归一）。
-    val cloudLinkedKeys = remember(images) { viewModel.cloudLinkedPathKeys() }
+    // 云状态角标：本地有文件的图**一律不画**（"本地+云"是常态，见 CloudStatusBadge.badgeForImage）。
+    // 只有"纯云未下载"画蓝云；下载进行中对该页未下载云图临时显示"同步中"，下完变本地即消失。
+    val downloadingCloud by viewModel.cloudDownloadProgress.collectAsState()
     
     // 滚动状态
     val scrollProgress = remember { mutableStateOf(0f) }
@@ -262,18 +263,12 @@ fun AlbumDetailScreen(
                             },
                             movedImageNames = viewModel.movedImageNames,
                             movingInPlaceImageIds = viewModel.movingInPlaceImageIds,
-                            // 云状态角标：仅联机（未下载云图）/ 本地可用 / 已固定。
-                            // 本地图是否"云端也有"用落点表反查（一次性取键集合，逐图 O(1)）。
+                            // 云状态角标：仅"纯云未下载"画蓝云（需下载提示），本地有文件的图一律不画。
+                            // 下载进行中对本页未下载云图临时显示"同步中"，下完变本地即消失。
                             cloudBadgeProvider = { img ->
-                                val albumState = viewModel.selectedAlbum?.let { alb ->
-                                    val key = alb.cloudDriveId ?: alb.name
-                                    viewModel.cloudAlbumStateFlow.value[key]
-                                }
-                                val linkedLocal = !img.isCloudOnly &&
-                                    cloudLinkedKeys.contains(viewModel.localPathKeyOf(img))
                                 com.example.yumoflatimagemanager.ui.components.badgeForImage(
-                                    img, cloudStateOfAlbum = albumState,
-                                    isCloudLinkedLocal = linkedLocal
+                                    img,
+                                    syncing = downloadingCloud != null && img.isCloudOnly
                                 )
                             },
                             tagFlashGreen = viewModel.tagFlashGreen,

@@ -35,6 +35,9 @@ import com.example.yumoflatimagemanager.sync.media.MediaCloudActions
  * - [MIXED] 文件夹混合态（部分本地部分云端）→ 蓝云 + 角标
  *
  * 判定逻辑抽成纯函数（[badgeForImage] / [badgeForAlbum]），便于单测；绘制抽成 [CloudStatusBadge]。
+ *
+ * **图片级只用到其中三态**（[CLOUD_ONLY] / [SYNCING] / [ERROR]，见 [badgeForImage]）；
+ * [LOCAL_AVAILABLE] / [PINNED] / [MIXED] 现**仅相册级**（[badgeForAlbum]）使用。
  */
 enum class MediaCloudBadge {
     CLOUD_ONLY,
@@ -47,26 +50,26 @@ enum class MediaCloudBadge {
 
 /**
  * 单张图的角标判定（纯函数）。
- * @param cloudStateOfAlbum 该图所属相册的意图状态（PINNED/RELEASED/其它）
- * @param isCloudLinkedLocal 该**本地图**是否"云端也有"（由调用方用落点表反查得出）。
- *   本地图（MediaStore 加载）从不带 `remoteId`，故不能靠 `image.remoteId` 判"本地+云"——
- *   那是旧实现的 bug：本地+云同存的图永远拿不到对钩（真机反馈）。改由调用方传入。
+ *
+ * 规则（2026-11-12 统一，用户口径）：**本地有文件的图一律不画角标**。
+ * "本地+云"是本项目的常态（接入即上传、下载即落地），常态不该长期挂标；此前只有
+ * "经本 App 下载过"的图（落点表有记录）画勾，"本地上传上去"的图不画，同一状态两种表现
+ * ——用户反馈"不统一"。现统一为：只标"本机没有、需要下载"的纯云图。
+ *
+ * - 传输态（下载中/失败）仍临时显示：下载完即变本地，角标随之消失。
+ * - [CLOUD_ONLY] 纯云（本机无文件，未下载）→ 蓝云。
  */
 fun badgeForImage(
     image: ImageItem,
-    cloudStateOfAlbum: String? = null,
     syncing: Boolean = false,
-    failed: Boolean = false,
-    isCloudLinkedLocal: Boolean = false
+    failed: Boolean = false
 ): MediaCloudBadge? {
     if (failed) return MediaCloudBadge.ERROR
     if (syncing) return MediaCloudBadge.SYNCING
-    // 纯云图（本机无文件）**永远显示云**：相册是否固定不影响"这张还没下载"的事实。
-    // （旧实现让 PINNED 抢先，导致整册未下载云图都显示成固定态——真机反馈。）
+    // 纯云图（本机无文件）→ 显示"仅联机"，提示这张需要下载。
     if (image.isCloudOnly) return MediaCloudBadge.CLOUD_ONLY
-    // 本地有文件：相册被"固定到设备"→ 实心绿勾；否则若云端也有这张 → 白圈绿勾
-    if (cloudStateOfAlbum == MediaCloudActions.STATE_PINNED) return MediaCloudBadge.PINNED
-    return if (isCloudLinkedLocal || image.remoteId != null) MediaCloudBadge.LOCAL_AVAILABLE else null
+    // 本地有文件（下载来的、上传上去的、固定到本机的）→ 一律不画。
+    return null
 }
 
 /**

@@ -251,25 +251,6 @@ class CloudMediaOrchestrator(
         }
     }
 
-    /**
-     * 构建"本地也在云端"的路径键集合（一次读盘 + 归一，供网格逐图 O(1) 查询）。
-     *
-     * 本地图从不带 `remoteId`，故用落点表 `downloadedLocations`（remoteId → 本机落点）反查：
-     * 把落点归一成磁盘路径键。只认"经本 App 下载/上传过的图"——你手动放进相册又被同步上去的图
-     * 落点表里没有（可接受：宁可少画勾，不误画）。
-     */
-    fun cloudLinkedPathKeys(): Set<String> {
-        val locations = ConfigManager.readMediaSyncState().downloadedLocations
-        if (locations.isEmpty()) return emptySet()
-        return locations.values.mapTo(HashSet()) {
-            com.example.yumoflatimagemanager.sync.media.CloudTagLinker.pathKeyOf(context, it)
-        }
-    }
-
-    /** 本地图的路径键（与 [cloudLinkedPathKeys] 同口径）。 */
-    fun localPathKeyOf(image: ImageItem): String =
-        com.example.yumoflatimagemanager.sync.media.CloudTagLinker.pathKeyOf(context, image.uri.toString())
-
     /** 云图已缓存缩略图（网格档）的本地 uri；未缓存返回 null。供查看器相邻页填充。 */
     fun cachedCloudThumbUri(image: ImageItem): Uri? {
         val remoteId = image.remoteId ?: return null

@@ -111,6 +111,15 @@ https://support.microsoft.com/en-us/office/save-disk-space-with-onedrive-files-o
 > 接入点：`AlbumCard`（相册级）、`SimplifiedImageCard`（图级，可选 `cloudBadge`）。
 > 相册级动作（固定/取消固定/释放）在**主页多选"更多"浮层**（单行云动作）。
 
+> **图片级口径变更（2026-11-12，用户拍板）**：图级**本地有文件的一律不画角标**——
+> "本地+云"是本项目常态（接入即上传、下载即落地），常态不该长期挂标。此前只有"经本 App
+> 下载过"的图（落点表 `downloadedLocations` 有记录）画对钩、"本地上传上去"的图不画，
+> **同一状态两种表现**（用户反馈"不统一"，真机确认：上传的本地图毫无角标、下载的云图带勾）。
+> 现图级只保留：**纯云未下载 → 蓝云**、**下载进行中 → 同步中**（临时，下完变本地即消失）、
+> **失败 → 红叉**。`badgeForImage` 移除 `cloudStateOfAlbum` / `isCloudLinkedLocal` 两个入参，
+> `CloudMediaOrchestrator.cloudLinkedPathKeys` 随之删除（落点表不再用于角标）。
+> **相册级（`badgeForAlbum`）本轮未变**，仍按子项聚合（MIXED / LOCAL_AVAILABLE / PINNED）。
+
 ---
 
 ## 5. 时间戳（保序相关，与图标无关但同属状态标准）
