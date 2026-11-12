@@ -134,3 +134,9 @@
 -dontwarn com.google.crypto.tink.subtle.X25519
 -dontwarn com.google.crypto.tink.subtle.XChaCha20Poly1305
 -dontwarn reactor.blockhound.integration.BlockHoundIntegration
+
+# MSAL 传递依赖 com.microsoft.identity:common4j 用 spotbugs-annotations 的 @NonNull/@Nullable/
+# @SuppressFBWarnings 标注（109 个类引用）。这些注解在 class 文件里是 RuntimeInvisibleAnnotations
+# （RetentionPolicy.CLASS），运行时根本不加载，但注解类本身未随 jar 打包 → R8 报 missing class。
+# 这是纯编译期注解的良性告警，忽略不会掩盖任何运行时缺失（AGP 自动生成的 missing_rules.txt 即此三条）。
+-dontwarn edu.umd.cs.findbugs.annotations.**
