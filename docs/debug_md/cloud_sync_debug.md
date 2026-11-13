@@ -57,10 +57,21 @@
 ### 2.2 缺口
 - 云同步分区界面：无 Compose 测试。TODO。
 - 真实端到端：需真实账号 + 联网，**保留 TODO：依赖外部 OneDrive 与 MSAL，无法无人化。**
-- **2026-11-13 端到端复现（下载端点 401 的教训）**：OneDrive 个人版 `/content` 会 302 到
-  `my.microsoftpersonalcontent.com`；该域经宿主代理时可能返回 **HTML 401**（不是 Graph JSON 错误）。
-  判定方法：失败响应体是 HTML 即网关/代理层，不是应用层鉴权问题；换直连或等限流窗口恢复。
-  **不要据此改代码**——同一账号在环境正常时能整批下载成功。
+- **2026-11-13 端到端复现（下载端点 401 的根因已定死）**：OneDrive 个人版 `/content` 会 302 到
+  `my.microsoftpersonalcontent.com`。**模拟器的全局代理**（`settings get global http_proxy`，本项目实测
+  `10.0.2.2:REDACTED_PORT`，端口属宿主 agent 代理）会对该内容域做 MITM，返回 **585 字节 HTML 401**
+  （`<html>…<body>An unexpected error has occurred.</body>`，`Content-Type: text/html`）——
+  **不是** Graph 的 JSON 鉴权错误，也**不是**应用/代码缺陷。
+  - 判别口径（决定性）：同一 token 下 `graph.microsoft.com`（列目录/元数据/PATCH/上传/`$batch`）全 200，
+    只有内容域 401；且 `/content` **不带** Bearer 时返回的是 Graph 正常 JSON（`InvalidAuthenticationToken`），
+    **带** Bearer 才变 HTML → 说明请求已到网关、Bearer 被代理吞掉。
+  - **验证/绕开方法**：`adb shell settings put global http_proxy :0` 后下载即恢复
+    （`probeContent` 实测 `/content` 与直链都返回 `200 image/jpeg`）；用完还原为 `10.0.2.2:REDACTED_PORT`。
+  - **诊断探针**：`CloudSyncProbeActivity -e mode probeContent -e album <名>` → 逐行打印
+    `/content`（带/不带 Bearer）、item 元数据、直链（带/不带 Bearer）的 code/Content-Type 与响应体前段。
+  - 注意：`$select` 里不显式要 `downloadUrl` 时元数据**不带** `@microsoft.graph.downloadUrl`（注解字段）；
+    不带 `$select` 的整条 item 才带（host = `my.microsoftpersonalcontent.com`）。
+  - **不要据此改代码**——同账号在代理正常/直连时能整批下载成功（保序验证已在此条件下跑通）。
 - **复现「无配置回拉」前的安全前置**：先备份云端镜像 `config/tags/tag_groups/tags_recycle/watermarks`
   （**不含 album/**）。旧缺陷会在复现过程中用空默认覆盖云端用户配置；新代码已修，但备份仍是习惯。
 - 验证入口：`sync/engine/SyncEngine` 成功时不打日志，只看设置页状态文案（`已同步：下载 n`）或

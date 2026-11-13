@@ -77,6 +77,7 @@ class CloudSyncProbeActivity : Activity() {
                     "checkTagMatch" -> checkTagMatch()
                     "probeDownloadUrl" -> probeDownloadUrl()
                     "probeBatch" -> probeBatch()
+                    "probeContent" -> probeContent()
                     else -> runProbe()
                 }
             } catch (e: Exception) {
@@ -520,6 +521,103 @@ class CloudSyncProbeActivity : Activity() {
         Log.i(TAG, "[BATCH] batches=${chunks.size} sizes=${chunks.map { it.size }} okBatches=$okBatches")
         Log.i(TAG, "[RESULT] probeBatch=OK firstStatuses=$statuses batches=${chunks.size}")
     }
+
+    /**
+     * 探针（只读取证）：诊断 `GET /content` 下载 401 的根因，不改任何数据。
+     * 依次记录：
+     * 1) `/content` 响应码 + Content-Type + 响应体前 300 字（区分 HTML 网关 401 / Graph JSON 401）；
+     * 2) 带 `select` 与不带 `select` 的 item 响应体是否含 `@microsoft.graph.downloadUrl`；
+     * 3) 若有直链，对直链**不带 Bearer** GET，记录响应码 + Content-Type + 前若干字节。
+     * 参数 album（默认 album/ 下第一个相册）、name（默认第一个文件）。
+     */
+    private suspend fun probeContent() {
+        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
+            Log.e(TAG, "[RESULT] probeContent=FAIL 未登录"); return
+        }
+        val root = SyncRoot.ROOT_NAME
+        val album = intent.getStringExtra("album") ?: run {
+            val folders = when (val r = GraphClientManager.listChildren(token, "$root/album")) {
+                is GraphResult.Ok -> r.value.filter { it.folder != null }
+                else -> emptyList()
+            }
+            folders.firstOrNull()?.name ?: run {
+                Log.e(TAG, "[RESULT] probeContent=FAIL 无相册"); return
+            }
+        }
+        val folderPath = "$root/album/$album"
+        val children = when (val r = GraphClientManager.listChildren(token, folderPath)) {
+            is GraphResult.Ok -> r.value
+            is GraphResult.Err -> { Log.e(TAG, "[RESULT] probeContent=FAIL 列目录 ${r.code}"); return }
+        }
+        val item = children.firstOrNull { it.file != null } ?: children.firstOrNull()
+        val id = item?.id ?: run { Log.e(TAG, "[RESULT] probeContent=FAIL 空目录"); return }
+        Log.i(TAG, "[CONTENT] item=${item?.name} id=$id")
+
+        // 1) /content 原始响应
+        contentRaw(token, id, "withBearer")
+        // 1b) /content 显式不带 Bearer（看是否仍旧 401 → 说明 Bearer 不是主因）
+        contentRawNoAuth(id)
+
+        // 2) item 元数据（不带 select）是否含 downloadUrl
+        val noSelect = rawGet("https://graph.microsoft.com/v1.0/me/drive/items/$id", token)
+        val hasUrl = noSelect.contains("@microsoft.graph.downloadUrl")
+        Log.i(TAG, "[CONTENT] noSelect hasDownloadUrl=$hasUrl len=${noSelect.length} body=${noSelect.take(400)}")
+        val select = rawGet("https://graph.microsoft.com/v1.0/me/drive/items/$id?\$select=name,id,size", token)
+        Log.i(TAG, "[CONTENT] select hasDownloadUrl=${select.contains("@microsoft.graph.downloadUrl")} len=${select.length}")
+
+        // 3) 直链（不带 Bearer）响应
+        val url = Regex("\"@microsoft\\.graph\\.downloadUrl\":\"([^\"]+)\"").find(noSelect)?.groupValues?.get(1)
+        if (url != null) {
+            val host = runCatching { java.net.URI(url).host }.getOrNull()
+            Log.i(TAG, "[CONTENT] preAuthHost=$host urlLen=${url.length}")
+            directRaw(url, "noBearer")
+            directRaw(url, "withBearer", token)
+        } else {
+            Log.i(TAG, "[CONTENT] preAuthUrl=NONE")
+        }
+        Log.i(TAG, "[RESULT] probeContent=OK album=$album")
+    }
+
+    private fun contentRaw(token: String, id: String, tag: String) {
+        val url = "https://graph.microsoft.com/v1.0/me/drive/items/$id/content"
+        val (code, ct, len, body) = rawFull("GET", url, token)
+        Log.i(TAG, "[CONTENT] /content[$tag] code=$code ct=$ct len=$len body=${body.take(300)}")
+    }
+
+    private fun contentRawNoAuth(id: String) {
+        val url = "https://graph.microsoft.com/v1.0/me/drive/items/$id/content"
+        val (code, ct, len, body) = rawFull("GET", url, null)
+        Log.i(TAG, "[CONTENT] /content[noAuth] code=$code ct=$ct len=$len body=${body.take(300)}")
+    }
+
+    private fun directRaw(url: String, tag: String, token: String? = null) {
+        val (code, ct, len, body) = rawFull("GET", url, token)
+        Log.i(TAG, "[CONTENT] direct[$tag] code=$code ct=$ct len=$len body=${body.take(200)}")
+    }
+
+    private fun rawGet(url: String, token: String): String = rawFull("GET", url, token).fourth
+
+    /** 返回 (code, contentType, contentLength, body[:4000])；code=0 表示网络异常。 */
+    private fun rawFull(method: String, url: String, token: String?): Quadruple {
+        val builder = Request.Builder().url(url)
+        if (token != null) builder.addHeader("Authorization", "Bearer $token")
+        if (method == "GET") builder.get()
+        return try {
+            http.newBuilder().followRedirects(true).build().newCall(builder.build()).execute().use { resp ->
+                val bytes = resp.body?.bytes() ?: ByteArray(0)
+                Quadruple(
+                    resp.code,
+                    resp.header("Content-Type") ?: "-",
+                    bytes.size,
+                    String(bytes, Charsets.UTF_8)
+                )
+            }
+        } catch (e: Exception) {
+            Quadruple(0, "EX:${e::class.java.simpleName}", 0, e.message ?: "")
+        }
+    }
+
+    private data class Quadruple(val first: Int, val second: String, val third: Int, val fourth: String)
 
     private suspend fun runProbe() {
         val token = MsalAuthManager.acquireTokenSilentSuspend()
