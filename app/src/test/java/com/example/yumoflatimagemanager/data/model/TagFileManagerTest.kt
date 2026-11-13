@@ -114,6 +114,29 @@ class TagFileManagerTest {
         assertThat(map[2L]?.name).isEqualTo("B")
     }
 
+    /**
+     * 全量快照只由「内容版本」驱动：**绕过 API 直接改磁盘不会刷新快照**，必须 clearCache。
+     *
+     * 这是 SyncEngine 下载配置后要调 clearCache 的原因（否则拉回的标签要重启才「看到」）。
+     * 锁住它，防止有人删掉那行 clearCache 却以为快照会自己过期。
+     */
+    @Test
+    fun `直接改盘后快照仍陈旧 需要 clearCache 才刷新`() {
+        TagFileManager.writeTag(tag(1, "A"))
+        assertThat(TagFileManager.getAllTags().map { it.name }).containsExactly("A")
+
+        // 绕过 API 直接改磁盘（模拟双向同步下载覆盖本地文件）
+        TagFileManager.getTagFile(1).writeText(
+            TagFileManager.getTagFile(1).readText().replace("\"A\"", "\"从云端拉回\"")
+        )
+        // 快照未失效 → 仍是旧值（证明"直接写盘不生效"）
+        assertThat(TagFileManager.getAllTags().map { it.name }).containsExactly("A")
+
+        // clearCache 后重新从磁盘加载 → 看到新值
+        TagFileManager.clearCache()
+        assertThat(TagFileManager.getAllTags().map { it.name }).containsExactly("从云端拉回")
+    }
+
     @Test
     fun `getTagsByParentIndex 按父聚合`() {
         TagFileManager.writeTag(tag(1, "根"))
