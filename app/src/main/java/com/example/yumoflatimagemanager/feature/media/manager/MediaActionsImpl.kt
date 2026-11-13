@@ -188,6 +188,12 @@ class MediaActionsImpl(
 
     override fun saveGridScroll(firstIndex: Int, firstOffset: Int) {
         val albumConfig = ConfigManager.readAlbumConfig()
+        val previous = albumConfig.gridScrollPositions["default"]
+        // **无变化不写盘**：首帧会以 (0,0) 触发一次；若无条件写，会在无配置启动时造出
+        // "默认＋新 mtime" 的 album.json，首轮同步判「本地较新」→ 用空默认覆盖云端配置
+        // （真机实测缺陷，见 ConfigMigrationContent 说明）。
+        if (previous != null && previous.index == firstIndex && previous.offset == firstOffset) return
+        if (firstIndex == 0 && firstOffset == 0) return
         albumConfig.gridScrollPositions["default"] = ScrollPosition(firstIndex, firstOffset)
         ConfigManager.writeAlbumConfig(albumConfig)
     }
@@ -200,7 +206,9 @@ class MediaActionsImpl(
 
     override fun clearSavedScrollPosition() {
         val albumConfig = ConfigManager.readAlbumConfig()
-        albumConfig.gridScrollPositions.remove("default")
+        // **本来就无需清理时绝不写盘**：冷启动每次都会调用它，若无条件写，会在无配置启动时
+        // 造出"默认＋新 mtime"的 album.json 并覆盖云端配置（真机实测缺陷）。
+        if (albumConfig.gridScrollPositions.remove("default") == null) return
         ConfigManager.writeAlbumConfig(albumConfig)
     }
 

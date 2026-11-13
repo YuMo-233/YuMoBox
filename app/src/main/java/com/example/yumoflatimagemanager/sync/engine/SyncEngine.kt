@@ -170,9 +170,30 @@ object SyncEngine {
         stateFile.lastRunAt = System.currentTimeMillis()
         ConfigManager.writeSyncState(stateFile)
 
+        // 有下载=本地配置文件被整体替换（典型场景：新设备/清空配置后从云端拉回）。必须让进程级
+        // 缓存失效，否则 UI 仍读旧内存副本、要重启才「看到配置」——真机反馈的直接观感问题。
+        if (downloaded > 0) invalidateConfigCachesAfterDownload()
+
         _state.value = SyncState.Finished(
             uploaded, downloaded, deleted, failures, System.currentTimeMillis() - startedAt
         )
+    }
+
+    /**
+     * 下载后让配置/标签内存缓存失效，使拉回的配置**免重启**生效。
+     *
+     * 依赖方向只朝 data 层（本类不碰 UI，符合 ADR 0023）：ConfigUnit 是无 TTL 的进程级缓存；
+     * Tag/Group 有 30s TTL + 全量快照，直接写盘不会失效。三者 clearCache 之后，标签侧会经各自
+     * 的 changes 事件让 UI 重新加载；相册/安全配置在下一次读取时自然走磁盘。
+     */
+    private fun invalidateConfigCachesAfterDownload() {
+        runCatching { ConfigManager.clearCache() }
+        runCatching {
+            com.example.yumoflatimagemanager.data.model.TagFileManager.clearCache()
+        }
+        runCatching {
+            com.example.yumoflatimagemanager.data.model.TagGroupFileManager.clearCache()
+        }
     }
 
     /** 单个计划项的执行结果。 */

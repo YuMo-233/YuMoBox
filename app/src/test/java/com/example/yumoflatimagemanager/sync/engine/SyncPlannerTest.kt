@@ -42,6 +42,25 @@ class SyncPlannerTest {
         assertThat(items[0].remoteId).isEqualTo("id1")
     }
 
+    /**
+     * 无配置 App 首同步的核心回归：本地 config 缺失、云端存在、基线为空 → 必须下载（而不是把
+     * 本地空默认上传覆盖云端）。这条约束着「清空本地配置后冷启动能从云端拉回」。
+     */
+    @Test
+    fun `本地 config 缺失且云端存在 基线空 应下载`() {
+        val items = plan(
+            local = emptyMap(),
+            remote = mapOf(
+                "config/album.json" to RemoteFile("idA", "etagA", 741, 1_700_000_000_000),
+                "config/security.json" to RemoteFile("idS", "etagS", 50, 1_700_000_000_000)
+            ),
+            baseline = emptyMap()
+        )
+        assertThat(items).hasSize(2)
+        assertThat(items.map { it.action }).containsExactly(SyncAction.DOWNLOAD, SyncAction.DOWNLOAD)
+        assertThat(items.first { it.relPath == "config/album.json" }.remoteId).isEqualTo("idA")
+    }
+
     @Test
     fun `两端都在且都没相对基线变 应跳过`() {
         val items = plan(
