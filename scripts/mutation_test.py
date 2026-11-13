@@ -189,6 +189,20 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "pinyin": {
+        "source": f"{PKG}/utils/PinyinUtils.kt",
+        "test_class": "*PinyinLetterTierTest*",
+        "description": "标签搜索拼音评分（缩写精确档 ADR 0040，插在全拼子串之前）",
+        "mutations": [
+            ("private const val SCORE_LETTER_ABBREV_EXACT = 800",
+             "private const val SCORE_LETTER_ABBREV_EXACT = 400",
+             "缩写精确档降到全拼子串(500)之下 → 应被『南梁压过分类』抓住"),
+            ("if (queryLower.length >= 2 && form.chain.letters == queryLower) {",
+             "if (queryLower.length >= 2 && form.chain.letters.startsWith(queryLower)) {",
+             "整体相等放宽为前缀 → 应被『南梁好不得等于南梁』抓住"),
+        ],
+        "auto": False,
+    },
     "nav_stack": {
         "source": f"{PKG}/ui/NavStack.kt",
         "test_class": "*NavStackTest*",
