@@ -96,6 +96,13 @@ class MediaCloudUploader(
         lateinit var job: kotlinx.coroutines.Job
         job = scope.launch(Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.LAZY) {
           try {
+            // **最先落盘"接入中"**（任何网络调用之前）：这样任何时刻被杀/取消都留得下"未完成"记录，
+            // 重启显示"继续接入"。放前面正是为了防止"取消发生在建目录/拿 token 阶段 → 完全无痕"。
+            fresh.keys.forEach { name ->
+                com.example.yumoflatimagemanager.data.ConfigManager.markAttachUploading(
+                    name, fresh.getValue(name).size, 0
+                )
+            }
             val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
                 withContext(Dispatchers.Main) {
                     AppMessageBus.show("请先登录 Microsoft 账户")
@@ -116,12 +123,6 @@ class MediaCloudUploader(
             val totalByAlbum = fresh.mapValues { it.value.size }
             fresh.keys.forEach { processedByAlbum[it] = AtomicInteger(0) }
             publishProgress(processedByAlbum, totalByAlbum)
-            // 落盘"接入中"（进度持久化）：保证被杀进程后重启能看到"继续接入"，而非被当成已接入成功。
-            fresh.keys.forEach { name ->
-                com.example.yumoflatimagemanager.data.ConfigManager.markAttachUploading(
-                    name, totalByAlbum[name] ?: 0, 0
-                )
-            }
 
             for ((albumName, images) in fresh) {
                 currentCoroutineContext().ensureActive()
@@ -264,7 +265,8 @@ class MediaCloudUploader(
             withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
                 ackdKeys.forEach { name ->
                     val done = _attachProgress.value[name]?.done ?: 0
-                    runCatching { com.example.yumoflatimagemanager.data.ConfigManager.pauseAttach(name, done) }
+                    val r = runCatching { com.example.yumoflatimagemanager.data.ConfigManager.pauseAttach(name, done) }
+                    Log.i(TAG, "取消落盘 pauseAttach($name, $done) -> ${r.getOrNull()} (err=${r.exceptionOrNull()?.message})")
                 }
             }
             throw e

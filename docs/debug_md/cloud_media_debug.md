@@ -311,4 +311,23 @@ adb logcat -d -s CloudSyncProbe | grep fixVerify
 启动归一化）、`FinalizeDownloadedTimeTest`。变异 target：`media_plan_local_first` / `cloud_busy` /
 `exif_date_parse` / `download_time_finalize` / `media_attach_tx` 均 100% 杀死。
 
-**未做**：真机"点取消后 3 路在飞上传收尾""杀进程后按钮态"需人工 UI 复跑（探针只覆盖数据层判据）。
+**Bug3 取消 / Bug4 续传（真实运行时链路，非纯逻辑）** —— 两个专项探针：
+```
+# 先取消后被杀续传需按顺序跑（CancelVerify 云端半套供续传）
+attachCancelTest   # 造 300 张→轮询到云端有文件→cancelAttach→joinAll→断言停在上半程、pending=PAUSED
+attachResumeTest   # reconcile 不补传→按钮判据→手动 attachAlbums 续传满→清 pending
+```
+**2026-11-13 emulator-5554 实测（含真实 `am force-stop`）：**
+- **取消**：`attachCancelTest` 云端 6/300 停住、`pending=PAUSED(3/300)` `PASS=true`。
+  真实走了 `cancelAttach → Job.cancel → currentCoroutineContext().ensureActive() → pauseAttach` 整条链路。
+- **被杀不自动续传**：`am force-stop` → 冷启动 → 盘上 pending 仍 `PAUSED`、**日志无任何 `MediaCloudUploader`/`接入开始`**
+  （启动只刷清单，不自动跑）。随后 `attachResumeTest`：reconcile `before=6 after=6`（不补传）`PASS=true`。
+- **按钮判据**：`pendingAttachUiFor` → `3/300` `PASS=true`（对应 UI "继续接入 3/300"）。
+- **手动续传**：`attachAlbums` 重跑 → 云端 6→40/40、`pendingCleared=true` `PASS=true`。
+
+**踩坑（已修）**：`markAttachUploading` 原在 `ensureFolder`（网络）之后，取消若发生在"拿 token/建目录"阶段会
+**完全无痕**（无 pending、无落盘）。已提到 Job 体最开头（任何网络调用之前）。探针还必须**先清空云端同名相册**，
+否则"云端已传 N 张"是历史残留、测不出本轮。
+
+**未做**：Compose UI 的按钮点击本身（探针走的是同一 `cancelSelectedAlbumsAttach`/`attachSelectedAlbumsToCloud`
+下游链路 + `pendingAttachUiFor` 纯函数，覆盖到按钮背后的行为，但没驱动 Compose 点击手势）。

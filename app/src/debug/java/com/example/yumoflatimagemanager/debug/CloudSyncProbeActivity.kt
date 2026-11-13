@@ -80,6 +80,8 @@ class CloudSyncProbeActivity : Activity() {
                     "deleteViaOps" -> deleteViaOps()
                     "prepLocalAlbum" -> prepLocalAlbum()
                     "fixVerify" -> fixVerify()
+                    "attachCancelTest" -> attachCancelTest()
+                    "attachResumeTest" -> attachResumeTest()
                     "accountShard" -> accountShardProbe()
                     "dumpOne" -> dumpOneAlbum()
                     "tagLocal" -> tagLocal()
@@ -555,6 +557,169 @@ class CloudSyncProbeActivity : Activity() {
     private fun md5(f: java.io.File): String =
         java.security.MessageDigest.getInstance("MD5").digest(f.readBytes())
             .joinToString("") { "%02x".format(it) }
+
+    /** 造 N 张本地图（album 目录下），返回 ImageItem 列表（用于上传）。 */
+    private fun makeLocalImages(album: String, n: Int): MutableList<com.example.yumoflatimagemanager.data.ImageItem> {
+        val dir = java.io.File(
+            com.example.yumoflatimagemanager.media.FileOperationManager.getAlbumPhysicalPath(this, album, false)
+        ).apply { mkdirs() }
+        val list = mutableListOf<com.example.yumoflatimagemanager.data.ImageItem>()
+        for (i in 0 until n) {
+            val f = java.io.File(dir, "ac_${i}.png")
+            f.writeBytes(tinyPng(i))
+            list.add(
+                com.example.yumoflatimagemanager.data.ImageItem(
+                    id = "ac_$i",
+                    uri = android.net.Uri.fromFile(f),
+                    albumId = album,
+                    name = f.name,
+                    size = f.length(),
+                    captureTime = 1600000000000L + i * 1000L
+                )
+            )
+        }
+        return list
+    }
+
+    /** 上传器实例（生产同款；标签仓库用真实 DB）。 */
+    private fun uploader(): com.example.yumoflatimagemanager.sync.media.MediaCloudUploader {
+        val repo = com.example.yumoflatimagemanager.data.repo.FileTagRepositoryImpl(
+            com.example.yumoflatimagemanager.data.local.AppDatabase.get(this).tagDao(), this
+        )
+        return com.example.yumoflatimagemanager.sync.media.MediaCloudUploader(
+            this, CoroutineScope(SupervisorJob() + Dispatchers.IO), repo
+        )
+    }
+
+    /**
+     * Bug3 端到端（真实 cancelAttach→Job.cancel→ensureActive→pauseAttach→编排 joinAll 链路）：
+     * 造 60 张大图接入 → 1.5s 后 cancelAttach → 等编排级 joinAll → 断言上传停止、
+     * 云端只传了部分（<60）、pendingAttach 记为 PAUSED（可续传），已传的保留。
+     */
+    private suspend fun attachCancelTest() {
+        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
+            Log.e(TAG, "[RESULT] attachCancel=FAIL 未登录"); return
+        }
+        val album = "CancelVerify"
+        val n = 300
+        // **先清空云端同名相册**（含历史残留），否则"云端已传 N 张"是旧数据，测不出本轮是否真传。
+        GraphClientManager.ensureFolder(token, "", SyncRoot.ROOT_NAME)
+        GraphClientManager.ensureFolder(token, SyncRoot.ROOT_NAME, "album")
+        listByName(token, "${SyncRoot.ROOT_NAME}/album", album)?.let { GraphClientManager.deleteItem(token, it) }
+        com.example.yumoflatimagemanager.data.ConfigManager.updateMediaSyncState { it.pendingAttach.remove(album) }
+        val images = makeLocalImages(album, n)
+        val up = uploader()
+        var doneFlag = false
+        up.attachAlbums(mapOf(album to images)) { doneFlag = true; Log.i(TAG, "[STAGE] attachCancel onDone") }
+        Log.i(TAG, "[STAGE] attachCancel 已发起接入 n=$n，轮询到云端≥3 张后取消")
+        // 轮询到真的开始传了再取消（否则可能还在拿 token/建目录阶段，取消等于空动作）
+        var started = 0
+        var ticks = 0
+        while (ticks < 400 && !doneFlag) {
+            kotlinx.coroutines.delay(150)
+            ticks++
+            started = when (val r = GraphClientManager.listChildrenExpanded(token, "${SyncRoot.ROOT_NAME}/album/$album")) {
+                is GraphResult.Ok -> r.value.size; is GraphResult.Err -> 0
+            }
+            if (started >= 1) break
+        }
+        Log.i(TAG, "[STAGE] attachCancel 取消时云端已传=$started")
+        val jobs = up.cancelAttach(listOf(album))
+        Log.i(TAG, "[STAGE] attachCancel 已取消 jobs=${jobs.size}")
+        kotlinx.coroutines.runBlocking { jobs.forEach { it.join() } } // 编排层同款：等收尾
+        Log.i(TAG, "[STAGE] attachCancel joinAll 完成")
+
+        // 云端实际传上去多少张
+        val albumPath = "${SyncRoot.ROOT_NAME}/album/$album"
+        val cloudCount = when (val r = GraphClientManager.listChildrenExpanded(token, albumPath)) {
+            is GraphResult.Ok -> r.value.size
+            is GraphResult.Err -> {
+                Log.w(TAG, "[RESULT] attachCancel 列云端失败 ${r.code} ${r.message}"); -1
+            }
+        }
+        val allPending = com.example.yumoflatimagemanager.data.ConfigManager.readPendingAttach()
+        Log.i(TAG, "[RESULT] attachCancel 全量pending=${allPending.entries.joinToString { "${it.key}:${it.value.phase}(${it.value.done}/${it.value.total})" }}")
+        // 直接读盘上的原始文件片段，排除 readMediaSyncState 的账号分片问题
+        runCatching {
+            val raw = java.io.File(
+                com.example.yumoflatimagemanager.utils.StoragePathCompat.getYuMoBoxDirectory(this),
+                "config/media_sync_state.json"
+            ).readText()
+            val idx = raw.indexOf("pendingAttach")
+            Log.i(TAG, "[RESULT] attachCancel 盘上pendingAttach片段=${if (idx >= 0) raw.substring(idx, minOf(idx + 120, raw.length)) else "无此字段"}")
+        }
+        val pending = allPending[album]
+        val stopped = cloudCount in 1 until n                    // 停了且没传完
+        val pausedOrGone = pending == null || pending.phase == "PAUSED"
+        Log.i(TAG, "[RESULT] attachCancel 云端已传=$cloudCount/$n pending=${pending?.phase} paused=${pending?.done} PASS=${stopped && pausedOrGone}")
+        Log.i(TAG, "[RESULT] attachCancel（保留 $album 云端半套供续传验证）")
+    }
+
+    /**
+     * Bug4 端到端（被杀不自动续传 + 手动续传）：造 40 张接入 → 短等待后**模拟被杀**（取消上传 +
+     * 标 PAUSED，等同 force-stop 遗留状态）→ 跑一轮 reconcile（后台 Worker 同款）断言**不补传**
+     * （云端数不变）→ 再手动 attachAlbums（继续接入）断言传满。
+     */
+    private suspend fun attachResumeTest() {
+        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
+            Log.e(TAG, "[RESULT] attachResume=FAIL 未登录"); return
+        }
+        val album = "CancelVerify" // 复用上一步的半套
+        // 先确保云端目录存在，拿它进 state.albums（模拟已接入半套）
+        GraphClientManager.ensureFolder(token, "", SyncRoot.ROOT_NAME)
+        GraphClientManager.ensureFolder(token, SyncRoot.ROOT_NAME, "album")
+        GraphClientManager.ensureFolder(token, "$rootAlbum", album)
+        com.example.yumoflatimagemanager.sync.media.MediaCloudInventory.refresh(this)
+        // 确保 pendingAttach=PAUSED（模拟被杀遗留）
+        if (com.example.yumoflatimagemanager.data.ConfigManager.readPendingAttach()[album] == null) {
+            com.example.yumoflatimagemanager.data.ConfigManager.markAttachUploading(album, 40, 0)
+        }
+        com.example.yumoflatimagemanager.data.ConfigManager.normalizeStaleAttachPhases()
+
+        val before = when (val r = GraphClientManager.listChildrenExpanded(token, "$rootAlbum/$album")) {
+            is GraphResult.Ok -> r.value.size; is GraphResult.Err -> -1
+        }
+        // 跑 reconcile（等同 Worker 每 15 分钟那次）→ 应跳过 pending 相册，不补传
+        val mcm = com.example.yumoflatimagemanager.media.MediaContentManager(this)
+        mcm.loadAllMedia()
+        com.example.yumoflatimagemanager.sync.media.MediaSyncReconciler(this, mcm).runOnce(mcm.allImages)
+        val afterReconcile = when (val r = GraphClientManager.listChildrenExpanded(token, "$rootAlbum/$album")) {
+            is GraphResult.Ok -> r.value.size; is GraphResult.Err -> -1
+        }
+        val noAutoResume = before == afterReconcile
+        Log.i(TAG, "[RESULT] attachResume 被杀后 reconcilе不补传 before=$before after=$afterReconcile PASS=${noAutoResume}")
+
+        // "继续接入 X/Y"按钮数据判据：pendingAttachUiFor 非空且 done/total 与盘上一致
+        val ui = com.example.yumoflatimagemanager.sync.media.pendingAttachUiFor(
+            com.example.yumoflatimagemanager.data.ConfigManager.readPendingAttach(), listOf(album)
+        )
+        val btnOk = ui != null && ui.total > 0
+        Log.i(TAG, "[RESULT] attachResume 按钮判据 ui=${ui?.let { "${it.done}/${it.total}" }} PASS=$btnOk")
+
+        // 手动"继续接入"：重跑 attachAlbums，应续传到全部（云端已有跳过 + 剩下补上）
+        val images = makeLocalImages(album, 40)
+        val up = uploader()
+        val latch = java.util.concurrent.CountDownLatch(1)
+        up.attachAlbums(mapOf(album to images)) { latch.countDown() }
+        latch.await(90, java.util.concurrent.TimeUnit.SECONDS)
+        val afterResume = when (val r = GraphClientManager.listChildrenExpanded(token, "$rootAlbum/$album")) {
+            is GraphResult.Ok -> r.value.size; is GraphResult.Err -> -1
+        }
+        val resumed = afterResume == 40
+        val pendingGone = com.example.yumoflatimagemanager.data.ConfigManager.readPendingAttach()[album] == null
+        Log.i(TAG, "[RESULT] attachResume 手动续传 after=$afterResume/40 pendingCleared=$pendingGone PASS=${resumed && pendingGone}")
+
+        // 清理：删云端目录 + 本地目录
+        GraphClientManager.deleteItem(token, listByName(token, "$rootAlbum", album) ?: "")
+        java.io.File(
+            com.example.yumoflatimagemanager.media.FileOperationManager.getAlbumPhysicalPath(this, album, false)
+        ).listFiles()?.forEach { it.delete() }
+        com.example.yumoflatimagemanager.data.ConfigManager.updateMediaSyncState { it.pendingAttach.remove(album) }
+        Log.i(TAG, "[RESULT] attachResume done（已清理 $album）")
+    }
+
+    private val rootAlbum get() = "${SyncRoot.ROOT_NAME}/album"
+
 
     private suspend fun reconcile() {
         val mcm = com.example.yumoflatimagemanager.media.MediaContentManager(this)

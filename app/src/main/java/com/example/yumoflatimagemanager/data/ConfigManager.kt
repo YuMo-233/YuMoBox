@@ -405,11 +405,16 @@ object ConfigManager {
                 root.accounts[realId] = root.accounts.remove(LEGACY_ACCOUNT_ID) ?: MediaSyncStateFile()
                 root.currentAccountId = realId
             }
-            val id = realId ?: root.currentAccountId ?: return false
+            val id = realId ?: root.currentAccountId ?: run {
+                Log.w(TAG, "updateMediaSyncState: 无账号 id，放弃写入")
+                return false
+            }
             val shard = root.accounts.getOrPut(id) { MediaSyncStateFile() }
             block(shard)
             root.currentAccountId = id
-            return writeConfig(FILE_NAME_MEDIA_SYNC_STATE, root)
+            val ok = writeConfig(FILE_NAME_MEDIA_SYNC_STATE, root)
+            Log.i(TAG, "updateMediaSyncState: id=$id pending=${shard.pendingAttach.keys} write=$ok")
+            return ok
         }
     }
 
