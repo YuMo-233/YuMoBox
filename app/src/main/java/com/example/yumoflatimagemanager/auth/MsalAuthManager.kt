@@ -9,6 +9,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
@@ -94,15 +95,49 @@ object MsalAuthManager {
     suspend fun awaitClient(timeoutMs: Long = 5_000): Boolean =
         withTimeoutOrNull(timeoutMs) { clientReady.await() } ?: false
 
+    /** 令牌内存缓存：避免每张图/每个文件都走一遍 MSAL 回调（配置同步几百项 = 几百次回调）。 */
+    @Volatile private var cachedToken: String? = null
+    @Volatile private var cachedExpiresAt: Long = 0L
+    private val tokenMutex = kotlinx.coroutines.sync.Mutex()
+
+    /** 距过期不足此值即视为需刷新（避免临界瞬间拿到已过期令牌）。 */
+    private const val TOKEN_REFRESH_MARGIN_MS = 5 * 60 * 1000L
+
+    /** 纯判定：缓存令牌能否复用（便于单测/变异测试锁定 5 分钟提前量）。 */
+    internal fun shouldReuse(expiresAtMillis: Long, nowMillis: Long): Boolean =
+        expiresAtMillis - nowMillis > TOKEN_REFRESH_MARGIN_MS
+
+    /** 主动让缓存失效（如遇到 401，说明令牌被服务端判无效）。 */
+    fun invalidateToken() {
+        cachedToken = null
+        cachedExpiresAt = 0L
+    }
+
     /**
      * 静默获取访问令牌的协程版本：把回调式 [acquireTokenSilent] 桥接成 suspend。
      * 客户端未就绪（或等待超时）时直接返回 null。
+     *
+     * **带内存缓存**：命中（未临近过期）直接返回，省掉每次 2 次 MSAL 异步调用。
+     * 用 [tokenMutex] 串行化"未命中→取新"的路径，避免并发协程同时触发 MSAL。
      */
     suspend fun acquireTokenSilentSuspend(): String? {
+        cachedToken?.let { t ->
+            if (shouldReuse(cachedExpiresAt, System.currentTimeMillis())) return t
+        }
         if (!awaitClient()) return null
-        return suspendCancellableCoroutine { continuation ->
-            acquireTokenSilent { token ->
-                if (continuation.isActive) continuation.resume(token)
+        return tokenMutex.withLock {
+            // 双检：等锁期间可能有别的协程已刷新
+            cachedToken?.let { t ->
+                if (shouldReuse(cachedExpiresAt, System.currentTimeMillis())) return@withLock t
+            }
+            suspendCancellableCoroutine<String?> { continuation ->
+                acquireTokenSilentInternal { token, expiresAt ->
+                    if (token != null) {
+                        cachedToken = token
+                        cachedExpiresAt = expiresAt
+                    }
+                    if (continuation.isActive) continuation.resume(token)
+                }
             }
         }
     }
@@ -164,6 +199,7 @@ object MsalAuthManager {
      * 登出
      */
     fun signOut() {
+        invalidateToken()
         val msalClient = mSingleAccountApp ?: run {
             Log.e(TAG, "MSAL 客户端未初始化")
             return
@@ -208,21 +244,28 @@ object MsalAuthManager {
      * 静默获取访问令牌
      */
     fun acquireTokenSilent(callback: (String?) -> Unit) {
+        acquireTokenSilentInternal { token, _ -> callback(token) }
+    }
+
+    /**
+     * 静默获取令牌的内部实现：除令牌外还回报过期时间（epoch ms，未知则 0），供上层缓存复用。
+     */
+    fun acquireTokenSilentInternal(callback: (String?, Long) -> Unit) {
         val msalClient = mSingleAccountApp ?: run {
             Log.e(TAG, "MSAL 客户端未初始化")
-            callback(null)
+            callback(null, 0L)
             return
         }
-        
+
         // MSAL 5.3.1 API: 异步静默获取令牌
         msalClient.getCurrentAccountAsync(object : ISingleAccountPublicClientApplication.CurrentAccountCallback {
             override fun onAccountLoaded(activeAccount: IAccount?) {
                 if (activeAccount == null) {
                     Log.e(TAG, "当前没有登录账户")
-                    callback(null)
+                    callback(null, 0L)
                     return
                 }
-                
+
                 // 使用当前账户静默获取令牌
                 // MSAL 5.3.1 API: acquireTokenSilentAsync(Array<String>, String, AuthenticationCallback)
                 // 第二个参数是authority，对于单账户应用可以使用account.authority
@@ -232,32 +275,33 @@ object MsalAuthManager {
                     object : AuthenticationCallback {
                         override fun onSuccess(authenticationResult: IAuthenticationResult) {
                             Log.d(TAG, "静默获取令牌成功: ${authenticationResult.accessToken.take(20)}...")
-                            callback(authenticationResult.accessToken)
+                            val exp = authenticationResult.expiresOn?.time ?: 0L
+                            callback(authenticationResult.accessToken, exp)
                         }
-                        
+
                         override fun onError(exception: MsalException) {
                             Log.e(TAG, "静默获取令牌失败: ${exception.message}")
                             Log.e(TAG, "MSAL 错误代码: ${exception.errorCode}")
                             Log.e(TAG, "MSAL 错误详情: ${exception.toString()}")
-                            callback(null)
+                            callback(null, 0L)
                         }
-                        
+
                         override fun onCancel() {
                             Log.e(TAG, "静默获取令牌被取消")
-                            callback(null)
+                            callback(null, 0L)
                         }
                     }
                 )
             }
-            
+
             override fun onAccountChanged(previousAccount: IAccount?, currentAccount: IAccount?) {
                 Log.d(TAG, "账户已更改，重新尝试获取令牌")
                 onAccountLoaded(currentAccount)
             }
-            
+
             override fun onError(exception: MsalException) {
                 Log.e(TAG, "获取当前账户失败: ${exception.message}")
-                callback(null)
+                callback(null, 0L)
             }
         })
     }

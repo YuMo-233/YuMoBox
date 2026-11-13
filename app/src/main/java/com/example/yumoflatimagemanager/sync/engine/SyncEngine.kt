@@ -10,10 +10,14 @@ import com.example.yumoflatimagemanager.data.SyncPlanItem
 import com.example.yumoflatimagemanager.data.SyncStateFile
 import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.GraphResult
+import com.example.yumoflatimagemanager.sync.SyncConcurrency
 import com.example.yumoflatimagemanager.sync.UploadTargets
+import com.example.yumoflatimagemanager.sync.mapConcurrent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -122,49 +126,76 @@ object SyncEngine {
             return
         }
 
-        // 4) 执行计划
-        var uploaded = 0
-        var downloaded = 0
-        var deleted = 0
-        var done = 0
-        val failures = mutableListOf<String>()
-        var consecutiveFailures = 0
+        // 4) 执行计划（**受控并发**）
+        //
+        // 旧实现严格串行：几百个 tag_*.json = 几百次顺序往返 + 每项一次 MSAL 取 token。
+        // 现改为固定并发工作池，配合 MsalAuthManager 的 token 内存缓存（整轮不再逐项取 token）。
+        //
+        // 并发安全要点：
+        // - `stateFile.baseline` 是共享可变 Map，**不能在 worker 里直接改**——各 worker 把
+        //   (relPath -> BaselineEntry?) 写进 `baselineUpdates`（null=删除），全部结束后单线程 merge。
+        // - 计数用 AtomicInteger；`abort` 标志在连续失败达阈值时置位，其它 worker 处理完手头的项就停
+        //   （语义从"严格连续"变为"近似连续"，见类注释/提交说明）。
+        // - token 用 AtomicReference：整轮取一次，401 时由 executeItem 的 updateToken 回调刷新。
         val total = plan.size
+        val uploaded = java.util.concurrent.atomic.AtomicInteger(0)
+        val downloaded = java.util.concurrent.atomic.AtomicInteger(0)
+        val deleted = java.util.concurrent.atomic.AtomicInteger(0)
+        val done = java.util.concurrent.atomic.AtomicInteger(0)
+        val failures = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val consecutiveFailures = java.util.concurrent.atomic.AtomicInteger(0)
+        val abort = java.util.concurrent.atomic.AtomicBoolean(false)
+        val baselineUpdates = java.util.concurrent.ConcurrentHashMap<String, BaselineEntry?>()
+        val tokenRef = java.util.concurrent.atomic.AtomicReference(token)
 
-        _state.value = SyncState.Running(done, total, null, uploaded, downloaded, deleted, 0, 0)
+        _state.value = SyncState.Running(0, total, null, 0, 0, 0, 0, 0)
 
-        for (item in plan) {
-            if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
-                ConfigManager.writeSyncState(stateFile)
-                _state.value = SyncState.Failed(
-                    "连续 $consecutiveFailures 次失败，已中止（完成 $done/$total，恢复后可重跑）",
-                    retryable = true
-                )
-                return
-            }
+        val channel = Channel<SyncPlanItem>(capacity = plan.size.coerceAtLeast(1))
+        plan.forEach { channel.trySend(it) }
+        channel.close()
 
-            _state.value = SyncState.Running(done, total, item.relPath, uploaded, downloaded, deleted, 0, failures.size)
-
-            // 每项开始前刷新 token（长任务中可能过期）
-            MsalAuthManager.acquireTokenSilentSuspend()?.let { token = it }
-
-            when (executeItem(token, item, stateFile) { fresh -> token = fresh }) {
-                ItemOutcome.OK -> {
-                    consecutiveFailures = 0
-                    when (item.action) {
-                        SyncAction.UPLOAD -> uploaded++
-                        SyncAction.DOWNLOAD -> downloaded++
-                        SyncAction.DELETE_LOCAL, SyncAction.DELETE_REMOTE -> deleted++
+        val workers = Runtime.getRuntime().availableProcessors().coerceIn(2, SyncConcurrency.CONFIG_SYNC)
+        coroutineScope {
+            repeat(workers) {
+                launch(Dispatchers.IO) {
+                    for (item in channel) {
+                        if (abort.get()) break
+                        _state.value = SyncState.Running(
+                            done.get(), total, item.relPath,
+                            uploaded.get(), downloaded.get(), deleted.get(), 0, failures.size
+                        )
+                        val outcome = executeItem(
+                            tokenRef.get(), item, stateFile,
+                            updateToken = { fresh -> tokenRef.set(fresh) },
+                            baselineUpdates = baselineUpdates
+                        )
+                        when (outcome) {
+                            ItemOutcome.OK -> {
+                                consecutiveFailures.set(0)
+                                when (item.action) {
+                                    SyncAction.UPLOAD -> uploaded.incrementAndGet()
+                                    SyncAction.DOWNLOAD -> downloaded.incrementAndGet()
+                                    SyncAction.DELETE_LOCAL, SyncAction.DELETE_REMOTE -> deleted.incrementAndGet()
+                                }
+                            }
+                            // 正在写入等良性跳过：不计成功也不计失败，基线不动，下轮重试
+                            ItemOutcome.SKIPPED -> Unit
+                            ItemOutcome.FAILED -> {
+                                failures.add(item.relPath)
+                                if (consecutiveFailures.incrementAndGet() >= MAX_CONSECUTIVE_FAILURES) {
+                                    abort.set(true)
+                                }
+                            }
+                        }
+                        done.incrementAndGet()
                     }
                 }
-                // 正在写入等良性跳过：不计成功也不计失败，基线不动，下轮重试
-                ItemOutcome.SKIPPED -> Unit
-                ItemOutcome.FAILED -> {
-                    consecutiveFailures++
-                    failures.add(item.relPath)
-                }
             }
-            done++
+        }
+
+        // 单线程 merge 并发收集的基线变更（null = 该键被删除）。
+        for ((relPath, entry) in baselineUpdates) {
+            if (entry == null) stateFile.baseline.remove(relPath) else stateFile.baseline[relPath] = entry
         }
 
         stateFile.lastRunAt = System.currentTimeMillis()
@@ -172,10 +203,19 @@ object SyncEngine {
 
         // 有下载=本地配置文件被整体替换（典型场景：新设备/清空配置后从云端拉回）。必须让进程级
         // 缓存失效，否则 UI 仍读旧内存副本、要重启才「看到配置」——真机反馈的直接观感问题。
-        if (downloaded > 0) invalidateConfigCachesAfterDownload()
+        if (downloaded.get() > 0) invalidateConfigCachesAfterDownload()
+
+        if (abort.get()) {
+            _state.value = SyncState.Failed(
+                "连续失败达 $MAX_CONSECUTIVE_FAILURES 次，已中止（完成 ${done.get()}/$total，恢复后可重跑）",
+                retryable = true
+            )
+            return
+        }
 
         _state.value = SyncState.Finished(
-            uploaded, downloaded, deleted, failures, System.currentTimeMillis() - startedAt
+            uploaded.get(), downloaded.get(), deleted.get(),
+            failures.toList(), System.currentTimeMillis() - startedAt
         )
     }
 
@@ -199,21 +239,25 @@ object SyncEngine {
     /** 单个计划项的执行结果。 */
     private enum class ItemOutcome { OK, SKIPPED, FAILED }
 
-    /** 执行单个计划项。OK 时已同步更新 [stateFile].baseline。 */
+    /**
+     * 执行单个计划项。OK 时把基线变更写入 [baselineUpdates]（并发安全），**不直接改** [stateFile]，
+     * 由调用方在全部 worker 结束后单线程 merge——避免多 worker 并发改同一 Map 丢更新/CME。
+     */
     private suspend fun executeItem(
         token: String,
         item: SyncPlanItem,
         stateFile: SyncStateFile,
-        updateToken: (String) -> Unit
+        updateToken: (String) -> Unit,
+        baselineUpdates: MutableMap<String, BaselineEntry?>
     ): ItemOutcome {
         val localFile = UploadTargets.localFileFor(item.relPath)
         return when (item.action) {
-            SyncAction.UPLOAD -> doUpload(token, item, localFile, stateFile, updateToken)
-            SyncAction.DOWNLOAD -> doDownload(token, item, localFile, stateFile, updateToken)
-            SyncAction.DELETE_REMOTE -> doDeleteRemote(token, item, stateFile, updateToken)
+            SyncAction.UPLOAD -> doUpload(token, item, localFile, baselineUpdates, updateToken)
+            SyncAction.DOWNLOAD -> doDownload(token, item, localFile, baselineUpdates, updateToken)
+            SyncAction.DELETE_REMOTE -> doDeleteRemote(token, item, baselineUpdates, updateToken)
             SyncAction.DELETE_LOCAL -> {
                 localFile?.delete()
-                stateFile.baseline.remove(item.relPath)
+                baselineUpdates[item.relPath] = null
                 ItemOutcome.OK
             }
         }
@@ -224,7 +268,7 @@ object SyncEngine {
         token: String,
         item: SyncPlanItem,
         localFile: File?,
-        stateFile: SyncStateFile,
+        baselineUpdates: MutableMap<String, BaselineEntry?>,
         updateToken: (String) -> Unit
     ): ItemOutcome {
         if (localFile == null || !localFile.isFile) return ItemOutcome.FAILED
@@ -259,7 +303,7 @@ object SyncEngine {
                     )
                     val finalItem = (patched as? GraphResult.Ok)?.value ?: r.value
                     finalItem.id?.let { id ->
-                        stateFile.baseline[item.relPath] = BaselineEntry(
+                        baselineUpdates[item.relPath] = BaselineEntry(
                             localSize = localFile.length(),
                             localMtime = localFile.lastModified(),
                             remoteEtag = finalItem.eTag ?: "",
@@ -290,7 +334,7 @@ object SyncEngine {
         token: String,
         item: SyncPlanItem,
         localFile: File?,
-        stateFile: SyncStateFile,
+        baselineUpdates: MutableMap<String, BaselineEntry?>,
         updateToken: (String) -> Unit
     ): ItemOutcome {
         val id = item.remoteId ?: return ItemOutcome.FAILED
@@ -303,7 +347,7 @@ object SyncEngine {
                 is GraphResult.Ok -> {
                     // 把本地 mtime 设为云端时间，保证两端可比
                     if (item.remoteMtime > 0) sink.setLastModified(item.remoteMtime)
-                    stateFile.baseline[item.relPath] = BaselineEntry(
+                    baselineUpdates[item.relPath] = BaselineEntry(
                         localSize = sink.length(),
                         localMtime = sink.lastModified(),
                         remoteEtag = item.remoteEtag ?: "",
@@ -331,11 +375,11 @@ object SyncEngine {
     private suspend fun doDeleteRemote(
         token: String,
         item: SyncPlanItem,
-        stateFile: SyncStateFile,
+        baselineUpdates: MutableMap<String, BaselineEntry?>,
         updateToken: (String) -> Unit
     ): ItemOutcome {
         val id = item.remoteId ?: run {
-            stateFile.baseline.remove(item.relPath); return ItemOutcome.OK
+            baselineUpdates[item.relPath] = null; return ItemOutcome.OK
         }
         var attempt = 0
         var currentToken = token
@@ -343,7 +387,7 @@ object SyncEngine {
         while (true) {
             when (val r = GraphClientManager.deleteItem(currentToken, id)) {
                 is GraphResult.Ok -> {
-                    stateFile.baseline.remove(item.relPath)
+                    baselineUpdates[item.relPath] = null
                     return ItemOutcome.OK
                 }
                 is GraphResult.Err -> {
@@ -363,32 +407,39 @@ object SyncEngine {
         }
     }
 
-    /** 列全云端 5 个目标目录，返回 相对路径 → RemoteFile。任一目录失败返回 null。 */
+    /**
+     * 列全云端 5 个目标目录，返回 相对路径 → RemoteFile。任一目录失败返回 null。
+     *
+     * 5 个目录互不依赖，并行列举（原先串行 5 次 GET）；合并时按 key 写入，与列举顺序无关。
+     */
     private suspend fun listRemoteAll(token: String): Map<String, RemoteFile>? {
-        val result = LinkedHashMap<String, RemoteFile>()
-        for (target in UploadTargets.all) {
+        val perDir = UploadTargets.all.mapConcurrent(SyncConcurrency.LIST_PREFETCH) { target ->
             val remoteDir = "${UploadTargets.REMOTE_ROOT}/${target.dirName}"
             when (val r = GraphClientManager.listChildren(token, remoteDir)) {
-                is GraphResult.Ok -> {
-                    for (item in r.value) {
-                        val name = item.name ?: continue
-                        if (item.folder != null) continue // 只同步文件，不要目录
-                        val id = item.id ?: continue
-                        // 只同步本地会收的文件类型：用 target.filter 对"假定存在的本地文件"做名字判定，
-                        // 避免把云端别处放进来的无关文件拉下来。
-                        if (!target.filter(File(name))) continue
-                        result[UploadTargets.recordKey(target.dirName, name)] = RemoteFile(
-                            id = id,
-                            etag = item.eTag ?: "",
-                            size = item.size ?: 0L,
-                            mtime = parseIsoToMillis(item.lastModifiedDateTime)
-                        )
-                    }
-                }
+                is GraphResult.Ok -> target to r.value
                 is GraphResult.Err -> {
                     Log.w(TAG, "列举云端目录失败 $remoteDir: ${r.message}")
-                    return null
+                    null
                 }
+            }
+        }
+        if (perDir.any { it == null }) return null
+        val result = LinkedHashMap<String, RemoteFile>()
+        for (pair in perDir) {
+            val (target, items) = pair ?: continue
+            for (item in items) {
+                val name = item.name ?: continue
+                if (item.folder != null) continue // 只同步文件，不要目录
+                val id = item.id ?: continue
+                // 只同步本地会收的文件类型：用 target.filter 对"假定存在的本地文件"做名字判定，
+                // 避免把云端别处放进来的无关文件拉下来。
+                if (!target.filter(File(name))) continue
+                result[UploadTargets.recordKey(target.dirName, name)] = RemoteFile(
+                    id = id,
+                    etag = item.eTag ?: "",
+                    size = item.size ?: 0L,
+                    mtime = parseIsoToMillis(item.lastModifiedDateTime)
+                )
             }
         }
         return result
@@ -398,13 +449,14 @@ object SyncEngine {
         if (GraphClientManager.ensureFolder(token, "", UploadTargets.REMOTE_ROOT) is GraphResult.Err) {
             return false
         }
-        for (target in UploadTargets.all) {
-            when (GraphClientManager.ensureFolder(token, UploadTargets.REMOTE_ROOT, target.dirName)) {
-                is GraphResult.Err -> {
-                    Log.w(TAG, "建云端子目录失败 ${target.dirName}")
-                    return false
-                }
-                is GraphResult.Ok -> Unit
+        // 5 个子目录互不依赖，并行创建（幂等；409=已存在视为就绪）。
+        val results = UploadTargets.all.mapConcurrent(SyncConcurrency.LIST_PREFETCH) { target ->
+            target.dirName to GraphClientManager.ensureFolder(token, UploadTargets.REMOTE_ROOT, target.dirName)
+        }
+        for ((dirName, r) in results) {
+            if (r is GraphResult.Err) {
+                Log.w(TAG, "建云端子目录失败 $dirName")
+                return false
             }
         }
         return true

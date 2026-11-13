@@ -11,9 +11,12 @@ import com.example.yumoflatimagemanager.graph.GraphResult
 import com.example.yumoflatimagemanager.media.FileOperationManager
 import com.example.yumoflatimagemanager.media.MediaContentManager
 import com.example.yumoflatimagemanager.media.TimeMetadataUpdater
+import com.example.yumoflatimagemanager.sync.SyncConcurrency
+import com.example.yumoflatimagemanager.sync.mapConcurrent
 import com.example.yumoflatimagemanager.utils.SyncRoot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -73,9 +76,9 @@ class MediaCloudDownloader(
         _downloads.value = _downloads.value + batch
         Log.i(TAG, "下载开始：$total 张（批次 target=${targetIds.size}，只有选中这些目标的页面显示进度）")
         scope.launch(Dispatchers.IO) {
-          var ok = 0
-          var fail = 0
-          var processed = 0
+          val okCount = java.util.concurrent.atomic.AtomicInteger(0)
+          val failCount = java.util.concurrent.atomic.AtomicInteger(0)
+          val processed = java.util.concurrent.atomic.AtomicInteger(0)
           try {
             val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
                 withContext(Dispatchers.Main) {
@@ -83,31 +86,37 @@ class MediaCloudDownloader(
                 }
                 return@launch
             }
-            // 相册 → 该相册云端子项（按 id 查文件名与拍摄时间），一次列目录供本相册复用
-            val albumChildrenCache = HashMap<String, Map<String, com.example.yumoflatimagemanager.graph.DriveItemDto>>()
-
-            for (item in fresh) {
-                val remoteId = item.remoteId!!
-                val albumName = item.albumId
-                val byId = albumChildrenCache.getOrPut(albumName) {
-                    val r = GraphClientManager.listChildrenExpanded(
-                        token, "${SyncRoot.ROOT_NAME}/album/$albumName"
-                    )
-                    when (r) {
-                        is GraphResult.Ok -> r.value.associateBy { it.id ?: "" }
-                        is GraphResult.Err -> {
-                            Log.w(TAG, "列相册失败 $albumName: ${r.code} ${r.message}")
-                            emptyMap()
-                        }
+            // 相册 → 该相册云端子项。**并行下不能用 getOrPut**：循环前对相册去重后一次性预取成只读 Map。
+            val albumNames = fresh.map { it.albumId }.distinct()
+            val listed = albumNames.mapConcurrent(SyncConcurrency.LIST_PREFETCH) { albumName ->
+                val r = GraphClientManager.listChildrenExpanded(
+                    token, "${SyncRoot.ROOT_NAME}/album/$albumName"
+                )
+                val byId = when (r) {
+                    is GraphResult.Ok -> r.value.associateBy { it.id ?: "" }
+                    is GraphResult.Err -> {
+                        Log.w(TAG, "列相册失败 $albumName: ${r.code} ${r.message}")
+                        emptyMap()
                     }
                 }
+                albumName to byId
+            }.toMap()
+
+            // 落点收集（并发安全）：循环后一次批量写盘，取代每张 2 次整份 JSON 读写。
+            val locations = java.util.concurrent.ConcurrentHashMap<String, String>()
+            // removeCloudImage 非线程安全：循环内只收集，循环后在主线程串行执行。
+            val removedIds = java.util.concurrent.ConcurrentLinkedQueue<String>()
+
+            fresh.mapConcurrent(SyncConcurrency.MEDIA_DOWNLOAD) { item ->
+                val remoteId = item.remoteId!!
+                val albumName = item.albumId
+                val byId = listed[albumName] ?: emptyMap()
                 val dto = byId[remoteId]
                 if (dto == null) {
                     Log.w(TAG, "云端找不到 $remoteId（$albumName）")
-                    fail++
-                    processed++
-                    updateBatch(targetIds, processed, total)
-                    continue
+                    failCount.incrementAndGet()
+                    bumpProgress(targetIds, processed.incrementAndGet(), total)
+                    return@mapConcurrent
                 }
                 val fileName = dto.name ?: "cloud_$remoteId"
                 val captureMillis = MediaCloudScanner.captureMillisOf(dto)
@@ -120,7 +129,8 @@ class MediaCloudDownloader(
 
                 when (val dl = GraphClientManager.downloadFile(token, remoteId, sink)) {
                     is GraphResult.Ok -> {
-                        // 保序写回：写 EXIF + mtime + 重扫，使 DATE_TAKEN 入库、captureTime 复原
+                        // 保序写回：写 EXIF + mtime + 重扫，使 DATE_TAKEN 入库、captureTime 复原。
+                        // 与 downloadFile 的 `.tmp→rename` 天然串行（同张内先落盘再写 EXIF），并行不影响。
                         if (captureMillis > 0) {
                             TimeMetadataUpdater.updateTakenTimeWithExif(
                                 context, Uri.fromFile(sink), captureMillis
@@ -129,22 +139,35 @@ class MediaCloudDownloader(
                         // **不在此登记 cloudId 槽**：下载后文件在本地，过滤靠 path 命中；
                         // 只有"释放空间"删掉文件后才需要 cloudId，而那时会按落点表零哈希登记
                         // （见 MediaCloudActions）。这里只记录落点，供释放时反查 remoteId。
-                        CloudTagLinker.rememberDownloadLocation(remoteId, Uri.fromFile(sink))
-                        mediaContentManager.removeCloudImage(remoteId)
-                        markDownloaded(remoteId)
-                        ok++
+                        locations[remoteId] = Uri.fromFile(sink).toString()
+                        removedIds.add(remoteId)
+                        okCount.incrementAndGet()
                     }
                     is GraphResult.Err -> {
                         Log.w(TAG, "下载失败 $remoteId: ${dl.code} ${dl.message}")
                         sink.delete()
-                        fail++
+                        failCount.incrementAndGet()
                     }
                 }
-                processed++
-                updateBatch(targetIds, processed, total)
-                Log.i(TAG, "下载进度：$processed/$total")
+                val done = processed.incrementAndGet()
+                bumpProgress(targetIds, done, total)
+                Log.i(TAG, "下载进度：$done/$total")
             }
 
+            // 批量落点（一次读写状态文件）+ 主线程串行移除云占位。
+            if (locations.isNotEmpty()) {
+                runCatching { CloudTagLinker.rememberDownloadLocations(locations.toMap()) }
+                    .onFailure { Log.w(TAG, "批量记落点失败（下载已完成）", it) }
+            }
+            withContext(Dispatchers.Main) {
+                while (true) {
+                    val id = removedIds.poll() ?: break
+                    mediaContentManager.removeCloudImage(id)
+                }
+            }
+
+            val ok = okCount.get()
+            val fail = failCount.get()
             withContext(Dispatchers.Main) {
                 val msg = when {
                     fail == 0 -> "已下载 $ok 张云图"
@@ -161,16 +184,16 @@ class MediaCloudDownloader(
             }
           } finally {
             // 无论成功/失败/异常都移除本批并释放目标，否则按钮永久停在"下载中"
-            _downloads.value = _downloads.value.filterNot { it.targets == targetIds }
+            _downloads.update { list -> list.filterNot { it.targets == targetIds } }
             inFlightIds.removeAll(targetIds)
           }
         }
     }
 
-    /** 只更新**本批**的已处理数（其他批次不受影响）。 */
-    private fun updateBatch(targets: Set<String>, done: Int, total: Int) {
-        _downloads.value = _downloads.value.map {
-            if (it.targets == targets) it.copy(done = done, total = total) else it
+    /** 只更新**本批**的已处理数（其他批次不受影响）。并行下必须 CAS，否则读-改-写会丢更新。 */
+    private fun bumpProgress(targets: Set<String>, done: Int, total: Int) {
+        _downloads.update { list ->
+            list.map { if (it.targets == targets) it.copy(done = done, total = total) else it }
         }
     }
 
@@ -180,19 +203,25 @@ class MediaCloudDownloader(
      */
     suspend fun ensureLocal(orderedItems: List<ImageItem>): List<ImageItem> = withContext(Dispatchers.IO) {
         val token = MsalAuthManager.acquireTokenSilentSuspend() ?: return@withContext orderedItems.filterNot { it.isCloudOnly }
-        val childrenCache = HashMap<String, Map<String, com.example.yumoflatimagemanager.graph.DriveItemDto>>()
-        val result = ArrayList<ImageItem>(orderedItems.size)
-        for (item in orderedItems) {
-            if (!item.isCloudOnly) { result.add(item); continue }
-            val remoteId = item.remoteId ?: continue
-            val albumName = item.albumId
-            val byId = childrenCache.getOrPut(albumName) {
-                when (val r = GraphClientManager.listChildrenExpanded(token, "${SyncRoot.ROOT_NAME}/album/$albumName")) {
-                    is GraphResult.Ok -> r.value.associateBy { it.id ?: "" }
-                    is GraphResult.Err -> emptyMap()
-                }
+        // 相册去重后并行预取（只读 Map），避免并行下 getOrPut 竞态。
+        val albumNames = orderedItems.filter { it.isCloudOnly }.map { it.albumId }.distinct()
+        val listed = albumNames.mapConcurrent(SyncConcurrency.LIST_PREFETCH) { albumName ->
+            val byId = when (val r = GraphClientManager.listChildrenExpanded(token, "${SyncRoot.ROOT_NAME}/album/$albumName")) {
+                is GraphResult.Ok -> r.value.associateBy { it.id ?: "" }
+                is GraphResult.Err -> emptyMap()
             }
-            val dto = byId[remoteId] ?: continue
+            albumName to byId
+        }.toMap()
+
+        val locations = java.util.concurrent.ConcurrentHashMap<String, String>()
+        val removedIds = java.util.concurrent.ConcurrentLinkedQueue<String>()
+
+        // mapConcurrent 返回与输入同序；云图成功项替换为本地项、失败项编码为 null，最后剔除 null。
+        val mapped: List<ImageItem?> = orderedItems.mapConcurrent(SyncConcurrency.MEDIA_DOWNLOAD) { item ->
+            if (!item.isCloudOnly) return@mapConcurrent item
+            val remoteId = item.remoteId ?: return@mapConcurrent null
+            val albumName = item.albumId
+            val dto = listed[albumName]?.get(remoteId) ?: return@mapConcurrent null
             val fileName = dto.name ?: "cloud_$remoteId"
             val captureMillis = MediaCloudScanner.captureMillisOf(dto)
             val dir = File(FileOperationManager.getAlbumPhysicalPath(context, albumName, false)).apply { mkdirs() }
@@ -203,30 +232,32 @@ class MediaCloudDownloader(
                 }
                 // **不在此登记 cloudId 槽**（同 downloadSelected）：文件在本地靠 path 命中，
                 // 登记只在"释放空间"删文件前做。这里只记录落点。
-                CloudTagLinker.rememberDownloadLocation(remoteId, Uri.fromFile(sink))
-                mediaContentManager.removeCloudImage(remoteId)
-                markDownloaded(remoteId)
-                result.add(
-                    item.copy(
-                        id = "downloaded_${remoteId.hashCode()}",
-                        uri = Uri.fromFile(sink),
-                        albumId = albumName,
-                        cloudState = com.example.yumoflatimagemanager.data.CloudState.LOCAL,
-                        remoteId = remoteId
-                    )
+                locations[remoteId] = Uri.fromFile(sink).toString()
+                removedIds.add(remoteId)
+                item.copy(
+                    id = "downloaded_${remoteId.hashCode()}",
+                    uri = Uri.fromFile(sink),
+                    albumId = albumName,
+                    cloudState = com.example.yumoflatimagemanager.data.CloudState.LOCAL,
+                    remoteId = remoteId
                 )
             } else {
                 sink.delete()
+                null
             }
         }
-        result
-    }
 
-    /** 记录"该云图已下载到本机"，供后续刷新云清单时跳过、避免与本地文件重复。 */
-    private fun markDownloaded(remoteId: String) {
-        val state = com.example.yumoflatimagemanager.data.ConfigManager.readMediaSyncState()
-        state.downloadedIds.add(remoteId)
-        com.example.yumoflatimagemanager.data.ConfigManager.writeMediaSyncState(state)
+        if (locations.isNotEmpty()) {
+            runCatching { CloudTagLinker.rememberDownloadLocations(locations.toMap()) }
+                .onFailure { Log.w(TAG, "批量记落点失败（ensureLocal 已完成）", it) }
+        }
+        withContext(Dispatchers.Main) {
+            while (true) {
+                val id = removedIds.poll() ?: break
+                mediaContentManager.removeCloudImage(id)
+            }
+        }
+        mapped.filterNotNull()
     }
 
     /** 目标文件名已存在时追加序号，避免覆盖本地同名文件。 */

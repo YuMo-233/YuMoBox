@@ -75,6 +75,8 @@ class CloudSyncProbeActivity : Activity() {
                     "releaseLocal" -> releaseLocal()
                     "checkTagged" -> checkTagged()
                     "checkTagMatch" -> checkTagMatch()
+                    "probeDownloadUrl" -> probeDownloadUrl()
+                    "probeBatch" -> probeBatch()
                     else -> runProbe()
                 }
             } catch (e: Exception) {
@@ -448,6 +450,75 @@ class CloudSyncProbeActivity : Activity() {
             is GraphResult.Ok -> Log.i(TAG, "[RESULT] clean=OK")
             is GraphResult.Err -> Log.e(TAG, "[RESULT] clean=FAIL ${r.code} ${r.message}")
         }
+    }
+
+    /**
+     * 探针：`listChildrenExpanded` / delta 的响应对单个 item 是否**直接带** `@microsoft.graph.downloadUrl`。
+     *
+     * 结果决定 `downloadFile` 是否需要多取一次直链：
+     * - hasDownloadUrl=true  → 批量下载可零额外请求直接用直链；
+     * - hasDownloadUrl=false → 每张多一次取链 GET（或维持 /content 走 302）。
+     * 参数 album（默认取 album/ 下第一个相册）。
+     *
+     * 判据用原始 JSON 字符串扫描（DriveItemDto 未映射该字段，映射会踩 `$select` 注解字段的坑）。
+     */
+    private suspend fun probeDownloadUrl() {
+        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
+            Log.e(TAG, "[RESULT] probeDownloadUrl=FAIL 未登录"); return
+        }
+        val root = SyncRoot.ROOT_NAME
+        val album = intent.getStringExtra("album") ?: run {
+            val folders = when (val r = GraphClientManager.listChildren(token, "$root/album")) {
+                is GraphResult.Ok -> r.value.filter { it.folder != null }
+                else -> emptyList()
+            }
+            folders.firstOrNull()?.name ?: run {
+                Log.e(TAG, "[RESULT] probeDownloadUrl=FAIL 无相册"); return
+            }
+        }
+        val raw = try {
+            val url = "https://graph.microsoft.com/v1.0/me/drive/root:/$root/album/$album:/children" +
+                "?\$select=name,id,size,eTag,file&\$top=5"
+            val req = okhttp3.Request.Builder().url(url).addHeader("Authorization", "Bearer $token").get().build()
+            http.newCall(req).execute().use { it.body?.string() ?: "" }
+        } catch (e: Exception) {
+            Log.e(TAG, "[RESULT] probeDownloadUrl=FAIL ${e.message}"); return
+        }
+        val has = raw.contains("@microsoft.graph.downloadUrl")
+        Log.i(TAG, "[DLURL] album=$album hasDownloadUrl=$has rawLen=${raw.length}")
+        Log.i(TAG, "[RESULT] probeDownloadUrl=OK hasDownloadUrl=$has")
+    }
+
+    /**
+     * 探针：验证 `$batch` 可用性与切批。
+     * 1) 3 个子请求（2 个 GET item + 1 个 GET children）→ 期望 statuses=[200,200,200]；
+     * 2) 21 个子请求 → 期望客户端切成 [20,1] 两批（脱敏：只用 GET，不改数据）。
+     */
+    private suspend fun probeBatch() {
+        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
+            Log.e(TAG, "[RESULT] probeBatch=FAIL 未登录"); return
+        }
+        val root = SyncRoot.ROOT_NAME
+        // 批次 1：3 个子请求
+        val three = listOf(
+            com.example.yumoflatimagemanager.graph.BatchRequestDto("a", "GET", "/me/drive/root"),
+            com.example.yumoflatimagemanager.graph.BatchRequestDto("b", "GET", "/me/drive/root"),
+            com.example.yumoflatimagemanager.graph.BatchRequestDto("c", "GET", "/me/drive/root:/$root:/children")
+        )
+        val r1 = GraphClientManager.batchRequests(token, three)
+        val statuses = r1?.let { m -> listOf("a", "b", "c").map { m[it]?.status } } ?: emptyList()
+        Log.i(TAG, "[BATCH] total=3 statuses=$statuses")
+        // 批次 2：21 个子请求 → 客户端应切成 2 批（这里验证切批逻辑 + 两批都能发）
+        val many = (0 until 21).map {
+            com.example.yumoflatimagemanager.graph.BatchRequestDto("i$it", "GET", "/me/drive/root")
+        }
+        val chunks = com.example.yumoflatimagemanager.graph.GraphBatch.chunk(many)
+        var okBatches = 0
+        for (c in chunks) {
+            if (GraphClientManager.batchRequests(token, c) != null) okBatches++
+        }
+        Log.i(TAG, "[BATCH] batches=${chunks.size} sizes=${chunks.map { it.size }} okBatches=$okBatches")
+        Log.i(TAG, "[RESULT] probeBatch=OK firstStatuses=$statuses batches=${chunks.size}")
     }
 
     private suspend fun runProbe() {

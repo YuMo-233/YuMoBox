@@ -115,13 +115,28 @@ object CloudTagLinker {
      * 记录"这个 remoteId 下载到了本机哪个地址"，供 [backfillKnownLocal] 与释放时按路径找 remoteId。
      * 与 `downloadedIds` 同步维护；**这是本机缓存**，可清可重算，不参与跨设备。
      */
-    suspend fun rememberDownloadLocation(remoteId: String, localUri: Uri) =
+    suspend fun rememberDownloadLocation(remoteId: String, localUri: Uri) {
+        rememberDownloadLocations(mapOf(remoteId to localUri.toString()))
+    }
+
+    /**
+     * 批量记录落点（批量下载后**一次**读写整份状态文件，取代逐张 2 次读写的旧做法）。
+     *
+     * `downloadedIds` 与 `downloadedLocations` 是同一个状态文件的字段：一次 read → 合并两者 →
+     * 一次 write。@param locations remoteId → 本地 uri 字符串
+     * @return 实际写入条数
+     */
+    suspend fun rememberDownloadLocations(locations: Map<String, String>): Int =
         withContext(Dispatchers.IO) {
-            if (remoteId.isBlank()) return@withContext
+            val valid = locations.filterKeys { it.isNotBlank() }
+            if (valid.isEmpty()) return@withContext 0
             val state = ConfigManager.readMediaSyncState()
-            state.downloadedIds.add(remoteId)
-            state.downloadedLocations[remoteId] = localUri.toString()
+            for ((remoteId, uri) in valid) {
+                state.downloadedIds.add(remoteId)
+                state.downloadedLocations[remoteId] = uri
+            }
             ConfigManager.writeMediaSyncState(state)
+            valid.size
         }
 
     /**

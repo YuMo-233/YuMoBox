@@ -13,6 +13,8 @@ import com.example.yumoflatimagemanager.graph.GraphResult
 import com.example.yumoflatimagemanager.media.FileOperationManager
 import com.example.yumoflatimagemanager.media.MediaContentManager
 import com.example.yumoflatimagemanager.media.TimeMetadataUpdater
+import com.example.yumoflatimagemanager.sync.SyncConcurrency
+import com.example.yumoflatimagemanager.sync.forEachConcurrent
 import com.example.yumoflatimagemanager.utils.SyncRoot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -55,8 +57,10 @@ class MediaSyncReconciler(
 
             var uploaded = 0
             var downloaded = 0
+            // 落点收集（并发安全）：本相册处理完一次批量写盘，取代每张 2 次整份 JSON 读写。
+            val locations = java.util.concurrent.ConcurrentHashMap<String, String>()
 
-            // 只处理已接入相册（缓存里的云端相册）
+            // 只处理已接入相册（缓存里的云端相册）。相册外层保持串行（各相册独立 plan，且要读同一 state）。
             for (cached in state.albums.values.toList()) {
                 val albumName = cached.name
                 val remoteByName = cached.images.associateBy { it.name }
@@ -77,20 +81,36 @@ class MediaSyncReconciler(
                     autoDownloadCloudOnly = pinned || config.autoDownloadCloudOnly
                 )
 
-                for (action in plan) {
+                // 相册内动作并行（下载/上传互相独立）。计数用原子量，落点收集到共享 map。
+                val up = java.util.concurrent.atomic.AtomicInteger(0)
+                val down = java.util.concurrent.atomic.AtomicInteger(0)
+                plan.forEachConcurrent(SyncConcurrency.RECONCILE) { action ->
                     when (action) {
                         is MediaSyncPlanner.Plan.Upload -> {
-                            val img = localByName[action.name] ?: continue
-                            if (uploadOne(token, root, albumName, img)) uploaded++
+                            val img = localByName[action.name]
+                            if (img != null && uploadOne(token, root, albumName, img)) up.incrementAndGet()
                         }
                         is MediaSyncPlanner.Plan.Download -> {
                             val remoteSize = remoteByName[action.name]?.size ?: 0L
-                            if (downloadOne(token, albumName, action.name, action.remoteId, action.remoteCaptureMillis, remoteSize)) {
-                                downloaded++
+                            if (downloadOne(
+                                    token, albumName, action.name, action.remoteId,
+                                    action.remoteCaptureMillis, remoteSize, locations
+                                )
+                            ) {
+                                down.incrementAndGet()
                             }
                         }
                         is MediaSyncPlanner.Plan.DeleteRemote -> Unit // 自动删除暂不开放（安全）
                     }
+                }
+                uploaded += up.get()
+                downloaded += down.get()
+                // 本相册处理完立即批量落点（一次读写），不必等所有相册跑完。
+                if (locations.isNotEmpty()) {
+                    val batch = HashMap(locations)
+                    locations.clear()
+                    runCatching { CloudTagLinker.rememberDownloadLocations(batch) }
+                        .onFailure { Log.w(TAG, "批量记落点失败（reconcile 已完成）", it) }
                 }
             }
 
@@ -127,9 +147,13 @@ class MediaSyncReconciler(
             is GraphResult.Ok -> {
                 up.value.id?.let { id ->
                     if (img.captureTime > 0) {
-                        GraphClientManager.patchItemFileSystem(
+                        val patched = GraphClientManager.patchItemFileSystem(
                             token, id, createdDateTime = GraphClientManager.mtimeMillisToIso(img.captureTime)
                         )
+                        // 保序红线：PATCH 失败不能静默（否则该图云端无拍摄时间，下载回本地排序错位）。
+                        if (patched is GraphResult.Err) {
+                            Log.w(TAG, "拍摄时间回写失败（保序风险）$remotePath: ${patched.code} ${patched.message}")
+                        }
                     }
                     // **不在此登记 cloudId 槽**：文件在本地靠 path 命中；登记只在"释放空间"删文件前做
                 }
@@ -143,7 +167,9 @@ class MediaSyncReconciler(
     }
 
     private suspend fun downloadOne(
-        token: String, albumName: String, name: String, remoteId: String, captureMillis: Long, remoteSize: Long
+        token: String, albumName: String, name: String, remoteId: String,
+        captureMillis: Long, remoteSize: Long,
+        locations: MutableMap<String, String>
     ): Boolean {
         val albumDir = File(FileOperationManager.getAlbumPhysicalPath(context, albumName, false)).apply { mkdirs() }
         val sink = File(albumDir, name)
@@ -153,8 +179,9 @@ class MediaSyncReconciler(
                     TimeMetadataUpdater.updateTakenTimeWithExif(context, Uri.fromFile(sink), captureMillis)
                 }
                 // **不在此登记 cloudId 槽**（同上传）：文件在本地靠 path 命中。
-                // 记录"已下载到本机"（downloadedIds + 落点）：刷新云清单时跳过云占位，避免同图重复显示
-                CloudTagLinker.rememberDownloadLocation(remoteId, Uri.fromFile(sink))
+                // 记录"已下载到本机"（downloadedIds + 落点）：刷新云清单时跳过云占位，避免同图重复显示。
+                // 收集到共享 map，由调用方在相册处理完后一次批量写盘。
+                locations[remoteId] = Uri.fromFile(sink).toString()
                 true
             }
             is GraphResult.Err -> {
