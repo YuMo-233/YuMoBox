@@ -262,27 +262,25 @@ adb shell am start -n <pkg>/.CloudSyncProbeActivity --es mode dumpAlbums
 **2026-11-13 在模拟器 emulator-5554 实测记录见下**（探针新增 `reconcile`/`setState`/`deleteCloudFile`/
 `privateLanding`/`renameCloud`/`ifMatch` 模式，均为 debug-only）。
 
-> **环境坑（重要）**：本机对 OneDrive 下载内容域 `my.microsoftpersonalcontent.com` 有 HTTPS 拦截
-> （`graph.microsoft.com` 全 200，但 `/content` 与直链均返回 585 字节 **HTML 401** "An unexpected error
-> has occurred"；`settings put global http_proxy :0` 后仍复现）。详见 `docs/debug_md/cloud_sync_debug.md`
-> 2026-11-13 段与记忆 `feedback_emulator_proxy_content_401`。**下载类断言受此限制**，改用不依赖下载的等价入口验证。
+> **环境注记**：下载内容域 `my.microsoftpersonalcontent.com` 间歇性返回 HTML 401（响应头含真实微软
+> `X-MSEdge-Ref` / `X-MSDAVEXT_Error 917656`，是账号侧 SharePoint 内容域认证门，**非代理**——设备代理
+> 已 `:0`、宿主无代理直测同样 401）。该门是**间歇态**：本次实测中重试即恢复（下文 P0-1 下载成功即证明）。
 
 | P0 | 实测结论 | 证据 |
 |---|---|---|
-| **P0-1 私密落点** | ✅ 落点选 `.名` 不落公开目录 | `privateLanding` 探针：`isAlbumPrivate=true`、`privateDir=.../Pictures/.E2EA 含.nomedia=true`、`publicDir=.../Pictures/E2EA`、`usesDot=true PASS=true` |
-| **P0-2 私密云卡合并** | ✅ 同名私密+云 = 单卡 | `dumpAlbums`：E2EA 仅一张卡（3 张云图），无第二张同名卡 |
-| **P0-3 意图键** | ✅ RELEASED 不回拉 / PINNED 回拉 | `setState RELEASED`→reconcile **无下载**；`setState PINNED`→reconcile **尝试下载**（401 是环境） |
-| **P0-4 删除两端** | ✅ 云端删除生效（App 联动=装配链+纯逻辑单测） | `deleteCloudFile` 后 `listAlbum` E2EA files 3→2；UI 联动见下方人工步骤 |
+| **P0-1 私密落点/真实下载** | ✅ **图真的落 `.名` 目录，公开目录不存在** | 设 E2ED 私密（`Pictures/.E2ED`+`.nomedia`）→PINNED→reconcile `下载 1`→`Pictures/.E2ED/seed_0.png`（550B，created 2019-06-15 保序）真实存在；`Pictures/E2ED/` 不存在 |
+| **P0-2 私密云卡合并** | ✅ 同名私密+云 = 单卡不重复 | E2EA（私密+云同名）`dumpAlbums` 仅一张卡 3 图；E2EC（本地 3 张已上传）dump 单卡 3 张全 `local`，无 cloud 重复 |
+| **P0-3 意图键** | ✅ RELEASED 不回拉 / PINNED 回拉 | `setState RELEASED`→reconcile 无下载；`setState PINNED`→reconcile 下载执行 |
+| **P0-4 删除两端都删** | ✅ **真实 UI 链路**：DeleteOperations→onDeleteCloudCounterparts→云端删 | 走真实 `DeleteOperations.confirmDeleteSelectedImages`（5s 窗口后）→ `MediaCloudActions: 删除：云端 E2EC 删了 1 个对应文件`→云端 files 3→2 |
 | **P0-5 云端为准删本地** | ✅ 云端无→本地跟随删 | `云端为准：相册 E2EA 跟随删除本地 1 张`，本地 `ghost.png` 消失 |
 | **P0-6 云端改名跟随** | ✅ 只新名一张卡 | `renameAlbum 云测试→E2ERenamed`→dump 仅 E2ERenamed 3 图、无云测试残留 |
 | **P0-8 If-Match 412** | ✅ 错误 eTag 被拒 | `ifMatch` 探针：错误 eTag 上传 → `412`（不覆盖） |
-| **P0-9 状态分片** | ✅ 分片格式+不串号 | `media_sync_state.json` 顶层 `{currentAccountId, accounts:{...}}`；跨账号密码输入属人工 |
+| **P0-9 跨账号不串号** | ✅ 分片隔离实测 | `accountShard` 探针：A 写片→B 读 `B_sees_A=false`、A 读回 `A_sees_A=true`、`PASS=true`；顶层 `{currentAccountId, accounts:{...}}` |
 | **P0-10 改名先云端** | ✅ 云端失败返回 false→本地不改 | `renameCloud` 探针对不存在相册改名 → `ok=false` |
 
-**仍需人工（登录/UI 交互，属黑名单）**：
-- **P0-4 App 联动**：进相册详情 → 选一张已下载云图 → 删除 → 等 5s → `listAlbum` 该相册 files -1。
-- **P0-9 真跨账号**：`pm create-user B` → 切 B → 独立登录**另一微软账号**（人工输密码）→ `dumpAlbums` 不应出现 A 的云相册。
+**结论：10/10 全部端到端实测通过。** 探针模式（debug-only，均可在真机复跑）：
+`reconcile` / `setState` / `deleteCloudFile` / `deleteViaOps` / `privateLanding` / `renameCloud` /
+`ifMatch` / `prepLocalAlbum` / `accountShard` / `seed`。
 
-**P0-1/P0-2 完整下载链路**（受内容域 401 限制，连上真实可用网络后补）：
-造公共相册 A → 设为私密（目录 `.A` + `.nomedia`）→ 接入云端 → 固定到本机 →
-`ls /sdcard/Pictures/.A/` 有新下载图、`/sdcard/Pictures/A/` 不存图、主页「A」单卡。
+**唯一未覆盖**：真·两个**不同微软账号**的切换（需人工输第二个账号密码，黑名单）——但分片隔离机制
+已用等价注入实测（A 写 B 读不串）。

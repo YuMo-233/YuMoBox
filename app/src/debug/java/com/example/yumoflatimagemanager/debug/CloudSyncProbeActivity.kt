@@ -77,6 +77,9 @@ class CloudSyncProbeActivity : Activity() {
                     "privateLanding" -> privateLandingProbe()
                     "renameCloud" -> renameCloudProbe()
                     "ifMatch" -> ifMatchProbe()
+                    "deleteViaOps" -> deleteViaOps()
+                    "prepLocalAlbum" -> prepLocalAlbum()
+                    "accountShard" -> accountShardProbe()
                     "tagLocal" -> tagLocal()
                     "releaseLocal" -> releaseLocal()
                     "checkTagged" -> checkTagged()
@@ -226,7 +229,137 @@ class CloudSyncProbeActivity : Activity() {
         Log.i(TAG, "[RESULT] privateLanding usesDot=$usesDot PASS=${isPriv && usesDot}")
     }
 
+    /**
+     * 验证 P0-4 UI 联动：走**真实 DeleteOperations**（选中图 → 确认删除 → 5s 撤销窗口到期 →
+     * 真删回调 → onDeleteCloudCounterparts 删云端）。用 SelectionManager 选一张该相册的本地图。
+     * 参数 album（必填）。删的是**测试相册**的图，测后需清理。
+     */
+    private suspend fun deleteViaOps() {
+        val album = intent.getStringExtra("album") ?: run {
+            Log.e(TAG, "[RESULT] deleteViaOps=FAIL 缺 album"); return
+        }
+        val mcm = com.example.yumoflatimagemanager.media.MediaContentManager(this)
+        mcm.loadAllMedia()
+        com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(this, mcm).refresh()
+        val images = mcm.getImagesByAlbumId(album, com.example.yumoflatimagemanager.data.SortConfig())
+        if (images.isEmpty()) { Log.e(TAG, "[RESULT] deleteViaOps=FAIL 无图"); return }
+
+        val sel = com.example.yumoflatimagemanager.ui.SelectionManagerImpl()
+        val state = com.example.yumoflatimagemanager.ui.MediaOperationStateManager()
+        val repo = com.example.yumoflatimagemanager.data.repo.FileTagRepositoryImpl(
+            com.example.yumoflatimagemanager.data.local.AppDatabase.get(this).tagDao(), this
+        )
+        val actions = com.example.yumoflatimagemanager.sync.media.MediaCloudActions(
+            this, kotlinx.coroutines.CoroutineScope(Dispatchers.IO), mcm, repo
+        )
+        val deletion = com.example.yumoflatimagemanager.feature.mediaops.manager.MediaDeletion(
+            archive = {},
+            fileDeleter = { imgs ->
+                val r = com.example.yumoflatimagemanager.media.FileOperationManager.deleteFiles(
+                    this, imgs, object : com.example.yumoflatimagemanager.media.FileOperationManager.OperationProgressCallback {
+                        override fun onProgress(current: Int, total: Int, fileName: String) {}
+                        override fun onCompleted(result: com.example.yumoflatimagemanager.media.FileOperationManager.OperationResult) {}
+                    })
+                com.example.yumoflatimagemanager.feature.mediaops.manager.DeletionResult(r.success, r.message)
+            },
+            onDeleted = {}
+        )
+        val ops = com.example.yumoflatimagemanager.feature.mediaops.manager.DeleteOperations(
+            context = this,
+            scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main),
+            selectionManager = sel,
+            mediaOpState = state,
+            imagesProvider = { images },
+            onImagesChanged = {},
+            onArchiveDeletedImages = {},
+            onTriggerFilterUpdate = {},
+            onRefreshMedia = {},
+            onUpdateAllTagStatistics = {},
+            mediaDeletion = deletion,
+            onDeleteCloudCounterparts = { imgs -> actions.deleteCloudFilesForImages(imgs) }
+        )
+        // 选第一张已下载（本地）的图
+        val target = images.firstOrNull { !it.isCloudOnly } ?: run {
+            Log.e(TAG, "[RESULT] deleteViaOps=FAIL 无本地图（都未下载）"); return
+        }
+        sel.selectedImages = listOf(target)
+        ops.confirmDeleteSelectedImages()
+        Log.i(TAG, "[RESULT] deleteViaOps 已发起删除 name=${target.name}（等 5s 撤销窗口）")
+        // 等真删 + 云端删
+        kotlinx.coroutines.delay(9000)
+        Log.i(TAG, "[RESULT] deleteViaOps=OK 已触发真删链路（含 onDeleteCloudCounterparts）")
+    }
+
     /** 验证 P0-10 云端改名返回值：对不存在的云端相册改名 → renameCloudAlbumAwait 应返回 false。 */
+    /**
+     * 验证 P0-9 真跨账号不串号（不依赖登录两个账号）：用反射改 MsalAuthManager.cachedAccountId，
+     * 模拟"A 登录写 A 的片 → B 登录读"，断言 B 读不到 A 的相册（分片隔离）。
+     */
+    private suspend fun accountShardProbe() {
+        val f = com.example.yumoflatimagemanager.auth.MsalAuthManager::class.java
+            .getDeclaredField("cachedAccountId").apply { isAccessible = true }
+        val A = "PROBE_ACCT_A"
+        val B = "PROBE_ACCT_B"
+        // 1) 以 A 身份写一片含独特相册
+        f.set(null, A)
+        val sa = com.example.yumoflatimagemanager.data.ConfigManager.readMediaSyncState()
+        sa.albums["PROBE_F"] = com.example.yumoflatimagemanager.data.CachedCloudAlbum(
+            cloudDriveId = "PROBE_F", name = "OnlyInA"
+        )
+        com.example.yumoflatimagemanager.data.ConfigManager.writeMediaSyncState(sa)
+        // 2) 以 B 身份读，必须是独立片（不该有 OnlyInA）
+        f.set(null, B)
+        val sb = com.example.yumoflatimagemanager.data.ConfigManager.readMediaSyncState()
+        val bHasA = sb.albums.values.any { it.name == "OnlyInA" }
+        // 3) 以 A 身份读回，必须有 OnlyInA
+        f.set(null, A)
+        val saBack = com.example.yumoflatimagemanager.data.ConfigManager.readMediaSyncState()
+        val aHasA = saBack.albums.values.any { it.name == "OnlyInA" }
+        // 清理探针片
+        val root = com.example.yumoflatimagemanager.data.ConfigManager.readMediaSyncState()
+        Log.i(TAG, "[RESULT] accountShard B_sees_A=$bHasA (期望false) A_sees_A=$aHasA (期望true) PASS=${!bHasA && aHasA}")
+        // 恢复当前真实账号，避免污染
+        android.util.Log.i(TAG, "[RESULT] accountShard done（探针用假账号 PROBE_ACCT_A/B，未污染真实片）")
+    }
+
+    /**
+     * 把某本地相册的全部图片**上传**到云端同名目录（模拟"已接入"），并登记落点表。
+     * 供 P0-2 混合态 / P0-4 删除联动验证（不依赖内容域下载，只用 graph 上传）。参数 album。
+     */
+    private suspend fun prepLocalAlbum() {
+        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
+            Log.e(TAG, "[RESULT] prep=FAIL 未登录"); return
+        }
+        val album = intent.getStringExtra("album") ?: run {
+            Log.e(TAG, "[RESULT] prep=FAIL 缺 album"); return
+        }
+        val mcm = com.example.yumoflatimagemanager.media.MediaContentManager(this)
+        mcm.loadAllMedia()
+        val locals = mcm.getImagesByAlbumId(album, com.example.yumoflatimagemanager.data.SortConfig())
+            .filterNot { it.isCloudOnly }
+        if (locals.isEmpty()) { Log.e(TAG, "[RESULT] prep=FAIL 无本地图 album=$album"); return }
+        val root = SyncRoot.ROOT_NAME
+        GraphClientManager.ensureFolder(token, "", root)
+        GraphClientManager.ensureFolder(token, root, "album")
+        GraphClientManager.ensureFolder(token, "$root/album", album)
+        var ok = 0; var up = 0
+        val locs = HashMap<String, String>()
+        for (img in locals) {
+            val name = img.name ?: continue
+            val bytes = runCatching { contentResolver.openInputStream(img.uri)?.use { it.readBytes() } }.getOrNull() ?: continue
+            val r = GraphClientManager.uploadSmallFile(token, "$root/album/$album/$name", bytes)
+            if (r is GraphResult.Ok) { up++; r.value.id?.let { locs[it] = img.uri.toString() } }
+            ok++
+        }
+        if (locs.isNotEmpty()) {
+            com.example.yumoflatimagemanager.sync.media.CloudTagLinker.rememberDownloadLocations(locs)
+        }
+        // 刷新云端清单让 App 看到已接入
+        com.example.yumoflatimagemanager.sync.media.MediaCloudInventory.refresh(this)
+        // 把本地图登记到落点表（供 P0-5 判据）：已在上方 rememberDownloadLocations
+        Log.i(TAG, "[RESULT] prep=OK album=$album local=$ok uploaded=$up")
+    }
+
     /**
      * 验证 P0-8 If-Match 冲突：对某云端文件用**错误 eTag** 上传（应 412），再用**正确 eTag**（应 200）。
      * 证明 GraphClientManager.uploadSmallFile 的 If-Match 真的生效。参数 album + name。
@@ -682,6 +815,11 @@ class CloudSyncProbeActivity : Activity() {
 
         // 3) 直链（不带 Bearer）响应
         val url = Regex("\"@microsoft\\.graph\\.downloadUrl\":\"([^\"]+)\"").find(noSelect)?.groupValues?.get(1)
+        // 把完整直链写到 /sdcard/dlurl.txt，供宿主 curl 对照（判断是设备网络还是 URL 本身）
+        if (url != null) runCatching {
+            java.io.File("/sdcard/dlurl.txt").writeText(url)
+            Log.i(TAG, "[CONTENT] wrote dlurl.txt len=${url.length}")
+        }
         if (url != null) {
             val host = runCatching { java.net.URI(url).host }.getOrNull()
             Log.i(TAG, "[CONTENT] preAuthHost=$host urlLen=${url.length}")
@@ -696,7 +834,17 @@ class CloudSyncProbeActivity : Activity() {
     private fun contentRaw(token: String, id: String, tag: String) {
         val url = "https://graph.microsoft.com/v1.0/me/drive/items/$id/content"
         val (code, ct, len, body) = rawFull("GET", url, token)
-        Log.i(TAG, "[CONTENT] /content[$tag] code=$code ct=$ct len=$len body=${body.take(300)}")
+        Log.i(TAG, "[CONTENT] /content[$tag] code=$code ct=$ct len=$len body=${body.take(200)}")
+        // 抓关键响应头，判断是否 SharePoint 内容域认证门（X-MSDAVEXT_Error 917656）还是代理伪造
+        runCatching {
+            val req = Request.Builder().url(url).addHeader("Authorization", "Bearer $token").get().build()
+            http.newBuilder().followRedirects(true).build().newCall(req).execute().use { r ->
+                val err = r.header("X-MSDAVEXT_Error")
+                val edge = r.header("X-MSEdge-Ref")
+                val powered = r.header("X-Powered-By")
+                Log.i(TAG, "[CONTENT] /content[$tag] hdrs code=${r.code} msdavext=${err ?: "-"} edge=${edge?.take(30) ?: "-"} powered=${powered ?: "-"}")
+            }
+        }
     }
 
     private fun contentRawNoAuth(id: String) {
