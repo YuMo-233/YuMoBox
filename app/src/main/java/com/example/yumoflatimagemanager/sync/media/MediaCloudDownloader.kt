@@ -11,6 +11,7 @@ import com.example.yumoflatimagemanager.graph.GraphResult
 import com.example.yumoflatimagemanager.media.FileOperationManager
 import com.example.yumoflatimagemanager.media.MediaContentManager
 import com.example.yumoflatimagemanager.media.TimeMetadataUpdater
+import com.example.yumoflatimagemanager.secure.SecureModeManager
 import com.example.yumoflatimagemanager.sync.SyncConcurrency
 import com.example.yumoflatimagemanager.sync.mapConcurrent
 import com.example.yumoflatimagemanager.utils.SyncRoot
@@ -121,9 +122,7 @@ class MediaCloudDownloader(
                 val fileName = dto.name ?: "cloud_$remoteId"
                 val captureMillis = MediaCloudScanner.captureMillisOf(dto)
 
-                val albumDir = File(
-                    FileOperationManager.getAlbumPhysicalPath(context, albumName, false)
-                )
+                val albumDir = downloadAlbumDir(albumName)
                 albumDir.mkdirs()
                 val sink = uniqueSink(albumDir, fileName)
 
@@ -224,7 +223,7 @@ class MediaCloudDownloader(
             val dto = listed[albumName]?.get(remoteId) ?: return@mapConcurrent null
             val fileName = dto.name ?: "cloud_$remoteId"
             val captureMillis = MediaCloudScanner.captureMillisOf(dto)
-            val dir = File(FileOperationManager.getAlbumPhysicalPath(context, albumName, false)).apply { mkdirs() }
+            val dir = downloadAlbumDir(albumName).apply { mkdirs() }
             val sink = uniqueSink(dir, fileName)
             if (GraphClientManager.downloadFile(token, remoteId, sink) is GraphResult.Ok) {
                 if (captureMillis > 0) {
@@ -258,6 +257,17 @@ class MediaCloudDownloader(
             }
         }
         mapped.filterNotNull()
+    }
+
+    /**
+     * 云图下载落点目录：私密相册落 `.名`（含 `.nomedia`，避免被系统图库索引 → 私密外泄），
+     * 其余落相册同名公开目录。**与 MediaSyncReconciler / MediaCloudActions 三处保持一致**
+     * （此前这里漏改，私密相册按需下载会落公开目录，审查 P0-1 的连带缺口）。
+     */
+    private fun downloadAlbumDir(albumName: String): File {
+        val isPrivate = SecureModeManager.isAlbumPrivate(context, albumName)
+        return if (isPrivate) SecureModeManager.ensurePrivateAlbumDir(context, albumName)
+        else File(FileOperationManager.getAlbumPhysicalPath(context, albumName, false))
     }
 
     /** 目标文件名已存在时追加序号，避免覆盖本地同名文件。 */

@@ -348,6 +348,18 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "media_download_dedup": {
+        "source": f"{PKG}/media/MediaContentManager.kt",
+        "test_class": "*CloudAlbumMergeTest*",
+        "description": "下载中同名隐藏云占位（暂态去重）",
+        "mutations": [
+            # 关掉"同名隐藏"→ 下载中本地图与云占位同时出现，重复
+            ("                    .filterNot { it.name != null && it.name in localNames }",
+             "                    .filterNot { false }",
+             "不按同名隐藏云占位 → 应被『下载中暂态去重』抓住"),
+        ],
+        "auto": False,
+    },
     "media_account_shard": {
         "source": f"{PKG}/data/ConfigManager.kt",
         "test_class": "*ConfigManagerMediaSyncAccountTest*",

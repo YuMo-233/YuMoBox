@@ -93,10 +93,18 @@ class AlbumPrivacyManager(
         if (nonSystemAlbums.isEmpty()) return null
 
         val allPrivate = nonSystemAlbums.all { album ->
-            SecureModeManager.isAlbumPrivate(context, album.id)
+            SecureModeManager.isAlbumPrivate(context, privateKeyOf(album))
         }
         return Targets(nonSystemAlbums, allPrivate)
     }
+
+    /**
+     * 私密清单里登记用的键 = **裸相册名**。本地/私密相册的 `id` 本就是裸名；纯云相册的 `id`
+     * 是 `cloud_<driveId>`，必须去掉前缀，否则私密判定（`isAlbumPrivate(裸名)`）永远落空、
+     * 下载落点也判不出私密（真机复现：纯云相册设私密后下载仍落公开目录）。
+     */
+    private fun privateKeyOf(album: Album): String =
+        if (album.id.startsWith("cloud_")) album.name else album.id
 
     /**
      * 步骤 2：取消私密。
@@ -111,14 +119,14 @@ class AlbumPrivacyManager(
     ) {
         // 智能查找路径（同时尝试 albumId 和 .albumId，以及文件系统）
         albums.forEach { album ->
-            val albumPath = smartFindAlbumPath(album.id)
+            val albumPath = smartFindAlbumPath(privateKeyOf(album))
 
             if (albumPath != null) {
                 val folderExists = File(albumPath).exists()
 
                 if (!folderExists) {
                     // 文件夹已被删除 → 仅从配置移除，不报错
-                    SecureModeManager.removePrivateAlbum(context, album.id)
+                    SecureModeManager.removePrivateAlbum(context, privateKeyOf(album))
                     tally.success++
                     ando.file.core.FileLogger.i("Album folder deleted, removed from private list: ${album.id}")
                     return@forEach
@@ -131,17 +139,17 @@ class AlbumPrivacyManager(
                 }
 
                 if (operationSuccess) {
-                    SecureModeManager.removePrivateAlbum(context, album.id)
+                    SecureModeManager.removePrivateAlbum(context, privateKeyOf(album))
                     tally.success++
                 } else {
                     // 公开失败（如重命名冲突等）→ 仍然清理配置，避免卡死
                     ando.file.core.FileLogger.w("makeAlbumPublic failed for $albumPath, still removing from private list")
-                    SecureModeManager.removePrivateAlbum(context, album.id)
+                    SecureModeManager.removePrivateAlbum(context, privateKeyOf(album))
                     tally.success++
                 }
             } else {
                 // 路径完全找不到 → 仅从配置移除，不报错
-                SecureModeManager.removePrivateAlbum(context, album.id)
+                SecureModeManager.removePrivateAlbum(context, privateKeyOf(album))
                 tally.success++
                 ando.file.core.FileLogger.i("Album path not found, removed from private list: ${album.id}")
             }
@@ -162,11 +170,11 @@ class AlbumPrivacyManager(
         val albumsWithoutSubfolders = mutableListOf<Pair<Album, String>>()
 
         albums.forEach { album ->
-            val allAlbumPaths = AlbumPathManager.getAllAlbumRealPaths(context, album.id)
+            val allAlbumPaths = AlbumPathManager.getAllAlbumRealPaths(context, privateKeyOf(album))
 
             if (allAlbumPaths.isEmpty()) {
                 // 找不到路径 → 可能是空文件夹或被删 → 仅记录到配置，跳过文件操作
-                SecureModeManager.addPrivateAlbum(context, album.id)
+                SecureModeManager.addPrivateAlbum(context, privateKeyOf(album))
                 tally.success++
                 ando.file.core.FileLogger.i("No media paths for album ${album.id}, added to private list directly")
             } else {
@@ -183,7 +191,7 @@ class AlbumPrivacyManager(
                 }
                 // 路径存在但没有媒体文件 → 直接加配置
                 if (!albumHadMedia) {
-                    SecureModeManager.addPrivateAlbum(context, album.id)
+                    SecureModeManager.addPrivateAlbum(context, privateKeyOf(album))
                     tally.success++
                     ando.file.core.FileLogger.i("Album ${album.id} has no media files, added to private list directly")
                 }
@@ -198,7 +206,7 @@ class AlbumPrivacyManager(
             }
 
             if (operationSuccess) {
-                SecureModeManager.addPrivateAlbum(context, album.id)
+                SecureModeManager.addPrivateAlbum(context, privateKeyOf(album))
                 tally.success++
             } else {
                 tally.failure++
@@ -233,7 +241,7 @@ class AlbumPrivacyManager(
                             }
 
                             if (operationSuccess) {
-                                SecureModeManager.addPrivateAlbum(context, album.id)
+                                SecureModeManager.addPrivateAlbum(context, privateKeyOf(album))
                                 innerSuccessCount++
                             } else {
                                 innerFailureCount++

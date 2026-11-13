@@ -86,6 +86,9 @@ class MediaCloudActions(
             }
             ConfigManager.writeMediaSyncState(state)
             withContext(Dispatchers.Main) {
+                // 同 releaseSpace：立即从内存摘掉刚释放的图，避免 applyCached 的 localKeys
+                // 仍认为本地有而过滤掉云占位（释放后图片暂时消失、需手动刷新）。
+                mediaContentManager.removeImages(locals.map { it.id }.toSet())
                 AppMessageBus.show("已释放 $deleted 张图片的本地文件（云端保留）")
                 onDone()
             }
@@ -128,6 +131,10 @@ class MediaCloudActions(
             ConfigManager.writeMediaSyncState(state)
 
             withContext(Dispatchers.Main) {
+                // **立即从内存移除刚释放的图**：删文件走的是 File/ContentResolver.delete，不触发
+                // MediaStore 重扫，allImages 仍是旧快照；若不摘掉，applyCached 的 localKeys 会继续
+                // 认为"本地还有"而过滤掉云占位 → 释放后相册暂时空/消失，得手动刷新才回来（真机反馈）。
+                mediaContentManager.removeImages(locals.map { it.id }.toSet())
                 AppMessageBus.show("已释放 $deleted 个本地文件（云端保留）")
                 onDone()
             }
@@ -159,7 +166,7 @@ class MediaCloudActions(
         }
     }
 
-    fun pinAlbum(album: Album, onDone: () -> Unit) {
+    fun pinAlbum(album: Album, onPinned: () -> Unit = {}, onDone: () -> Unit) {
         scope.launch(Dispatchers.IO) {
             val token = MsalAuthManager.acquireTokenSilentSuspend()
             if (token == null) {
@@ -173,6 +180,8 @@ class MediaCloudActions(
             val key = album.name
             state.localCloudState[key] = STATE_PINNED
             ConfigManager.writeMediaSyncState(state)
+            // 写盘后立即回调（下载开始前）→ UI 按钮当场变"取消固定"，不必等整册下载完。
+            withContext(Dispatchers.Main) { onPinned() }
 
             // 2) 立即下载该相册全部云图
             val cached = state.albums[album.cloudDriveId]
@@ -182,7 +191,7 @@ class MediaCloudActions(
                 // 私密相册落 `.名`（否则落 Pictures/名 泄漏，审查 P0-1）。
                 val isPrivate = SecureModeManager.isAlbumPrivate(context, cached.name)
                 val dir = if (isPrivate) {
-                    SecureModeManager.resolvePrivateAlbumDir(context, cached.name).apply { mkdirs() }
+                    SecureModeManager.ensurePrivateAlbumDir(context, cached.name)
                 } else {
                     File(
                         com.example.yumoflatimagemanager.media.FileOperationManager

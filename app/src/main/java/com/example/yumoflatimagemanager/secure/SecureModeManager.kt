@@ -1005,6 +1005,21 @@ object SecureModeManager {
     }
 
     /**
+     * 准备私密相册的**云图下载落点目录**：解析出 `.名` 目录、确保它存在，并**保证有 `.nomedia`**。
+     *
+     * 为什么不只 [resolvePrivateAlbumDir]：点号前缀本身不足以让图库忽略（部分机型/版本仍索引），
+     * 真正的隐藏靠目录内的 `.nomedia`。下载落点若缺它，私密图会被系统图库扫到（P0-1 残留风险）。
+     */
+    fun ensurePrivateAlbumDir(context: Context, albumName: String): File {
+        val dir = resolvePrivateAlbumDir(context, albumName)
+        if (!dir.exists()) dir.mkdirs()
+        if (dir.exists() && !File(dir, NOMEDIA_FILENAME).exists()) {
+            createNomediaFile(dir.absolutePath)
+        }
+        return dir
+    }
+
+    /**
      * 获取私密相册的ID列表
      */
     fun getPrivateAlbumIds(context: Context): List<String> {

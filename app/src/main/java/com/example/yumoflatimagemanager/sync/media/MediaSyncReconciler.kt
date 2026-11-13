@@ -297,7 +297,7 @@ class MediaSyncReconciler(
         // （无 .nomedia，被系统图库索引）→ 私密内容外泄（审查 P0-1）。
         val isPrivate = SecureModeManager.isAlbumPrivate(context, albumName)
         val albumDir = if (isPrivate) {
-            SecureModeManager.resolvePrivateAlbumDir(context, albumName).apply { mkdirs() }
+            SecureModeManager.ensurePrivateAlbumDir(context, albumName)
         } else {
             File(FileOperationManager.getAlbumPhysicalPath(context, albumName, false)).apply { mkdirs() }
         }

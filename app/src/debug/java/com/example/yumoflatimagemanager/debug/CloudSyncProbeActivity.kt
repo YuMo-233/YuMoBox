@@ -80,6 +80,7 @@ class CloudSyncProbeActivity : Activity() {
                     "deleteViaOps" -> deleteViaOps()
                     "prepLocalAlbum" -> prepLocalAlbum()
                     "accountShard" -> accountShardProbe()
+                    "dumpOne" -> dumpOneAlbum()
                     "tagLocal" -> tagLocal()
                     "releaseLocal" -> releaseLocal()
                     "checkTagged" -> checkTagged()
@@ -180,8 +181,30 @@ class CloudSyncProbeActivity : Activity() {
         }
         val mcm = com.example.yumoflatimagemanager.media.MediaContentManager(this)
         mcm.loadAllMedia()
+        val pids = com.example.yumoflatimagemanager.secure.SecureModeManager.getPrivateAlbumIds(this)
+        if (pids.isNotEmpty()) mcm.loadPrivateContent(this, pids)
         val images = mcm.getImagesByAlbumId(albumName, com.example.yumoflatimagemanager.data.SortConfig())
             .filterNot { it.isCloudOnly }
+
+        // 若指定 useReal=1，走**真实生产 releaseSpace**（含 onDone/removeImages），验证问题 4。
+        if (intent.getStringExtra("useReal") == "1") {
+            val repo = com.example.yumoflatimagemanager.data.repo.FileTagRepositoryImpl(
+                com.example.yumoflatimagemanager.data.local.AppDatabase.get(this).tagDao(), this
+            )
+            val actions = com.example.yumoflatimagemanager.sync.media.MediaCloudActions(
+                this, kotlinx.coroutines.CoroutineScope(Dispatchers.IO), mcm, repo
+            )
+            val album = com.example.yumoflatimagemanager.data.Album(
+                id = albumName, name = albumName, coverImage = 0, count = images.size,
+                type = com.example.yumoflatimagemanager.data.AlbumType.CUSTOM, isPrivate = true
+            )
+            var done = false
+            actions.releaseSpace(album, images) { done = true }
+            var waited = 0
+            while (!done && waited < 10000) { kotlinx.coroutines.delay(200); waited += 200 }
+            Log.i(TAG, "[RESULT] releaseLocal(real=1) 走生产 releaseSpace done=$done")
+            return
+        }
         val state = com.example.yumoflatimagemanager.data.ConfigManager.readMediaSyncState()
         val linker = com.example.yumoflatimagemanager.sync.media.CloudTagLinker
         val keyToRemote = state.downloadedLocations.entries
@@ -320,6 +343,23 @@ class CloudSyncProbeActivity : Activity() {
         Log.i(TAG, "[RESULT] accountShard B_sees_A=$bHasA (期望false) A_sees_A=$aHasA (期望true) PASS=${!bHasA && aHasA}")
         // 恢复当前真实账号，避免污染
         android.util.Log.i(TAG, "[RESULT] accountShard done（探针用假账号 PROBE_ACCT_A/B，未污染真实片）")
+    }
+
+    /** dump 某相册的当前内存视图：本地几张、云占位几张、总几张（验证释放后云占位立即回来）。参数 album。 */
+    private suspend fun dumpOneAlbum() {
+        val album = intent.getStringExtra("album") ?: run {
+            Log.e(TAG, "[RESULT] dumpOne=FAIL 缺 album"); return
+        }
+        val mcm = com.example.yumoflatimagemanager.media.MediaContentManager(this)
+        mcm.loadAllMedia()
+        com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(this, mcm).refresh()
+        // 私密相册：走 loadPrivateContent
+        val pids = com.example.yumoflatimagemanager.secure.SecureModeManager.getPrivateAlbumIds(this)
+        if (pids.isNotEmpty()) mcm.loadPrivateContent(this, pids)
+        val imgs = mcm.getImagesByAlbumId(album, com.example.yumoflatimagemanager.data.SortConfig())
+        val local = imgs.count { !it.isCloudOnly }
+        val cloud = imgs.count { it.isCloudOnly }
+        Log.i(TAG, "[RESULT] dumpOne album=$album local=$local cloud=$cloud total=${imgs.size} isPrivate=${com.example.yumoflatimagemanager.secure.SecureModeManager.isAlbumPrivate(this, album)}")
     }
 
     /**

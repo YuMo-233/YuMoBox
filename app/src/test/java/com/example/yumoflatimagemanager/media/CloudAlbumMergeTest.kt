@@ -172,4 +172,27 @@ class CloudAlbumMergeTest {
         val images = mcm.getImagesByAlbumId("私房", SortConfig())
         assertTrue(images.any { it.isCloudOnly && it.remoteId == "I1" })
     }
+
+    @Test
+    fun `下载中暂态去重：本地已有同名文件时不再显示同名云占位`() {
+        // 场景：私密相册某张图刚下载落盘（本地有 a.jpg），云端同名占位还在（同批 removeCloudImage 未执行）
+        makePrivateDir("私房")
+        val base = com.example.yumoflatimagemanager.utils.StoragePathCompat
+            .getExternalStorageDirectory(context).absolutePath
+        java.io.File("$base/.私房/a.jpg").writeBytes(byteArrayOf(1, 2, 3)) // 本地真文件（同名）
+        val mcm = MediaContentManager(context)
+        mcm.loadPrivateContent(context, listOf("私房"))
+        mcm.setCloudContent(
+            listOf(Album(id = "cloud_F1", name = "私房", coverImage = 0, count = 2, type = AlbumType.CLOUD, cloudDriveId = "F1")),
+            mapOf("cloud_F1" to listOf(
+                cloudImage("I1", "私房").copy(name = "a.jpg"), // 与本地同名
+                cloudImage("I2", "私房").copy(name = "b.jpg")  // 本地没有
+            ))
+        )
+        val images = mcm.getImagesByAlbumId("私房", SortConfig())
+        // a.jpg 应只出现一次（本地项），其云占位被隐藏；b.jpg 仍以云占位出现
+        assertEquals(1, images.count { it.name == "a.jpg" })
+        assertTrue("a.jpg 应显示为本地项而非云占位", images.first { it.name == "a.jpg" }.let { !it.isCloudOnly })
+        assertTrue("b.jpg 应仍为云占位", images.any { it.name == "b.jpg" && it.isCloudOnly })
+    }
 }

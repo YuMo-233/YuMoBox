@@ -214,8 +214,10 @@ class CloudMediaOrchestrator(
 
     /** 固定到本机（相册级）：下载云端内容并持续保持。 */
     fun pinAlbumToDevice(album: Album) {
-        mediaCloudActions.pinAlbum(album) {
-            refreshCloudAlbumState() // 变"已固定"角标
+        // onPinned：写盘 PINNED 后**立即**触发（下载开始前），让按钮当场变"取消固定"；
+        // 否则下载整册期间文案仍停在"固定到设备"（真机反馈）。
+        mediaCloudActions.pinAlbum(album, onPinned = { refreshCloudAlbumState() }) {
+            refreshCloudAlbumState() // 下载完再刷一次（角标/计数）
             refreshMedia(); loadAlbumData()
         }
     }

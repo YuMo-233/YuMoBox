@@ -531,8 +531,13 @@ class MediaContentManager(private val context: Context) {
         val allMediaItems = allImages + allVideos
         
         val filteredImages = when (albumId) {
-            // "所有"聚合相册 = 本地（图+视频+私密） + 云图（阶段二 T2）
-            "all" -> allMediaItems + allPrivateImages + allCloudImages
+            // "所有"聚合相册 = 本地（图+视频+私密） + 云图（阶段二 T2）。
+            // 本地已有同名文件时隐藏同名云占位，避免下载过程中的暂态重复（同 else 分支）。
+            "all" -> {
+                val locals = allMediaItems + allPrivateImages
+                val localNames = locals.mapNotNull { it.name }.toHashSet()
+                locals + allCloudImages.filterNot { it.name != null && it.name in localNames }
+            }
             "video" -> allVideos + allPrivateImages.filter { it.isVideo }
             "screenshots" -> {
                 val normal = allMediaItems.filter { item ->
@@ -558,10 +563,16 @@ class MediaContentManager(private val context: Context) {
                 // 两者都试，避免私密/本地卡吸收云图时漏取（审查 P0-2 连带）。
                 val normalImages = allMediaItems.filter { it.albumId == albumId }
                 val privateImages = allPrivateImages.filter { it.albumId == albumId }
-                val cloudImages = cloudImagesByAlbum[albumId]
+                val locals = normalImages + privateImages
+                // 下载中暂态去重：本地已有同名文件时，隐藏同名的云占位。否则下载落盘的图（content://）
+                // 与云占位（yumocloud://）uri 不同、distinctBy 合不掉，会在**下载过程中**同一张图重复
+                // 显示（下载完 removeCloudImage 才合并）。按文件名即时隐藏，消除这个闪态。
+                val localNames = locals.mapNotNull { it.name }.toHashSet()
+                val cloudImages = (cloudImagesByAlbum[albumId]
                     ?: cloudImagesByName[albumId]
-                    ?: emptyList()
-                (normalImages + privateImages + cloudImages).distinctBy { it.uri.toString() }
+                    ?: emptyList())
+                    .filterNot { it.name != null && it.name in localNames }
+                (locals + cloudImages).distinctBy { it.uri.toString() }
             }
         }
         

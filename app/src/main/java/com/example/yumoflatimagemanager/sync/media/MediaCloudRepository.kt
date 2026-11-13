@@ -65,11 +65,15 @@ class MediaCloudRepository(
         // 本地已有的"相册名/文件名"集合：上传后本地与云端同名文件都在，若不过滤会同一张图
         // 既显示 local 又显示 cloud（真机实测：50 张变 100 项）。`downloadedIds` 只覆盖"下载侧"，
         // 上传侧从不写它，故必须补这层按本地实存的判定。
-        val localKeys = if (mediaContentManager.allImages.isEmpty()) {
+        // 本地已有集合须含**私密图**（allPrivateImages）：私密相册的本地文件不在 allImages 里，
+        // 漏掉会让已下载的私密云图重新以云占位显示（私密卡里重复）。同时纳入 allVideos。
+        val allLocal = mediaContentManager.allImages + mediaContentManager.allVideos +
+            mediaContentManager.allPrivateImages
+        val localKeys = if (allLocal.isEmpty()) {
             emptySet() // 本地媒体尚未加载完：退回只用 downloadedIds，避免把云端项全当"本地已有"误删
         } else {
             buildSet {
-                mediaContentManager.allImages.forEach { img ->
+                allLocal.forEach { img ->
                     val n = img.name ?: return@forEach
                     add("${img.albumId}/$n")
                 }
