@@ -17,6 +17,7 @@ import net.sourceforge.pinyin4j.PinyinHelper
  * 搜索能力（沿用旧评分矩阵）：
  * - 拼音全拼（"zhongwen" → "中文"）、前缀、子串
  * - 首字母缩写（"zw" → "中文"），且三档排序：紧邻 > 隔分隔符相邻 > 跳字（ADR 0021）
+ * - 缩写精确命中（"nl" → "南梁"，查询整体等于首字母序列）高于全拼子串（ADR 0040）
  * - 部分拼音模糊匹配（"zhonw" → "中文"）
  * - 多关键词 OR 匹配 + 按词序编码的排序
  *
@@ -34,6 +35,9 @@ object PinyinUtils {
     private const val MAX_PENALTY_ADJACENT = SCORE_LETTER_ADJACENT - SCORE_LETTER_ACROSS_SEPARATOR - 1
     private const val MAX_PENALTY_ACROSS = SCORE_LETTER_ACROSS_SEPARATOR - SCORE_LETTER_SCATTERED - 1
     private const val SCORE_PARTIAL_PINYIN = 500
+    // 首字母缩写精确命中（ADR 0040）：查询整体等于标签名首字母序列（如 南梁→nl、抱枕→bz）。
+    // 高于全拼子串(500)低于全拼前缀(1000)。"整体等于"意味着位置恒为 0，故不扣位置分。
+    private const val SCORE_LETTER_ABBREV_EXACT = 800
     private const val SCORE_FULL_PINYIN_PREFIX = 1000
     private const val SCORE_EXACT_PINYIN = 2000
     private const val TERM_GROUP_WEIGHT = 10000
@@ -277,6 +281,11 @@ object PinyinUtils {
         // 拼音前缀匹配
         if (fullPinyin.startsWith(queryLower)) {
             return PinyinMatchResult(true, SCORE_FULL_PINYIN_PREFIX, 0)
+        }
+        // 首字母缩写精确命中（ADR 0040）：查询整体等于标签名首字母序列，如 南梁(nl)、抱枕(bz)。
+        // 必须排在子串判定之前——否则 nanliang 的 indexOf("nl")=2 会先返回 498，抢在缩写命中前面。
+        if (queryLower.length >= 2 && form.chain.letters == queryLower) {
+            return PinyinMatchResult(true, SCORE_LETTER_ABBREV_EXACT, 0)
         }
         // 拼音子串匹配（全拼串里分隔符自身占位，因此子串天然不可能跨分隔符）
         val pinyinPos = fullPinyin.indexOf(queryLower)
