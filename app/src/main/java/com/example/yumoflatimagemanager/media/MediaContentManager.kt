@@ -67,6 +67,9 @@ class MediaContentManager(private val context: Context) {
     // 云相册名 → 其云图列表。本地有同名相册时，详情页按本地相册名也能取到云图（混合态）。
     private var cloudImagesByName: Map<String, List<ImageItem>> = emptyMap()
 
+    // 云相册名 → 其云端 driveId。同名本地/私密卡吸收云信息时用（同一相册只出一张卡）。
+    private var cloudDriveIdByName: Map<String, String> = emptyMap()
+
     // 云端"album/" 下存在的相册目录名集合（**与云图是否已下载无关**）。
     // 用于 isCloudLinked：已接入但全部已下载的相册，其云图列表为空，只有这个集合能证明"它在云端"。
     private var cloudAlbumNames: Set<String> = emptySet()
@@ -88,20 +91,34 @@ class MediaContentManager(private val context: Context) {
      * @param imagesByAlbumId 相册 id（cloud_<driveId>）→ 云图列表
      */
     fun setCloudContent(cloudAlbumList: List<Album>, imagesByAlbumId: Map<String, List<ImageItem>>) {
-        val localNames = albums.filterNot { it.type == AlbumType.CLOUD }.map { it.name }.toSet()
+        // 去重基准 = 本地相册 **∪ 私密相册**（裸名）。私密相册在独立支路（privateAlbums），
+        // 此前不纳入 → 云端同名目录照常新增云卡 → 同一相册两张卡、云图重复（审查 P0-2）。
+        val localNames = (albums.filterNot { it.type == AlbumType.CLOUD }.map { it.name } +
+            privateAlbums.map { it.name }).toSet()
         val merged = cloudAlbumList.filterNot { it.name in localNames }
         val byName = cloudAlbumList.associate { it.name to (imagesByAlbumId[it.id] ?: emptyList()) }
+        val driveIdByName = cloudAlbumList.mapNotNull { a -> a.cloudDriveId?.let { a.name to it } }.toMap()
 
         cloudAlbums = merged
         cloudImagesByAlbum = imagesByAlbumId
         cloudImagesByName = byName
+        cloudDriveIdByName = driveIdByName
         cloudAlbumNames = cloudAlbumList.map { it.name }.toSet()
         allCloudImages = imagesByAlbumId.values.flatten()
-        // 云相册并入主页列表（scanAlbums 只在本地媒体变化时跑，不会带上云相册，故此处补充）
-        albums = albums.filterNot { it.type == AlbumType.CLOUD } + merged
+        // 云相册并入主页列表（scanAlbums 只在本地媒体变化时跑，不会带上云相册，故此处补充）。
+        // 同名本地/私密卡吸收云端 driveId：让"已接入"判定（isCloudLinked / 意图键）对合并后的
+        // 单卡仍成立（审查 P0-2/P0-3 的连带面）。
+        albums = albums.filterNot { it.type == AlbumType.CLOUD }.map { withCloudDriveId(it) } + merged
+        privateAlbums = privateAlbums.map { withCloudDriveId(it) }
         // "所有"聚合相册的计数与封面纳入云图（阶段二 T2）；封面本地优先，无本地封面时用首张云图合成 uri
         updateAllAlbumForCloud()
     }
+
+    /** 若本地/私密相册与某云端目录同名，把它原本没有的 cloudDriveId 补上（身份统一）。 */
+    private fun withCloudDriveId(album: Album): Album =
+        if (album.cloudDriveId == null && album.name in cloudDriveIdByName) {
+            album.copy(cloudDriveId = cloudDriveIdByName[album.name])
+        } else album
 
     /**
      * 把"所有"聚合相册的 count/coverUri 更新为"本地 + 云图"。
@@ -142,6 +159,7 @@ class MediaContentManager(private val context: Context) {
         cloudAlbums = emptyList()
         cloudImagesByAlbum = emptyMap()
         cloudImagesByName = emptyMap()
+        cloudDriveIdByName = emptyMap()
         cloudAlbumNames = emptySet()
         allCloudImages = emptyList()
         albums = albums.filterNot { it.type == AlbumType.CLOUD }
@@ -269,10 +287,13 @@ class MediaContentManager(private val context: Context) {
         allImages = allImages.filterNot { it.albumId in names || it.albumId in ids }
         allVideos = allVideos.filterNot { it.albumId in names || it.albumId in ids }
         allPrivateImages = allPrivateImages.filterNot { it.albumId in names || it.albumId in ids }
+        // 1b) 私密相册条目同步移除（避免删了又由 privateAlbums 加回来）
+        privateAlbums = privateAlbums.filterNot { it.name in names || it.id in ids }
         // 2) 移除云相册条目与其云图缓存
         cloudAlbums = cloudAlbums.filterNot { it.name in names || it.id in ids }
         cloudImagesByAlbum = cloudImagesByAlbum.filterKeys { it !in ids }
         cloudImagesByName = cloudImagesByName.filterKeys { it !in names }
+        cloudDriveIdByName = cloudDriveIdByName.filterKeys { it !in names }
         cloudAlbumNames = cloudAlbumNames - names
         allCloudImages = cloudImagesByAlbum.values.flatten()
         // 3) 基于已剔除的媒体重建相册列表（此时分组里不会再出现它们）
@@ -478,7 +499,7 @@ class MediaContentManager(private val context: Context) {
         // 为什么这里也要剔除：setCloudContent 只在调用那一刻判同名，若它在本地相册建好之前跑过
         // （启动/释放后刷新与 scanAlbums 异步竞争），localNames 为空 → 云相册没合并 → 主页两张同名卡
         // （真机实测）。在此兜底，保证无论先后顺序都只有一张。
-        val localAlbumNames = (mainAlbums + customAlbums).map { it.name }.toSet()
+        val localAlbumNames = (mainAlbums + customAlbums + privateAlbums).map { it.name }.toSet()
         albums = mainAlbums + customAlbums + cloudAlbums.filterNot { it.name in localAlbumNames }
     }
     
@@ -532,11 +553,14 @@ class MediaContentManager(private val context: Context) {
                 normal + private
             }
             else -> {
-                // 先查常规相册，再查私密相册，最后并入云图（按 id 或按名——同名即混合态）
+                // 先查常规相册，再查私密相册，最后并入云图。
+                // 云的 key 可能是 `cloud_<driveId>`（详情页按卡 id 取）或裸相册名（按名配对）；
+                // 两者都试，避免私密/本地卡吸收云图时漏取（审查 P0-2 连带）。
                 val normalImages = allMediaItems.filter { it.albumId == albumId }
                 val privateImages = allPrivateImages.filter { it.albumId == albumId }
                 val cloudImages = cloudImagesByAlbum[albumId]
-                    ?: cloudImagesByName[albumId].orEmpty()
+                    ?: cloudImagesByName[albumId]
+                    ?: emptyList()
                 (normalImages + privateImages + cloudImages).distinctBy { it.uri.toString() }
             }
         }
@@ -598,7 +622,10 @@ class MediaContentManager(private val context: Context) {
                     count = images.size,
                     type = com.example.yumoflatimagemanager.data.AlbumType.CUSTOM,
                     sortConfig = albumSortConfig,
-                    isPrivate = true
+                    isPrivate = true,
+                    // 该私密相册若已接入云端（云端有同名目录），补上云端 driveId → 身份统一、
+                    // "已接入/固定/释放"菜单与角标对合并后的单卡仍成立（审查 P0-2/P0-3）。
+                    cloudDriveId = cloudDriveIdByName[albumId]
                 )
             )
         }

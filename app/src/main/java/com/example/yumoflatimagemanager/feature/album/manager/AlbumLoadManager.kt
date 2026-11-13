@@ -197,8 +197,12 @@ class AlbumLoadManager(
         // 刷新系统相册计数，包含私密相册项目
         mediaContentManager.refreshSystemAlbumCounts()
 
-        // 获取所有相册（包含刚加载的私密相册）
-        val allAlbums = mediaContentManager.albums + mediaContentManager.privateAlbums
+        // 获取所有相册（包含刚加载的私密相册）。
+        // **按名合并去重**：privateAlbums 的卡名是裸名，可能与 albums 里的同名卡（本地或已合并的云卡）
+        // 撞车。此前直接 `albums + privateAlbums` 会产出同名两张卡（审查 P0-2）。私密卡优先保留。
+        val privateNames = mediaContentManager.privateAlbums.map { it.name }.toSet()
+        val allAlbums = mediaContentManager.privateAlbums +
+            mediaContentManager.albums.filterNot { it.name in privateNames }
 
         // 防御：媒体数据尚未加载完成时不创建错误状态
         if (allAlbums.isEmpty()) {

@@ -126,4 +126,50 @@ class CloudAlbumMergeTest {
         assertEquals(1, mcm.allCloudImages.size)
         assertTrue(mcm.allCloudImages.none { it.remoteId == "I1" })
     }
+
+    // ==================== 云相册与隐私相册合并（审查 P0-2） ====================
+
+    /** 造一个真实的私密目录（`.名`）让 loadPrivateContent 认它为私密相册。 */
+    private fun makePrivateDir(name: String) {
+        val base = com.example.yumoflatimagemanager.utils.StoragePathCompat
+            .getExternalStorageDirectory(context).absolutePath
+        java.io.File("$base/.$name").mkdirs()
+    }
+
+    @Test
+    fun `私密相册与同名云相册合并为单卡并带上 driveId`() {
+        makePrivateDir("私房")
+        val mcm = MediaContentManager(context)
+        mcm.loadPrivateContent(context, listOf("私房"))
+        assertTrue("私密卡应已建立", mcm.privateAlbums.any { it.name == "私房" })
+
+        // 云端有同名目录「私房」
+        mcm.setCloudContent(
+            listOf(Album(id = "cloud_F1", name = "私房", coverImage = 0, count = 1, type = AlbumType.CLOUD, cloudDriveId = "F1")),
+            mapOf("cloud_F1" to listOf(cloudImage("I1", "私房")))
+        )
+
+        // 断言：私密卡吸收云信息（带上 driveId），且**不新增**同名云卡
+        assertTrue("私密卡应带上云端 driveId", mcm.privateAlbums.first { it.name == "私房" }.cloudDriveId == "F1")
+        assertTrue("不应新增同名云卡", mcm.cloudAlbums.none { it.name == "私房" })
+        assertTrue("albums 里不应出现同名 CLOUD 卡", mcm.albums.none { it.name == "私房" && it.type == AlbumType.CLOUD })
+        // 主页最终视图（loadAlbumData 的合并口径）里「私房」只有一张卡
+        val privateNames = mcm.privateAlbums.map { it.name }.toSet()
+        val pageView = mcm.privateAlbums + mcm.albums.filterNot { it.name in privateNames }
+        assertEquals("同名私密+云应只有一张卡", 1, pageView.count { it.name == "私房" })
+    }
+
+    @Test
+    fun `私密相册按裸名取到其云图`() {
+        makePrivateDir("私房")
+        val mcm = MediaContentManager(context)
+        mcm.loadPrivateContent(context, listOf("私房"))
+        mcm.setCloudContent(
+            listOf(Album(id = "cloud_F1", name = "私房", coverImage = 0, count = 1, type = AlbumType.CLOUD, cloudDriveId = "F1")),
+            mapOf("cloud_F1" to listOf(cloudImage("I1", "私房")))
+        )
+        // 按私密卡 id（=裸名）取图应含云图（混合态）
+        val images = mcm.getImagesByAlbumId("私房", SortConfig())
+        assertTrue(images.any { it.isCloudOnly && it.remoteId == "I1" })
+    }
 }

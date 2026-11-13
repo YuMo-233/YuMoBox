@@ -467,15 +467,17 @@ object GraphClientManager {
      *
      * @param remotePath 相对驱动器根的完整路径，如 "YuMoBox/album/旅行/a.jpg"。
      * @param file 本地源文件。
+     * @param ifMatch 可选乐观锁：传云端当前 eTag，云端已变则 412（并发冲突，上层以云端为准）。
      */
     suspend fun uploadLargeFile(
         token: String,
         remotePath: String,
         file: java.io.File,
+        ifMatch: String? = null,
         baseUrl: String = GRAPH_API_ENDPOINT
     ): GraphResult<DriveItemDto> = withContext(Dispatchers.IO) {
         val total = file.length()
-        if (total == 0L) return@withContext uploadSmallFile(token, remotePath, ByteArray(0), baseUrl = baseUrl)
+        if (total == 0L) return@withContext uploadSmallFile(token, remotePath, ByteArray(0), ifMatch, baseUrl = baseUrl)
 
         // 1) 建上传会话
         val sessionUrl = "$baseUrl/me/drive/root:/$remotePath:/createUploadSession"
@@ -483,6 +485,7 @@ object GraphClientManager {
         val sessionRequest = Request.Builder()
             .url(sessionUrl)
             .addHeader("Authorization", "Bearer $token")
+            .apply { if (ifMatch != null) addHeader("If-Match", ifMatch) }
             .post(createBody.toRequestBody(JSON_MEDIA))
             .build()
         val uploadUrl: String = try {
@@ -849,7 +852,8 @@ object GraphClientManager {
         token: String,
         id: String,
         createdDateTime: String? = null,
-        lastModifiedDateTime: String? = null
+        lastModifiedDateTime: String? = null,
+        ifMatch: String? = null
     ): GraphResult<DriveItemDto> = withContext(Dispatchers.IO) {
         require(createdDateTime != null || lastModifiedDateTime != null) {
             "patchItemFileSystem 至少要写一个字段"
@@ -868,6 +872,7 @@ object GraphClientManager {
         val request = Request.Builder()
             .url(url)
             .addHeader("Authorization", "Bearer $token")
+            .apply { if (ifMatch != null) addHeader("If-Match", ifMatch) }
             .patch(body)
             .build()
         var retryAfter: Long? = null
@@ -989,7 +994,7 @@ object GraphClientManager {
      * 改名云端条目（driveItem 的 PATCH name 接口，**不是**删+建——id 不变、内容不变）。
      * 用于"已接入相册改名"（ADR 0031）。
      */
-    suspend fun renameItem(token: String, id: String, newName: String): GraphResult<DriveItemDto> =
+    suspend fun renameItem(token: String, id: String, newName: String, ifMatch: String? = null): GraphResult<DriveItemDto> =
         withContext(Dispatchers.IO) {
             val url = "$GRAPH_API_ENDPOINT/me/drive/items/$id"
             val adapter = graphMoshi.adapter(RenameItemRequest::class.java)
@@ -997,6 +1002,7 @@ object GraphClientManager {
             val request = Request.Builder()
                 .url(url)
                 .addHeader("Authorization", "Bearer $token")
+                .apply { if (ifMatch != null) addHeader("If-Match", ifMatch) }
                 .patch(body)
                 .build()
             try {

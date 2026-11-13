@@ -159,7 +159,9 @@ internal class MainComponents(
         onTriggerFilterUpdate = { vm.triggerFilterUpdate() },
         onRefreshMedia = { mediaActions.refreshMedia() },
         onUpdateAllTagStatistics = { vm.updateAllTagStatistics() },
-        mediaDeletion = mediaDeletion
+        mediaDeletion = mediaDeletion,
+        // 删除=两端都删（审查 P0-4）：删本地时同步删云端对应文件
+        onDeleteCloudCounterparts = { images -> mediaCloudActions.deleteCloudFilesForImages(images) }
     )
 
     // 本地相册接入云端（阶段二 P2a）

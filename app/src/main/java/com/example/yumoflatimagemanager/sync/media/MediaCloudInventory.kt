@@ -72,11 +72,13 @@ object MediaCloudInventory {
         // 首轮（原来无链）时现有缓存可能为空；有链时基于现有缓存做增量应用。
         // 注意：首轮 page.items 是"当前全量"，delta 应用逻辑对同一 id 会覆盖，等价重建。
         val base = if (hadDelta) state.albums else LinkedHashMap()
-        val merged = MediaCloudScanner.applyDelta(base, page.items, page.scopeRootId)
+        val detailed = MediaCloudScanner.applyDeltaDetailed(base, page.items, page.scopeRootId)
         // 首轮若拿到的是"目录 + 文件"全量，applyDelta 已能重建；但目录项若未随文件同批返回，
         // 需保证目录也在（Graph 根 delta 会返回子树内所有项，含目录）。
 
-        state.albums = LinkedHashMap(merged)
+        state.albums = LinkedHashMap(detailed.albums)
+        // 目录改名挂起：交给 reconcile 让本地目录跟随（审查 P0-6）。
+        if (detailed.renamed.isNotEmpty()) state.pendingRenames.putAll(detailed.renamed)
         state.deltaLink = page.deltaLink ?: state.deltaLink
         state.lastCloudScanAt = System.currentTimeMillis()
         ConfigManager.writeMediaSyncState(state)

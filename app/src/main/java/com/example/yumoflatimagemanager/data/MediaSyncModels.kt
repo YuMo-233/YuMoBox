@@ -45,7 +45,22 @@ data class CachedCloudAlbum(
     var images: MutableList<CachedCloudImage> = mutableListOf()
 )
 
-/** 媒体同步缓存的整体结构（持久化到 `media_sync_state.json`）。 */
+/**
+ * 媒体同步状态文件的**外层**（持久化到 `media_sync_state.json`）：按账号分片存储。
+ *
+ * 为什么分片（审查 P0-9）：切 Microsoft 账号后，若沿用旧 deltaLink/缓存相册，会把 A 账号的云相册
+ * 显示给 B，并把 B 的本地图按 A 的相册名上传。按 `homeAccountId` 分片后，各账号只读自己的那片，
+ * **结构上不可能串号**，也为未来「多账号号池」铺好地基。
+ */
+@JsonClass(generateAdapter = true)
+data class MediaSyncStateRoot(
+    /** 最近一次活动账号的 homeAccountId（登出不清；用于离线展示回退）。 */
+    var currentAccountId: String? = null,
+    /** homeAccountId → 该账号的整份同步状态。 */
+    var accounts: MutableMap<String, MediaSyncStateFile> = mutableMapOf()
+)
+
+/** 媒体同步缓存的整体结构（某个账号的**一份**状态；存进 [MediaSyncStateRoot.accounts] 的某片）。 */
 @JsonClass(generateAdapter = true)
 data class MediaSyncStateFile(
     /** 上次刷新云端清单的时间（毫秒）。 */
@@ -74,7 +89,12 @@ data class MediaSyncStateFile(
      * Graph delta 续链（`@odata.deltaLink`）。首轮全量后落此值；后续刷新带上它只拿变更。
      * 410（过期）时清空并回退首轮全量。**每设备独立**（与账号在同一设备上的同步状态绑定）。
      */
-    var deltaLink: String? = null
+    var deltaLink: String? = null,
+    /**
+     * 待处理的云端目录改名：driveId → 旧名。delta 发现同 id 换名时落此值，
+     * reconcile 下一轮让本地目录跟随改名后清除（审查 P0-6）。空 map 表示无挂起改名。
+     */
+    var pendingRenames: MutableMap<String, String> = mutableMapOf()
 )
 
 /** 媒体同步的开关配置（持久化到 `media_sync.json`，不进上传白名单）。 */

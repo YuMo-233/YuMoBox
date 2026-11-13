@@ -114,6 +114,30 @@ object MsalAuthManager {
     }
 
     /**
+     * 当前登录账号的稳定标识（MSAL `homeAccountId`，形如 `uid.utid`，账号生命周期内不变）。
+     * 在每次成功拿到账户时刷新；登出置 null。**用于媒体同步状态按账号分片**（审查 P0-9）：
+     * 绝不能把 A 账号的 deltaLink/缓存相册当成 B 账号的。
+     */
+    @Volatile private var cachedAccountId: String? = null
+
+    /** 同步读取当前账号 id（供 ConfigManager 在同步上下文选分片；未登录返回 null）。 */
+    fun currentAccountIdSync(): String? = cachedAccountId
+
+    /**
+     * 记录当前账号 id（若有变化，清空旧账号的 token 缓存避免串号）。
+     * 只在账户是"活的登录态"时调用（token 成功 / 账户加载成功）。
+     */
+    private fun rememberAccount(account: com.microsoft.identity.client.IAccount?) {
+        // MSAL 的 IAccount.id 即 homeAccountId（形如 uid.utid），账号生命周期内稳定、跨租户唯一。
+        val id = account?.id?.takeIf { it.isNotBlank() } ?: return
+        if (cachedAccountId != null && cachedAccountId != id) {
+            // 切号：旧 token 属于别的账号，立即失效
+            invalidateToken()
+        }
+        cachedAccountId = id
+    }
+
+    /**
      * 静默获取访问令牌的协程版本：把回调式 [acquireTokenSilent] 桥接成 suspend。
      * 客户端未就绪（或等待超时）时直接返回 null。
      *
@@ -162,6 +186,7 @@ object MsalAuthManager {
                 SCOPES,
                 object : AuthenticationCallback {
                     override fun onSuccess(authenticationResult: IAuthenticationResult) {
+                        rememberAccount(authenticationResult.account)
                         Log.d(TAG, "登录成功: ${authenticationResult.account.username}")
                         Log.d(TAG, "令牌过期时间: ${authenticationResult.expiresOn}")
                         Log.d(TAG, "登录账户: ${authenticationResult.account}")
@@ -200,6 +225,9 @@ object MsalAuthManager {
      */
     fun signOut() {
         invalidateToken()
+        // 媒体同步状态按账号分片后，**不清分片**（为未来多账号号池保留数据），只清当前账号指针；
+        // 未登录读状态时回退到最后活动账号的分片（离线优先），绝不会读到别的账号。
+        cachedAccountId = null
         val msalClient = mSingleAccountApp ?: run {
             Log.e(TAG, "MSAL 客户端未初始化")
             return
@@ -265,6 +293,7 @@ object MsalAuthManager {
                     callback(null, 0L)
                     return
                 }
+                rememberAccount(activeAccount)
 
                 // 使用当前账户静默获取令牌
                 // MSAL 5.3.1 API: acquireTokenSilentAsync(Array<String>, String, AuthenticationCallback)

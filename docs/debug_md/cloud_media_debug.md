@@ -254,3 +254,28 @@ adb shell am start -n <pkg>/.CloudSyncProbeActivity --es mode dumpAlbums
 4. 探针 `listAlbum` 复核云端文件数 +1。
 - 释放过的相册（RELEASED）不会自动回拉云端独有图；固定到本机（PINNED）会。
 - 相册详情「更多」只有**已接入**云端时才出现「固定到本机 / 释放空间」。
+
+### 3.8 兼容性 P0 修复的专项验收（ADR 0041）
+
+以下为 `docs/cloud-sync-compatibility-review.md` 10 条 P0 修复后的验收点。**纯逻辑已由单测+变异测试覆盖**
+（`python scripts/mutation_test.py --target media_plan_delete_local|media_scanner_move|media_account_shard`）；
+需要真实云端/UI 的部分按下面人工验。
+
+**P0-6 云端改名跟随（已实测）**：`renameAlbum --es from <旧名> --es to <新名>` → 等一轮刷新 →
+`dumpAlbums` 应**只有新名一张卡**、无旧名残留；`media_sync_state.json` 的 `pendingRenames` 记录后由 reconcile 清除。
+（旧缺陷：本地旧名 + 云端新名 → 重复下载 → 两张卡。）
+
+**P0-1/P0-2 私密相册（人工）**：
+1. 造一个公共相册 A（有图），主页长按 → 更多 →「设为私密」→ 目录变 `.A` + `.nomedia`。
+2. 主页选中 A → 更多 →「接入云端」（弹明文提示，确认）。
+3. 相册详情 → 更多 →「固定到本机」触发云端新增图下载。
+4. **断言**：`ls -la /sdcard/Pictures/.A/` 有新下载的图；`/sdcard/Pictures/A/` **不存在或为空**
+   （落点必须在 `.名`，否则私密外泄）；主页「A」**只有一张卡**（不是私密卡+云卡两张）。
+
+**P0-4 删除两端都删**：删一张已下载云图 → 等 5s 撤销窗口过后 → `listAlbum` 该相册 files 应 -1。
+
+**P0-9 切账号不串号**：`pm create-user B` → 切到 B、独立登录另一账号 → `dumpAlbums` 不应出现 A 账号的云相册；
+`media_sync_state.json` 顶层应含 `accounts`（两份账号分片），见下。
+
+**P0-9 状态分片格式（已实测）**：`media_sync_state.json` 顶层为
+`{"currentAccountId":"<homeAccountId>","accounts":{"<homeAccountId>":{...}}}`；旧单份会自动迁移成 `__legacy__` 片并被首个真实账号认领。

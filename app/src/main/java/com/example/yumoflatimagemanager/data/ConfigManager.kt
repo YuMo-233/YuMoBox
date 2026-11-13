@@ -31,6 +31,8 @@ object ConfigManager {
     private const val FILE_NAME_THEME = "theme.json"
     private const val FILE_NAME_SYNC_STATE = "sync_state.json"
     private const val FILE_NAME_MEDIA_SYNC_STATE = "media_sync_state.json"
+    /** 旧扁平单份迁移成的哨兵分片键；首次拿到真实账号 id 时被认领。 */
+    private const val LEGACY_ACCOUNT_ID = "__legacy__"
     private const val FILE_NAME_MEDIA_SYNC_CONFIG = "media_sync.json"
 
     private enum class LoadState {
@@ -327,17 +329,80 @@ object ConfigManager {
     }
 
     /**
-     * 读取云媒体同步缓存（云端目录/图片清单）。直接读盘不缓存。
+     * 读取云媒体同步缓存（当前账号那一片）。直接读盘不缓存。
      * `media_sync_state.json` 不在 config 白名单内，永不上传（含每设备独立的意图标记）。
+     *
+     * **按账号分片**（审查 P0-9）：文件外层是 [MediaSyncStateRoot]，本方法只取当前登录账号
+     * （`homeAccountId`）那一片；未登录回退到最后活动账号的那片（离线优先，仍是"某个账号"的，
+     * 绝不会把 A 的相册显示给 B）。
+     *
+     * 兼容旧单份文件：旧文件是扁平 `{albums,...}`，由 [readMediaSyncStateRoot] 自动迁移。
      */
     fun readMediaSyncState(): MediaSyncStateFile {
-        return readConfig(FILE_NAME_MEDIA_SYNC_STATE, MediaSyncStateFile::class.java)
-            ?: MediaSyncStateFile()
+        val root = readMediaSyncStateRoot()
+        val realId = com.example.yumoflatimagemanager.auth.MsalAuthManager.currentAccountIdSync()
+        // 认领 legacy 片：首次拿到真实账号 id 且该账号还没有自己的片 → 把旧单份数据迁给它。
+        if (realId != null && !root.accounts.containsKey(realId) &&
+            root.accounts.containsKey(LEGACY_ACCOUNT_ID)) {
+            val adopted = root.accounts.remove(LEGACY_ACCOUNT_ID) ?: MediaSyncStateFile()
+            root.accounts[realId] = adopted
+            root.currentAccountId = realId
+            runCatching { writeConfig(FILE_NAME_MEDIA_SYNC_STATE, root) }
+            Log.i(TAG, "媒体同步状态认领：legacy 片 → 账号 $realId")
+            return adopted
+        }
+        val id = realId ?: root.currentAccountId
+        return id?.let { root.accounts[it] } ?: MediaSyncStateFile()
     }
 
-    /** 写入云媒体同步缓存。 */
+    /** 写入当前账号那一片（未登录且有最后活动账号时写回该账号，否则放弃写入）。 */
     fun writeMediaSyncState(state: MediaSyncStateFile): Boolean {
-        return writeConfig(FILE_NAME_MEDIA_SYNC_STATE, state)
+        val root = readMediaSyncStateRoot()
+        val id = com.example.yumoflatimagemanager.auth.MsalAuthManager.currentAccountIdSync()
+            ?: root.currentAccountId
+            ?: return false
+        // 若当前账号是 legacy 哨兵且首次拿到真实 id，认领该片（迁移）
+        root.accounts[id] = state
+        root.currentAccountId = id
+        return writeConfig(FILE_NAME_MEDIA_SYNC_STATE, root)
+    }
+
+    /** 读外层（分片根）。旧扁平文件自动迁移为 legacy 分片（见下）。 */
+    private fun readMediaSyncStateRoot(): MediaSyncStateRoot {
+        val configFile = getConfigFile(FILE_NAME_MEDIA_SYNC_STATE)
+        if (!configFile.exists()) return MediaSyncStateRoot()
+        return try {
+            val json = FileInputStream(configFile).bufferedReader().use { it.readText() }
+            val rootAdapter = moshi.adapter(MediaSyncStateRoot::class.java)
+            // 旧扁平文件没有 `accounts` 键、但有 `albums` 键 → 判为 legacy，按单份解析并迁移成一片。
+            if (json.contains("\"accounts\"")) {
+                rootAdapter.fromJson(json) ?: MediaSyncStateRoot()
+            } else if (json.contains("\"albums\"")) {
+                val legacy = moshi.adapter(MediaSyncStateFile::class.java).fromJson(json)
+                    ?: MediaSyncStateFile()
+                migrateLegacy(legacy, configFile)
+            } else {
+                rootAdapter.fromJson(json) ?: MediaSyncStateRoot()
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "读取媒体同步分片失败: ${e.message}")
+            MediaSyncStateRoot()
+        }
+    }
+
+    /**
+     * 把旧扁平单份迁移成 legacy 分片：先落到哨兵 [LEGACY_ACCOUNT_ID]，
+     * 等首次拿到真实账号 id 时再由 [readMediaSyncState] 回退/认领（见 A4 迁移策略）。
+     * 返回迁移后的 root（同时落盘）。
+     */
+    private fun migrateLegacy(legacy: MediaSyncStateFile, configFile: File): MediaSyncStateRoot {
+        val root = MediaSyncStateRoot(
+            currentAccountId = LEGACY_ACCOUNT_ID,
+            accounts = mutableMapOf(LEGACY_ACCOUNT_ID to legacy)
+        )
+        runCatching { writeConfig(FILE_NAME_MEDIA_SYNC_STATE, root) }
+        Log.i(TAG, "媒体同步状态迁移：旧单份 → legacy 分片")
+        return root
     }
 
     /** 读取云媒体同步开关配置。 */

@@ -154,4 +154,46 @@ class MediaCloudScannerDeltaTest {
         assertThat(merged["F1"]!!.images.map { it.remoteId }).containsExactly("I1")
         assertThat(merged["F2"]!!.images.map { it.remoteId }).containsExactly("I3")
     }
+
+    // ==================== 云端移动图片：旧父无幻影（审查 P0-7） ====================
+
+    @Test
+    fun `云端移动图片后旧父不再残留同一张`() {
+        val existing = mapOf(
+            "F1" to album("F1", "旅行", img("I1", "a.jpg")),
+            "F2" to album("F2", "家人")
+        )
+        // 同一 remoteId I1 的父目录从 F1 移到 F2
+        val merged = MediaCloudScanner.applyDelta(
+            existing,
+            listOf(file("I1", "a.jpg", "F2"))
+        )
+        assertThat(merged["F1"]!!.images.map { it.remoteId }).doesNotContain("I1")
+        assertThat(merged["F2"]!!.images.map { it.remoteId }).contains("I1")
+    }
+
+    @Test
+    fun `移动时新父未知不丢旧父项`() {
+        // 新父 F3 不在缓存（新目录未随批返回）→ 不应把旧父里的 I1 移除（宁可下轮纠正也别丢）
+        val existing = mapOf("F1" to album("F1", "旅行", img("I1", "a.jpg")))
+        val merged = MediaCloudScanner.applyDelta(existing, listOf(file("I1", "a.jpg", "F3")))
+        assertThat(merged["F1"]!!.images.map { it.remoteId }).contains("I1")
+    }
+
+    // ==================== 云端目录改名的映射（审查 P0-6） ====================
+
+    @Test
+    fun `目录改名返回旧名映射`() {
+        val existing = mapOf("F1" to album("F1", "旧名", img("I1", "a.jpg")))
+        val res = MediaCloudScanner.applyDeltaDetailed(existing, listOf(folder("F1", "新名")))
+        assertThat(res.albums["F1"]!!.name).isEqualTo("新名")
+        assertThat(res.renamed["F1"]).isEqualTo("旧名")
+    }
+
+    @Test
+    fun `名字未变不返回改名映射`() {
+        val existing = mapOf("F1" to album("F1", "旅行", img("I1", "a.jpg")))
+        val res = MediaCloudScanner.applyDeltaDetailed(existing, listOf(folder("F1", "旅行")))
+        assertThat(res.renamed).isEmpty()
+    }
 }

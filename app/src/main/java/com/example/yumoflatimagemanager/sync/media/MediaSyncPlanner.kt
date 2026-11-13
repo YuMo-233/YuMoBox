@@ -27,6 +27,11 @@ object MediaSyncPlanner {
         data class Download(val name: String, val remoteId: String, val remoteCaptureMillis: Long) : Plan()
         /** 需要删除云端（本地删了、且不是释放意图；当前只在显式删除时走，不在此自动删）。 */
         data class DeleteRemote(val name: String, val remoteId: String) : Plan()
+        /**
+         * 删除本地副本（云端已无该图——外部删除，本地跟随）。**云端为准**语义，
+         * 只在云端清单权威时产出（审查 P0-5）。
+         */
+        data class DeleteLocal(val name: String, val remoteId: String) : Plan()
     }
 
     /**
@@ -34,12 +39,18 @@ object MediaSyncPlanner {
      * @param remote 云端图片：文件名 → 缓存条目。
      * @param albumReleased 该相册是否被本机标记为 RELEASED（本地释放过）。
      * @param autoDownloadCloudOnly 云端独有的图是否自动下拉（固定=是，否则=否）。
+     * @param localRemoteIds 本地文件名 → 该文件**已上云**的 remoteId（来自落点表）。
+     *        用于区分"本地新增图（该上传）"与"云端被外部删了（该删本地）"。
+     * @param remoteAuthoritative 本轮云端清单是否权威（刷新成功且未回退失败）。
+     *        false 时禁用 [Plan.DeleteLocal]，避免一次失败的 delta 误删本地图。
      */
     fun plan(
         local: Map<String, Long>,
         remote: Map<String, CachedCloudImage>,
         albumReleased: Boolean,
-        autoDownloadCloudOnly: Boolean
+        autoDownloadCloudOnly: Boolean,
+        localRemoteIds: Map<String, String> = emptyMap(),
+        remoteAuthoritative: Boolean = false
     ): List<Plan> {
         val result = mutableListOf<Plan>()
         val allNames = (local.keys + remote.keys).toSortedSet()
@@ -50,8 +61,16 @@ object MediaSyncPlanner {
 
             when {
                 l != null && r == null -> {
-                    // 仅本地有：新图 → 上传（无论是否 released，新图都应上云）
-                    result.add(Plan.Upload(name, l))
+                    // 仅本地有：两种含义——
+                    // ① 该文件曾上云（有 remoteId）而云端现在没有 → 被外部删除，本地跟随删（云端为准）；
+                    // ② 真·本地新增图 → 上传。
+                    val knownRemoteId = localRemoteIds[name]
+                    when {
+                        knownRemoteId == null -> result.add(Plan.Upload(name, l)) // 真·新增图
+                        remoteAuthoritative -> result.add(Plan.DeleteLocal(name, knownRemoteId)) // 外部删除→本地跟随
+                        // 曾上云但清单不权威（刷新失败/降级）：不删也不重传（重传会覆盖/重复），保留待下轮。
+                        else -> Unit
+                    }
                 }
 
                 l == null && r != null -> {

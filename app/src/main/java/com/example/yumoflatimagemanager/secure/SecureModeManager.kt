@@ -984,6 +984,27 @@ object SecureModeManager {
     }
     
     /**
+     * 解析私密相册的**落点目录**（云图下载、固定到本机时用）。
+     *
+     * 优先已有的私密目录（`.名` + `.nomedia`，用文件系统扫描绕过"MediaStore 不索引 .nomedia"
+     * 的限制），找不到再兜底 `Pictures/.名`。
+     *
+     * **为什么必须专用**：私密相册若把云图下到 `Pictures/名`（无 `.nomedia`），会被系统图库索引
+     * → 私密内容外泄到公开相册（云同步兼容性审查 P0-1）。
+     */
+    fun resolvePrivateAlbumDir(context: Context, albumName: String): File {
+        val dotId = if (albumName.startsWith(".")) albumName else ".$albumName"
+        // ① 文件系统扫描（.nomedia 目录 MediaStore 不索引，必须扫盘）
+        scanPrivateFolderPaths(context, dotId).firstOrNull()?.let { return File(it) }
+        // ② MediaStore / 直连路径兜底
+        AlbumPathManager.getAllAlbumRealPaths(context, dotId).firstOrNull()?.let { return File(it) }
+        // ③ 都找不到 → 兜底 Pictures/.名（与 getAlbumPhysicalPath(isPrivate=true) 口径一致）
+        val baseDir = com.example.yumoflatimagemanager.utils.StoragePathCompat
+            .getExternalStorageDirectory(context).absolutePath
+        return File("$baseDir/Pictures/$dotId")
+    }
+
+    /**
      * 获取私密相册的ID列表
      */
     fun getPrivateAlbumIds(context: Context): List<String> {

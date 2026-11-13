@@ -11,6 +11,7 @@ import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.GraphResult
 import com.example.yumoflatimagemanager.media.MediaContentManager
 import com.example.yumoflatimagemanager.media.TimeMetadataUpdater
+import com.example.yumoflatimagemanager.secure.SecureModeManager
 import com.example.yumoflatimagemanager.sync.forEachConcurrent
 import com.example.yumoflatimagemanager.utils.SyncRoot
 import kotlinx.coroutines.CoroutineScope
@@ -123,7 +124,7 @@ class MediaCloudActions(
                 state.downloadedIds.remove(it)
                 state.downloadedLocations.remove(it)
             }
-            state.localCloudState[album.cloudDriveId ?: album.name] = STATE_RELEASED
+            state.localCloudState[album.name] = STATE_RELEASED
             ConfigManager.writeMediaSyncState(state)
 
             withContext(Dispatchers.Main) {
@@ -147,7 +148,7 @@ class MediaCloudActions(
     fun unpinAlbum(album: Album, onDone: () -> Unit) {
         scope.launch(Dispatchers.IO) {
             val state = ConfigManager.readMediaSyncState()
-            val key = album.cloudDriveId ?: album.name
+            val key = album.name
             state.localCloudState.remove(key)
             ConfigManager.writeMediaSyncState(state)
             withContext(Dispatchers.Main) {
@@ -167,9 +168,9 @@ class MediaCloudActions(
                 }
                 return@launch
             }
-            // 1) 标记 PINNED（reconcile 读它决定回拉）
+            // 1) 标记 PINNED（reconcile 读它决定回拉）。键=相册名（与读侧统一，见 P0-3）。
             val state = ConfigManager.readMediaSyncState()
-            val key = album.cloudDriveId ?: album.name
+            val key = album.name
             state.localCloudState[key] = STATE_PINNED
             ConfigManager.writeMediaSyncState(state)
 
@@ -178,10 +179,16 @@ class MediaCloudActions(
                 ?: state.albums.values.firstOrNull { it.name == album.name }
             val ok = java.util.concurrent.atomic.AtomicInteger(0)
             if (cached != null) {
-                val dir = File(
-                    com.example.yumoflatimagemanager.media.FileOperationManager
-                        .getAlbumPhysicalPath(context, cached.name, false)
-                ).apply { mkdirs() }
+                // 私密相册落 `.名`（否则落 Pictures/名 泄漏，审查 P0-1）。
+                val isPrivate = SecureModeManager.isAlbumPrivate(context, cached.name)
+                val dir = if (isPrivate) {
+                    SecureModeManager.resolvePrivateAlbumDir(context, cached.name).apply { mkdirs() }
+                } else {
+                    File(
+                        com.example.yumoflatimagemanager.media.FileOperationManager
+                            .getAlbumPhysicalPath(context, cached.name, false)
+                    ).apply { mkdirs() }
+                }
                 // 落点收集后一次批量写盘；removeCloudImage 非线程安全，循环后主线程串行。
                 val locations = java.util.concurrent.ConcurrentHashMap<String, String>()
                 val removedIds = java.util.concurrent.ConcurrentLinkedQueue<String>()
@@ -242,7 +249,7 @@ class MediaCloudActions(
             val ok = driveId != null && GraphClientManager.deleteItem(token, driveId) is GraphResult.Ok
             if (ok) {
                 val state = ConfigManager.readMediaSyncState()
-                state.localCloudState.remove(driveId)
+                state.localCloudState.remove(album.name) // 意图键=相册名（见 P0-3）
                 state.albums.remove(driveId)
                 ConfigManager.writeMediaSyncState(state)
             }
@@ -275,6 +282,22 @@ class MediaCloudActions(
         Log.i(TAG, "删除：云端 $albumName 删了 ${names.size} 个对应文件（folder=$folderId）")
     }
 
+    /**
+     * 删除选中图片的**云端对应文件**（"删除=两端都删"，审查 P0-4）。按 albumId（=相册名）归组，
+     * 逐组调 [deleteCloudCounterparts]（按文件名匹配云端文件）。纯云图没有本地文件也有 name，
+     * 同样能命中云端。归档/删本地由调用方负责；这里只删云端。失败仅记日志，不阻断本地删除。
+     */
+    suspend fun deleteCloudFilesForImages(images: List<ImageItem>) {
+        val byAlbum = images
+            .filter { !it.name.isNullOrBlank() }
+            .groupBy { it.albumId }
+        for ((albumName, imgs) in byAlbum) {
+            val names = imgs.mapNotNull { it.name }.toSet()
+            runCatching { deleteCloudCounterparts(albumName, names) }
+                .onFailure { Log.w(TAG, "删除云端失败 $albumName（本地删除照常）", it) }
+        }
+    }
+
     /** 已接入相册改名：走 Graph 改名接口（PATCH name，id 不变），并更新本地缓存的相册名。 */
     suspend fun renameCloudAlbumAwait(album: Album, newName: String): Boolean = withContext(Dispatchers.IO) {
         val token = MsalAuthManager.acquireTokenSilentSuspend() ?: return@withContext false
@@ -282,11 +305,10 @@ class MediaCloudActions(
         val ok = GraphClientManager.renameItem(token, driveId, newName) is GraphResult.Ok
         if (ok) {
             val state = ConfigManager.readMediaSyncState()
-            state.albums[driveId]?.let { a ->
-                a.name = newName
-                val oldKey = state.localCloudState[driveId]
-                if (oldKey != null) state.localCloudState[driveId] = oldKey // 意图标记随 driveId 保留
-            }
+            state.albums[driveId]?.let { a -> a.name = newName }
+            // 意图标记（PINNED/RELEASED）键=相册名，改名后**迁移键**，否则固定/释放意图丢失
+            // （审查 P0-3 连带：键若留在旧名，reconcile 按新名读不到）。
+            state.localCloudState.remove(album.name)?.let { state.localCloudState[newName] = it }
             ConfigManager.writeMediaSyncState(state)
         }
         Log.i(TAG, "云端改名：${album.name} → $newName ok=$ok")
@@ -303,7 +325,7 @@ class MediaCloudActions(
         val ok = GraphClientManager.deleteItem(token, driveId) is GraphResult.Ok
         if (ok) {
             val state = ConfigManager.readMediaSyncState()
-            state.localCloudState.remove(driveId)
+            state.localCloudState.remove(album.name) // 意图键=相册名（见 P0-3）
             state.albums.remove(driveId)
             ConfigManager.writeMediaSyncState(state)
         }

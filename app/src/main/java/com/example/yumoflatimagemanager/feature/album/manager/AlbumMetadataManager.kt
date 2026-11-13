@@ -2,6 +2,7 @@ package com.example.yumoflatimagemanager.feature.album.manager
 
 import android.content.Context
 import android.content.res.Configuration
+import android.util.Log
 import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.AlbumType
@@ -53,7 +54,8 @@ class AlbumMetadataManager(
     /** 相册被删除时，额外删除其云端备份（删=两端都删）。可空：无云能力时跳过。 */
     private val onDeleteCloudAlbum: (suspend (Album) -> Unit)? = null,
     /** 已接入相册改名时，同步改云端目录名（Graph PATCH name，非删+建）。可空：无云能力时跳过。 */
-    private val onRenameCloudAlbum: (suspend (Album, String) -> Unit)? = null,
+    /** 已接入相册改名时同步改云端目录名；返回是否成功（用于"先云端后本地"的顺序控制）。 */
+    private val onRenameCloudAlbum: (suspend (Album, String) -> Boolean)? = null,
     /** 删除相册前给标签回收站建档（复用图片删除同一实现，走复活窗口）。 */
     private val onArchiveDeletedImages: (suspend (List<com.example.yumoflatimagemanager.data.ImageItem>) -> Unit)? = null,
     /** 删除相册后重扫媒体（此时目录已删，相册卡不会复活）。 */
@@ -264,68 +266,56 @@ class AlbumMetadataManager(
         // 保存原始相册名称，用于可能的恢复操作
         val originalName = album.name
         val originalId = album.id
+        val cloudLinked = album.cloudDriveId != null || mediaContentManager.isCloudLinked(album)
 
-        // 立即更新UI - 先显示新名称，提高用户体验
-        val appRenamed = albumManager.renameAlbum(album, newName)
-
-        if (appRenamed) {
-            // 清除选中状态
-            selectionManager.clearSelection()
-            selectionManager.toggleSelectionMode()
-
-            // 在后台线程执行文件系统重命名和媒体库扫描
-            scope.launch {
-                try {
-                    // 执行实际的文件系统重命名操作
-                    val fileSystemRenamed = FileRenameManager.renameFolder(context, albumPath, newName)
-
-                    if (!fileSystemRenamed) {
-                        // 文件系统重命名失败，恢复原来的相册名称
-                        withContext(Dispatchers.Main) {
-                            val tempAlbum = Album(
-                                id = originalId,
-                                name = originalName,
-                                coverImage = album.coverImage,
-                                coverUri = album.coverUri,
-                                count = album.count,
-                                type = album.type,
-                                sortConfig = album.sortConfig
-                            )
-                            albumManager.renameAlbum(tempAlbum, originalName) // 恢复原来的名称
-                            onLoadAlbumData() // 重新加载相册数据
-                        }
-                    } else {
-                        // 文件系统重命名成功：若已接入云端，同步改云端目录名（PATCH name，非删+建）
-                        onRenameCloudAlbum?.let { renameCloud ->
-                            if (album.cloudDriveId != null || mediaContentManager.isCloudLinked(album)) {
-                                try { renameCloud(album, newName) } catch (_: Exception) { }
-                            }
-                        }
-                        // 使用防抖异步更新媒体内容
-                        withContext(Dispatchers.Main) {
-                            mediaContentManager.loadAllMediaAsync()
-                        }
-                    }
+        // 在后台线程执行：**先云端后本地**（审查 P0-10）。
+        // 顺序理由：若先改本地目录、云端 PATCH 又失败，则本地已新名、云端仍旧名 → 下轮 reconcile
+        // 按旧名过滤本地全落空 → 重复下载/断链。先改云端，失败则本地完全不动，两端天然一致。
+        scope.launch {
+            // 1) 已接入云端：先 PATCH 云端目录名，失败则中止（本地不动）
+            if (cloudLinked) {
+                val cloudOk = try {
+                    onRenameCloudAlbum?.invoke(album, newName) ?: true
                 } catch (e: Exception) {
-                    // 处理可能的异常，恢复原来的相册名称
+                    Log.w("AlbumMetadataManager", "云端改名异常：${e.message}")
+                    false
+                }
+                if (!cloudOk) {
                     withContext(Dispatchers.Main) {
-                        val tempAlbum = Album(
-                            id = originalId,
-                            name = originalName,
-                            coverImage = album.coverImage,
-                            coverUri = album.coverUri,
-                            count = album.count,
-                            type = album.type,
-                            sortConfig = album.sortConfig
-                        )
-                        albumManager.renameAlbum(tempAlbum, originalName) // 恢复原来的名称
-                        onLoadAlbumData() // 重新加载相册数据
+                        AppMessageBus.show("云端改名失败，已取消（本地未改动）")
+                        onLoadAlbumData()
                     }
+                    return@launch
+                }
+            }
+            // 2) 云端成功（或未接入云端）：改本地目录
+            try {
+                val fileSystemRenamed = FileRenameManager.renameFolder(context, albumPath, newName)
+                if (!fileSystemRenamed) {
+                    withContext(Dispatchers.Main) {
+                        AppMessageBus.show("本地改名失败")
+                        onLoadAlbumData()
+                    }
+                    return@launch
+                }
+                // 本地目录改成功 → 更新 UI 名称
+                withContext(Dispatchers.Main) {
+                    albumManager.renameAlbum(album, newName)
+                    selectionManager.clearSelection()
+                    selectionManager.toggleSelectionMode()
+                    mediaContentManager.loadAllMediaAsync()
+                }
+            } catch (e: Exception) {
+                Log.w("AlbumMetadataManager", "本地改名异常：${e.message}")
+                withContext(Dispatchers.Main) {
+                    AppMessageBus.show("本地改名失败：${e.message}")
+                    onLoadAlbumData()
                 }
             }
         }
 
-        return appRenamed
+        // UI 层立即反馈"已受理"（真正的名称在后台两段都成功后更新）
+        return true
     }
 
     // ==================== 分类相册 ====================

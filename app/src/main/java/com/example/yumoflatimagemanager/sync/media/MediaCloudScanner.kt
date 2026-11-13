@@ -110,17 +110,36 @@ object MediaCloudScanner {
      *
      * 为什么不直接重建：delta 只给"变更项"，未变项必须保留——重建会丢未变内容。
      */
+    /** applyDelta 的详细结果：相册缓存 + 本轮发生的目录改名映射（driveId → 旧名）。 */
+    data class DeltaResult(
+        val albums: Map<String, CachedCloudAlbum>,
+        /** driveId → 旧名（仅 name 真的变化时为非空）；供 reconcile 让本地目录跟随改名。 */
+        val renamed: Map<String, String> = emptyMap()
+    )
+
+    /** 兼容入口：只取相册缓存（现有单测与调用方沿用）。 */
     fun applyDelta(
         existing: Map<String, CachedCloudAlbum>,
         delta: List<DriveItemDto>,
         /** delta 作用域根（`album/` 目录自身）的 id；它会被 Graph 作为首项返回，需排除。 */
         scopeRootId: String? = null
-    ): Map<String, CachedCloudAlbum> {
+    ): Map<String, CachedCloudAlbum> = applyDeltaDetailed(existing, delta, scopeRootId).albums
+
+    /**
+     * 应用 delta，返回相册缓存**与改名映射**（审查 P0-6：云端目录改名后，reconcile 需要知道旧名
+     * 才能把本地目录一起改，否则本地旧名目录匹配落空 → 重复下载）。
+     */
+    fun applyDeltaDetailed(
+        existing: Map<String, CachedCloudAlbum>,
+        delta: List<DriveItemDto>,
+        scopeRootId: String? = null
+    ): DeltaResult {
         val result = LinkedHashMap<String, CachedCloudAlbum>()
         existing.forEach { (k, v) ->
             // 深拷贝，避免改动原 map 内的可变 list
             result[k] = v.copy(images = v.images.toMutableList())
         }
+        val renamed = LinkedHashMap<String, String>()
 
         // 第一遍：目录项（先建/删相册，保证第二遍文件能找到父）
         // 注意：**删除项不返回 folder facet**（Graph 的 deleted 项只有 id + deleted），
@@ -138,6 +157,10 @@ object MediaCloudScanner {
             if (item.folder == null) continue
             val album = result[id]
             val name = item.name ?: album?.name ?: continue
+            // 改名：同 id 但名字变了 → 记录旧名（重命名后 driveId 不变）
+            if (album != null && album.name.isNotEmpty() && album.name != name) {
+                renamed[id] = album.name
+            }
             result[id] = CachedCloudAlbum(
                 cloudDriveId = id,
                 name = name,
@@ -146,7 +169,24 @@ object MediaCloudScanner {
             )
         }
 
-        // 第二遍：文件项（归到父相册目录，按 remoteId 覆盖/新增/删除）
+        // 第二遍文件项分两步：2a 先按 remoteId 全表移除本批"现存文件"，消除移动产生的旧父幻影
+        // （审查 P0-7）；2b 再归到新父相册。
+        //
+        // 2a：只对"新父已知"的项做预移除（parent 未知时若先移除再 add 失败，会短暂丢项）。
+        val liveIds = delta.asSequence()
+            .filter { it.id != null && it.id != scopeRootId && it.folder == null && it.deleted == null && it.file != null }
+            .filter { it.parentReference?.id != null && result.containsKey(it.parentReference?.id) }
+            .map { it.id!! }
+            .toHashSet()
+        if (liveIds.isNotEmpty()) {
+            result.values.forEach { a ->
+                if (a.images.any { it.remoteId in liveIds }) {
+                    a.images = a.images.filterNot { it.remoteId in liveIds }.toMutableList()
+                }
+            }
+        }
+
+        // 2b：归新父（覆盖/新增），以及处理删除项
         for (item in delta) {
             val id = item.id ?: continue
             if (item.folder != null) continue
@@ -177,6 +217,6 @@ object MediaCloudScanner {
             val idx = images.indexOfFirst { it.remoteId == id }
             if (idx >= 0) images[idx] = cached else images.add(cached)
         }
-        return result
+        return DeltaResult(result, renamed)
     }
 }

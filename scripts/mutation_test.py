@@ -315,6 +315,55 @@ TARGETS = {
         ],
         "auto": False,
     },
+    # ===== 云同步兼容性审查 P0 修复（2026-11-13）=====
+    "media_plan_delete_local": {
+        "source": f"{PKG}/sync/media/MediaSyncPlanner.kt",
+        "test_class": "*MediaSyncPlannerTest*",
+        "description": "云端为准：曾上云但云端已无 → 删本地；清单不权威时不删也不重传（P0-5）",
+        "mutations": [
+            # 云端为准的删除分支错当"上传"（旧行为：无条件重传，用户白删）
+            ("knownRemoteId == null -> result.add(Plan.Upload(name, l)) // 真·新增图",
+             "knownRemoteId == null -> result.add(Plan.Upload(name, l)) // 真·新增图\n                        knownRemoteId != null -> result.add(Plan.Upload(name, l))",
+             "外部删除误判为上传 → 应被『本地有且曾上云但云端没有则删本地』抓住"),
+            # 权威性守卫丢失：清单不权威也删本地（误删风险）
+            ("remoteAuthoritative -> result.add(Plan.DeleteLocal(name, knownRemoteId)) // 外部删除→本地跟随",
+             "true -> result.add(Plan.DeleteLocal(name, knownRemoteId)) // 外部删除→本地跟随",
+             "去掉权威性守卫 → 应被『清单不权威则不动』抓住"),
+        ],
+        "auto": False,
+    },
+    "media_scanner_move": {
+        "source": f"{PKG}/sync/media/MediaCloudScanner.kt",
+        "test_class": "*MediaCloudScannerDeltaTest*",
+        "description": "云端移动图片旧父移除（P0-7）+ 目录改名映射（P0-6）",
+        "mutations": [
+            # 关闭 2a 预移除 → 移动后旧父残留幻影
+            ("                    a.images = a.images.filterNot { it.remoteId in liveIds }.toMutableList()",
+             "                    a.images = a.images.toMutableList()",
+             "不按 remoteId 从旧父移除 → 应被『云端移动图片后旧父不再残留同一张』抓住"),
+            # 改名映射丢失 → reconcile 无法让本地跟随改名
+            ("                renamed[id] = album.name",
+             "                // renamed[id] = album.name",
+             "不记录旧名映射 → 应被『目录改名返回旧名映射』抓住"),
+        ],
+        "auto": False,
+    },
+    "media_account_shard": {
+        "source": f"{PKG}/data/ConfigManager.kt",
+        "test_class": "*ConfigManagerMediaSyncAccountTest*",
+        "description": "媒体同步状态按账号分片 + legacy 迁移认领（P0-9）",
+        "mutations": [
+            # 关掉分片：始终写/读最后活动账号（等价旧的单份 → 串号）
+            ("        return id?.let { root.accounts[it] } ?: MediaSyncStateFile()\n    }\n\n    /** 写入当前账号那一片",
+             "        return root.currentAccountId?.let { root.accounts[it] } ?: MediaSyncStateFile()\n    }\n\n    /** 写入当前账号那一片",
+             "读分片忽略当前账号、只认最后活动账号 → 应被『不同账号各写各的片互不污染』抓住"),
+            # 不认领 legacy → 旧数据在登录后丢失
+            ("            val adopted = root.accounts.remove(LEGACY_ACCOUNT_ID) ?: MediaSyncStateFile()",
+             "            val adopted = MediaSyncStateFile()",
+             "不认领 legacy 片 → 应被『首次拿到真实账号时认领 legacy 片』抓住"),
+        ],
+        "auto": False,
+    },
 }
 
 

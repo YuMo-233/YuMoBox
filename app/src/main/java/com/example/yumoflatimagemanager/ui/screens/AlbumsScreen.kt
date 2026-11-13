@@ -82,7 +82,7 @@ fun AlbumsScreen(
         )
         val cloudCount = items.count { it.isCloudOnly }
         val localCount = items.size - cloudCount
-        val stateKey = a.cloudDriveId ?: a.name
+        val stateKey = a.name // 意图键统一用相册名（与 MediaCloudActions/reconcile 一致，见 P0-3）
         return com.example.yumoflatimagemanager.ui.components.badgeForAlbum(
             a, localCount, cloudCount, cloudAlbumState[stateKey], isLinked = linked
         )
@@ -400,7 +400,7 @@ fun AlbumsScreen(
                             if (anyLinked) {
                                 // 已固定 → 显示"取消固定"；否则显示"固定到设备"
                                 val anyPinned = selectedAlbums.any { alb ->
-                                    val k = alb.cloudDriveId ?: alb.name
+                                    val k = alb.name // 意图键统一用相册名（见 P0-3）
                                     viewModel.cloudAlbumStateFlow.value[k] ==
                                         com.example.yumoflatimagemanager.sync.media.MediaCloudActions.STATE_PINNED
                                 }

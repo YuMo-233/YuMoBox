@@ -124,4 +124,50 @@ class MediaSyncPlannerTest {
         assertEquals(2, plan.count { it is MediaSyncPlanner.Plan.Upload })
         assertEquals(1, plan.count { it is MediaSyncPlanner.Plan.Download })
     }
+
+    // ==================== 云端为准：外部删除本地跟随（审查 P0-5） ====================
+
+    @Test
+    fun `本地有且曾上云但云端没有则删本地`() {
+        val plan = MediaSyncPlanner.plan(
+            local = mapOf("gone.jpg" to 100L),
+            remote = emptyMap(),
+            albumReleased = false,
+            autoDownloadCloudOnly = false,
+            localRemoteIds = mapOf("gone.jpg" to "rid_gone"),
+            remoteAuthoritative = true
+        )
+        assertEquals(1, plan.size)
+        assertTrue(plan[0] is MediaSyncPlanner.Plan.DeleteLocal)
+        assertEquals("rid_gone", (plan[0] as MediaSyncPlanner.Plan.DeleteLocal).remoteId)
+    }
+
+    @Test
+    fun `本地有且曾上云但清单不权威则不动`() {
+        // 权威性不足（如 delta 回退失败）→ 不能删本地，也不该盲目重传（保留待下轮）
+        val plan = MediaSyncPlanner.plan(
+            local = mapOf("gone.jpg" to 100L),
+            remote = emptyMap(),
+            albumReleased = false,
+            autoDownloadCloudOnly = false,
+            localRemoteIds = mapOf("gone.jpg" to "rid_gone"),
+            remoteAuthoritative = false
+        )
+        assertTrue("清单不权威时不应删本地", plan.none { it is MediaSyncPlanner.Plan.DeleteLocal })
+        assertTrue("也不应重传（会被当新增）", plan.none { it is MediaSyncPlanner.Plan.Upload })
+    }
+
+    @Test
+    fun `本地新增图（无 remoteId）仍上传`() {
+        val plan = MediaSyncPlanner.plan(
+            local = mapOf("brand_new.jpg" to 100L),
+            remote = emptyMap(),
+            albumReleased = false,
+            autoDownloadCloudOnly = false,
+            localRemoteIds = emptyMap(),
+            remoteAuthoritative = true
+        )
+        assertEquals(1, plan.size)
+        assertTrue(plan[0] is MediaSyncPlanner.Plan.Upload)
+    }
 }
