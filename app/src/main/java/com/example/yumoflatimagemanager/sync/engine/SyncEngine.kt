@@ -185,8 +185,11 @@ object SyncEngine {
      * 依赖方向只朝 data 层（本类不碰 UI，符合 ADR 0023）：ConfigUnit 是无 TTL 的进程级缓存；
      * Tag/Group 有 30s TTL + 全量快照，直接写盘不会失效。三者 clearCache 之后，标签侧会经各自
      * 的 changes 事件让 UI 重新加载；相册/安全配置在下一次读取时自然走磁盘。
+     *
+     * `internal` 非 private：完整同步循环要真实 Graph（本类是 object、直连单例，无注入点），
+     * 无法单测；把「缓存失效」这一可测环节开出来，用单测锁死语义。
      */
-    private fun invalidateConfigCachesAfterDownload() {
+    internal fun invalidateConfigCachesAfterDownload() {
         runCatching { ConfigManager.clearCache() }
         runCatching {
             com.example.yumoflatimagemanager.data.model.TagFileManager.clearCache()
