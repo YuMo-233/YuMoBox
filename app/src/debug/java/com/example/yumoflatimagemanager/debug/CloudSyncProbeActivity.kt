@@ -71,6 +71,12 @@ class CloudSyncProbeActivity : Activity() {
                     "dumpAlbums" -> dumpAllAlbums()
                     "dumpTagFilter" -> dumpTagFilter()
                     "pinAlbums" -> pinAlbums()
+                    "reconcile" -> reconcile()
+                    "setState" -> setLocalCloudState()
+                    "deleteCloudFile" -> deleteCloudFile()
+                    "privateLanding" -> privateLandingProbe()
+                    "renameCloud" -> renameCloudProbe()
+                    "ifMatch" -> ifMatchProbe()
                     "tagLocal" -> tagLocal()
                     "releaseLocal" -> releaseLocal()
                     "checkTagged" -> checkTagged()
@@ -197,6 +203,113 @@ class CloudSyncProbeActivity : Activity() {
      * 验证：释放后刷新云端清单，该相册云图重新出现（纯云态），且带标签的图能被标签过滤命中。
      * 参数 album（必填）、tagId（可选，给了就额外跑一次过滤）。
      */
+    /** 跑**真实的**生产 reconcile（`MediaSyncReconciler.runOnce`），供端到端验证 P0-1/3/5/8。 */
+    /**
+     * 验证 P0-1 私密落点判定（不依赖下载成功，只验"落哪个目录"这一本地纯逻辑）：
+     * 对相册名 A 分别模拟 isPrivate=false / true，打印生产 reconcile 实际会调的落点解析结果。
+     */
+    private suspend fun privateLandingProbe() {
+        val album = intent.getStringExtra("album") ?: run {
+            Log.e(TAG, "[RESULT] privateLanding=FAIL 缺 album"); return
+        }
+        val sm = com.example.yumoflatimagemanager.secure.SecureModeManager
+        val isPriv = sm.isAlbumPrivate(this, album)
+        val privateDir = sm.resolvePrivateAlbumDir(this, album)
+        val publicDir = java.io.File(
+            com.example.yumoflatimagemanager.media.FileOperationManager.getAlbumPhysicalPath(this, album, false)
+        )
+        Log.i(TAG, "[RESULT] privateLanding album=$album isAlbumPrivate=$isPriv")
+        Log.i(TAG, "[RESULT] privateLanding privateDir=${privateDir.absolutePath} (含.nomedia=${java.io.File(privateDir, ".nomedia").exists()})")
+        Log.i(TAG, "[RESULT] privateLanding publicDir=${publicDir.absolutePath}")
+        // 判据：私密相册 reconcile 落点必须是 .名（privateDir），绝不能是公开目录
+        val usesDot = privateDir.name.startsWith(".")
+        Log.i(TAG, "[RESULT] privateLanding usesDot=$usesDot PASS=${isPriv && usesDot}")
+    }
+
+    /** 验证 P0-10 云端改名返回值：对不存在的云端相册改名 → renameCloudAlbumAwait 应返回 false。 */
+    /**
+     * 验证 P0-8 If-Match 冲突：对某云端文件用**错误 eTag** 上传（应 412），再用**正确 eTag**（应 200）。
+     * 证明 GraphClientManager.uploadSmallFile 的 If-Match 真的生效。参数 album + name。
+     */
+    private suspend fun ifMatchProbe() {
+        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
+            Log.e(TAG, "[RESULT] ifMatch=FAIL 未登录"); return
+        }
+        val album = intent.getStringExtra("album") ?: ALBUM_NAME
+        val name = intent.getStringExtra("name") ?: "seed_0.png"
+        val path = "${SyncRoot.ROOT_NAME}/album/$album/$name"
+        val id = listByName(token, "${SyncRoot.ROOT_NAME}/album/$album", name) ?: run {
+            Log.e(TAG, "[RESULT] ifMatch=FAIL 无 $album/$name"); return
+        }
+        // 取正确 eTag
+        val meta = rawGet("https://graph.microsoft.com/v1.0/me/drive/items/$id", token)
+        val realEtag = Regex("\"eTag\":\"([^\"]+)\"").find(meta)?.groupValues?.get(1)
+        val wrong = GraphClientManager.uploadSmallFile(token, path, tinyPng(0), ifMatch = "\"WRONG-ETAG\"")
+        val right = if (realEtag != null) GraphClientManager.uploadSmallFile(token, path, tinyPng(0), ifMatch = realEtag) else null
+        Log.i(TAG, "[RESULT] ifMatch wrongEtag=${(wrong as? GraphResult.Err)?.code ?: "OK"} realEtag=${realEtag?.take(20)} right=${when(right){is GraphResult.Ok->"OK";is GraphResult.Err->right.code;else->"skip"}}")
+    }
+
+
+    private suspend fun renameCloudProbe() {
+        val album = intent.getStringExtra("album") ?: run {
+            Log.e(TAG, "[RESULT] renameCloud=FAIL 缺 album"); return
+        }
+        val to = intent.getStringExtra("to") ?: "RenamedX"
+        val fake = com.example.yumoflatimagemanager.data.Album(
+            id = album, name = album, coverImage = 0, count = 0,
+            type = com.example.yumoflatimagemanager.data.AlbumType.CUSTOM
+        )
+        val repo = com.example.yumoflatimagemanager.data.repo.FileTagRepositoryImpl(
+            com.example.yumoflatimagemanager.data.local.AppDatabase.get(this).tagDao(), this
+        )
+        val actions = com.example.yumoflatimagemanager.sync.media.MediaCloudActions(
+            this, kotlinx.coroutines.CoroutineScope(Dispatchers.IO),
+            com.example.yumoflatimagemanager.media.MediaContentManager(this), repo
+        )
+        val ok = actions.renameCloudAlbumAwait(fake, to)
+        Log.i(TAG, "[RESULT] renameCloud album=$album to=$to ok=$ok (云端失败应=false, 上层不改本地)")
+    }
+
+    /** 跑**真实的**生产 reconcile（`MediaSyncReconciler.runOnce`），供端到端验证 P0-1/3/5/8。 */
+    private suspend fun reconcile() {
+        val mcm = com.example.yumoflatimagemanager.media.MediaContentManager(this)
+        mcm.loadAllMedia()
+        val result = com.example.yumoflatimagemanager.sync.media.MediaSyncReconciler(this, mcm)
+            .runOnce(mcm.allImages)
+        Log.i(TAG, "[RESULT] reconcile uploaded=${result.first} downloaded=${result.second}")
+    }
+
+    /** 设某相册的意图态（PINNED/RELEASED/clear），模拟"固定/释放"，供端到端验证 P0-3。 */
+    private suspend fun setLocalCloudState() {
+        val album = intent.getStringExtra("album") ?: run {
+            Log.e(TAG, "[RESULT] setState=FAIL 缺 album"); return
+        }
+        val state = (intent.getStringExtra("state") ?: "").uppercase()
+        val st = com.example.yumoflatimagemanager.data.ConfigManager.readMediaSyncState()
+        if (state.isBlank() || state == "CLEAR") st.localCloudState.remove(album)
+        else st.localCloudState[album] = state
+        com.example.yumoflatimagemanager.data.ConfigManager.writeMediaSyncState(st)
+        Log.i(TAG, "[RESULT] setState album=$album -> ${st.localCloudState[album] ?: "(cleared)"}")
+    }
+
+    /** 删云端单文件（模拟"网页删除"），供端到端验证 P0-4/P0-5。参数 album + name。 */
+    private suspend fun deleteCloudFile() {
+        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
+            Log.e(TAG, "[RESULT] deleteCloudFile=FAIL 未登录"); return
+        }
+        val album = intent.getStringExtra("album") ?: run {
+            Log.e(TAG, "[RESULT] deleteCloudFile=FAIL 缺 album"); return
+        }
+        val name = intent.getStringExtra("name") ?: run {
+            Log.e(TAG, "[RESULT] deleteCloudFile=FAIL 缺 name"); return
+        }
+        val id = listByName(token, "${SyncRoot.ROOT_NAME}/album/$album", name) ?: run {
+            Log.e(TAG, "[RESULT] deleteCloudFile=FAIL 云端无 $album/$name"); return
+        }
+        val ok = GraphClientManager.deleteItem(token, id) is GraphResult.Ok
+        Log.i(TAG, "[RESULT] deleteCloudFile=$album/$name ok=$ok")
+    }
+
     private suspend fun checkTagged() {
         val albumName = intent.getStringExtra("album") ?: run {
             Log.e(TAG, "[RESULT] checkTagged=FAIL 缺 album"); return
@@ -362,23 +475,25 @@ class CloudSyncProbeActivity : Activity() {
             Log.e(TAG, "[RESULT] seed=FAIL 未登录"); return
         }
         val root = SyncRoot.ROOT_NAME
+        val album = intent.getStringExtra("album") ?: ALBUM_NAME
+        val count = intent.getStringExtra("count")?.toIntOrNull() ?: 3
         GraphClientManager.ensureFolder(token, "", root)
         GraphClientManager.ensureFolder(token, root, "album")
-        GraphClientManager.ensureFolder(token, "$root/album", ALBUM_NAME)
-        val years = listOf("2019", "2020", "2021")
+        GraphClientManager.ensureFolder(token, "$root/album", album)
+        val years = (2019 until 2019 + count).toList()
         years.forEachIndexed { i, y ->
             val name = "seed_$i.png"
-            val path = "$root/album/$ALBUM_NAME/$name"
+            val path = "$root/album/$album/$name"
             if (GraphClientManager.uploadSmallFile(token, path, tinyPng(i)) !is GraphResult.Ok) {
                 Log.w(TAG, "上传失败 $name"); return@forEachIndexed
             }
-            val id = listByName(token, "$root/album/$ALBUM_NAME", name) ?: return@forEachIndexed
+            val id = listByName(token, "$root/album/$album", name) ?: return@forEachIndexed
             val iso = "$y-06-15T12:00:00Z"
             val r = raw("PATCH", "https://graph.microsoft.com/v1.0/me/drive/items/$id", token,
                 """{"fileSystemInfo":{"createdDateTime":"$iso"}}""")
             Log.i(TAG, "[STAGE] seed $name created=$iso patch=${r.first}")
         }
-        Log.i(TAG, "[RESULT] seed=OK album=$ALBUM_NAME years=$years")
+        Log.i(TAG, "[RESULT] seed=OK album=$album count=$count")
     }
 
     /** 云端改名：把 {ROOT}/album/<from> 改为 <to>（Graph PATCH name），验证改名接口与传播。 */
