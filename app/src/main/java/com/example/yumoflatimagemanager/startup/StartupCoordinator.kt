@@ -38,6 +38,8 @@ class StartupCoordinator(
         suspend fun pruneStaleTagCovers()
         fun updateAlbumsFromCache(albums: List<Album>)
         fun loadAlbumData()
+        /** 同步云意图状态与未完成接入进度到 UI（角标/"继续接入"按钮首帧有值）。不触发上传、不跑 reconcile。 */
+        fun refreshCloudState()
         suspend fun saveCacheAndWarmup()
     }
 
@@ -127,10 +129,14 @@ class StartupCoordinator(
             }
 
             // 第二步补：刷新云相册（先出缓存，再后台拉云端）。失败不影响本地流程。
+            // **只刷清单 + 意图/未完成接入状态**：刻意**不触发接入上传、不跑 reconcile**——
+            // 传一半被杀等同取消，必须等用户点"继续接入"（用户决策）。后台 Worker 的 reconcile 已
+            // 按 pendingAttach 跳过未完成相册（MediaSyncReconciler），这里同样不擅自续传。
             try {
                 com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(
                     context, mediaContentManager
                 ).refresh()
+                host.refreshCloudState()
             } catch (e: Exception) {
                 Log.e("MainViewModel", "刷新云相册失败: ${e.message}")
             }

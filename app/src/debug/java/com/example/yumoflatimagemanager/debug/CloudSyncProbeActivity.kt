@@ -79,6 +79,7 @@ class CloudSyncProbeActivity : Activity() {
                     "ifMatch" -> ifMatchProbe()
                     "deleteViaOps" -> deleteViaOps()
                     "prepLocalAlbum" -> prepLocalAlbum()
+                    "fixVerify" -> fixVerify()
                     "accountShard" -> accountShardProbe()
                     "dumpOne" -> dumpOneAlbum()
                     "tagLocal" -> tagLocal()
@@ -444,6 +445,117 @@ class CloudSyncProbeActivity : Activity() {
     }
 
     /** 跑**真实的**生产 reconcile（`MediaSyncReconciler.runOnce`），供端到端验证 P0-1/3/5/8。 */
+    /**
+     * 四个 bug 的端到端验收（debug-only，全自动，跑完清理自己的测试相册）。
+     *
+     * 覆盖三条可在单机判定的链路：
+     * A) 本地优先：云端 createdDateTime 故意设成**未来**（模拟"错误上传时间比本地新"）→ rebuild →
+     *    reconcile 必须**不下载覆盖**本地（文件字节 md5 不变）。
+     * B) 日期保真：云端图 createdDateTime 设成已知时刻 → 下载 → 读回通知本地实际时间 == 期望（EXIF/mtime）。
+     * C) 接入进度持久化 + 取消：写 pendingAttach → 重启判据（isCloudLinked 仍真、pending 可见）→
+     *    reconcile **跳过**该相册（不自动续传）。
+     */
+    private suspend fun fixVerify() {
+        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
+            Log.e(TAG, "[RESULT] fixVerify=FAIL 未登录"); return
+        }
+        val album = "FixVerify"
+        val root = SyncRoot.ROOT_NAME
+        val dir = java.io.File(
+            com.example.yumoflatimagemanager.media.FileOperationManager.getAlbumPhysicalPath(this, album, false)
+        ).apply { mkdirs() }
+        val name = "fv.png"
+        val f = java.io.File(dir, name)
+
+        // ---- 准备：一张本地真 PNG（mtime=2020-05-05） ----
+        val localPng = tinyPng(7)
+        f.writeBytes(localPng)
+        java.io.File(dir, ".nomedia").delete() // 公开相册
+        val localMtime = java.time.Instant.parse("2020-05-05T00:00:00Z").toEpochMilli()
+        com.example.yumoflatimagemanager.media.TimeMetadataUpdater.alignModifyTime(this, android.net.Uri.fromFile(f), localMtime)
+        val localMd5Before = md5(f)
+        Log.i(TAG, "[RESULT] fixVerify prep local=$localMd5Before localMtime=${f.lastModified()}")
+
+        // ---- 上传到云端（正式相册目录，测后 cleanAlbum）+ createdDateTime=未来 ----
+        GraphClientManager.ensureFolder(token, "", root)
+        GraphClientManager.ensureFolder(token, root, "album")
+        GraphClientManager.ensureFolder(token, "$root/album", album)
+        val up = GraphClientManager.uploadSmallFile(token, "$root/album/$album/$name", localPng)
+        val id = (up as? GraphResult.Ok)?.value?.id
+        if (id == null) { Log.e(TAG, "[RESULT] fixVerify=FAIL 上传失败"); return }
+        // 未来时间：2027-01-01（远大于本地 2020）→ 老逻辑会判"云端更新→下载覆盖本地"
+        val futureIso = "2027-01-01T00:00:00Z"
+        raw("PATCH", "https://graph.microsoft.com/v1.0/me/drive/items/$id", token,
+            """{"fileSystemInfo":{"createdDateTime":"$futureIso"}}""")
+
+        // ---- A) 本地优先：rebuild → reconcile 必须不覆盖本地 ----
+        com.example.yumoflatimagemanager.sync.media.MediaCloudInventory.refresh(this)
+        val mcm = com.example.yumoflatimagemanager.media.MediaContentManager(this)
+        mcm.loadAllMedia()
+        val r = com.example.yumoflatimagemanager.sync.media.MediaSyncReconciler(this, mcm).runOnce(mcm.allImages)
+        val localMd5After = md5(f)
+        val unchanged = localMd5Before == localMd5After
+        Log.i(TAG, "[RESULT] fixVerify A 本地优先 downloaded=${r.second} md5Before=$localMd5Before md5After=$localMd5After PASS=${r.second == 0 && unchanged}")
+
+        // ---- B) 下载日期保真：删本地 → 设 createdDateTime=已知 → 下载 → 时间应为已知值 ----
+        f.delete()
+        val knownIso = "2019-06-15T08:30:00Z"
+        val knownMs = java.time.Instant.parse(knownIso).toEpochMilli()
+        val (pc, pb) = raw("PATCH", "https://graph.microsoft.com/v1.0/me/drive/items/$id", token,
+            """{"fileSystemInfo":{"createdDateTime":"$knownIso"}}""")
+        Log.i(TAG, "[STAGE] fixVerify B patchCreated code=$pc body=${pb.take(200)}")
+        // 固定该相册，云端独有图才允许自动下拉（与用户点"固定到设备"同语义）
+        com.example.yumoflatimagemanager.data.ConfigManager.updateMediaSyncState {
+            it.localCloudState[album] = "PINNED"
+        }
+        com.example.yumoflatimagemanager.sync.media.MediaCloudInventory.refresh(this)
+        runCatching {
+            val cimg = com.example.yumoflatimagemanager.data.ConfigManager.readMediaSyncState()
+                .albums.values.firstOrNull { it.name == album }?.images?.firstOrNull { it.name == name }
+            Log.i(TAG, "[STAGE] fixVerify B cached captureMillis=${cimg?.captureMillis} trusted=${cimg?.captureTrusted}")
+        }
+        val mcm2 = com.example.yumoflatimagemanager.media.MediaContentManager(this)
+        mcm2.loadAllMedia()
+        // 该图无 EXIF（纯色 PNG）→ 应写回 createdDateTime 的 mtime
+        val r2 = com.example.yumoflatimagemanager.sync.media.MediaSyncReconciler(this, mcm2).runOnce(mcm2.allImages)
+        val gotMs = if (f.exists()) f.lastModified() else -1L
+        // PNG 支持 EXIF 写入；无 EXIF 时走 mtime 对齐，允许 1s 误差
+        val dateOk = f.exists() && kotlin.math.abs(gotMs - knownMs) < 2000
+        Log.i(TAG, "[RESULT] fixVerify B 日期保真 downloaded=${r2.second} exist=${f.exists()} gotMs=$gotMs knownMs=$knownMs PASS=$dateOk")
+
+        // ---- C) 接入进度持久化 + reconcile 跳过 ----
+        com.example.yumoflatimagemanager.data.ConfigManager.markAttachUploading(album, total = 3, done = 1)
+        val pendingVisible = com.example.yumoflatimagemanager.data.ConfigManager.readPendingAttach().containsKey(album)
+        val st = com.example.yumoflatimagemanager.data.ConfigManager.readMediaSyncState()
+        val pendingInShard = st.pendingAttach.containsKey(album)
+        // reconcile 读 pendingAttach → 应跳过该相册（不产出下载/上传）
+        f.delete() // 本地删掉，若不跳过会被判"仅云端有"
+        val mcm3 = com.example.yumoflatimagemanager.media.MediaContentManager(this)
+        mcm3.loadAllMedia()
+        com.example.yumoflatimagemanager.data.ConfigManager.updateMediaSyncState { it.localCloudState[album] = "PINNED" }
+        val r3 = com.example.yumoflatimagemanager.sync.media.MediaSyncReconciler(this, mcm3).runOnce(mcm3.allImages)
+        val skipped = r3.second == 0 && !f.exists()
+        Log.i(TAG, "[RESULT] fixVerify C pending可见=$pendingVisible 在分片=$pendingInShard reconcile下载=${r3.second} PASS=${pendingVisible && pendingInShard && skipped}")
+        // 归一化后应 PAUSED
+        com.example.yumoflatimagemanager.data.ConfigManager.normalizeStaleAttachPhases()
+        val phase = com.example.yumoflatimagemanager.data.ConfigManager.readPendingAttach()[album]?.phase
+        Log.i(TAG, "[RESULT] fixVerify C2 归一化后 phase=$phase PASS=${phase == "PAUSED"}")
+
+        // ---- 清理：删云端目录 + 本地目录 + pending ----
+        GraphClientManager.deleteItem(token, listByName(token, "$root/album", album) ?: "")
+        dir.listFiles()?.forEach { it.delete() }
+        dir.delete()
+        com.example.yumoflatimagemanager.data.ConfigManager.updateMediaSyncState {
+            it.pendingAttach.remove(album)
+            it.localCloudState.remove(album)
+        }
+        Log.i(TAG, "[RESULT] fixVerify done（已清理 $album）")
+    }
+
+    private fun md5(f: java.io.File): String =
+        java.security.MessageDigest.getInstance("MD5").digest(f.readBytes())
+            .joinToString("") { "%02x".format(it) }
+
     private suspend fun reconcile() {
         val mcm = com.example.yumoflatimagemanager.media.MediaContentManager(this)
         mcm.loadAllMedia()

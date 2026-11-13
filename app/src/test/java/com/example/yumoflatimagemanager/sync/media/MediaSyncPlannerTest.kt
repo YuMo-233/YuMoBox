@@ -86,12 +86,40 @@ class MediaSyncPlannerTest {
     }
 
     @Test
-    fun `冲突云端较新则下拉`() {
+    fun `冲突云端较新也绝不下拉覆盖本地（本地优先）`() {
+        // 真机 bug：云端时间常是错误的上传时间，按"时间新者赢"会覆盖本地好图 → 改成本地优先。
         val plan = MediaSyncPlanner.plan(
             local = mapOf("c.jpg" to 300L),
             remote = mapOf("c.jpg" to cached("c.jpg", 400L)),
             albumReleased = false,
             autoDownloadCloudOnly = false
+        )
+        assertTrue("两边都有时绝不下拉覆盖本地", plan.none { it is MediaSyncPlanner.Plan.Download })
+        assertTrue(plan.isEmpty())
+    }
+
+    @Test
+    fun `磁盘有但MediaStore未收录则既不下拉也不上传`() {
+        // 刚下载/私密/改名相册里的图，MediaStore 快照看不到；靠磁盘真值抑制误下载。
+        val plan = MediaSyncPlanner.plan(
+            local = emptyMap(),
+            remote = mapOf("x.jpg" to cached("x.jpg", 900L)),
+            albumReleased = false,
+            autoDownloadCloudOnly = true, // 即使开了自动下载
+            localOnDiskNames = setOf("x.jpg")
+        )
+        assertTrue("磁盘已有 → 不下载", plan.none { it is MediaSyncPlanner.Plan.Download })
+        assertTrue("也不上传（避免重复）", plan.none { it is MediaSyncPlanner.Plan.Upload })
+    }
+
+    @Test
+    fun `仅云端有且磁盘也没有才下载`() {
+        val plan = MediaSyncPlanner.plan(
+            local = emptyMap(),
+            remote = mapOf("y.jpg" to cached("y.jpg", 900L)),
+            albumReleased = false,
+            autoDownloadCloudOnly = true,
+            localOnDiskNames = emptySet()
         )
         assertEquals(1, plan.size)
         assertTrue(plan[0] is MediaSyncPlanner.Plan.Download)

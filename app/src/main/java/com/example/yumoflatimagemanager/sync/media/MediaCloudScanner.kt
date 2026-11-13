@@ -56,7 +56,11 @@ object MediaCloudScanner {
                     name = item.name ?: id,
                     size = item.size ?: 0,
                     eTag = item.eTag ?: "",
-                    captureMillis = captureMillisOf(item)
+                    captureMillis = captureMillisOf(item),
+                    // 可信 = 真命中了 createdDateTime；回退到 lastModifiedDateTime 的只是占位排序值。
+                    captureTrusted = item.fileSystemInfo?.createdDateTime?.let {
+                        runCatching { Instant.parse(it) }.isSuccess
+                    } == true
                 ).apply {
                     isVideo = item.file?.mimeType?.startsWith("video/") == true
                 }
@@ -212,7 +216,10 @@ object MediaCloudScanner {
                 name = item.name ?: id,
                 size = item.size ?: 0,
                 eTag = item.eTag ?: "",
-                captureMillis = captureMillisOf(item)
+                captureMillis = captureMillisOf(item),
+                captureTrusted = item.fileSystemInfo?.createdDateTime?.let {
+                    runCatching { Instant.parse(it) }.isSuccess
+                } == true
             ).apply { isVideo = item.file?.mimeType?.startsWith("video/") == true }
             val idx = images.indexOfFirst { it.remoteId == id }
             if (idx >= 0) images[idx] = cached else images.add(cached)

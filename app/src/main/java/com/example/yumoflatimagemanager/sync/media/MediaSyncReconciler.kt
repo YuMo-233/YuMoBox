@@ -85,9 +85,17 @@ class MediaSyncReconciler(
                 .mapValues { (_, loc) -> CloudTagLinker.pathKeyOf(context, loc) }
             val keyToRemote = locationByRemote.entries.associate { (rid, key) -> key to rid }
 
+            // 未完成接入的相册：**跳过**（用户决策：被杀等同取消，不自动续传）。
+            // 若不跳过，Worker 每 15 分钟会因"云端已有同名目录"判成已接入而自动补传，违背用户意图。
+            val pendingAttachNames = state.pendingAttach.keys.toSet()
+
             // 只处理已接入相册（缓存里的云端相册）。相册外层保持串行（各相册独立 plan，且要读同一 state）。
             for (cached in state.albums.values.toList()) {
                 val albumName = cached.name
+                if (albumName in pendingAttachNames) {
+                    Log.i(TAG, "跳过未完成接入的相册：$albumName（等用户继续接入）")
+                    continue
+                }
                 val remoteByName = cached.images.associateBy { it.name }
                 // 意图键（PINNED/RELEASED）统一用**相册名**：写侧（MediaCloudActions）本地相册
                 // cloudDriveId==null 时键=相册名，读侧若用 driveId 则永不相等 → 释放被回拉、固定不回拉
@@ -112,7 +120,8 @@ class MediaSyncReconciler(
                     // 相册被固定，或本机"自动下载云端独有的图"开启时才自动下拉
                     autoDownloadCloudOnly = pinned || config.autoDownloadCloudOnly,
                     localRemoteIds = localRemoteIds,
-                    remoteAuthoritative = remoteAuthoritative
+                    remoteAuthoritative = remoteAuthoritative,
+                    localOnDiskNames = localFileNamesOnDisk(albumName)
                 )
 
                 // 相册内动作并行（下载/上传互相独立）。计数用原子量，落点收集到共享 map。
@@ -135,10 +144,12 @@ class MediaSyncReconciler(
                             }
                         }
                         is MediaSyncPlanner.Plan.Download -> {
-                            val remoteSize = remoteByName[action.name]?.size ?: 0L
+                            val cachedImg = remoteByName[action.name]
+                            val remoteSize = cachedImg?.size ?: 0L
                             if (downloadOne(
                                     token, albumName, action.name, action.remoteId,
-                                    action.remoteCaptureMillis, remoteSize, locations
+                                    action.remoteCaptureMillis, cachedImg?.captureTrusted == true,
+                                    remoteSize, locations
                                 )
                             ) {
                                 down.incrementAndGet()
@@ -229,6 +240,27 @@ class MediaSyncReconciler(
         }
     }
 
+    /**
+     * 本地磁盘上该相册目录里实际存在的文件名（用于抑制"仅云端有→下载"的误判）。
+     * **只读探测**：私密用 [SecureModeManager.resolvePrivateAlbumDir]（**不用 ensure，避免误建空目录**），
+     * 公开用相册物理路径；目录不存在返回空集。排除 `.nomedia`。
+     */
+    private fun localFileNamesOnDisk(albumName: String): Set<String> {
+        val isPrivate = SecureModeManager.isAlbumPrivate(context, albumName)
+        val dir = if (isPrivate) {
+            SecureModeManager.resolvePrivateAlbumDir(context, albumName)
+        } else {
+            File(FileOperationManager.getAlbumPhysicalPath(context, albumName, false))
+        }
+        if (!dir.isDirectory) return emptySet()
+        return dir.listFiles()
+            ?.asSequence()
+            ?.filter { it.isFile && it.name != ".nomedia" }
+            ?.map { it.name }
+            ?.toSet()
+            ?: emptySet()
+    }
+
     /** 取某本地图片已上云的 remoteId：优先图自带 remoteId，否则用落点表按磁盘路径反查。 */
     private fun imgRemoteId(img: ImageItem, keyToRemote: Map<String, String>): String? {
         img.remoteId?.let { return it }
@@ -282,15 +314,16 @@ class MediaSyncReconciler(
             }
         }
         if (changed.isNotEmpty()) {
-            val st = ConfigManager.readMediaSyncState()
-            changed.keys.forEach { st.pendingRenames.remove(it) }
-            ConfigManager.writeMediaSyncState(st)
+            // 事务写：只清已处理的 pendingRenames，不覆盖别的写方。
+            ConfigManager.updateMediaSyncState { st ->
+                changed.keys.forEach { st.pendingRenames.remove(it) }
+            }
         }
     }
 
     private suspend fun downloadOne(
         token: String, albumName: String, name: String, remoteId: String,
-        captureMillis: Long, remoteSize: Long,
+        captureMillis: Long, captureTrusted: Boolean, remoteSize: Long,
         locations: MutableMap<String, String>
     ): Boolean {
         // 私密相册的云图必须落 `.名` 目录（含 `.nomedia`）。写死 isPrivate=false 时会落 `Pictures/名`
@@ -302,11 +335,14 @@ class MediaSyncReconciler(
             File(FileOperationManager.getAlbumPhysicalPath(context, albumName, false)).apply { mkdirs() }
         }
         val sink = File(albumDir, name)
+        // **本地已有真实文件则跳过**：绝不覆盖（用户决策：本地优先）。0 字节视为需要重下的半截文件。
+        if (sink.exists() && sink.length() > 0) {
+            locations[remoteId] = Uri.fromFile(sink).toString()
+            return false
+        }
         return when (val dl = GraphClientManager.downloadFile(token, remoteId, sink)) {
             is GraphResult.Ok -> {
-                if (captureMillis > 0) {
-                    TimeMetadataUpdater.updateTakenTimeWithExif(context, Uri.fromFile(sink), captureMillis)
-                }
+                TimeMetadataUpdater.finalizeDownloadedTime(context, sink, captureMillis, captureTrusted)
                 // **不在此登记 cloudId 槽**（同上传）：文件在本地靠 path 命中。
                 // 记录"已下载到本机"（downloadedIds + 落点）：刷新云清单时跳过云占位，避免同图重复显示。
                 // 收集到共享 map，由调用方在相册处理完后一次批量写盘。

@@ -562,10 +562,15 @@ class MainViewModel private constructor(
     val cloudDownloads get() = cloudOrchestrator.cloudDownloads
     val cloudDownloadingIds: StateFlow<Set<String>> get() = cloudOrchestrator.cloudDownloadingIds
     val cloudAttachProgress get() = cloudOrchestrator.cloudAttachProgress
+    val cloudPendingAttach: StateFlow<Map<String, com.example.yumoflatimagemanager.data.PendingAttach>>
+        get() = cloudOrchestrator.cloudPendingAttach
     val cloudAlbumStateFlow: StateFlow<Map<String, String>> get() = cloudOrchestrator.cloudAlbumStateFlow
 
     /** 启动时同步一次云意图状态（角标首帧就有值）。 */
     internal fun refreshCloudAlbumState() = cloudOrchestrator.refreshCloudAlbumState()
+
+    /** 启动时同步一次未完成接入进度（让"继续接入"按钮首帧就有值）。 */
+    internal fun refreshCloudPendingAttach() = cloudOrchestrator.refreshCloudPendingAttach()
 
     fun downloadSelectedCloudImages(orderedItems: List<ImageItem>) =
         cloudOrchestrator.downloadSelectedCloudImages(orderedItems)
@@ -589,6 +594,7 @@ class MainViewModel private constructor(
     ) = cloudOrchestrator.openCloudImage(image, onThumb, onFull, wantFull)
     fun refreshCloudMedia() = cloudOrchestrator.refreshCloudMedia()
     fun attachSelectedAlbumsToCloud() = cloudOrchestrator.attachSelectedAlbumsToCloud()
+    fun cancelSelectedAlbumsAttach() = cloudOrchestrator.cancelSelectedAlbumsAttach()
     fun detachSelectedAlbumsFromCloud() = cloudOrchestrator.detachSelectedAlbumsFromCloud()
 
     // ==================== 标签排序/分组（委托到 tagSortOps，见 ADR 0022） ====================

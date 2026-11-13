@@ -29,7 +29,15 @@ data class CachedCloudImage(
      * （上传时写入，见 ADR 0031）。用于网格排序与下载后保序写回。
      * 缺失（上传时未写）时回退到 `lastModifiedDateTime`。
      */
-    var captureMillis: Long = 0
+    var captureMillis: Long = 0,
+    /**
+     * `captureMillis` 是否**可信**（真来自 `createdDateTime`）。
+     *
+     * true = 云端确实记着拍摄时间；false = 命中的是 `lastModifiedDateTime`（OneDrive 上传时刻），
+     * 只是"占位排序值"，**绝不可拿去覆盖下载文件的 EXIF**，否则就把上传时间写成了拍摄时间
+     * （真机 bug：下载后日期变上传时间）。默认 false（保守，旧缓存不会被误信）。
+     */
+    var captureTrusted: Boolean = false
 ) {
     /** 是否视频（按 MIME 判定，mimeType 以 video/ 开头）。P3 起云端视频可在线流播。 */
     var isVideo: Boolean = false
@@ -94,8 +102,36 @@ data class MediaSyncStateFile(
      * 待处理的云端目录改名：driveId → 旧名。delta 发现同 id 换名时落此值，
      * reconcile 下一轮让本地目录跟随改名后清除（审查 P0-6）。空 map 表示无挂起改名。
      */
-    var pendingRenames: MutableMap<String, String> = mutableMapOf()
+    var pendingRenames: MutableMap<String, String> = mutableMapOf(),
+    /**
+     * 未完成的接入进度：相册名 → 进度。**存在理由（真机 bug）**：接入原本全程只在内存里跑，
+     * 传一半被杀进程后没有任何痕迹，重启时"云端有同名目录"就被判为"已接入成功"，
+     * 既不续传也看不出没传完。落盘后 UI 能显示"继续接入 X/Y"，且 reconcile 会跳过这些相册
+     * （用户决策：被杀等同取消，不自动续传）。每设备 + 每账号，与 [localCloudState] 同性质，不入上传白名单。
+     */
+    var pendingAttach: MutableMap<String, PendingAttach> = mutableMapOf()
 )
+
+/**
+ * 一个相册的接入进度（持久化）。
+ *
+ * phase 只有两种：UPLOADING（正在传，进程内有效）/ PAUSED（未完成，等用户继续）。
+ * 完成的相册直接从 map 里删除，不留 DONE 态。进程被杀遗留的 UPLOADING 在启动时归一为 PAUSED。
+ */
+@JsonClass(generateAdapter = true)
+data class PendingAttach(
+    var phase: String = PHASE_PAUSED,
+    /** 相册总张数。 */
+    var total: Int = 0,
+    /** 已处理张数（含上传成功与"云端已有→跳过"）。 */
+    var done: Int = 0,
+    var updatedAt: Long = 0
+) {
+    companion object {
+        const val PHASE_UPLOADING = "UPLOADING"
+        const val PHASE_PAUSED = "PAUSED"
+    }
+}
 
 /** 媒体同步的开关配置（持久化到 `media_sync.json`，不进上传白名单）。 */
 @JsonClass(generateAdapter = true)

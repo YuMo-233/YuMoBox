@@ -80,11 +80,13 @@ class MediaCloudActions(
                 if (deleteLocal(img)) deleted++
             }
 
-            remoteIdsToClear.forEach {
-                state.downloadedIds.remove(it)
-                state.downloadedLocations.remove(it)
+            // 事务写：只清本批 remoteId 的落点，不覆盖别的写方。
+            ConfigManager.updateMediaSyncState { st ->
+                remoteIdsToClear.forEach {
+                    st.downloadedIds.remove(it)
+                    st.downloadedLocations.remove(it)
+                }
             }
-            ConfigManager.writeMediaSyncState(state)
             withContext(Dispatchers.Main) {
                 // 同 releaseSpace：立即从内存摘掉刚释放的图，避免 applyCached 的 localKeys
                 // 仍认为本地有而过滤掉云占位（释放后图片暂时消失、需手动刷新）。
@@ -123,12 +125,14 @@ class MediaCloudActions(
                 if (deleteLocal(img)) deleted++
             }
 
-            remoteIdsToClear.forEach {
-                state.downloadedIds.remove(it)
-                state.downloadedLocations.remove(it)
+            // 事务写：清落点 + 记 RELEASED，不覆盖别的写方。
+            ConfigManager.updateMediaSyncState { st ->
+                remoteIdsToClear.forEach {
+                    st.downloadedIds.remove(it)
+                    st.downloadedLocations.remove(it)
+                }
+                st.localCloudState[album.name] = STATE_RELEASED
             }
-            state.localCloudState[album.name] = STATE_RELEASED
-            ConfigManager.writeMediaSyncState(state)
 
             withContext(Dispatchers.Main) {
                 // **立即从内存移除刚释放的图**：删文件走的是 File/ContentResolver.delete，不触发
@@ -154,10 +158,8 @@ class MediaCloudActions(
      */
     fun unpinAlbum(album: Album, onDone: () -> Unit) {
         scope.launch(Dispatchers.IO) {
-            val state = ConfigManager.readMediaSyncState()
             val key = album.name
-            state.localCloudState.remove(key)
-            ConfigManager.writeMediaSyncState(state)
+            ConfigManager.updateMediaSyncState { st -> st.localCloudState.remove(key) }
             withContext(Dispatchers.Main) {
                 AppMessageBus.show("已取消固定（本地文件保留）")
                 onDone()
@@ -176,10 +178,9 @@ class MediaCloudActions(
                 return@launch
             }
             // 1) 标记 PINNED（reconcile 读它决定回拉）。键=相册名（与读侧统一，见 P0-3）。
-            val state = ConfigManager.readMediaSyncState()
             val key = album.name
-            state.localCloudState[key] = STATE_PINNED
-            ConfigManager.writeMediaSyncState(state)
+            ConfigManager.updateMediaSyncState { st -> st.localCloudState[key] = STATE_PINNED }
+            val state = ConfigManager.readMediaSyncState()
             // 写盘后立即回调（下载开始前）→ UI 按钮当场变"取消固定"，不必等整册下载完。
             withContext(Dispatchers.Main) { onPinned() }
 
@@ -203,13 +204,13 @@ class MediaCloudActions(
                 val removedIds = java.util.concurrent.ConcurrentLinkedQueue<String>()
                 cached.images.forEachConcurrent(com.example.yumoflatimagemanager.sync.SyncConcurrency.MEDIA_DOWNLOAD) { img ->
                     val sink = File(dir, img.name)
-                    if (sink.exists()) { ok.incrementAndGet(); return@forEachConcurrent }
+                    // 本地已有真实文件（>0 字节）→ 跳过，绝不覆盖（本地优先）。0 字节视为需重下的半截。
+                    if (sink.exists() && sink.length() > 0) { ok.incrementAndGet(); return@forEachConcurrent }
                     if (GraphClientManager.downloadFile(token, img.remoteId, sink) is GraphResult.Ok) {
-                        if (img.captureMillis > 0) {
-                            TimeMetadataUpdater.updateTakenTimeWithExif(
-                                context, android.net.Uri.fromFile(sink), img.captureMillis
-                            )
-                        }
+                        // 文件自带 EXIF → 只对齐 mtime；否则用可信云端拍摄时间；绝不用上传时刻。
+                        TimeMetadataUpdater.finalizeDownloadedTime(
+                            context, sink, img.captureMillis, img.captureTrusted
+                        )
                         // **不在此登记 cloudId 槽**：固定=下载，文件落在本地靠 path 命中；
                         // 登记只在"释放空间"删文件前做。这里只记录落点。
                         // 记录"已下载到本机"（downloadedIds + 落点）：刷新云清单时跳过云占位
@@ -257,10 +258,11 @@ class MediaCloudActions(
             val driveId = album.cloudDriveId ?: findCloudFolderId(token, album.name)
             val ok = driveId != null && GraphClientManager.deleteItem(token, driveId) is GraphResult.Ok
             if (ok) {
-                val state = ConfigManager.readMediaSyncState()
-                state.localCloudState.remove(album.name) // 意图键=相册名（见 P0-3）
-                state.albums.remove(driveId)
-                ConfigManager.writeMediaSyncState(state)
+                ConfigManager.updateMediaSyncState { st ->
+                    st.localCloudState.remove(album.name) // 意图键=相册名（见 P0-3）
+                    st.albums.remove(driveId)
+                    st.pendingAttach.remove(album.name)   // 删云端备份 → 未完成接入一并清掉
+                }
             }
             withContext(Dispatchers.Main) {
                 AppMessageBus.show(if (ok) "已删除云端备份（本地保留）" else "删除云端失败")
@@ -313,12 +315,14 @@ class MediaCloudActions(
         val driveId = album.cloudDriveId ?: findCloudFolderId(token, album.name) ?: return@withContext false
         val ok = GraphClientManager.renameItem(token, driveId, newName) is GraphResult.Ok
         if (ok) {
-            val state = ConfigManager.readMediaSyncState()
-            state.albums[driveId]?.let { a -> a.name = newName }
-            // 意图标记（PINNED/RELEASED）键=相册名，改名后**迁移键**，否则固定/释放意图丢失
-            // （审查 P0-3 连带：键若留在旧名，reconcile 按新名读不到）。
-            state.localCloudState.remove(album.name)?.let { state.localCloudState[newName] = it }
-            ConfigManager.writeMediaSyncState(state)
+            ConfigManager.updateMediaSyncState { st ->
+                st.albums[driveId]?.let { a -> a.name = newName }
+                // 意图标记（PINNED/RELEASED）键=相册名，改名后**迁移键**，否则固定/释放意图丢失
+                // （审查 P0-3 连带：键若留在旧名，reconcile 按新名读不到）。
+                st.localCloudState.remove(album.name)?.let { st.localCloudState[newName] = it }
+                // 未完成接入的进度也按相册名寻址，同步迁移键（否则"继续接入"跟丢）。
+                st.pendingAttach.remove(album.name)?.let { st.pendingAttach[newName] = it }
+            }
         }
         Log.i(TAG, "云端改名：${album.name} → $newName ok=$ok")
         ok
@@ -333,10 +337,11 @@ class MediaCloudActions(
         val driveId = album.cloudDriveId ?: findCloudFolderId(token, album.name) ?: return@withContext false
         val ok = GraphClientManager.deleteItem(token, driveId) is GraphResult.Ok
         if (ok) {
-            val state = ConfigManager.readMediaSyncState()
-            state.localCloudState.remove(album.name) // 意图键=相册名（见 P0-3）
-            state.albums.remove(driveId)
-            ConfigManager.writeMediaSyncState(state)
+            ConfigManager.updateMediaSyncState { st ->
+                st.localCloudState.remove(album.name) // 意图键=相册名（见 P0-3）
+                st.albums.remove(driveId)
+                st.pendingAttach.remove(album.name)   // 删云端备份 → 未完成接入一并清掉
+            }
         }
         Log.i(TAG, "删除（含云端）：相册=${album.name} ok=$ok")
         ok

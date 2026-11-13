@@ -19,16 +19,31 @@ data class AttachProgress(val done: Int, val total: Int)
 /** 一批下载（一次用户点击产生的目标集合）的进度。 */
 data class DownloadBatch(val targets: Set<String>, val done: Int, val total: Int)
 
-/** 供 UI 直接消费的忙态视图。 */
-data class BusyUi(val busy: Boolean, val done: Int, val total: Int, val enabled: Boolean)
+/**
+ * 供 UI 直接消费的忙态视图。
+ * @param cancelMode 忙态按钮点下去是"取消"而非"再次发起"（接入中=可取消）。
+ */
+data class BusyUi(
+    val busy: Boolean,
+    val done: Int,
+    val total: Int,
+    val enabled: Boolean,
+    val cancelMode: Boolean = false
+)
 
-/** 相册的稳定身份键：已接入用 cloudDriveId，否则用名字（与相册卡片角标口径一致）。 */
-fun albumKeyOf(album: Album): String = album.cloudDriveId ?: album.name
+/**
+ * 相册的稳定身份键。**统一用相册名**：接入进度表、意图键（PINNED/RELEASED）都以相册名为 key。
+ * 此前用 `cloudDriveId ?: name`，已吸收 driveId 的相册与进度表的 key 对不上 → 接入中按钮显示不出进度
+ * （真机缺陷）。角标/下载忙态不依赖此函数（下载用 remoteId 集合）。
+ */
+fun albumKeyOf(album: Album): String = album.name
 
 /**
  * 选中相册的接入忙态。
  * @param progress 正在接入的相册 key → 进度
  * @param selectedKeys 当前选中相册的 key 集合
+ *
+ * **接入中按钮可点**（enabled=true, cancelMode=true）：点它就是"取消接入 X/Y"，用于打断上传。
  */
 fun attachUiFor(progress: Map<String, AttachProgress>, selectedKeys: Collection<String>): BusyUi {
     val hits = selectedKeys.filter { it in progress }
@@ -37,7 +52,27 @@ fun attachUiFor(progress: Map<String, AttachProgress>, selectedKeys: Collection<
         busy = true,
         done = hits.sumOf { progress.getValue(it).done },
         total = hits.sumOf { progress.getValue(it).total },
-        enabled = false
+        enabled = true,
+        cancelMode = true
+    )
+}
+
+/**
+ * 选中相册的"未完成接入"视图（用于按钮显示"继续接入 X/Y"）。
+ * @return null = 选中相册没有未完成接入
+ */
+fun pendingAttachUiFor(
+    pending: Map<String, com.example.yumoflatimagemanager.data.PendingAttach>,
+    selectedNames: Collection<String>
+): BusyUi? {
+    val hits = selectedNames.mapNotNull { pending[it] }
+    if (hits.isEmpty()) return null
+    return BusyUi(
+        busy = false,
+        done = hits.sumOf { it.done },
+        total = hits.sumOf { it.total },
+        enabled = true,
+        cancelMode = false
     )
 }
 

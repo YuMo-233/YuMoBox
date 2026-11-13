@@ -20,23 +20,51 @@ class CloudBusyStateTest {
     }
 
     @Test
-    fun `接入 A 时选中 A 忙 显示 A 的进度并禁用`() {
+    fun `接入 A 时选中 A 忙 显示 A 的进度且可点取消`() {
         val progress = mapOf("A" to AttachProgress(done = 3, total = 10))
         val ui = attachUiFor(progress, selectedKeys = listOf("A"))
         assertThat(ui.busy).isTrue()
-        assertThat(ui.enabled).isFalse()
+        // 接入中按钮可点，且是"取消"语义（不再是禁用）。
+        assertThat(ui.enabled).isTrue()
+        assertThat(ui.cancelMode).isTrue()
         assertThat(ui.done).isEqualTo(3)
         assertThat(ui.total).isEqualTo(10)
     }
 
     @Test
-    fun `选中 A 和 B 只有 A 在接入 A 忙 B 可点但整体禁用`() {
-        // A 在接入 → 该批不能重复发起（enabled=false），进度只算 A。
+    fun `选中 A 和 B 只有 A 在接入 A 忙 进度只算 A 且可取消`() {
         val progress = mapOf("A" to AttachProgress(done = 1, total = 5))
         val ui = attachUiFor(progress, selectedKeys = listOf("A", "B"))
         assertThat(ui.busy).isTrue()
-        assertThat(ui.enabled).isFalse()
+        assertThat(ui.enabled).isTrue()
+        assertThat(ui.cancelMode).isTrue()
         assertThat(ui.total).isEqualTo(5)
+    }
+
+    @Test
+    fun `未完成接入显示继续接入进度`() {
+        val pending = mapOf(
+            "A" to com.example.yumoflatimagemanager.data.PendingAttach(
+                phase = com.example.yumoflatimagemanager.data.PendingAttach.PHASE_PAUSED,
+                total = 20, done = 7
+            )
+        )
+        val ui = pendingAttachUiFor(pending, listOf("A"))
+        assertThat(ui).isNotNull()
+        assertThat(ui!!.busy).isFalse()
+        assertThat(ui.done).isEqualTo(7)
+        assertThat(ui.total).isEqualTo(20)
+        assertThat(pendingAttachUiFor(pending, listOf("B"))).isNull()
+    }
+
+    @Test
+    fun `相册 key 统一用相册名（带 driveId 也一样）`() {
+        val a = com.example.yumoflatimagemanager.data.Album(
+            id = "x", name = "xp", coverImage = 0, count = 0,
+            type = com.example.yumoflatimagemanager.data.AlbumType.CLOUD,
+            cloudDriveId = "drive_123"
+        )
+        assertThat(albumKeyOf(a)).isEqualTo("xp")
     }
 
     @Test

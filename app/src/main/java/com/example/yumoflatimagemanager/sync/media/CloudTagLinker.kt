@@ -130,12 +130,13 @@ object CloudTagLinker {
         withContext(Dispatchers.IO) {
             val valid = locations.filterKeys { it.isNotBlank() }
             if (valid.isEmpty()) return@withContext 0
-            val state = ConfigManager.readMediaSyncState()
-            for ((remoteId, uri) in valid) {
-                state.downloadedIds.add(remoteId)
-                state.downloadedLocations[remoteId] = uri
+            // 事务写：只改 downloadedIds/downloadedLocations，不覆盖别的写方（清单刷新/接入进度）。
+            ConfigManager.updateMediaSyncState { state ->
+                for ((remoteId, uri) in valid) {
+                    state.downloadedIds.add(remoteId)
+                    state.downloadedLocations[remoteId] = uri
+                }
             }
-            ConfigManager.writeMediaSyncState(state)
             valid.size
         }
 

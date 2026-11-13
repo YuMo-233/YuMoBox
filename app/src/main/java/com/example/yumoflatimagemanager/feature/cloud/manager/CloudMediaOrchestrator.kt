@@ -16,6 +16,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -66,6 +67,10 @@ class CloudMediaOrchestrator(
     private val detachAlbumRunner: suspend (Album) -> Boolean = { album ->
         mediaCloudActions.deleteCloudAlbumAwait(album)
     },
+    /** 取消在飞接入上传：默认走 [MediaCloudUploader.cancelAttach]，返回被取消的 Job 供 join。 */
+    private val cancelAttachRunner: (Collection<String>) -> List<kotlinx.coroutines.Job> = { names ->
+        mediaCloudUploader.cancelAttach(names)
+    },
     /**
      * 取消接入后清理选择态。默认与旧行为一致：清空选择并切一次选择模式。
      * 提成注入点后，单测可观察调用顺序（必须在删除之后）。
@@ -109,6 +114,22 @@ class CloudMediaOrchestrator(
 
     /** 接入进度：相册键 → 进度。空 = 空闲。UI 按「选中相册与这些 key 求交集」显示进度/禁用。 */
     val cloudAttachProgress get() = mediaCloudUploader.attachProgress
+
+    /**
+     * 未完成的接入进度（相册名 → PendingAttach），**可观察**。UI 据此显示"继续接入 X/Y"。
+     * 进程被杀后遗留 UPLOADING 在 [refreshCloudPendingAttach] 里归一为 PAUSED。
+     */
+    private val _cloudPendingAttach = MutableStateFlow<Map<String, com.example.yumoflatimagemanager.data.PendingAttach>>(emptyMap())
+    val cloudPendingAttach: StateFlow<Map<String, com.example.yumoflatimagemanager.data.PendingAttach>> = _cloudPendingAttach
+
+    /** 从磁盘读一次未完成接入进度并推给 UI（启动/接入/取消后调用）。 */
+    fun refreshCloudPendingAttach() {
+        scope.launch(Dispatchers.IO) {
+            runCatching { ConfigManager.normalizeStaleAttachPhases() }
+            val pending = runCatching { ConfigManager.readPendingAttach() }.getOrDefault(emptyMap())
+            _cloudPendingAttach.value = pending
+        }
+    }
 
     /**
      * 云相册意图状态（albumDriveId/相册名 → PINNED/RELEASED），**可观察**。
@@ -373,7 +394,30 @@ class CloudMediaOrchestrator(
             // 真机实测："接入成功但设置页/主页看不到"的直接原因）。
             scope.launch(Dispatchers.IO) {
                 cloudInventorySync()
+                refreshCloudPendingAttach()
                 withContext(Dispatchers.Main) { loadAlbumData() }
+            }
+        }
+    }
+
+    /**
+     * 取消选中相册**正在进行的接入上传**（打断上传；已上传的保留，可续传）。
+     * 与 [detachSelectedAlbumsFromCloud]（删云端目录）不同：这里不动云端已上传文件。
+     */
+    fun cancelSelectedAlbumsAttach() {
+        val names = selectedAlbumsProvider()
+            .filterNot { it.type == AlbumType.MAIN }
+            .map { it.name }
+        if (names.isEmpty()) return
+        val jobs = cancelAttachRunner(names)
+        scope.launch(Dispatchers.IO) {
+            runCatching { jobs.joinAll() } // 等 3 路在飞请求收尾（阻塞 IO 不响应取消，只能等其返回）
+            cloudInventorySync()
+            refreshCloudPendingAttach()
+            refreshCloudAlbumState()
+            withContext(Dispatchers.Main) {
+                notify("已取消接入（已上传的保留，可继续接入）")
+                loadAlbumData()
             }
         }
     }
@@ -392,15 +436,19 @@ class CloudMediaOrchestrator(
             return
         }
         scope.launch(Dispatchers.IO) {
+            // **先取消在飞接入**：否则上传器会把即将被删掉的云端目录又建回来。
+            val jobs = cancelAttachRunner(selected.map { it.name })
+            runCatching { jobs.joinAll() }
             var ok = 0
             for (album in selected) {
                 if (detachAlbumRunner(album)) ok++
             }
             // 删完刷新云端清单 + 本地列表，卡片会退回纯本地态
             cloudInventorySync()
+            refreshCloudPendingAttach()
             val done = ok
             withContext(Dispatchers.Main) {
-                notify(if (done > 0) "已取消接入 $done 个相册（本地保留）" else "取消接入失败")
+                notify(if (done > 0) "已删除 $done 个相册的云端备份（本地保留）" else "删除云端备份失败")
                 // 删除已完成，此刻才清理选择态（顺序固定，勿上移）
                 exitSelectionAfterDetach()
                 refreshCloudAlbumState()

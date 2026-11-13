@@ -217,7 +217,17 @@ object ConfigManager {
         return try {
             val adapter: JsonAdapter<T> = moshi.adapter(config::class.java as Class<T>)
             val jsonString = adapter.toJson(config)
-            FileOutputStream(configFile).bufferedWriter().use { it.write(jsonString) }
+            // 原子写：先写同目录 `.tmp` 再 rename 覆盖。
+            // 为什么（真机教训）：进程被杀/写入中断时，直接截断写会留下半截 JSON，
+            // 读取时解析失败 → 返回空 root → 云清单 + deltaLink + 接入进度**全部丢失**。
+            // rename 在 Linux 上原子，最坏保留旧文件，不会出现"半个文件"。
+            val tmp = File(configFile.parentFile, "${configFile.name}.tmp")
+            FileOutputStream(tmp).bufferedWriter().use { it.write(jsonString) }
+            if (!tmp.renameTo(configFile)) {
+                // 极少数文件系统 rename 失败：退回覆盖写（仍比丢数据好）
+                FileOutputStream(configFile).bufferedWriter().use { it.write(jsonString) }
+                tmp.delete()
+            }
             true
         } catch (e: IOException) {
             Log.e(TAG, "IO error writing config file $fileName: ${e.message}")
@@ -339,32 +349,129 @@ object ConfigManager {
      * 兼容旧单份文件：旧文件是扁平 `{albums,...}`，由 [readMediaSyncStateRoot] 自动迁移。
      */
     fun readMediaSyncState(): MediaSyncStateFile {
-        val root = readMediaSyncStateRoot()
-        val realId = com.example.yumoflatimagemanager.auth.MsalAuthManager.currentAccountIdSync()
-        // 认领 legacy 片：首次拿到真实账号 id 且该账号还没有自己的片 → 把旧单份数据迁给它。
-        if (realId != null && !root.accounts.containsKey(realId) &&
-            root.accounts.containsKey(LEGACY_ACCOUNT_ID)) {
-            val adopted = root.accounts.remove(LEGACY_ACCOUNT_ID) ?: MediaSyncStateFile()
-            root.accounts[realId] = adopted
-            root.currentAccountId = realId
-            runCatching { writeConfig(FILE_NAME_MEDIA_SYNC_STATE, root) }
-            Log.i(TAG, "媒体同步状态认领：legacy 片 → 账号 $realId")
-            return adopted
+        synchronized(mediaSyncStateLock) {
+            val root = readMediaSyncStateRoot()
+            val realId = com.example.yumoflatimagemanager.auth.MsalAuthManager.currentAccountIdSync()
+            // 认领 legacy 片：首次拿到真实账号 id 且该账号还没有自己的片 → 把旧单份数据迁给它。
+            if (realId != null && !root.accounts.containsKey(realId) &&
+                root.accounts.containsKey(LEGACY_ACCOUNT_ID)) {
+                val adopted = root.accounts.remove(LEGACY_ACCOUNT_ID) ?: MediaSyncStateFile()
+                root.accounts[realId] = adopted
+                root.currentAccountId = realId
+                runCatching { writeConfig(FILE_NAME_MEDIA_SYNC_STATE, root) }
+                Log.i(TAG, "媒体同步状态认领：legacy 片 → 账号 $realId")
+                return adopted
+            }
+            val id = realId ?: root.currentAccountId
+            return id?.let { root.accounts[it] } ?: MediaSyncStateFile()
         }
-        val id = realId ?: root.currentAccountId
-        return id?.let { root.accounts[it] } ?: MediaSyncStateFile()
     }
 
     /** 写入当前账号那一片（未登录且有最后活动账号时写回该账号，否则放弃写入）。 */
     fun writeMediaSyncState(state: MediaSyncStateFile): Boolean {
-        val root = readMediaSyncStateRoot()
-        val id = com.example.yumoflatimagemanager.auth.MsalAuthManager.currentAccountIdSync()
-            ?: root.currentAccountId
-            ?: return false
-        // 若当前账号是 legacy 哨兵且首次拿到真实 id，认领该片（迁移）
-        root.accounts[id] = state
-        root.currentAccountId = id
-        return writeConfig(FILE_NAME_MEDIA_SYNC_STATE, root)
+        synchronized(mediaSyncStateLock) {
+            val root = readMediaSyncStateRoot()
+            val id = com.example.yumoflatimagemanager.auth.MsalAuthManager.currentAccountIdSync()
+                ?: root.currentAccountId
+                ?: return false
+            // 若当前账号是 legacy 哨兵且首次拿到真实 id，认领该片（迁移）
+            root.accounts[id] = state
+            root.currentAccountId = id
+            return writeConfig(FILE_NAME_MEDIA_SYNC_STATE, root)
+        }
+    }
+
+    /** 媒体同步状态的进程内锁：所有"读整份 → 改字段 → 写整份"必须串行，否则互相覆盖丢数据。 */
+    private val mediaSyncStateLock = Any()
+
+    /**
+     * **字段级事务**更新当前账号的媒体同步状态。
+     *
+     * 为什么需要（真机教训）：上传器（长事务，持有一份旧快照）、云端清单刷新、落点登记、
+     * 改名跟随都会"读整份→写整份"。若各自拿旧快照写回，后写者会抹掉先写者刚改的字段
+     * （典型：接入进度被清单刷新覆盖 → 重启后又被当"已接入成功"）。
+     * 这里在锁内**重新读盘**最新分片，只让 [block] 改它负责的字段，再整份写回。
+     *
+     * @return 是否写入成功
+     */
+    fun updateMediaSyncState(block: (MediaSyncStateFile) -> Unit): Boolean {
+        synchronized(mediaSyncStateLock) {
+            val root = readMediaSyncStateRoot()
+            // 认领 legacy 片（与 readMediaSyncState 同策略），拿到当前账号分片
+            val realId = com.example.yumoflatimagemanager.auth.MsalAuthManager.currentAccountIdSync()
+            if (realId != null && !root.accounts.containsKey(realId) &&
+                root.accounts.containsKey(LEGACY_ACCOUNT_ID)
+            ) {
+                root.accounts[realId] = root.accounts.remove(LEGACY_ACCOUNT_ID) ?: MediaSyncStateFile()
+                root.currentAccountId = realId
+            }
+            val id = realId ?: root.currentAccountId ?: return false
+            val shard = root.accounts.getOrPut(id) { MediaSyncStateFile() }
+            block(shard)
+            root.currentAccountId = id
+            return writeConfig(FILE_NAME_MEDIA_SYNC_STATE, root)
+        }
+    }
+
+    // ==================== 接入进度（pendingAttach）便捷读写 ==================== //
+
+    /** 读当前账号未完成的接入进度（相册名 → 进度）。只读，不写入。 */
+    fun readPendingAttach(): Map<String, PendingAttach> =
+        readMediaSyncState().pendingAttach.toMap()
+
+    /** 标记某相册开始/继续接入（phase=UPLOADING）。 */
+    fun markAttachUploading(albumName: String, total: Int, done: Int = 0): Boolean =
+        updateMediaSyncState { st ->
+            st.pendingAttach[albumName] = PendingAttach(
+                phase = PendingAttach.PHASE_UPLOADING,
+                total = total,
+                done = done,
+                updatedAt = System.currentTimeMillis()
+            )
+        }
+
+    /** 更新某相册接入进度（已处理张数）。 */
+    fun updateAttachProgress(albumName: String, done: Int): Boolean =
+        updateMediaSyncState { st ->
+            val cur = st.pendingAttach[albumName] ?: PendingAttach(
+                phase = PendingAttach.PHASE_UPLOADING, total = done, done = 0
+            )
+            st.pendingAttach[albumName] = cur.copy(
+                phase = PendingAttach.PHASE_UPLOADING,
+                done = done,
+                updatedAt = System.currentTimeMillis()
+            )
+        }
+
+    /** 把某相册的接入标成暂停（取消/中断）：保留 done/total 供 UI 显示"继续接入 X/Y"。 */
+    fun pauseAttach(albumName: String, done: Int? = null): Boolean =
+        updateMediaSyncState { st ->
+            val cur = st.pendingAttach[albumName] ?: return@updateMediaSyncState
+            st.pendingAttach[albumName] = cur.copy(
+                phase = PendingAttach.PHASE_PAUSED,
+                done = done ?: cur.done,
+                updatedAt = System.currentTimeMillis()
+            )
+        }
+
+    /** 某相册接入已完成：从 pending 移除（不再显示"继续接入"）。 */
+    fun clearAttach(albumName: String): Boolean =
+        updateMediaSyncState { st -> st.pendingAttach.remove(albumName) }
+
+    /**
+     * 启动归一化：把遗留的 UPLOADING 一律改判为 PAUSED。
+     * 进程被杀时无法保证收尾代码执行，只要 phase 还停在 UPLOADING 就说明"上次没跑完"，
+     * 按用户决策等同于"取消"——不自动续传，等用户点"继续接入"。
+     */
+    fun normalizeStaleAttachPhases(): Boolean = updateMediaSyncState { st ->
+        var changed = false
+        st.pendingAttach.replaceAll { _, p ->
+            if (p.phase == PendingAttach.PHASE_UPLOADING) {
+                changed = true
+                p.copy(phase = PendingAttach.PHASE_PAUSED, updatedAt = System.currentTimeMillis())
+            } else p
+        }
+        if (!changed) { /* 仍需返回，写回等价内容无害 */ }
     }
 
     /** 读外层（分片根）。旧扁平文件自动迁移为 legacy 分片（见下）。 */

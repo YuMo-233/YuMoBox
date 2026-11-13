@@ -284,3 +284,31 @@ adb shell am start -n <pkg>/.CloudSyncProbeActivity --es mode dumpAlbums
 
 **唯一未覆盖**：真·两个**不同微软账号**的切换（需人工输第二个账号密码，黑名单）——但分片隔离机制
 已用等价注入实测（A 写 B 读不串）。
+
+### 3.9 真机四缺陷修复的专项验收（本地优先 / 日期保真 / 取消接入 / 续传）
+
+**问题**（用户真机反馈）：① 下载后图片日期变上传时间；② 本地已有图片时点"固定"仍下载并覆盖本地；
+③ 接入上传中无法取消；④ 传一半杀后台重开被当"接入成功"且不续传。
+
+**语义决策**：取消=保留已上传、可续传；本地优先**绝不下载覆盖**；被杀=等同取消（不自动续传，按钮显"继续接入 X/Y"）；已接入那个"取消接入"（删云端目录）改名"**删除云端备份**"。
+
+**全自动探针 `fixVerify`**（debug-only，一键串起三条可单机判定的链路）：
+```
+adb shell am start -n <debug pkg>/<debug pkg>.debug.CloudSyncProbeActivity --es mode fixVerify
+adb logcat -d -s CloudSyncProbe | grep fixVerify
+```
+跑完自清理测试相册 `FixVerify`。**2026-11-13 emulator-5554 实测：**
+- **A 本地优先**：云端 createdDateTime 设成 2027（模未来上传时间）→ rebuild → reconcile `downloaded=0`、本地文件 md5 前后一致 `PASS=true`（不覆盖本地）。
+- **B 日期保真**：云端 createdDateTime=`2019-06-15T08:30:00Z` → 删本地 → reconcile 下载 → 本地 mtime `1560587400000 == knownMs` `PASS=true`（精确到秒，非上传时刻）。
+- **C 续传不自动跑 + 进度持久化**：`markAttachUploading` → 分片内可见 → reconcile `downloaded=0`（跳过未完成接入相册，不自动续传）`PASS=true`；`normalizeStaleAttachPhases` 后 phase=`PAUSED` `PASS=true`。
+
+**注意（踩坑记录）**：`ExifInterface.saveAttributes()` 会重写文件、把 mtime 顶回"现在"，所以
+**必须先写 EXIF、后 `setLastModified`**；顺序写反日期写不进去（探针 B 曾因此 FAIL=true→false，已修）。
+单测 `FinalizeDownloadedTimeTest` 锁住此顺序与"文件自带 EXIF 优先"。
+
+**纯逻辑已由单测+变异覆盖**：`MediaSyncPlannerTest`（本地优先/磁盘抑制）、`CloudBusyStateTest`（忙时
+可取消 + `albumKeyOf=name`）、`ExifDateParseTest`、`MediaSyncStateTxTest`（字段级事务不覆盖 pending +
+启动归一化）、`FinalizeDownloadedTimeTest`。变异 target：`media_plan_local_first` / `cloud_busy` /
+`exif_date_parse` / `download_time_finalize` / `media_attach_tx` 均 100% 杀死。
+
+**未做**：真机"点取消后 3 路在飞上传收尾""杀进程后按钮态"需人工 UI 复跑（探针只覆盖数据层判据）。

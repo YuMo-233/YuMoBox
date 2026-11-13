@@ -361,6 +361,11 @@ fun AlbumsScreen(
                             attachProgress,
                             selectedAlbums.map { com.example.yumoflatimagemanager.sync.media.albumKeyOf(it) }
                         )
+                        // 未完成接入（被杀/取消后遗留）：按钮显示"继续接入 X/Y"。
+                        val pendingAttach by viewModel.cloudPendingAttach.collectAsState()
+                        val pendingUi = com.example.yumoflatimagemanager.sync.media.pendingAttachUiFor(
+                            pendingAttach, selectedAlbums.map { it.name }
+                        )
 
                         Row(
                             modifier = Modifier
@@ -369,24 +374,43 @@ fun AlbumsScreen(
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (anyLinked && !attachUi.busy) {
-                                SelectionActionButton(
+                            when {
+                                // 接入中：同一个按钮兼作"取消接入"（点了立即中止上传，已传的保留）。
+                                attachUi.busy -> SelectionActionButton(
                                     icon = Icons.Filled.CloudOff,
-                                    label = "取消接入",
+                                    label = "取消接入 ${attachUi.done}/${attachUi.total}",
+                                    compact = true,
+                                    enabled = true,
+                                    onClick = {
+                                        moreExpanded.value = false
+                                        viewModel.cancelSelectedAlbumsAttach()
+                                    }
+                                )
+                                // 未完成接入：显示"继续接入 X/Y"（用户点才续传，不自动跑）。
+                                pendingUi != null -> SelectionActionButton(
+                                    icon = Icons.Filled.CloudUpload,
+                                    label = "继续接入 ${pendingUi.done}/${pendingUi.total}",
+                                    compact = true,
+                                    enabled = true,
+                                    onClick = {
+                                        moreExpanded.value = false
+                                        viewModel.attachSelectedAlbumsToCloud()
+                                    }
+                                )
+                                // 已接入：删云端备份（原"取消接入"，改名避免与上面的"取消接入上传"混淆）。
+                                anyLinked -> SelectionActionButton(
+                                    icon = Icons.Filled.CloudOff,
+                                    label = "删除云端备份",
                                     compact = true,
                                     onClick = {
                                         moreExpanded.value = false
                                         viewModel.detachSelectedAlbumsFromCloud()
                                     }
                                 )
-                            } else {
-                                SelectionActionButton(
+                                else -> SelectionActionButton(
                                     icon = Icons.Filled.CloudUpload,
-                                    label = if (attachUi.busy) {
-                                        "接入中 ${attachUi.done}/${attachUi.total}"
-                                    } else "接入云端",
+                                    label = "接入云端",
                                     compact = true,
-                                    // 只对「正在接入的选中相册」禁用：其他相册仍可发起自己的接入（真机反馈）
                                     enabled = attachUi.enabled,
                                     onClick = {
                                         moreExpanded.value = false

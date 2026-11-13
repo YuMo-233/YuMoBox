@@ -10,8 +10,11 @@ import com.example.yumoflatimagemanager.graph.GraphResult
 import com.example.yumoflatimagemanager.sync.SyncConcurrency
 import com.example.yumoflatimagemanager.sync.forEachConcurrent
 import com.example.yumoflatimagemanager.utils.SyncRoot
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -47,6 +50,23 @@ class MediaCloudUploader(
     val attachProgress: kotlinx.coroutines.flow.StateFlow<Map<String, AttachProgress>> = _attachProgress
 
     /**
+     * 正在跑的接入 Job：相册名 → Job。用于"取消接入"（打断上传）。
+     * 此前 launch 的返回值被丢弃 → 没有任何手段叫停上传（真机 bug：接入中只能干等）。
+     */
+    private val attachJobs = ConcurrentHashMap<String, kotlinx.coroutines.Job>()
+
+    /**
+     * 取消若干相册的接入上传。已上传的**保留**（可续传）；已落盘的进度标为 PAUSED。
+     * @return 取消到的 Job 列表（调用方可 joinAll 等收尾）
+     */
+    fun cancelAttach(albumNames: Collection<String>): List<kotlinx.coroutines.Job> {
+        val jobs = albumNames.mapNotNull { name ->
+            attachJobs.remove(name)?.also { it.cancel() }
+        }
+        return jobs
+    }
+
+    /**
      * 接入若干本地相册（上传其全部图片）。
      * @param albums 相册名 → 其本地图片列表
      * @param onDone 完成后回调（刷新云清单/UI）
@@ -72,7 +92,9 @@ class MediaCloudUploader(
         if (hasPrivate) {
             AppMessageBus.show("注意：私密相册将明文上传到 OneDrive（云端可读），不做加密")
         }
-        scope.launch(Dispatchers.IO) {
+        // 先建 LAZY Job、按相册登记，再统一 start：保证 cancelAttach 一定能找到 Job（哪怕刚启动还没跑）。
+        lateinit var job: kotlinx.coroutines.Job
+        job = scope.launch(Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.LAZY) {
           try {
             val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
                 withContext(Dispatchers.Main) {
@@ -94,19 +116,37 @@ class MediaCloudUploader(
             val totalByAlbum = fresh.mapValues { it.value.size }
             fresh.keys.forEach { processedByAlbum[it] = AtomicInteger(0) }
             publishProgress(processedByAlbum, totalByAlbum)
+            // 落盘"接入中"（进度持久化）：保证被杀进程后重启能看到"继续接入"，而非被当成已接入成功。
+            fresh.keys.forEach { name ->
+                com.example.yumoflatimagemanager.data.ConfigManager.markAttachUploading(
+                    name, totalByAlbum[name] ?: 0, 0
+                )
+            }
 
             for ((albumName, images) in fresh) {
+                currentCoroutineContext().ensureActive()
                 val folderPath = "${SyncRoot.ROOT_NAME}/album/$albumName"
                 GraphClientManager.ensureFolder(token, "${SyncRoot.ROOT_NAME}/album", albumName)
                 // 云端已有文件名，用于跳过。并发下改并发集合 + add 原子去重（先到者才上传，避免重复）。
-                val existing = when (val r = GraphClientManager.listChildren(token, folderPath)) {
-                    is GraphResult.Ok -> ConcurrentHashMap.newKeySet<String>().apply { addAll(r.value.mapNotNull { it.name }) }
+                // 用 expanded 版拿 `fileSystemInfo.createdDateTime`：已存在文件若缺拍摄时间，需按本机补写
+                // （自愈历史数据/此前 PATCH 失败的图，否则下载回来日期会退成上传时间）。
+                val existingByName = java.util.concurrent.ConcurrentHashMap<String, com.example.yumoflatimagemanager.graph.DriveItemDto>()
+                val existing = when (val r = GraphClientManager.listChildrenExpanded(token, folderPath)) {
+                    is GraphResult.Ok -> ConcurrentHashMap.newKeySet<String>().apply {
+                        r.value.forEach { item ->
+                            item.name?.let { n ->
+                                add(n)
+                                existingByName[n] = item
+                            }
+                        }
+                    }
                     is GraphResult.Err -> ConcurrentHashMap.newKeySet()
                 }
                 // 本相册的「拍摄时间回写」攒批：id → createdDateTime。本相册上传完后一次 $batch 刷掉。
                 val capturePatch = ConcurrentHashMap<String, String>()
 
                 images.forEachConcurrent(SyncConcurrency.MEDIA_UPLOAD) { img ->
+                    currentCoroutineContext().ensureActive()
                     if (img.isCloudOnly) {
                         skipped.incrementAndGet()
                         bumpProgress(albumName, processedByAlbum, totalByAlbum)
@@ -115,6 +155,12 @@ class MediaCloudUploader(
                     val name = img.name ?: "img_${img.id}.jpg"
                     // 原子去重：add 成功才上传；已存在（含并发同名）则跳过。
                     if (!existing.add(name)) {
+                        // 已存在：若云端缺拍摄时间，按本机补写（不覆写已有值，避免脏数据反向传播）。
+                        val remoteDate = existingByName[name]?.fileSystemInfo?.createdDateTime
+                        val remoteId = existingByName[name]?.id
+                        if (remoteId != null && remoteDate.isNullOrBlank() && img.captureTime > 0) {
+                            capturePatch[remoteId] = GraphClientManager.mtimeMillisToIso(img.captureTime)
+                        }
                         skipped.incrementAndGet()
                         bumpProgress(albumName, processedByAlbum, totalByAlbum)
                         return@forEachConcurrent
@@ -197,6 +243,11 @@ class MediaCloudUploader(
                 }.onFailure { Log.w(TAG, "cloudId 批量登记失败（接入已完成，不影响上传）", it) }
             }
 
+            // 全部跑完：清掉 pendingAttach（该相册不再显示"继续接入"）。
+            ackdKeys.forEach { name ->
+                runCatching { com.example.yumoflatimagemanager.data.ConfigManager.clearAttach(name) }
+            }
+
             withContext(Dispatchers.Main) {
                 val pf = patchFailed.get()
                 val msg = buildString {
@@ -206,8 +257,26 @@ class MediaCloudUploader(
                 AppMessageBus.show(msg)
                 onDone()
             }
+          } catch (e: CancellationException) {
+            // 取消/中断：已上传的保留，进度标 PAUSED（可续传）。不发提示、不回调 onDone——
+            // 由编排层 join 后统一收尾（取消态里发提示/切主线程会立即再抛异常）。
+            Log.i(TAG, "接入被取消：$ackdKeys（已上传的保留，可续传）")
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                ackdKeys.forEach { name ->
+                    val done = _attachProgress.value[name]?.done ?: 0
+                    runCatching { com.example.yumoflatimagemanager.data.ConfigManager.pauseAttach(name, done) }
+                }
+            }
+            throw e
           } catch (e: Exception) {
             Log.e(TAG, "接入异常", e)
+            // 异常中断同样标 PAUSED（保留已完成部分，可续传）。
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                ackdKeys.forEach { name ->
+                    val done = _attachProgress.value[name]?.done ?: 0
+                    runCatching { com.example.yumoflatimagemanager.data.ConfigManager.pauseAttach(name, done) }
+                }
+            }
             withContext(Dispatchers.Main) {
                 AppMessageBus.show("接入失败：${e.message}")
                 onDone()
@@ -216,8 +285,13 @@ class MediaCloudUploader(
             // 无论成功/失败/取消都释放本批的防重入键并清掉这些相册的进度，否则控件会永久处于"接入中"
             inProgressKeys.removeAll(ackdKeys.toSet())
             _attachProgress.update { it - ackdKeys.toSet() }
+            // 只移除"还是本 Job"的登记，避免误删同名相册的新一轮接入。
+            ackdKeys.forEach { attachJobs.remove(it, job) }
           }
         }
+        // 先登记 Job 再启动，保证取消按钮一出现就能命中。
+        ackdKeys.forEach { attachJobs[it] = job }
+        job.start()
     }
 
     /** 把当前各相册进度快照推给 UI（整表覆盖，天然互不干扰）。 */
@@ -233,6 +307,12 @@ class MediaCloudUploader(
         val done = processed[albumName]?.incrementAndGet() ?: 0
         // 只更新这一条（CAS），不重建整表——并行下避免互相覆盖其它相册的进度。
         _attachProgress.update { cur -> cur + (albumName to AttachProgress(done, totals[albumName] ?: 0)) }
+        // 限流落盘进度（每 20 张一次），供被杀重启后显示"继续接入 X/Y"。不逐张写，避免密集 IO → ANR。
+        if (done % 20 == 0) {
+            runCatching {
+                com.example.yumoflatimagemanager.data.ConfigManager.updateAttachProgress(albumName, done)
+            }
+        }
     }
 
     /** content:// 直读字节（小文件）。 */

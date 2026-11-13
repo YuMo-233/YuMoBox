@@ -121,6 +121,9 @@ class MediaCloudDownloader(
                 }
                 val fileName = dto.name ?: "cloud_$remoteId"
                 val captureMillis = MediaCloudScanner.captureMillisOf(dto)
+                val captureTrusted = dto.fileSystemInfo?.createdDateTime?.let {
+                    runCatching { java.time.Instant.parse(it) }.isSuccess
+                } == true
 
                 val albumDir = downloadAlbumDir(albumName)
                 albumDir.mkdirs()
@@ -128,13 +131,12 @@ class MediaCloudDownloader(
 
                 when (val dl = GraphClientManager.downloadFile(token, remoteId, sink)) {
                     is GraphResult.Ok -> {
-                        // 保序写回：写 EXIF + mtime + 重扫，使 DATE_TAKEN 入库、captureTime 复原。
+                        // 保序写回：文件自带 EXIF → 只对齐 mtime；否则用可信的云端拍摄时间。
+                        // 绝不拿 lastModifiedDateTime(上传时刻) 冒充拍摄时间（真机 bug）。
                         // 与 downloadFile 的 `.tmp→rename` 天然串行（同张内先落盘再写 EXIF），并行不影响。
-                        if (captureMillis > 0) {
-                            TimeMetadataUpdater.updateTakenTimeWithExif(
-                                context, Uri.fromFile(sink), captureMillis
-                            )
-                        }
+                        TimeMetadataUpdater.finalizeDownloadedTime(
+                            context, sink, captureMillis, captureTrusted
+                        )
                         // **不在此登记 cloudId 槽**：下载后文件在本地，过滤靠 path 命中；
                         // 只有"释放空间"删掉文件后才需要 cloudId，而那时会按落点表零哈希登记
                         // （见 MediaCloudActions）。这里只记录落点，供释放时反查 remoteId。
@@ -223,12 +225,13 @@ class MediaCloudDownloader(
             val dto = listed[albumName]?.get(remoteId) ?: return@mapConcurrent null
             val fileName = dto.name ?: "cloud_$remoteId"
             val captureMillis = MediaCloudScanner.captureMillisOf(dto)
+            val captureTrusted = dto.fileSystemInfo?.createdDateTime?.let {
+                runCatching { java.time.Instant.parse(it) }.isSuccess
+            } == true
             val dir = downloadAlbumDir(albumName).apply { mkdirs() }
             val sink = uniqueSink(dir, fileName)
             if (GraphClientManager.downloadFile(token, remoteId, sink) is GraphResult.Ok) {
-                if (captureMillis > 0) {
-                    TimeMetadataUpdater.updateTakenTimeWithExif(context, Uri.fromFile(sink), captureMillis)
-                }
+                TimeMetadataUpdater.finalizeDownloadedTime(context, sink, captureMillis, captureTrusted)
                 // **不在此登记 cloudId 槽**（同 downloadSelected）：文件在本地靠 path 命中，
                 // 登记只在"释放空间"删文件前做。这里只记录落点。
                 locations[remoteId] = Uri.fromFile(sink).toString()

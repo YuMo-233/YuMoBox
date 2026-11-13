@@ -133,8 +133,8 @@ TARGETS = {
         "test_class": "*CloudMediaOrchestratorTest*",
         "description": "云编排时序（接入后刷清单、取消接入先删后退出选择）",
         "mutations": [
-            ("                cloudInventorySync()\n                withContext(Dispatchers.Main) { loadAlbumData() }",
-             "                withContext(Dispatchers.Main) { loadAlbumData() }",
+            ("                cloudInventorySync()\n                refreshCloudPendingAttach()\n                withContext(Dispatchers.Main) { loadAlbumData() }",
+             "                refreshCloudPendingAttach()\n                withContext(Dispatchers.Main) { loadAlbumData() }",
              "接入完成后不刷云端清单 → 应被『接入完成后必须刷新云端清单』抓住"),
             ("                // 删除已完成，此刻才清理选择态（顺序固定，勿上移）\n                exitSelectionAfterDetach()",
              "                // 删除已完成，此刻才清理选择态（顺序固定，勿上移）",
@@ -247,6 +247,9 @@ TARGETS = {
             ("        enabled = selectedInFlight.size < selectedRemoteIds.size",
              "        enabled = false",
              "部分选中在下载中也禁用（不允许追加新目标）→ 应被『仍有新目标可追加 允许点击』抓住"),
+            ("        enabled = true,\n        cancelMode = true",
+             "        enabled = false,\n        cancelMode = true",
+             "接入中按钮被禁用（无法取消）→ 应被『接入 A 时选中 A 忙 显示 A 的进度且可点取消』抓住"),
         ],
         "auto": False,
     },
@@ -332,6 +335,53 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "media_plan_local_first": {
+        "source": f"{PKG}/sync/media/MediaSyncPlanner.kt",
+        "test_class": "*MediaSyncPlannerTest*",
+        "description": "本地优先：两边都有绝不下拉覆盖；磁盘有则抑制下载（真机 bug：固定覆盖本地）",
+        "mutations": [
+            # 恢复"时间新者赢"→ 云端时间(常是错误上传时间)会覆盖本地好图
+            ("                    if (l > r.captureMillis) result.add(Plan.Upload(name, l))\n                    else Unit",
+             "                    if (l > r.captureMillis) result.add(Plan.Upload(name, l))\n                    else result.add(Plan.Download(name, r.remoteId, r.captureMillis))",
+             "恢复冲突时云端较新→下拉 → 应被『冲突云端较新也绝不下拉覆盖本地』抓住"),
+            # 去掉磁盘存在抑制 → MediaStore 没收录的本地图被重复下载覆盖
+            ("                    if (!onDisk && !albumReleased && autoDownloadCloudOnly) {",
+             "                    if (!albumReleased && autoDownloadCloudOnly) {",
+             "忽略磁盘已有 → 重复下载覆盖 → 应被『磁盘有但MediaStore未收录则既不下拉也不上传』抓住"),
+        ],
+        "auto": False,
+    },
+    "exif_date_parse": {
+        "source": f"{PKG}/media/TimeMetadataUpdater.kt",
+        "test_class": "*ExifDateParseTest*",
+        "description": "EXIF 日期解析（下载保序：拒绝占位值/非法/早于1970）",
+        "mutations": [
+            # 忽略 EXIF 偏移、一律用系统时区 → 跨时区拍摄时间整体偏移数小时
+            ("                java.time.ZoneOffset.of(offset.trim())",
+             "                zone",
+             "忽略 EXIF 偏移 → 应被『带偏移按偏移解析』抓住"),
+            ("        if (local.year < 1970) return null",
+             "        if (false) return null",
+             "不拒早于1970 → 应被『早于1970返回null』抓住"),
+        ],
+        "auto": False,
+    },
+    "download_time_finalize": {
+        "source": f"{PKG}/media/TimeMetadataUpdater.kt",
+        "test_class": "*FinalizeDownloadedTimeTest*",
+        "description": "下载时间校正优先级：文件自带 EXIF 优先、云端不可信不写（保序红线）",
+        "mutations": [
+            # 文件自带 EXIF 时改用云端值对齐 mtime → 原图真实拍摄时间被上传时间顶掉
+            ("            return alignModifyTime(context, uri, ownExif)",
+             "            return alignModifyTime(context, uri, cloudMillis)",
+             "不认文件自带 EXIF（改用云端值）→ 应被『文件自带EXIF时只对齐mtime不动EXIF』抓住"),
+            # 云端值不可信也照写 → 拿上传时刻冒充拍摄时间
+            ("        if (cloudTrusted && cloudMillis > 0) {",
+             "        if (cloudMillis > 0) {",
+             "不校验云端可信度 → 应被『云端不可信则不写』抓住"),
+        ],
+        "auto": False,
+    },
     "media_scanner_move": {
         "source": f"{PKG}/sync/media/MediaCloudScanner.kt",
         "test_class": "*MediaCloudScannerDeltaTest*",
@@ -360,18 +410,34 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "media_attach_tx": {
+        "source": f"{PKG}/data/ConfigManager.kt",
+        "test_class": "*MediaSyncStateTxTest*",
+        "description": "接入进度字段级事务（清单刷新不覆盖 pendingAttach）+ 启动归一化",
+        "mutations": [
+            # 事务不再重读最新分片（改用传入/旧快照语义）→ 另一写方刚写的 pending 被抹掉
+            ("            val shard = root.accounts.getOrPut(id) { MediaSyncStateFile() }\n            block(shard)",
+             "            val shard = MediaSyncStateFile()\n            block(shard)\n            root.accounts[id] = shard",
+             "事务丢弃同账号其它字段 → 应被『接入进度与清单刷新互不覆盖』抓住"),
+            # 归一化不再把 UPLOADING 改 PAUSED → 被杀后仍显示"接入中"且被当已接入
+            ("                p.copy(phase = PendingAttach.PHASE_PAUSED, updatedAt = System.currentTimeMillis())",
+             "                p",
+             "启动不归一化遗留 UPLOADING → 应被『启动归一化把遗留UPLOADING改成PAUSED』抓住"),
+        ],
+        "auto": False,
+    },
     "media_account_shard": {
         "source": f"{PKG}/data/ConfigManager.kt",
         "test_class": "*ConfigManagerMediaSyncAccountTest*",
         "description": "媒体同步状态按账号分片 + legacy 迁移认领（P0-9）",
         "mutations": [
             # 关掉分片：始终写/读最后活动账号（等价旧的单份 → 串号）
-            ("        return id?.let { root.accounts[it] } ?: MediaSyncStateFile()\n    }\n\n    /** 写入当前账号那一片",
-             "        return root.currentAccountId?.let { root.accounts[it] } ?: MediaSyncStateFile()\n    }\n\n    /** 写入当前账号那一片",
+            ("            val id = realId ?: root.currentAccountId\n            return id?.let { root.accounts[it] } ?: MediaSyncStateFile()\n        }\n    }\n\n    /** 写入当前账号那一片",
+             "            val id = root.currentAccountId\n            return id?.let { root.accounts[it] } ?: MediaSyncStateFile()\n        }\n    }\n\n    /** 写入当前账号那一片",
              "读分片忽略当前账号、只认最后活动账号 → 应被『不同账号各写各的片互不污染』抓住"),
             # 不认领 legacy → 旧数据在登录后丢失
-            ("            val adopted = root.accounts.remove(LEGACY_ACCOUNT_ID) ?: MediaSyncStateFile()",
-             "            val adopted = MediaSyncStateFile()",
+            ("                val adopted = root.accounts.remove(LEGACY_ACCOUNT_ID) ?: MediaSyncStateFile()",
+             "                val adopted = MediaSyncStateFile()",
              "不认领 legacy 片 → 应被『首次拿到真实账号时认领 legacy 片』抓住"),
         ],
         "auto": False,

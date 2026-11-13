@@ -71,27 +71,36 @@ object MediaCloudInventory {
 
         // 首轮（原来无链）时现有缓存可能为空；有链时基于现有缓存做增量应用。
         // 注意：首轮 page.items 是"当前全量"，delta 应用逻辑对同一 id 会覆盖，等价重建。
-        val base = if (hadDelta) state.albums else LinkedHashMap()
-        val detailed = MediaCloudScanner.applyDeltaDetailed(base, page.items, page.scopeRootId)
-        // 首轮若拿到的是"目录 + 文件"全量，applyDelta 已能重建；但目录项若未随文件同批返回，
-        // 需保证目录也在（Graph 根 delta 会返回子树内所有项，含目录）。
+        //
+        // **事务写**：网络 await 期间别的写方（接入进度、落点登记）可能已改了同一份文件。
+        // 因此关键在锁内**重读最新 state** 再算 delta、只改清单相关字段，绝不拿网络前的旧快照覆盖
+        // （否则会把中途写入的 pendingAttach/downloadedLocations 抹掉——真机 bug 的一半就在这里）。
+        var albumsSize = 0
+        var imagesSize = 0
+        ConfigManager.updateMediaSyncState { st ->
+            val base = if (hadDelta) st.albums else LinkedHashMap()
+            val detailed = MediaCloudScanner.applyDeltaDetailed(base, page.items, page.scopeRootId)
+            st.albums = LinkedHashMap(detailed.albums)
+            // 目录改名挂起：交给 reconcile 让本地目录跟随（审查 P0-6）。
+            if (detailed.renamed.isNotEmpty()) st.pendingRenames.putAll(detailed.renamed)
+            st.deltaLink = page.deltaLink ?: st.deltaLink
+            st.lastCloudScanAt = System.currentTimeMillis()
+            albumsSize = st.albums.size
+            imagesSize = st.albums.values.sumOf { it.images.size }
+        }
 
-        state.albums = LinkedHashMap(detailed.albums)
-        // 目录改名挂起：交给 reconcile 让本地目录跟随（审查 P0-6）。
-        if (detailed.renamed.isNotEmpty()) state.pendingRenames.putAll(detailed.renamed)
-        state.deltaLink = page.deltaLink ?: state.deltaLink
-        state.lastCloudScanAt = System.currentTimeMillis()
-        ConfigManager.writeMediaSyncState(state)
-
+        // 缩略图索引与缓存清理基于落盘后的权威清单。
         val idToETag = HashMap<String, String>()
-        state.albums.values.forEach { a -> a.images.forEach { idToETag[it.remoteId] = it.eTag } }
+        ConfigManager.readMediaSyncState().albums.values.forEach { a ->
+            a.images.forEach { idToETag[it.remoteId] = it.eTag }
+        }
         CloudThumbIndex.update(idToETag)
         CloudThumbCache.trim(context)
 
         Log.i(
             TAG,
             "云端清单刷新完成（${if (hadDelta) "delta ${page.items.size} 项" else "全量"}）：" +
-                "${state.albums.size} 个相册，共 ${state.albums.values.sumOf { it.images.size }} 张图"
+                "$albumsSize 个相册，共 $imagesSize 张图"
         )
         true
       }

@@ -50,7 +50,13 @@ object MediaSyncPlanner {
         albumReleased: Boolean,
         autoDownloadCloudOnly: Boolean,
         localRemoteIds: Map<String, String> = emptyMap(),
-        remoteAuthoritative: Boolean = false
+        remoteAuthoritative: Boolean = false,
+        /**
+         * 本地磁盘上确实存在的文件名集合（含私密 `.名` 目录、刚下载未被 MediaStore 索引的图）。
+         * 只为解决"MediaStore 快照看不到本地文件 → 误判仅云端有 → 重复下载覆盖本地"。
+         * 仅用于**抑制下载**，不参与上传判定（否则会把同一张图重复上传）。
+         */
+        localOnDiskNames: Set<String> = emptySet()
     ): List<Plan> {
         val result = mutableListOf<Plan>()
         val allNames = (local.keys + remote.keys).toSortedSet()
@@ -58,6 +64,8 @@ object MediaSyncPlanner {
         for (name in allNames) {
             val l = local[name]
             val r = remote[name]
+            // 磁盘上有真身即视为"本地已有"，即便 MediaStore 快照还没收录。
+            val onDisk = name in localOnDiskNames
 
             when {
                 l != null && r == null -> {
@@ -74,20 +82,18 @@ object MediaSyncPlanner {
                 }
 
                 l == null && r != null -> {
-                    // 仅云端有：本地缺失。若相册被释放则视为"已释放"，不回拉；
-                    // 否则仅在"固定/自动下载"时下拉，避免把未固定的云图都拉下来占空间。
-                    if (!albumReleased && autoDownloadCloudOnly) {
+                    // 仅云端有：**磁盘上其实也有 → 不下载**（MediaStore 没收录但文件在，绝不能覆盖）。
+                    // 若相册被释放则视为"已释放"，不回拉；否则仅在"固定/自动下载"时下拉。
+                    if (!onDisk && !albumReleased && autoDownloadCloudOnly) {
                         result.add(Plan.Download(name, r.remoteId, r.captureMillis))
                     }
                 }
 
                 l != null && r != null -> {
-                    // 两边都有：比时间，新者赢。相等则什么都不做（视为已同步）。
-                    when {
-                        l > r.captureMillis -> result.add(Plan.Upload(name, l))
-                        r.captureMillis > l -> result.add(Plan.Download(name, r.remoteId, r.captureMillis))
-                        else -> Unit
-                    }
+                    // 两边都有：**本地优先，绝不下拉覆盖**（真机 bug：云端时间常是错误的上传时间，
+                    // 按"时间新者赢"会把本地好图覆盖成云端旧版）。只在本地更新时上传。
+                    if (l > r.captureMillis) result.add(Plan.Upload(name, l))
+                    else Unit
                 }
             }
         }

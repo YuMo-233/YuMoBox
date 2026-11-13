@@ -276,6 +276,10 @@ internal class MainComponents(
             override suspend fun pruneStaleTagCovers() = tagCoverManager.pruneStaleTagCovers()
             override fun updateAlbumsFromCache(albums: List<Album>) = albumLoadManager.updateAlbumsFromCache(albums)
             override fun loadAlbumData() = albumLoadManager.loadAlbumData()
+            override fun refreshCloudState() {
+                vm.refreshCloudAlbumState()
+                vm.refreshCloudPendingAttach()
+            }
             override suspend fun saveCacheAndWarmup() = albumLoadManager.saveCacheAndWarmup()
         }
     )

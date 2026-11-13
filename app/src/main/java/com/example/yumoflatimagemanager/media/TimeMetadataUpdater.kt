@@ -118,33 +118,124 @@ object TimeMetadataUpdater {
      */
     private fun applyTakenTimeToFile(context: Context, uri: Uri, takenTimeMillis: Long): Boolean {
         val file = resolveWritableFile(uri) ?: return false
-        if (file.extension.lowercase(Locale.ROOT) !in EXIF_WRITABLE_EXTENSIONS) return false
-
-        val exifWritten = runCatching {
-            val exif = ExifInterface(file.absolutePath)
-            // EXIF 记录的是本地墙钟时间，需同时写入相对 UTC 的偏移，否则扫描器可能把无偏移
-            // 时间误判为 UTC，导致最终 DATE_TAKEN 相差一个时区
-            val (localTime, offset) = toExifTime(takenTimeMillis)
-            exif.setAttribute(ExifInterface.TAG_DATETIME, localTime)
-            exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, localTime)
-            exif.setAttribute(ExifInterface.TAG_DATETIME_DIGITIZED, localTime)
-            exif.setAttribute(ExifInterface.TAG_OFFSET_TIME, offset)
-            exif.setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, offset)
-            exif.setAttribute(ExifInterface.TAG_OFFSET_TIME_DIGITIZED, offset)
-            exif.saveAttributes()
-            true
-        }.getOrElse { e ->
-            FileLogger.e("$TAG write exif failed: ${e.message}")
-            false
+        val targetSeconds = takenTimeMillis / 1000
+        val ext = file.extension.lowercase(Locale.ROOT)
+        // **EXIF 必须先写、mtime 后设**：`exif.saveAttributes()` 会重写文件、把 mtime 顶回"现在"；
+        // 若先设 mtime 再写 EXIF，mtime 会被覆盖掉（真机实测：日期写不进去）。
+        if (ext in EXIF_WRITABLE_EXTENSIONS) {
+            val exifWritten = runCatching {
+                val exif = ExifInterface(file.absolutePath)
+                // EXIF 记录的是本地墙钟时间，需同时写入相对 UTC 的偏移，否则扫描器可能把无偏移
+                // 时间误判为 UTC，导致最终 DATE_TAKEN 相差一个时区
+                val (localTime, offset) = toExifTime(takenTimeMillis)
+                exif.setAttribute(ExifInterface.TAG_DATETIME, localTime)
+                exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, localTime)
+                exif.setAttribute(ExifInterface.TAG_DATETIME_DIGITIZED, localTime)
+                exif.setAttribute(ExifInterface.TAG_OFFSET_TIME, offset)
+                exif.setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, offset)
+                exif.setAttribute(ExifInterface.TAG_OFFSET_TIME_DIGITIZED, offset)
+                exif.saveAttributes()
+                true
+            }.getOrElse { e ->
+                FileLogger.e("$TAG write exif failed: ${e.message}")
+                false
+            }
+            if (!exifWritten) return false
         }
-        if (!exifWritten) return false
+        // **mtime 不受扩展名白名单限制**：gif/mp4 等写不了 EXIF，但 mtime 必须对齐，
+        // 否则它们下载后日期永远停在"下载时刻"（真机缺陷）。
+        if (file.lastModified() / 1000 != targetSeconds) {
+            if (!file.setLastModified(targetSeconds * 1000L)) return false
+        }
+        rescan(context, file)
+        return true
+    }
 
+    // ==================== 下载后时间校正（保序红线） ==================== //
+
+    /**
+     * 只把文件 mtime 对齐到 [takenTimeMillis]（并重扫），**不碰 EXIF**。不受扩展名限制。
+     * 用于"下载文件自带正确 EXIF"时：拍摄时间以文件为准，只需让媒体库排序键(mtime)一致。
+     */
+    fun alignModifyTime(context: Context, uri: Uri, takenTimeMillis: Long): Boolean {
+        val file = resolveWritableFile(uri) ?: return false
         val targetSeconds = takenTimeMillis / 1000
         if (file.lastModified() / 1000 != targetSeconds) {
             if (!file.setLastModified(targetSeconds * 1000L)) return false
         }
         rescan(context, file)
         return true
+    }
+
+    /**
+     * 从已下载文件读取其自带的拍摄时间（EXIF `DateTimeOriginal`，退 `DateTime`）。
+     * 读到即说明这个文件"知道自己何时拍的"，下载侧就不该用云端值覆盖它。
+     * @return 毫秒；无 EXIF / 解析失败返回 null
+     */
+    fun readTakenTimeFromExif(file: File): Long? {
+        if (file.extension.lowercase(Locale.ROOT) !in EXIF_WRITABLE_EXTENSIONS) return null
+        return runCatching {
+            val exif = ExifInterface(file.absolutePath)
+            val raw = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+                ?: exif.getAttribute(ExifInterface.TAG_DATETIME)
+            val offset = exif.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL)
+                ?: exif.getAttribute(ExifInterface.TAG_OFFSET_TIME)
+            parseExifDateToMillis(raw, offset, java.time.ZoneId.systemDefault())
+        }.getOrNull()
+    }
+
+    /**
+     * 下载落盘后的**统一时间校正入口**（保序红线）。优先级：
+     * 1. 文件自带 EXIF 拍摄时间 → **只对齐 mtime，绝不动 EXIF**（原图真实时间优先）；
+     * 2. 无 EXIF 且云端时间可信（真来自 `createdDateTime`）→ 写回 EXIF + mtime；
+     * 3. 都不可用 → 不动（绝不拿"上传时刻"冒充拍摄时间）。
+     *
+     * @param cloudMillis 云端记录的拍摄时间
+     * @param cloudTrusted 该值是否可信（来自 `createdDateTime` 而非 `lastModifiedDateTime` 回退）
+     * @return 是否做了任何写入
+     */
+    fun finalizeDownloadedTime(
+        context: Context,
+        file: File,
+        cloudMillis: Long,
+        cloudTrusted: Boolean
+    ): Boolean {
+        if (!file.exists()) return false
+        val uri = Uri.fromFile(file)
+        val ownExif = readTakenTimeFromExif(file)
+        if (ownExif != null && ownExif > 0) {
+            return alignModifyTime(context, uri, ownExif)
+        }
+        if (cloudTrusted && cloudMillis > 0) {
+            return updateTakenTimeWithExif(context, uri, cloudMillis)
+        }
+        return false
+    }
+
+    /**
+     * EXIF 日期串 + 时区偏移 → 毫秒。纯函数，便于 JVM 单测。
+     *
+     * EXIF 格式 `yyyy:MM:dd HH:mm:ss`；offset 形如 `+08:00`。offset 缺失/非法时用 [zone]
+     * （与写入侧 [toExifTime] 使用系统默认时区一致，保证来回一致）。拒绝占位值 `0000:00:00 00:00:00`。
+     */
+    fun parseExifDateToMillis(raw: String?, offset: String?, zone: java.time.ZoneId): Long? {
+        if (raw.isNullOrBlank()) return null
+        val trimmed = raw.trim()
+        if (trimmed.startsWith("0000:00:00")) return null
+        val local = runCatching {
+            java.time.LocalDateTime.parse(
+                trimmed,
+                java.time.format.DateTimeFormatter.ofPattern(EXIF_DATE_PATTERN, Locale.US)
+            )
+        }.getOrNull() ?: return null
+        if (local.year < 1970) return null
+        val zoned = runCatching {
+            val z = if (offset != null && Regex("^[+-]\\d{2}:\\d{2}$").matches(offset.trim())) {
+                java.time.ZoneOffset.of(offset.trim())
+            } else zone
+            java.time.ZonedDateTime.of(local, z)
+        }.getOrNull() ?: return null
+        return zoned.toInstant().toEpochMilli()
     }
 
     /** 解析真实路径并确保可写；解析失败 / 无写权限时返回 null（交由回退路径处理） */
