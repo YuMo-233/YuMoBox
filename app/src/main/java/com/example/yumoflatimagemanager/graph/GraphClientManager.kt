@@ -1,8 +1,10 @@
 package com.example.yumoflatimagemanager.graph
 
 import android.util.Log
+import com.example.yumoflatimagemanager.sync.mapConcurrent
 import com.squareup.moshi.Moshi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.log10
 import kotlin.math.pow
@@ -31,6 +33,10 @@ object GraphClientManager {
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
+            // 并发下载/上传后，默认 maxRequestsPerHost=5 会把并发压回 5（请求排队 = 伪并发）。
+            // 提到 8：配置同步并发 6 + 余量给列目录/取 token。**不加 callTimeout**——大图/大分片
+            // 在任何固定整调用上限下都可能被误杀（readTimeout 是"两次读到数据之间"的空闲超时，已足够）。
+            .dispatcher(okhttp3.Dispatcher().apply { maxRequestsPerHost = 8 })
             .build()
     }
 
@@ -63,11 +69,22 @@ object GraphClientManager {
     private const val DELTA_SELECT =
         "?\$select=name,size,eTag,cTag,lastModifiedDateTime,id,file,folder,fileSystemInfo,parentReference,deleted"
 
-    /** upload session 分片大小：320 KiB 的整数倍（取 5 MiB），单片 < 60 MiB。 */
-    private const val CHUNK_SIZE = 5 * 1024 * 1024
+    /**
+     * upload session 分片大小：320 KiB 的整数倍（取 10 MiB），单片 < 60 MiB。
+     *
+     * 官方 best practices：稳定高速连接下 10 MiB 最优，推荐区间 5–10 MiB。单文件分片**必须顺序**
+     * 上传（协议禁止乱序），故放大分片 = 减少往返次数（每片一次 202），是单文件提速的主要手段。
+     */
+    internal const val CHUNK_SIZE = 10 * 1024 * 1024
 
     /** upload session 断点续传的最大重试次数。 */
     private const val MAX_RESUME = 3
+
+    /** 普通请求（下载/列目录/缩略图/回写）的总尝试次数上限（含首次）。 */
+    private const val MAX_ATTEMPTS = 3
+
+    /** 小于此大小的文件不做 Range 分片（并行开销大于收益）。 */
+    private const val RANGE_MIN_BYTES = 10L * 1024 * 1024
 
     /** HTTP 状态码是否值得重试：429 限流、5xx 服务端、网络异常（code=0）。 */
     private fun isRetryable(code: Int): Boolean = code == 0 || code == 429 || code >= 500
@@ -83,6 +100,50 @@ object GraphClientManager {
         }
         return defaultMillis
     }
+
+    /**
+     * 5xx/网络异常的指数退避：`base * 2^attempt`，上限 [capMillis]。
+     * 纯函数、无随机——便于单测按确定序列锁定（抖动放到 [retrying] 里加，避免污染可测逻辑）。
+     */
+    fun backoffDelay(attempt: Int, baseMillis: Long = 500L, capMillis: Long = 8_000L): Long {
+        val safe = attempt.coerceAtLeast(0)
+        // 1L shl safe 对超大 attempt 会移位溢出；先按 cap 截断（base*2^n >= cap 时直接返回 cap）
+        if (safe >= 31) return capMillis
+        return (baseMillis shl safe).coerceAtMost(capMillis)
+    }
+
+    /**
+     * 通用重试包装：`body` 返回可重试的 [GraphResult.Err] 时退避后重试，最多 [maxAttempts] 次（含首次）。
+     *
+     * - 429：优先用 [retryAfterOf]（body 就地解析的 Retry-After），无则退化为指数退避——尊重服务端限流窗口。
+     * - 5xx / 网络异常(code=0)：指数退避 [backoffDelay] + 抖动（避免并发请求同步重试形成尖峰）。
+     * - 非可重试错误（4xx 业务错）/ 次数耗尽：原样返回。
+     *
+     * **注意**：调用方把「一次尝试」整个包进 body 时，须保证重试是幂等的（GET/PUT/PATCH/DELETE 皆幂等）；
+     * 内部若已有原子替换（写 `.tmp` → rename）或续传语义，重试只会重建临时件，不破坏正确性。
+     */
+    private suspend fun <T> retrying(
+        op: String,
+        maxAttempts: Int = MAX_ATTEMPTS,
+        retryAfterOf: () -> Long? = { null },
+        body: suspend () -> GraphResult<T>
+    ): GraphResult<T> {
+        var last: GraphResult<T> = GraphResult.Err(0, "$op 未执行", false)
+        for (attempt in 0 until maxAttempts.coerceAtLeast(1)) {
+            last = body()
+            if (last is GraphResult.Ok) return last
+            val err = last as GraphResult.Err
+            if (!err.retryable || attempt >= maxAttempts - 1) return err
+            val wait = retryAfterOf() ?: jitter(backoffDelay(attempt))
+            Log.w(TAG, "$op 可重试失败(${err.code})，${wait}ms 后重试（第 ${attempt + 1}/${maxAttempts - 1} 次）")
+            delay(wait)
+        }
+        return last
+    }
+
+    /** 抖动：返回 base 的 50%..100%（并发重试错开，避免同步尖峰）。 */
+    private fun jitter(baseMillis: Long): Long =
+        (baseMillis / 2 + (Math.random() * baseMillis / 2).toLong()).coerceAtLeast(1L)
 
     /**
      * 确保目录存在。
@@ -141,37 +202,31 @@ object GraphClientManager {
         val request = requestBuilder
             .put(bytes.toRequestBody(OCTET_MEDIA))
             .build()
-        try {
-            // 429 限流：尊重 Retry-After 退避重试（最多 2 次），避免密集上传打爆账号级限流。
-            var attempt = 0
-            while (true) {
-                val response = fileHttpClient.newCall(request).execute()
-                if (response.code == 429 && attempt < 2) {
-                    val wait = retryAfterMillis(429, response.header("Retry-After"))
-                    response.close()
-                    Log.w(TAG, "上传被限流(429)，${wait}ms 后重试（第 ${attempt + 1} 次）")
-                    kotlinx.coroutines.delay(wait)
-                    attempt++
-                    continue
-                }
-                response.use { resp ->
+        // 429 尊重 Retry-After、5xx/网络异常指数退避——统一走 retrying，避免密集上传打爆账号级限流。
+        var retryAfter: Long? = null
+        retrying("上传小文件", retryAfterOf = { retryAfter }) {
+            retryAfter = null
+            try {
+                fileHttpClient.newCall(request).execute().use { resp ->
                     if (!resp.isSuccessful) {
-                        return@withContext GraphResult.Err(
+                        if (resp.code == 429) {
+                            retryAfter = retryAfterMillis(429, resp.header("Retry-After"))
+                        }
+                        GraphResult.Err(
                             resp.code,
                             "上传失败 ${resp.code}: ${resp.message}",
                             isRetryable(resp.code)
                         )
+                    } else {
+                        val body = resp.body?.string()
+                        val item = body?.let { driveItemAdapter.fromJson(it) }
+                        if (item == null) GraphResult.Err(0, "上传响应无法解析", false)
+                        else GraphResult.Ok(item)
                     }
-                    val body = resp.body?.string()
-                    val item = body?.let { driveItemAdapter.fromJson(it) }
-                        ?: return@withContext GraphResult.Err(0, "上传响应无法解析", false)
-                    return@withContext GraphResult.Ok(item)
                 }
+            } catch (e: Exception) {
+                GraphResult.Err(0, "上传网络异常: ${e.message}", true)
             }
-            @Suppress("UNREACHABLE_CODE")
-            GraphResult.Err(0, "上传重试耗尽", true)
-        } catch (e: Exception) {
-            GraphResult.Err(0, "上传网络异常: ${e.message}", true)
         }
     }
 
@@ -203,27 +258,46 @@ object GraphClientManager {
         var nextUrl: String? = firstUrl
         try {
             while (nextUrl != null) {
-                val request = Request.Builder()
-                    .url(nextUrl)
-                    .addHeader("Authorization", "Bearer $token")
-                    .get()
-                    .build()
-                val outcome = fileHttpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        return@withContext GraphResult.Err(
-                            response.code,
-                            "列目录失败 ${response.code}: ${response.message}",
-                            isRetryable(response.code)
-                        )
+                // 当前页请求包一层重试：从**同一 nextUrl** 重试（不从头翻页，幂等）。
+                val pageUrl = nextUrl!!
+                var retryAfter: Long? = null
+                val outcome = retrying("列目录", retryAfterOf = { retryAfter }) {
+                    retryAfter = null
+                    val request = Request.Builder()
+                        .url(pageUrl)
+                        .addHeader("Authorization", "Bearer $token")
+                        .get()
+                        .build()
+                    try {
+                        fileHttpClient.newCall(request).execute().use { response ->
+                            if (!response.isSuccessful) {
+                                if (response.code == 429) {
+                                    retryAfter = retryAfterMillis(429, response.header("Retry-After"))
+                                }
+                                GraphResult.Err(
+                                    response.code,
+                                    "列目录失败 ${response.code}: ${response.message}",
+                                    isRetryable(response.code)
+                                )
+                            } else {
+                                val raw = response.body?.string()
+                                if (raw == null) GraphResult.Err(0, "列目录响应为空", false)
+                                else {
+                                    val page = driveChildrenAdapter.fromJson(raw)
+                                    if (page == null) GraphResult.Err(0, "列目录响应无法解析", false)
+                                    else GraphResult.Ok(page)
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        GraphResult.Err(0, "列目录网络异常: ${e.message}", true)
                     }
-                    val raw = response.body?.string()
-                        ?: return@withContext GraphResult.Err(0, "列目录响应为空", false)
-                    driveChildrenAdapter.fromJson(raw)
-                        ?: return@withContext GraphResult.Err(0, "列目录响应无法解析", false)
                 }
-                outcome.value?.let { collected.addAll(it) }
+                if (outcome is GraphResult.Err) return@withContext outcome
+                val page = (outcome as GraphResult.Ok).value
+                page.value?.let { collected.addAll(it) }
                 // nextLink 是绝对 URL，直接请求，不再拼前缀
-                nextUrl = outcome.nextLink
+                nextUrl = page.nextLink
             }
             GraphResult.Ok(collected)
         } catch (e: Exception) {
@@ -262,30 +336,49 @@ object GraphClientManager {
         var newDelta: String? = null
         try {
             while (nextUrl != null) {
-                val request = Request.Builder()
-                    .url(nextUrl)
-                    .addHeader("Authorization", "Bearer $token")
-                    .get()
-                    .build()
-                val outcome = fileHttpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        return@withContext GraphResult.Err(
-                            response.code,
-                            "delta 失败 ${response.code}: ${response.message}",
-                            isRetryable(response.code)
-                        )
+                // 逐页重试同一 pageUrl（不改 deltaLink 语义：重试的是"取这一页"，不是"重新开始 delta"）。
+                val pageUrl = nextUrl!!
+                var retryAfter: Long? = null
+                val outcome = retrying("delta", retryAfterOf = { retryAfter }) {
+                    retryAfter = null
+                    val request = Request.Builder()
+                        .url(pageUrl)
+                        .addHeader("Authorization", "Bearer $token")
+                        .get()
+                        .build()
+                    try {
+                        fileHttpClient.newCall(request).execute().use { response ->
+                            if (!response.isSuccessful) {
+                                if (response.code == 429) {
+                                    retryAfter = retryAfterMillis(429, response.header("Retry-After"))
+                                }
+                                GraphResult.Err(
+                                    response.code,
+                                    "delta 失败 ${response.code}: ${response.message}",
+                                    isRetryable(response.code)
+                                )
+                            } else {
+                                val raw = response.body?.string()
+                                if (raw == null) GraphResult.Err(0, "delta 响应为空", false)
+                                else {
+                                    val page = driveChildrenAdapter.fromJson(raw)
+                                    if (page == null) GraphResult.Err(0, "delta 响应无法解析", false)
+                                    else GraphResult.Ok(page)
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        GraphResult.Err(0, "delta 网络异常: ${e.message}", true)
                     }
-                    val raw = response.body?.string()
-                        ?: return@withContext GraphResult.Err(0, "delta 响应为空", false)
-                    driveChildrenAdapter.fromJson(raw)
-                        ?: return@withContext GraphResult.Err(0, "delta 响应无法解析", false)
                 }
-                outcome.value?.let { collected.addAll(it) }
+                if (outcome is GraphResult.Err) return@withContext outcome
+                val page = (outcome as GraphResult.Ok).value
+                page.value?.let { collected.addAll(it) }
                 // 有 nextLink 就继续翻页；没有则本轮结束，deltaLink 是下轮的起点
-                if (outcome.nextLink != null) {
-                    nextUrl = outcome.nextLink
+                if (page.nextLink != null) {
+                    nextUrl = page.nextLink
                 } else {
-                    newDelta = outcome.deltaLink
+                    newDelta = page.deltaLink
                     nextUrl = null
                 }
             }
@@ -322,36 +415,46 @@ object GraphClientManager {
         sink: java.io.File
     ): GraphResult<Unit> = withContext(Dispatchers.IO) {
         val url = "$GRAPH_API_ENDPOINT/me/drive/items/$id/thumbnails/0/$size/content"
-        val request = Request.Builder()
-            .url(url)
-            .addHeader("Authorization", "Bearer $token")
-            .get()
-            .build()
         val tmp = java.io.File(sink.parentFile, sink.name + ".tmp")
-        try {
-            fileHttpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    return@withContext GraphResult.Err(
-                        response.code,
-                        "缩略图下载失败 ${response.code}: ${response.message}",
-                        isRetryable(response.code)
-                    )
+        var retryAfter: Long? = null
+        // 重试只重建 .tmp 再 rename（幂等）；rename 失败是不可重试错误，不会进重试。
+        retrying("下载缩略图", retryAfterOf = { retryAfter }) {
+            retryAfter = null
+            try {
+                val request = Request.Builder()
+                    .url(url)
+                    .addHeader("Authorization", "Bearer $token")
+                    .get()
+                    .build()
+                fileHttpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        if (response.code == 429) {
+                            retryAfter = retryAfterMillis(429, response.header("Retry-After"))
+                        }
+                        GraphResult.Err(
+                            response.code,
+                            "缩略图下载失败 ${response.code}: ${response.message}",
+                            isRetryable(response.code)
+                        )
+                    } else {
+                        val body = response.body
+                        if (body == null) {
+                            GraphResult.Err(0, "缩略图响应为空", false)
+                        } else {
+                            sink.parentFile?.mkdirs()
+                            body.byteStream().use { input ->
+                                tmp.outputStream().use { output -> input.copyTo(output) }
+                            }
+                            if (sink.exists()) sink.delete()
+                            if (!tmp.renameTo(sink)) GraphResult.Err(0, "缩略图重命名失败", false)
+                            else GraphResult.Ok(Unit)
+                        }
+                    }
                 }
-                val body = response.body
-                    ?: return@withContext GraphResult.Err(0, "缩略图响应为空", false)
-                sink.parentFile?.mkdirs()
-                body.byteStream().use { input ->
-                    tmp.outputStream().use { output -> input.copyTo(output) }
-                }
-                if (sink.exists()) sink.delete()
-                if (!tmp.renameTo(sink)) {
-                    return@withContext GraphResult.Err(0, "缩略图重命名失败", false)
-                }
-                GraphResult.Ok(Unit)
+            } catch (e: Exception) {
+                tmp.delete()
+                GraphResult.Err(0, "缩略图网络异常: ${e.message}", true)
             }
-        } catch (e: Exception) {
-            tmp.delete()
-            GraphResult.Err(0, "缩略图网络异常: ${e.message}", true)
         }
     }
 
@@ -438,6 +541,12 @@ object GraphClientManager {
                         }
                         r.code == 202 -> { offset = end + 1 } // 已接受，继续下一片
                         isRetryable(r.code) && resumeAttempts++ < MAX_RESUME -> {
+                            // 429 必须先等 Retry-After 再续传：延迟重试会连撞限流（旧实现无 delay）。
+                            if (r.code == 429) {
+                                val wait = retryAfterMillis(429, r.header("Retry-After"))
+                                Log.w(TAG, "分片被限流(429)，${wait}ms 后从续传点继续")
+                                delay(wait)
+                            }
                             // 服务端可重试错误：查 nextExpectedRanges 续传
                             offset = queryNextOffset(uploadUrl) ?: (end + 1)
                         }
@@ -497,38 +606,146 @@ object GraphClientManager {
         id: String,
         sink: java.io.File
     ): GraphResult<Unit> = withContext(Dispatchers.IO) {
+        // 普通下载走 /content（Graph 会 302 到 CDN，OkHttp 自动跟随）。**不预取 downloadUrl**：
+        // 那要多一次元数据 GET，对配置同步的成百上千个小 JSON 是纯亏（一个 302 换个 GET 无收益）。
+        // 大文件的直链 + Range 并行另见 [downloadFileRanged]。
         val url = "$GRAPH_API_ENDPOINT/me/drive/items/$id/content"
-        val request = Request.Builder()
-            .url(url)
-            .addHeader("Authorization", "Bearer $token")
-            .get()
-            .build()
+        val tmp = java.io.File(sink.parentFile, sink.name + ".tmp")
+        var retryAfter: Long? = null
+        // 重试只重建 .tmp 再 rename（幂等）；rename 失败是不可重试错误，不会进重试。
+        retrying("下载文件", retryAfterOf = { retryAfter }) {
+            retryAfter = null
+            try {
+                val request = Request.Builder()
+                    .url(url)
+                    .addHeader("Authorization", "Bearer $token")
+                    .get()
+                    .build()
+                fileHttpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        if (response.code == 429) {
+                            retryAfter = retryAfterMillis(429, response.header("Retry-After"))
+                        }
+                        GraphResult.Err(
+                            response.code,
+                            "下载失败 ${response.code}: ${response.message}",
+                            isRetryable(response.code)
+                        )
+                    } else {
+                        val body = response.body
+                        if (body == null) {
+                            GraphResult.Err(0, "下载响应为空", false)
+                        } else {
+                            sink.parentFile?.mkdirs()
+                            body.byteStream().use { input ->
+                                tmp.outputStream().use { output -> input.copyTo(output) }
+                            }
+                            // 原子替换：Android/Linux 上 rename 是原子的
+                            if (sink.exists()) sink.delete()
+                            if (!tmp.renameTo(sink)) GraphResult.Err(0, "下载后重命名失败", false)
+                            else GraphResult.Ok(Unit)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                tmp.delete()
+                GraphResult.Err(0, "下载网络异常: ${e.message}", true)
+            }
+        }
+    }
+
+    /**
+     * 大文件下载（直链 + Range 分片并行），仅用于查看器拉**原图**这类「单个大文件、值得多路」的场景。
+     *
+     * 与 [downloadFile] 的差别：
+     * - 先用 [getDownloadUrl] 取预认证直链（CDN host，带 Range 能力）；取不到则回退 [downloadFile]。
+     * - 直链可 `Range` 分片，用 [concurrency] 路并行拉各段、按偏移写入同一临时文件后再原子 rename。
+     *
+     * 仍写 `.tmp` → rename，保序红线的"文件完整后才能写 EXIF"前提不变。
+     * @param concurrency 分片并行度（1 = 退化为顺序单流）
+     */
+    suspend fun downloadFileRanged(
+        token: String,
+        id: String,
+        sink: java.io.File,
+        concurrency: Int = 3
+    ): GraphResult<Unit> = withContext(Dispatchers.IO) {
+        val directUrl = getDownloadUrl(token, id) ?: return@withContext downloadFile(token, id, sink)
         val tmp = java.io.File(sink.parentFile, sink.name + ".tmp")
         try {
-            fileHttpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    return@withContext GraphResult.Err(
-                        response.code,
-                        "下载失败 ${response.code}: ${response.message}",
-                        isRetryable(response.code)
-                    )
-                }
-                val body = response.body
-                    ?: return@withContext GraphResult.Err(0, "下载响应为空", false)
+            // 1) 探测总长度与 Range 支持：先发一次 GET 拿 Content-Length（Accept-Ranges 不总返回，
+            //    以实际 Range 请求成不成作为后手——失败即整文件重来走 downloadFile）。
+            val head = fileHttpClient.newCall(
+                Request.Builder().url(directUrl).build()
+            ).execute()
+            head.use { r ->
+                if (!r.isSuccessful) return@withContext downloadFile(token, id, sink)
+                val len = r.body?.contentLength() ?: -1L
+                if (len <= 0L) return@withContext downloadFile(token, id, sink)
                 sink.parentFile?.mkdirs()
-                body.byteStream().use { input ->
-                    tmp.outputStream().use { output -> input.copyTo(output) }
+                if (concurrency <= 1 || len < RANGE_MIN_BYTES) {
+                    // 小文件或禁用并行：单流写盘（复用上面的连接体）
+                    r.body?.byteStream()?.use { input ->
+                        tmp.outputStream().use { output -> input.copyTo(output) }
+                    }
+                } else {
+                    if (!downloadRanges(directUrl, tmp, len, concurrency)) {
+                        return@withContext downloadFile(token, id, sink)
+                    }
                 }
-                // 原子替换：Android/Linux 上 rename 是原子的
-                if (sink.exists()) sink.delete()
-                if (!tmp.renameTo(sink)) {
-                    return@withContext GraphResult.Err(0, "下载后重命名失败", false)
-                }
-                GraphResult.Ok(Unit)
             }
+            if (sink.exists()) sink.delete()
+            if (!tmp.renameTo(sink)) GraphResult.Err(0, "下载后重命名失败", false)
+            else GraphResult.Ok(Unit)
         } catch (e: Exception) {
             tmp.delete()
             GraphResult.Err(0, "下载网络异常: ${e.message}", true)
+        }
+    }
+
+    /**
+     * 按 [concurrency] 路并行拉 Range 段，各段用 [java.io.RandomAccessFile] 按偏移写入 [dest]。
+     * @return 全部段成功返回 true；任一段失败返回 false（调用方回退整文件下载）
+     */
+    private suspend fun downloadRanges(
+        directUrl: String,
+        dest: java.io.File,
+        total: Long,
+        concurrency: Int
+    ): Boolean = withContext(Dispatchers.IO) {
+        val chunk = (total + concurrency - 1) / concurrency
+        val raf = java.io.RandomAccessFile(dest, "rw")
+        try {
+            raf.setLength(total)
+            (0 until concurrency).map { i ->
+                val start = i * chunk
+                val end = ((i + 1) * chunk - 1).coerceAtMost(total - 1)
+                start to end
+            }.filter { it.first <= it.second }
+                .mapConcurrent(concurrency) { (start, end) ->
+                    try {
+                        val req = Request.Builder()
+                            .url(directUrl)
+                            .addHeader("Range", "bytes=$start-$end")
+                            .build()
+                        fileHttpClient.newCall(req).execute().use { resp ->
+                            if (resp.code != 206 && resp.code != 200) return@mapConcurrent false
+                            val bytes = resp.body?.bytes() ?: return@mapConcurrent false
+                            if (bytes.size.toLong() != (end - start + 1)) return@mapConcurrent false
+                            synchronized(raf) {
+                                raf.seek(start)
+                                raf.write(bytes)
+                            }
+                            true
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Range 段下载失败 ${start}-${end}: ${e.message}")
+                        false
+                    }
+                }
+                .all { it }
+        } finally {
+            runCatching { raf.close() }
         }
     }
 
@@ -538,6 +755,13 @@ object GraphClientManager {
      */
     fun downloadFileBlocking(token: String, id: String, sink: java.io.File): Boolean =
         kotlinx.coroutines.runBlocking { downloadFile(token, id, sink) is GraphResult.Ok }
+
+    /**
+     * 阻塞版"大原图"下载（直链 + 按大小自动 Range 并行），供查看器放大拉原图。
+     * 小于 [RANGE_MIN_BYTES] 自动单流，不额外开销。
+     */
+    fun downloadFileRangedBlocking(token: String, id: String, sink: java.io.File): Boolean =
+        kotlinx.coroutines.runBlocking { downloadFileRanged(token, id, sink) is GraphResult.Ok }
 
     /**
      * 取条目的 `@microsoft.graph.downloadUrl` 直链（临时鉴权、约 1 小时过期），供 ExoPlayer
@@ -646,22 +870,118 @@ object GraphClientManager {
             .addHeader("Authorization", "Bearer $token")
             .patch(body)
             .build()
-        try {
-            fileHttpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    return@withContext GraphResult.Err(
-                        response.code,
-                        "回写文件时间失败 ${response.code}: ${response.message}",
-                        isRetryable(response.code)
-                    )
+        var retryAfter: Long? = null
+        // 保序红线：这条 PATCH 承载拍摄时间，必须尽量成功——加了 429/5xx 退避重试。
+        retrying("回写文件时间", retryAfterOf = { retryAfter }) {
+            retryAfter = null
+            try {
+                fileHttpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        if (response.code == 429) {
+                            retryAfter = retryAfterMillis(429, response.header("Retry-After"))
+                        }
+                        GraphResult.Err(
+                            response.code,
+                            "回写文件时间失败 ${response.code}: ${response.message}",
+                            isRetryable(response.code)
+                        )
+                    } else {
+                        val raw = response.body?.string()
+                        val item = raw?.let { driveItemAdapter.fromJson(it) }
+                        if (item == null) GraphResult.Err(0, "回写响应无法解析", false)
+                        else GraphResult.Ok(item)
+                    }
                 }
-                val raw = response.body?.string()
-                val item = raw?.let { driveItemAdapter.fromJson(it) }
-                    ?: return@withContext GraphResult.Err(0, "回写响应无法解析", false)
-                GraphResult.Ok(item)
+            } catch (e: Exception) {
+                GraphResult.Err(0, "回写文件时间网络异常: ${e.message}", true)
+            }
+        }
+    }
+
+    /**
+     * 批量回写 fileSystemInfo（保序 `createdDateTime`）。把 N 个 PATCH 打包成 `$batch`（每批 ≤20），
+     * 请求数从 N 降到 ⌈N/20⌉。
+     *
+     * 子请求各自算限流配额：整批 **2xx 不代表每条都成功**，必须按 id 核对 `status`。
+     * 对失败的 id 用单条 [patchItemFileSystem]（带重试）补一次——批里的失败不牵连成功的。
+     *
+     * @param items id → createdDateTime（ISO8601）；为 null 的跳过
+     * @return id → 最终是否成功
+     */
+    suspend fun patchCreatedDateTimeBatch(
+        token: String,
+        items: Map<String, String>
+    ): Map<String, Boolean> = withContext(Dispatchers.IO) {
+        if (items.isEmpty()) return@withContext emptyMap()
+        val result = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+        val entries = items.entries.filter { it.value.isNotBlank() }
+        for (group in GraphBatch.chunk(entries)) {
+            // body 用嵌套 Map 直接构造（不用 Moshi 二次序列化字符串，避免被当字符串值塞进去）：
+            // PATCH 的 JSON 体是 { "fileSystemInfo": { "createdDateTime": "..." } }。
+            val built = group.mapIndexed { i, e ->
+                BatchRequestDto(
+                    id = "p$i",
+                    method = "PATCH",
+                    url = "/me/drive/items/${e.key}",
+                    headers = mapOf("Content-Type" to "application/json"),
+                    body = mapOf(
+                        "fileSystemInfo" to mapOf("createdDateTime" to e.value)
+                    )
+                )
+            }
+            val sub = batchRequests(token, built)
+            if (sub == null) {
+                // 整批请求失败：这批全部回退单条重试
+                for (e in group) {
+                    result[e.key] = patchItemFileSystem(token, e.key, createdDateTime = e.value) is GraphResult.Ok
+                }
+                continue
+            }
+            group.forEachIndexed { i, e ->
+                val r = sub["p$i"]
+                val okCode = r?.status != null && r.status in 200..299
+                result[e.key] = if (okCode) true
+                else patchItemFileSystem(token, e.key, createdDateTime = e.value) is GraphResult.Ok
+            }
+        }
+        result
+    }
+
+    /**
+     * 发一个 JSON `$batch`（≤20 个子请求）。返回 id → 子响应；整批请求本身失败返回 null。
+     * **不做整批自动重试**：调用方按子状态决定是否单条重试（整批重试会连撞限流）。
+     */
+    suspend fun batchRequests(
+        token: String,
+        requests: List<BatchRequestDto>
+    ): Map<String, BatchSubResponseDto>? = withContext(Dispatchers.IO) {
+        if (requests.isEmpty()) return@withContext emptyMap()
+        if (requests.size > GraphBatch.MAX_SUB_REQUESTS) {
+            // 防御：调用方应先用 GraphBatch.chunk 切开
+            Log.w(TAG, "batchRequests 收到 ${requests.size} 个子请求（>${GraphBatch.MAX_SUB_REQUESTS}），只发前 20 个")
+        }
+        val payload = GraphBatch.MAX_SUB_REQUESTS.let { requests.take(it) }
+        val envelopeAdapter = graphMoshi.adapter(BatchRequestEnvelope::class.java)
+        val responseAdapter = graphMoshi.adapter(BatchResponseEnvelope::class.java)
+        val body = envelopeAdapter.toJson(BatchRequestEnvelope(payload)).toRequestBody(JSON_MEDIA)
+        val request = Request.Builder()
+            .url("$GRAPH_API_ENDPOINT/\$batch")
+            .addHeader("Authorization", "Bearer $token")
+            .post(body)
+            .build()
+        try {
+            fileHttpClient.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    Log.w(TAG, "\$batch 失败 ${resp.code}: ${resp.message}")
+                    return@withContext null
+                }
+                val raw = resp.body?.string() ?: return@withContext null
+                val parsed = responseAdapter.fromJson(raw) ?: return@withContext null
+                GraphBatch.correlate(parsed.responses ?: emptyList())
             }
         } catch (e: Exception) {
-            GraphResult.Err(0, "回写文件时间网络异常: ${e.message}", true)
+            Log.w(TAG, "\$batch 网络异常: ${e.message}")
+            null
         }
     }
 

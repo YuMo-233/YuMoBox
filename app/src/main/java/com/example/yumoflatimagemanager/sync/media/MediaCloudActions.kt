@@ -11,6 +11,7 @@ import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.GraphResult
 import com.example.yumoflatimagemanager.media.MediaContentManager
 import com.example.yumoflatimagemanager.media.TimeMetadataUpdater
+import com.example.yumoflatimagemanager.sync.forEachConcurrent
 import com.example.yumoflatimagemanager.utils.SyncRoot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -175,15 +176,18 @@ class MediaCloudActions(
             // 2) 立即下载该相册全部云图
             val cached = state.albums[album.cloudDriveId]
                 ?: state.albums.values.firstOrNull { it.name == album.name }
-            var ok = 0
+            val ok = java.util.concurrent.atomic.AtomicInteger(0)
             if (cached != null) {
                 val dir = File(
                     com.example.yumoflatimagemanager.media.FileOperationManager
                         .getAlbumPhysicalPath(context, cached.name, false)
                 ).apply { mkdirs() }
-                for (img in cached.images) {
+                // 落点收集后一次批量写盘；removeCloudImage 非线程安全，循环后主线程串行。
+                val locations = java.util.concurrent.ConcurrentHashMap<String, String>()
+                val removedIds = java.util.concurrent.ConcurrentLinkedQueue<String>()
+                cached.images.forEachConcurrent(com.example.yumoflatimagemanager.sync.SyncConcurrency.MEDIA_DOWNLOAD) { img ->
                     val sink = File(dir, img.name)
-                    if (sink.exists()) { ok++; continue }
+                    if (sink.exists()) { ok.incrementAndGet(); return@forEachConcurrent }
                     if (GraphClientManager.downloadFile(token, img.remoteId, sink) is GraphResult.Ok) {
                         if (img.captureMillis > 0) {
                             TimeMetadataUpdater.updateTakenTimeWithExif(
@@ -193,20 +197,31 @@ class MediaCloudActions(
                         // **不在此登记 cloudId 槽**：固定=下载，文件落在本地靠 path 命中；
                         // 登记只在"释放空间"删文件前做。这里只记录落点。
                         // 记录"已下载到本机"（downloadedIds + 落点）：刷新云清单时跳过云占位
-                        CloudTagLinker.rememberDownloadLocation(img.remoteId, android.net.Uri.fromFile(sink))
-                        // **移出内存云清单**：下载后本地已有真实文件，云占位必须当场消失，否则详情页
-                        // 同一张图既有本地又有云（真机复现：释放→固定→打开相册，50 张全重复）。
-                        // 与按需下载 MediaCloudDownloader 同源处理（那边一直有这步，固定这条路漏了）。
-                        mediaContentManager.removeCloudImage(img.remoteId)
-                        ok++
+                        locations[img.remoteId] = android.net.Uri.fromFile(sink).toString()
+                        removedIds.add(img.remoteId)
+                        ok.incrementAndGet()
+                    }
+                }
+                if (locations.isNotEmpty()) {
+                    runCatching { CloudTagLinker.rememberDownloadLocations(locations.toMap()) }
+                        .onFailure { Log.w(TAG, "批量记落点失败（固定已完成）", it) }
+                }
+                // **移出内存云清单**：下载后本地已有真实文件，云占位必须当场消失，否则详情页
+                // 同一张图既有本地又有云（真机复现：释放→固定→打开相册，50 张全重复）。
+                // 与按需下载 MediaCloudDownloader 同源处理（那边一直有这步，固定这条路漏了）。
+                withContext(Dispatchers.Main) {
+                    while (true) {
+                        val id = removedIds.poll() ?: break
+                        mediaContentManager.removeCloudImage(id)
                     }
                 }
             }
+            val okN = ok.get()
             withContext(Dispatchers.Main) {
-                AppMessageBus.show("已固定到本机，下载 $ok 张云图")
+                AppMessageBus.show("已固定到本机，下载 $okN 张云图")
                 onDone()
             }
-            Log.i(TAG, "固定到本机：相册=${album.name} 下载=$ok")
+            Log.i(TAG, "固定到本机：相册=${album.name} 下载=$okN")
         }
     }
 

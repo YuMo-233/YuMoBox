@@ -161,3 +161,36 @@ sealed class GraphResult<out T> {
         val retryable: Boolean
     ) : GraphResult<Nothing>()
 }
+
+// ---- JSON $batch 批量请求模型（元数据请求打包；字节流不能进 batch） ----
+
+/** 一个 batch 子请求。url 用**相对**路径（如 `/me/drive/items/{id}`）。 */
+@JsonClass(generateAdapter = true)
+data class BatchRequestDto(
+    @Json(name = "id") val id: String,
+    @Json(name = "method") val method: String,
+    @Json(name = "url") val url: String,
+    @Json(name = "headers") val headers: Map<String, String>? = null,
+    @Json(name = "body") val body: Map<String, Any?>? = null
+)
+
+/** POST $batch 的请求体：`{ "requests": [...] }`。 */
+@JsonClass(generateAdapter = true)
+data class BatchRequestEnvelope(
+    @Json(name = "requests") val requests: List<BatchRequestDto>
+)
+
+/** 单个子响应。**响应顺序与请求不一定一致**，必须按 [id] 关联。 */
+@JsonClass(generateAdapter = true)
+data class BatchSubResponseDto(
+    @Json(name = "id") val id: String? = null,
+    @Json(name = "status") val status: Int? = null,
+    @Json(name = "headers") val headers: Map<String, String>? = null,
+    @Json(name = "body") val body: Map<String, Any?>? = null
+)
+
+/** POST $batch 的响应体：`{ "responses": [...] }`。 */
+@JsonClass(generateAdapter = true)
+data class BatchResponseEnvelope(
+    @Json(name = "responses") val responses: List<BatchSubResponseDto>? = null
+)

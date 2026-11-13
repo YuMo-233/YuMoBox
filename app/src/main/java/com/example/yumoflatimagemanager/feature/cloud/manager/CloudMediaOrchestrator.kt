@@ -235,8 +235,9 @@ class CloudMediaOrchestrator(
                 com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
             }
         }.getOrNull() ?: return null
+        // 大原图（查看器放大才拉）：直链 + 按大小自动 Range 并行（>10MB 才真并行，小图单流无额外开销）。
         return if (com.example.yumoflatimagemanager.graph.GraphClientManager
-                .downloadFileBlocking(token, remoteId, sink)) sink else null
+                .downloadFileRangedBlocking(token, remoteId, sink)) sink else null
     }
 
     /**

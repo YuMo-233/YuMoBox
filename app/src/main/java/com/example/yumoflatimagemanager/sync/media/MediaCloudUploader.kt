@@ -7,12 +7,17 @@ import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.GraphResult
+import com.example.yumoflatimagemanager.sync.SyncConcurrency
+import com.example.yumoflatimagemanager.sync.forEachConcurrent
 import com.example.yumoflatimagemanager.utils.SyncRoot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 把本地相册**接入**云端（阶段二 P2a）：建 `{ROOT}/album/<相册名>/`，把相册内图片上传，
@@ -78,38 +83,41 @@ class MediaCloudUploader(
             GraphClientManager.ensureFolder(token, "", SyncRoot.ROOT_NAME)
             GraphClientManager.ensureFolder(token, SyncRoot.ROOT_NAME, "album")
 
-            var uploaded = 0
-            var skipped = 0
-            var failed = 0
-            var processed = 0
+            val uploaded = AtomicInteger(0)
+            val skipped = AtomicInteger(0)
+            val failed = AtomicInteger(0)
+            val patchFailed = AtomicInteger(0)
             // (上传成功的本地图, 其云端 remoteId)：循环后统一批量登记云图槽（避免逐张 IO → ANR）
-            val linkPending = mutableListOf<Pair<ImageItem, String>>()
+            val linkPending = java.util.concurrent.ConcurrentLinkedQueue<Pair<ImageItem, String>>()
             // 按相册的进度（互不覆盖）：每个相册自己 done/total，UI 只读选中相册那一条。
-            val processedByAlbum = HashMap<String, Int>()
+            val processedByAlbum = ConcurrentHashMap<String, AtomicInteger>()
             val totalByAlbum = fresh.mapValues { it.value.size }
-            fresh.keys.forEach { processedByAlbum[it] = 0 }
+            fresh.keys.forEach { processedByAlbum[it] = AtomicInteger(0) }
             publishProgress(processedByAlbum, totalByAlbum)
 
             for ((albumName, images) in fresh) {
                 val folderPath = "${SyncRoot.ROOT_NAME}/album/$albumName"
                 GraphClientManager.ensureFolder(token, "${SyncRoot.ROOT_NAME}/album", albumName)
-                // 云端已有文件名，用于跳过
+                // 云端已有文件名，用于跳过。并发下改并发集合 + add 原子去重（先到者才上传，避免重复）。
                 val existing = when (val r = GraphClientManager.listChildren(token, folderPath)) {
-                    is GraphResult.Ok -> r.value.mapNotNull { it.name }.toMutableSet()
-                    is GraphResult.Err -> mutableSetOf()
+                    is GraphResult.Ok -> ConcurrentHashMap.newKeySet<String>().apply { addAll(r.value.mapNotNull { it.name }) }
+                    is GraphResult.Err -> ConcurrentHashMap.newKeySet()
                 }
+                // 本相册的「拍摄时间回写」攒批：id → createdDateTime。本相册上传完后一次 $batch 刷掉。
+                val capturePatch = ConcurrentHashMap<String, String>()
 
-                for (img in images) {
+                images.forEachConcurrent(SyncConcurrency.MEDIA_UPLOAD) { img ->
                     if (img.isCloudOnly) {
-                        skipped++
+                        skipped.incrementAndGet()
                         bumpProgress(albumName, processedByAlbum, totalByAlbum)
-                        continue
+                        return@forEachConcurrent
                     }
                     val name = img.name ?: "img_${img.id}.jpg"
-                    if (name in existing) {
-                        skipped++
+                    // 原子去重：add 成功才上传；已存在（含并发同名）则跳过。
+                    if (!existing.add(name)) {
+                        skipped.incrementAndGet()
                         bumpProgress(albumName, processedByAlbum, totalByAlbum)
-                        continue
+                        return@forEachConcurrent
                     }
 
                     val remotePath = "$folderPath/$name"
@@ -130,13 +138,12 @@ class MediaCloudUploader(
                     }
                     when (up) {
                         is GraphResult.Ok -> {
-                            // 保序：把拍摄时间写进云端 createdDateTime
+                            // 保序：拍摄时间回写**攒批**（本相册上传完后一次 $batch，内部每 20 个切成一批），
+                            // 把「每张一次 PATCH」降到「每 20 张一次」。失败由
+                            // patchCreatedDateTimeBatch 内部逐条核对 status 并单条重试兜底。
                             val id = up.value.id
                             if (id != null && img.captureTime > 0) {
-                                GraphClientManager.patchItemFileSystem(
-                                    token, id,
-                                    createdDateTime = GraphClientManager.mtimeMillisToIso(img.captureTime)
-                                )
+                                capturePatch[id] = GraphClientManager.mtimeMillisToIso(img.captureTime)
                             }
                             // 上传成功的图登记 cloudId 槽，**延后到循环结束统一批量做**（见下方 linkPending）。
                             // 为什么不在每张后立刻登记：它会"读全部标签 + 每个标签写盘"，50 张逐张做
@@ -144,24 +151,37 @@ class MediaCloudUploader(
                             if (id != null) {
                                 linkPending.add(img to id)
                             }
-                            existing.add(name)
-                            uploaded++
+                            uploaded.incrementAndGet()
                         }
                         is GraphResult.Err -> {
+                            existing.remove(name) // 上传失败：从"已存在"撤掉，允许下次重试
                             // 409 = 云端已有同名文件（并发/重试撞名），按"已存在→跳过"处理，不算失败。
                             // （与 ensureFolder 对 409 的口径一致；旧实现把它计入 failed，误导用户以为接入失败。）
                             if (up.code == 409) {
                                 Log.i(TAG, "跳过（云端已存在）$remotePath")
                                 existing.add(name)
-                                skipped++
+                                skipped.incrementAndGet()
                             } else {
                                 Log.w(TAG, "上传失败 $remotePath: ${up.code} ${up.message}")
-                                failed++
+                                failed.incrementAndGet()
                             }
                         }
-                        null -> failed++
+                        null -> {
+                            existing.remove(name)
+                            failed.incrementAndGet()
+                        }
                     }
                     bumpProgress(albumName, processedByAlbum, totalByAlbum)
+                }
+
+                // 本相册图片全部传完后，一次 $batch 回写拍摄时间（内部按 20 切批、逐条核对并单条重试）。
+                if (capturePatch.isNotEmpty()) {
+                    val res = GraphClientManager.patchCreatedDateTimeBatch(token, capturePatch)
+                    val failedCount = res.values.count { !it }
+                    if (failedCount > 0) {
+                        patchFailed.addAndGet(failedCount)
+                        Log.w(TAG, "相册 $albumName 拍摄时间回写失败 $failedCount 张（保序风险）")
+                    }
                 }
             }
 
@@ -178,7 +198,11 @@ class MediaCloudUploader(
             }
 
             withContext(Dispatchers.Main) {
-                val msg = "接入完成：上传 $uploaded，跳过 $skipped，失败 $failed"
+                val pf = patchFailed.get()
+                val msg = buildString {
+                    append("接入完成：上传 ${uploaded.get()}，跳过 ${skipped.get()}，失败 ${failed.get()}")
+                    if (pf > 0) append("，拍摄时间回写失败 $pf（排序可能受影响）")
+                }
                 AppMessageBus.show(msg)
                 onDone()
             }
@@ -191,22 +215,24 @@ class MediaCloudUploader(
           } finally {
             // 无论成功/失败/取消都释放本批的防重入键并清掉这些相册的进度，否则控件会永久处于"接入中"
             inProgressKeys.removeAll(ackdKeys.toSet())
-            _attachProgress.value = _attachProgress.value - ackdKeys.toSet()
+            _attachProgress.update { it - ackdKeys.toSet() }
           }
         }
     }
 
     /** 把当前各相册进度快照推给 UI（整表覆盖，天然互不干扰）。 */
-    private fun publishProgress(processed: Map<String, Int>, totals: Map<String, Int>) {
-        _attachProgress.value = processed.mapValues { (key, done) ->
-            AttachProgress(done = done, total = totals[key] ?: 0)
+    private fun publishProgress(processed: Map<String, AtomicInteger>, totals: Map<String, Int>) {
+        val snapshot = processed.mapValues { (key, done) ->
+            AttachProgress(done = done.get(), total = totals[key] ?: 0)
         }
+        _attachProgress.update { cur -> cur + snapshot }
     }
 
-    /** 推进某个相册的已处理数并发布（只影响该相册那一条，不覆盖别的相册）。 */
-    private fun bumpProgress(albumName: String, processed: HashMap<String, Int>, totals: Map<String, Int>) {
-        processed[albumName] = (processed[albumName] ?: 0) + 1
-        publishProgress(processed, totals)
+    /** 推进某个相册的已处理数并发布（只影响该相册那一条，不覆盖别的相册）。并行下计数用 AtomicInteger。 */
+    private fun bumpProgress(albumName: String, processed: ConcurrentHashMap<String, AtomicInteger>, totals: Map<String, Int>) {
+        val done = processed[albumName]?.incrementAndGet() ?: 0
+        // 只更新这一条（CAS），不重建整表——并行下避免互相覆盖其它相册的进度。
+        _attachProgress.update { cur -> cur + (albumName to AttachProgress(done, totals[albumName] ?: 0)) }
     }
 
     /** content:// 直读字节（小文件）。 */
@@ -231,8 +257,8 @@ class MediaCloudUploader(
         null
     }
 
-    /** 上传用的临时文件登记，便于失败/完成后清理。 */
-    private val tempFiles = HashMap<String, File>()
+    /** 上传用的临时文件登记，便于失败/完成后清理。并发上传下用并发 Map。 */
+    private val tempFiles = ConcurrentHashMap<String, File>()
 
     private companion object {
         const val TAG = "MediaCloudUploader"
