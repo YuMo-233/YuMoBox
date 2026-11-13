@@ -559,7 +559,8 @@ class MainViewModel private constructor(
 
     private val cloudOrchestrator get() = components.cloudOrchestrator
 
-    val cloudDownloadProgress get() = cloudOrchestrator.cloudDownloadProgress
+    val cloudDownloads get() = cloudOrchestrator.cloudDownloads
+    val cloudDownloadingIds: StateFlow<Set<String>> get() = cloudOrchestrator.cloudDownloadingIds
     val cloudAttachProgress get() = cloudOrchestrator.cloudAttachProgress
     val cloudAlbumStateFlow: StateFlow<Map<String, String>> get() = cloudOrchestrator.cloudAlbumStateFlow
 

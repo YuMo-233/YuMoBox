@@ -36,11 +36,17 @@ class MediaCloudDownloader(
 ) {
 
     /**
-     * 下载进行中进度（已处理, 总数）；null = 空闲。供 UI 把"下载"按钮显示进度并变灰。
-     * 真机反馈：下载此前全程无反馈（点击瞬间面板就关了、什么也没发生），大相册耗时久易被当成卡死。
+     * 下载进度：进行中的**批次**列表。空 = 空闲。
+     *
+     * 旧实现是全局单值 `(已处理, 总数)`，UI 只判「非空 → 本页在下载」：给 DL2 下载时，xp 的
+     * 「下载」按钮也显示「下载中 16/20」且不可点（真机实测缺陷）。改为按批次携带目标集合后，
+     * UI 只对「选中项与批次目标求交集」显示进度（见 CloudBusyState）。
      */
-    private val _downloadProgress = kotlinx.coroutines.flow.MutableStateFlow<Pair<Int, Int>?>(null)
-    val downloadProgress: kotlinx.coroutines.flow.StateFlow<Pair<Int, Int>?> = _downloadProgress
+    private val _downloads = kotlinx.coroutines.flow.MutableStateFlow<List<DownloadBatch>>(emptyList())
+    val downloads: kotlinx.coroutines.flow.StateFlow<List<DownloadBatch>> = _downloads
+
+    /** 正在下载的 remoteId 集合（跨批次去重，防止同一目标重复排队）。 */
+    private val inFlightIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     /**
      * 下载选中的云图到其所属本地相册目录。
@@ -53,11 +59,23 @@ class MediaCloudDownloader(
             AppMessageBus.show("没有可下载的云图")
             return
         }
-        val total = cloudItems.size
+        // 剔掉已在下下载中的目标：允许对不同目标并发，同一目标重复点被忽略。
+        val fresh = cloudItems.filter { inFlightIds.add(it.remoteId!!) }
+        if (fresh.isEmpty()) {
+            AppMessageBus.show("所选云图已在下载中")
+            return
+        }
+        val targetIds = fresh.mapNotNull { it.remoteId }.toSet()
+        val total = fresh.size
         AppMessageBus.show("正在下载 $total 张云图…")
-        _downloadProgress.value = 0 to total
-        Log.i(TAG, "下载开始：$total 张（进度 StateFlow 置为 0/$total，按钮应显示并禁用）")
+        // 登记本批（各自独立一条，互不覆盖）。
+        val batch = DownloadBatch(targets = targetIds, done = 0, total = total)
+        _downloads.value = _downloads.value + batch
+        Log.i(TAG, "下载开始：$total 张（批次 target=${targetIds.size}，只有选中这些目标的页面显示进度）")
         scope.launch(Dispatchers.IO) {
+          var ok = 0
+          var fail = 0
+          var processed = 0
           try {
             val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
                 withContext(Dispatchers.Main) {
@@ -65,13 +83,10 @@ class MediaCloudDownloader(
                 }
                 return@launch
             }
-            var ok = 0
-            var fail = 0
-            var processed = 0
             // 相册 → 该相册云端子项（按 id 查文件名与拍摄时间），一次列目录供本相册复用
             val albumChildrenCache = HashMap<String, Map<String, com.example.yumoflatimagemanager.graph.DriveItemDto>>()
 
-            for (item in cloudItems) {
+            for (item in fresh) {
                 val remoteId = item.remoteId!!
                 val albumName = item.albumId
                 val byId = albumChildrenCache.getOrPut(albumName) {
@@ -91,7 +106,7 @@ class MediaCloudDownloader(
                     Log.w(TAG, "云端找不到 $remoteId（$albumName）")
                     fail++
                     processed++
-                    _downloadProgress.value = processed to total
+                    updateBatch(targetIds, processed, total)
                     continue
                 }
                 val fileName = dto.name ?: "cloud_$remoteId"
@@ -126,7 +141,7 @@ class MediaCloudDownloader(
                     }
                 }
                 processed++
-                _downloadProgress.value = processed to total
+                updateBatch(targetIds, processed, total)
                 Log.i(TAG, "下载进度：$processed/$total")
             }
 
@@ -145,9 +160,17 @@ class MediaCloudDownloader(
                 AppMessageBus.show("下载失败：${e.message}")
             }
           } finally {
-            // 无论成功/失败/异常都清进度，否则按钮永久停在"下载中"
-            _downloadProgress.value = null
+            // 无论成功/失败/异常都移除本批并释放目标，否则按钮永久停在"下载中"
+            _downloads.value = _downloads.value.filterNot { it.targets == targetIds }
+            inFlightIds.removeAll(targetIds)
           }
+        }
+    }
+
+    /** 只更新**本批**的已处理数（其他批次不受影响）。 */
+    private fun updateBatch(targets: Set<String>, done: Int, total: Int) {
+        _downloads.value = _downloads.value.map {
+            if (it.targets == targets) it.copy(done = done, total = total) else it
         }
     }
 

@@ -350,13 +350,17 @@ fun AlbumsScreen(
                     // 与底栏区分：更窄（左右各缩）、更扁（上下/图标/字号收紧）、加描边+升阴影。
                     Column(modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.xs)) {
                         val attachProgress by viewModel.cloudAttachProgress.collectAsState()
-                        val progress = attachProgress
-                        val attaching = progress != null
                         // 选中相册是否**已接入云端**：已接入则菜单切为"取消接入"、并显示固定/释放
                         val selectedAlbums = viewModel.getSelectedAlbumsList()
                         val anyLinked = selectedAlbums.isNotEmpty() && selectedAlbums.all {
                             viewModel.mediaContentManager.isCloudLinked(it) || it.cloudDriveId != null
                         }
+                        // 忙态只对「选中的相册」生效：选 B 时 A 在接入，B 仍显示"接入云端"且可点，
+                        // 也不再显示 A 的进度（真机实测缺陷：此前全局单值污染所有相册）。
+                        val attachUi = com.example.yumoflatimagemanager.sync.media.attachUiFor(
+                            attachProgress,
+                            selectedAlbums.map { com.example.yumoflatimagemanager.sync.media.albumKeyOf(it) }
+                        )
 
                         Row(
                             modifier = Modifier
@@ -365,7 +369,7 @@ fun AlbumsScreen(
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (anyLinked && !attaching) {
+                            if (anyLinked && !attachUi.busy) {
                                 SelectionActionButton(
                                     icon = Icons.Filled.CloudOff,
                                     label = "取消接入",
@@ -378,12 +382,12 @@ fun AlbumsScreen(
                             } else {
                                 SelectionActionButton(
                                     icon = Icons.Filled.CloudUpload,
-                                    label = if (progress != null) {
-                                        "接入中 ${progress.first}/${progress.second}"
+                                    label = if (attachUi.busy) {
+                                        "接入中 ${attachUi.done}/${attachUi.total}"
                                     } else "接入云端",
                                     compact = true,
-                                    // 接入进行中禁用：只弹 Toast 不够，按钮必须变灰（真机反馈）
-                                    enabled = !attaching,
+                                    // 只对「正在接入的选中相册」禁用：其他相册仍可发起自己的接入（真机反馈）
+                                    enabled = attachUi.enabled,
                                     onClick = {
                                         moreExpanded.value = false
                                         viewModel.attachSelectedAlbumsToCloud()

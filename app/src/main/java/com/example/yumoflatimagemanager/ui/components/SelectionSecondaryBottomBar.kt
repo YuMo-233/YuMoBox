@@ -57,14 +57,17 @@ fun SelectionSecondaryBottomBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             // ── 云相关按钮靠左 ──
-            // 云图下载：仅当选中项里含未下载云图时显示；下载中显示进度并禁用
-            val dlProgress by viewModel.cloudDownloadProgress.collectAsState()
-            val dl = dlProgress
-            if (orderedSelected.any { it.isCloudOnly } || dl != null) {
+            // 云图下载：仅当选中项里含未下载云图时显示；只对「选中项自身的下载目标」显示进度并禁用，
+            // 别的相册在下载不影响这里（真机实测缺陷：此前全局单值导致跨相册污染）。
+            val downloads by viewModel.cloudDownloads.collectAsState()
+            val dlUi = com.example.yumoflatimagemanager.sync.media.downloadUiFor(
+                downloads, orderedSelected.mapNotNull { it.remoteId }
+            )
+            if (orderedSelected.any { it.isCloudOnly } || dlUi.busy) {
                 SelectionActionButton(
                     icon = Icons.Filled.Download,
-                    label = if (dl != null) "下载中 ${dl.first}/${dl.second}" else "下载",
-                    enabled = dl == null,
+                    label = if (dlUi.busy) "下载中 ${dlUi.done}/${dlUi.total}" else "下载",
+                    enabled = dlUi.enabled,
                     onClick = {
                         onDismiss()
                         viewModel.downloadSelectedCloudImages(orderedSelected)

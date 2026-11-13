@@ -78,8 +78,19 @@ class CloudMediaOrchestrator(
 
     // ==================== 云图按需下载（阶段二 P1） ====================
 
-    /** 下载进行中进度（已处理, 总数）；null = 空闲。UI 据此把"下载"按钮显示进度并变灰。 */
-    val cloudDownloadProgress get() = mediaCloudDownloader.downloadProgress
+    /** 下载批次列表（进行中）。空 = 空闲。UI 按「选中项与批次目标求交集」显示进度/禁用。 */
+    val cloudDownloads get() = mediaCloudDownloader.downloads
+
+    /** 正在下载的 remoteId 集合（派生），供图片角标精确命中。 */
+    val cloudDownloadingIds: StateFlow<Set<String>> by lazy {
+        val flow = MutableStateFlow(emptySet<String>())
+        scope.launch {
+            mediaCloudDownloader.downloads.collect { batches ->
+                flow.value = com.example.yumoflatimagemanager.sync.media.downloadingIdsOf(batches)
+            }
+        }
+        flow
+    }
 
     /**
      * 下载选中的云图到本地，完成后刷新媒体（新文件入列、云占位消失）。
@@ -96,7 +107,7 @@ class CloudMediaOrchestrator(
 
     // ==================== 本地相册接入云端（阶段二 P2a） ====================
 
-    /** 接入进行中进度（已处理, 总数）；null = 空闲。UI 据此把"接入云端"按钮变灰。 */
+    /** 接入进度：相册键 → 进度。空 = 空闲。UI 按「选中相册与这些 key 求交集」显示进度/禁用。 */
     val cloudAttachProgress get() = mediaCloudUploader.attachProgress
 
     /**

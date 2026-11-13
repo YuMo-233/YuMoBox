@@ -202,6 +202,40 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "config_migration": {
+        "source": f"{PKG}/data/ConfigMigrationContent.kt",
+        "test_class": "*ConfigMigrationContentTest*",
+        "description": "迁移内容判据（无内容不写盘，避免首同步用空默认覆盖云端）",
+        "mutations": [
+            ("        (prefs[PREF_PRIVATE_ALBUMS] as? String).orEmpty().isNotEmpty() ||\n            (prefs[PREF_SECURE_MODE_ENABLED] as? Boolean) == true",
+             "        (prefs[PREF_SECURE_MODE_ENABLED] as? Boolean) == true",
+             "丢掉『私密相册名单』判据 → 应被『仅有私密相册名单 只算安全模式有内容』抓住"),
+            ("            key.startsWith(PREF_GRID_COLUMNS_PREFIX) ||\n                key.startsWith(PREF_SORT_TYPE_PREFIX) ||\n                key.startsWith(PREF_SORT_DIRECTION_PREFIX)",
+             "            key.startsWith(PREF_GRID_COLUMNS_PREFIX)",
+             "丢掉排序键判据 → 应被『仅排序键 算相册有内容』抓住"),
+            ("    ).any { (prefs[it] as? String).orEmpty().isNotEmpty() }",
+             "    ).any { (prefs[it] as? String) != null }",
+             "空串也算标签有内容（会造出空默认文件）→ 应被『标签筛选状态非空才算内容』抓住"),
+        ],
+        "auto": False,
+    },
+    "cloud_busy": {
+        "source": f"{PKG}/sync/media/CloudBusyState.kt",
+        "test_class": "*CloudBusyStateTest*",
+        "description": "忙态按相册/按目标求交集（全局单值会污染其他相册按钮）",
+        "mutations": [
+            ("    val hits = selectedKeys.filter { it in progress }",
+             "    val hits = selectedKeys",
+             "接入忙态丢掉『求交集』（任何进行中都会让选中项变忙）→ 应被『接入 A 时选中 B 不忙』抓住"),
+            ("    if (selectedInFlight.isEmpty()) return BusyUi(busy = false, done = 0, total = 0, enabled = true)",
+             "    if (false) return BusyUi(busy = false, done = 0, total = 0, enabled = true)",
+             "下载忙态丢掉『无交集即不忙』→ 应被『DL2 下载中 选中 xp 的图不忙』抓住"),
+            ("        enabled = selectedInFlight.size < selectedRemoteIds.size",
+             "        enabled = false",
+             "部分选中在下载中也禁用（不允许追加新目标）→ 应被『仍有新目标可追加 允许点击』抓住"),
+        ],
+        "auto": False,
+    },
 }
 
 

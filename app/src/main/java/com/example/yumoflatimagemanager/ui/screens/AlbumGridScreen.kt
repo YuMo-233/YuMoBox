@@ -63,10 +63,9 @@ fun AlbumGridScreen(
     // 顶部占位：让首行图片不顶入透明标题栏（与普通相册详情页 120dp 一致）；默认 0 保持原行为
     topContentPadding: Dp = 0.dp
 ) {
-    // 云角标：本地有文件的图不画；纯云图显示蓝云；下载中**只对本次选中的云图**显示"同步中"。
-    val downloadingCloud by viewModel.cloudDownloadProgress.collectAsState()
-    val downloadTargets: Set<String> = if (downloadingCloud == null) emptySet()
-        else selectionManager.selectedImages.mapNotNull { it.remoteId }.toHashSet()
+    // 云角标：本地有文件的图不画；纯云图显示蓝云；下载中**只对真正的下载目标**显示"同步中"。
+    // 用下载器持有的权威目标集合（不再从当前选区推算——切相册/改选区时不会漂移）。
+    val downloadingIds by viewModel.cloudDownloadingIds.collectAsState()
     val scrollProgress = remember { mutableFloatStateOf(0f) }
     val lazyGridState = rememberLazyGridState()
     val context = LocalContext.current
@@ -230,7 +229,7 @@ fun AlbumGridScreen(
                                         image = image,
                                         cloudBadge = badgeForImage(
                                             image,
-                                            syncing = isSyncingTarget(image, downloadingCloud != null, downloadTargets)
+                                            syncing = isSyncingTarget(image, downloadingIds.isNotEmpty(), downloadingIds)
                                         ),
                                         onImageClick = {
                                             if (selectionManager.isSelectionMode) {

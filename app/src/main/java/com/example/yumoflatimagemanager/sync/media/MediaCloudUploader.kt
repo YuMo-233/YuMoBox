@@ -28,18 +28,18 @@ class MediaCloudUploader(
 ) {
 
     /**
-     * 接入进行中的互斥锁。**存在理由（真机实测缺陷）**：接入没有即时反馈，用户会以为没反应而
-     * 反复点击；旧实现每次都新起一个上传协程，多个任务并发抢同一批文件名 → 大量 409、云端几乎没图。
-     * 这里以"已有接入在跑就拒绝"根治，配合即时 Toast 让用户知道正在干活。
+     * 正在接入的相册键（`cloudDriveId ?: name`）。**按相册维度**互斥，而不是全局单值：
+     * 旧实现是全局 `AtomicBoolean`，导致给甲相册接入时，乙相册的按钮也被判"在接入"而变灰、
+     * 并显示甲的进度（真机实测缺陷）。同一相册重复接入仍被拒（避免并发抢同名文件 → 409）。
      */
-    private val inProgress = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val inProgressKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     /**
-     * 接入进行中状态（可观察）。供 UI **把按钮变灰**——只弹 Toast 不够：按钮不变灰用户仍会觉得能点
-     * （真机反馈）。null = 空闲；非 null = 进行中，值 = (已处理数, 总数)。
+     * 接入进行中状态（可观察）：相册键 → 进度。空 Map = 全空闲。
+     * UI 只对「选中的相册」与这里的 key 求交集决定是否变灰/显示哪个相册的进度（见 CloudBusyState）。
      */
-    private val _attachProgress = kotlinx.coroutines.flow.MutableStateFlow<Pair<Int, Int>?>(null)
-    val attachProgress: kotlinx.coroutines.flow.StateFlow<Pair<Int, Int>?> = _attachProgress
+    private val _attachProgress = kotlinx.coroutines.flow.MutableStateFlow<Map<String, AttachProgress>>(emptyMap())
+    val attachProgress: kotlinx.coroutines.flow.StateFlow<Map<String, AttachProgress>> = _attachProgress
 
     /**
      * 接入若干本地相册（上传其全部图片）。
@@ -48,17 +48,19 @@ class MediaCloudUploader(
      */
     fun attachAlbums(albums: Map<String, List<ImageItem>>, onDone: () -> Unit) {
         if (albums.isEmpty()) return
-        // 防重入：已有接入在跑 → 直接拒绝，避免重复点击产生并发上传任务互相撞名（真机 409 根因）
-        if (!inProgress.compareAndSet(false, true)) {
+        // 按相册去重：只接管「当前没在接入」的相册；全被占用才算重复点击。
+        val fresh = albums.filterKeys { inProgressKeys.add(it) }
+        if (fresh.isEmpty()) {
             AppMessageBus.show("正在接入中，请稍候…")
             return
         }
-        val total = albums.values.sumOf { it.size }
-        Log.i(TAG, "接入开始：${albums.size} 个相册，共 $total 张")
+        val ackdKeys = fresh.keys.toList()
+        val total = fresh.values.sumOf { it.size }
+        Log.i(TAG, "接入开始：${fresh.size} 个相册，共 $total 张（跳过已在接入的 ${albums.size - fresh.size} 个）")
         // 即时反馈：让用户知道已开始（缺此反馈是重复点击的诱因）
-        AppMessageBus.show("正在接入 ${albums.size} 个相册（共 $total 张）…")
+        AppMessageBus.show("正在接入 ${fresh.size} 个相册（共 $total 张）…")
         // 私密相册接入 = 明文上云（用户已决策，放宽 UploadTargets 的"绝不传私密"红线），明告。
-        val hasPrivate = albums.keys.any { name ->
+        val hasPrivate = fresh.keys.any { name ->
             com.example.yumoflatimagemanager.secure.SecureModeManager.getPrivateAlbumIds(context)
                 .any { name == it || name == ".$it" || it == name.removePrefix(".") }
         }
@@ -82,9 +84,13 @@ class MediaCloudUploader(
             var processed = 0
             // (上传成功的本地图, 其云端 remoteId)：循环后统一批量登记云图槽（避免逐张 IO → ANR）
             val linkPending = mutableListOf<Pair<ImageItem, String>>()
-            _attachProgress.value = 0 to total
+            // 按相册的进度（互不覆盖）：每个相册自己 done/total，UI 只读选中相册那一条。
+            val processedByAlbum = HashMap<String, Int>()
+            val totalByAlbum = fresh.mapValues { it.value.size }
+            fresh.keys.forEach { processedByAlbum[it] = 0 }
+            publishProgress(processedByAlbum, totalByAlbum)
 
-            for ((albumName, images) in albums) {
+            for ((albumName, images) in fresh) {
                 val folderPath = "${SyncRoot.ROOT_NAME}/album/$albumName"
                 GraphClientManager.ensureFolder(token, "${SyncRoot.ROOT_NAME}/album", albumName)
                 // 云端已有文件名，用于跳过
@@ -94,9 +100,17 @@ class MediaCloudUploader(
                 }
 
                 for (img in images) {
-                    if (img.isCloudOnly) { skipped++; processed++; _attachProgress.value = processed to total; continue }
+                    if (img.isCloudOnly) {
+                        skipped++
+                        bumpProgress(albumName, processedByAlbum, totalByAlbum)
+                        continue
+                    }
                     val name = img.name ?: "img_${img.id}.jpg"
-                    if (name in existing) { skipped++; processed++; _attachProgress.value = processed to total; continue }
+                    if (name in existing) {
+                        skipped++
+                        bumpProgress(albumName, processedByAlbum, totalByAlbum)
+                        continue
+                    }
 
                     val remotePath = "$folderPath/$name"
                     val up = when {
@@ -147,8 +161,7 @@ class MediaCloudUploader(
                         }
                         null -> failed++
                     }
-                    processed++
-                    _attachProgress.value = processed to total
+                    bumpProgress(albumName, processedByAlbum, totalByAlbum)
                 }
             }
 
@@ -176,11 +189,24 @@ class MediaCloudUploader(
                 onDone()
             }
           } finally {
-            // 无论成功/失败/取消都释放防重入锁并清进度，否则控件会永久处于"接入中"
-            inProgress.set(false)
-            _attachProgress.value = null
+            // 无论成功/失败/取消都释放本批的防重入键并清掉这些相册的进度，否则控件会永久处于"接入中"
+            inProgressKeys.removeAll(ackdKeys.toSet())
+            _attachProgress.value = _attachProgress.value - ackdKeys.toSet()
           }
         }
+    }
+
+    /** 把当前各相册进度快照推给 UI（整表覆盖，天然互不干扰）。 */
+    private fun publishProgress(processed: Map<String, Int>, totals: Map<String, Int>) {
+        _attachProgress.value = processed.mapValues { (key, done) ->
+            AttachProgress(done = done, total = totals[key] ?: 0)
+        }
+    }
+
+    /** 推进某个相册的已处理数并发布（只影响该相册那一条，不覆盖别的相册）。 */
+    private fun bumpProgress(albumName: String, processed: HashMap<String, Int>, totals: Map<String, Int>) {
+        processed[albumName] = (processed[albumName] ?: 0) + 1
+        publishProgress(processed, totals)
     }
 
     /** content:// 直读字节（小文件）。 */

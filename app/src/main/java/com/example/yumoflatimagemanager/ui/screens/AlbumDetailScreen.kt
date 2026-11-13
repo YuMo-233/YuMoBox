@@ -89,11 +89,9 @@ fun AlbumDetailScreen(
     var moreExpanded by remember { mutableStateOf(false) }
 
     // 云状态角标：本地有文件的图**一律不画**（"本地+云"是常态，见 CloudStatusBadge.badgeForImage）。
-    // 只有"纯云未下载"画蓝云；下载进行中**只对本次选中的云图**临时显示"同步中"，下完变本地即消失。
-    val downloadingCloud by viewModel.cloudDownloadProgress.collectAsState()
-    // 本次下载目标（选中云图的 remoteId）：仅下载在跑时计算，供"同步中"角标精确命中。
-    val downloadTargets: Set<String> = if (downloadingCloud == null) emptySet()
-        else selectionManager.selectedImages.mapNotNull { it.remoteId }.toHashSet()
+    // 只有"纯云未下载"画蓝云；下载进行中**只对真正的下载目标**临时显示"同步中"，下完变本地即消失。
+    // 用下载器持有的权威目标集合（不再从当前选区推算——切相册/改选区时不会漂移）。
+    val downloadingIds by viewModel.cloudDownloadingIds.collectAsState()
     
     // 滚动状态
     val scrollProgress = remember { mutableStateOf(0f) }
@@ -273,7 +271,7 @@ fun AlbumDetailScreen(
                                 com.example.yumoflatimagemanager.ui.components.badgeForImage(
                                     img,
                                     syncing = com.example.yumoflatimagemanager.ui.components.isSyncingTarget(
-                                        img, downloadingCloud != null, downloadTargets
+                                        img, downloadingIds.isNotEmpty(), downloadingIds
                                     )
                                 )
                             },
