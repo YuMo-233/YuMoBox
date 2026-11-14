@@ -144,8 +144,9 @@ class MediaCloudUploader(
                     }
                     is GraphResult.Err -> ConcurrentHashMap.newKeySet()
                 }
-                // 本相册的「拍摄时间回写」攒批：id → createdDateTime。本相册上传完后一次 $batch 刷掉。
-                val capturePatch = ConcurrentHashMap<String, String>()
+                // 本相册的「时间回写」攒批：id → (拍摄时间 createdDateTime, 修改时间 lastModifiedDateTime)。
+                // 本相册上传完后一次 $batch 刷掉。
+                val capturePatch = ConcurrentHashMap<String, GraphClientManager.FsTimes>()
 
                 images.forEachConcurrent(SyncConcurrency.MEDIA_UPLOAD) { img ->
                     currentCoroutineContext().ensureActive()
@@ -157,11 +158,20 @@ class MediaCloudUploader(
                     val name = img.name ?: "img_${img.id}.jpg"
                     // 原子去重：add 成功才上传；已存在（含并发同名）则跳过。
                     if (!existing.add(name)) {
-                        // 已存在：若云端缺拍摄时间，按本机补写（不覆写已有值，避免脏数据反向传播）。
-                        val remoteDate = existingByName[name]?.fileSystemInfo?.createdDateTime
+                        // 已存在：仅当云端**缺**对应时间字段时按本机补写（不覆写已有值，避免脏数据反向传播，
+                        // 也不覆盖别的设备对同名文件设置的时间）。
+                        val fsInfo = existingByName[name]?.fileSystemInfo
                         val remoteId = existingByName[name]?.id
-                        if (remoteId != null && remoteDate.isNullOrBlank() && img.captureTime > 0) {
-                            capturePatch[remoteId] = GraphClientManager.mtimeMillisToIso(img.captureTime)
+                        if (remoteId != null) {
+                            val createdIso =
+                                if (fsInfo?.createdDateTime.isNullOrBlank() && img.captureTime > 0)
+                                    GraphClientManager.mtimeMillisToIso(img.captureTime) else null
+                            val modifiedIso =
+                                if (fsInfo?.lastModifiedDateTime.isNullOrBlank() && img.modifyTime > 0)
+                                    GraphClientManager.mtimeMillisToIso(img.modifyTime) else null
+                            if (createdIso != null || modifiedIso != null) {
+                                capturePatch[remoteId] = GraphClientManager.FsTimes(createdIso, modifiedIso)
+                            }
                         }
                         skipped.incrementAndGet()
                         bumpProgress(albumName, processedByAlbum, totalByAlbum)
@@ -186,12 +196,19 @@ class MediaCloudUploader(
                     }
                     when (up) {
                         is GraphResult.Ok -> {
-                            // 保序：拍摄时间回写**攒批**（本相册上传完后一次 $batch，内部每 20 个切成一批），
+                            // 时间回写**攒批**（本相册上传完后一次 $batch，内部每 20 个切成一批），
                             // 把「每张一次 PATCH」降到「每 20 张一次」。失败由
-                            // patchCreatedDateTimeBatch 内部逐条核对 status 并单条重试兜底。
+                            // patchFileSystemTimesBatch 内部逐条核对 status 并单条重试兜底。
+                            // 拍摄时间 → createdDateTime（保序）；修改时间 → lastModifiedDateTime（两端一致，
+                            // 否则 OneDrive 会把它填成"上传时刻"，下载回来修改时间就丢了）。
                             val id = up.value.id
-                            if (id != null && img.captureTime > 0) {
-                                capturePatch[id] = GraphClientManager.mtimeMillisToIso(img.captureTime)
+                            if (id != null) {
+                                capturePatch[id] = GraphClientManager.FsTimes(
+                                    createdIso = img.captureTime.takeIf { it > 0 }
+                                        ?.let { GraphClientManager.mtimeMillisToIso(it) },
+                                    modifiedIso = img.modifyTime.takeIf { it > 0 }
+                                        ?.let { GraphClientManager.mtimeMillisToIso(it) }
+                                )
                             }
                             // 上传成功的图登记 cloudId 槽，**延后到循环结束统一批量做**（见下方 linkPending）。
                             // 为什么不在每张后立刻登记：它会"读全部标签 + 每个标签写盘"，50 张逐张做
@@ -222,13 +239,13 @@ class MediaCloudUploader(
                     bumpProgress(albumName, processedByAlbum, totalByAlbum)
                 }
 
-                // 本相册图片全部传完后，一次 $batch 回写拍摄时间（内部按 20 切批、逐条核对并单条重试）。
+                // 本相册图片全部传完后，一次 $batch 回写时间（内部按 20 切批、逐条核对并单条重试）。
                 if (capturePatch.isNotEmpty()) {
-                    val res = GraphClientManager.patchCreatedDateTimeBatch(token, capturePatch)
+                    val res = GraphClientManager.patchFileSystemTimesBatch(token, capturePatch)
                     val failedCount = res.values.count { !it }
                     if (failedCount > 0) {
                         patchFailed.addAndGet(failedCount)
-                        Log.w(TAG, "相册 $albumName 拍摄时间回写失败 $failedCount 张（保序风险）")
+                        Log.w(TAG, "相册 $albumName 时间回写失败 $failedCount 张（保序/时间保真风险）")
                     }
                 }
             }

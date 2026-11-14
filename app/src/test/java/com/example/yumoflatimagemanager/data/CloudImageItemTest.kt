@@ -99,6 +99,18 @@ class CloudImageItemTest {
         assertEquals("yumocloud://I1", item.uri.toString())
     }
 
+    @Test
+    fun `MediaCloudScanner toImageItem modifyTime 用 lastModifiedMillis`() {
+        val cached = CachedCloudImage(
+            remoteId = "I1", name = "a.jpg", size = 42, eTag = "e",
+            captureMillis = 1577934245000L, lastModifiedMillis = 1548000000000L
+        )
+        val item = com.example.yumoflatimagemanager.sync.media.MediaCloudScanner
+            .toImageItem(cached, albumName = "旅行")
+        assertEquals(1548000000000L, item.modifyTime)
+        assertEquals(1577934245000L, item.captureTime)
+    }
+
     private fun cloudImage(remoteId: String) = ImageItem(
         id = "cloud_$remoteId",
         uri = CloudUri.of(remoteId),

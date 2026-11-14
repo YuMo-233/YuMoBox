@@ -37,6 +37,7 @@ import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.SortConfig
+import com.example.yumoflatimagemanager.data.defaultSortConfigFor
 import com.example.yumoflatimagemanager.secure.SecureModeManager
 import com.example.yumoflatimagemanager.ui.components.AppBarMenuHelper
 import com.example.yumoflatimagemanager.ui.components.PhotoViewerActivity
@@ -75,7 +76,9 @@ fun TagVirtualAlbumScreen(
     var isNearTop by remember { mutableStateOf(true) }
 
     val albumId = "tag_$tagId"
-    var sortConfig by remember { mutableStateOf(ConfigManager.readAlbumConfig().sortConfigs[albumId] ?: SortConfig()) }
+    var sortConfig by remember {
+        mutableStateOf(ConfigManager.readAlbumConfig().sortConfigs[albumId] ?: defaultSortConfigFor(albumId))
+    }
 
     val context = LocalContext.current
     val orientation = LocalConfiguration.current.orientation

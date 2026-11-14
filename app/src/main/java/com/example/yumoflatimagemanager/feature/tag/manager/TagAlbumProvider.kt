@@ -7,6 +7,7 @@ import com.example.yumoflatimagemanager.data.AlbumType
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.SortConfig
+import com.example.yumoflatimagemanager.data.defaultSortConfigFor
 import com.example.yumoflatimagemanager.data.SortType
 import com.example.yumoflatimagemanager.data.repo.TagRepository
 import com.example.yumoflatimagemanager.feature.filter.manager.FilterEngine
@@ -53,7 +54,8 @@ class TagAlbumProvider(
     fun openTagAsAlbum(tagId: Long, tagName: String) {
         clearAllTagFilters()
 
-        val savedSortConfig = ConfigManager.readAlbumConfig().sortConfigs["tag_$tagId"] ?: SortConfig()
+        val savedSortConfig = ConfigManager.readAlbumConfig().sortConfigs["tag_$tagId"]
+            ?: defaultSortConfigFor("tag_$tagId")
 
         val tagAlbum = Album(
             id = "tag_$tagId",
@@ -75,7 +77,8 @@ class TagAlbumProvider(
     fun loadTagAlbumImages(album: Album) {
         scope.launch {
             val tagId = album.id.removePrefix("tag_").toLongOrNull() ?: return@launch
-            val savedSortConfig = ConfigManager.readAlbumConfig().sortConfigs[album.id] ?: SortConfig()
+            val savedSortConfig = ConfigManager.readAlbumConfig().sortConfigs[album.id]
+                ?: defaultSortConfigFor(album.id)
             val sortConfig = if (savedSortConfig.type == SortType.RANDOM) {
                 savedSortConfig.copy(randomConfig = ConfigManager.readAlbumConfig().randomConfig)
             } else {
@@ -121,7 +124,8 @@ class TagAlbumProvider(
      */
     suspend fun getTagAlbumImages(
         tagId: Long,
-        sortConfig: SortConfig = ConfigManager.readAlbumConfig().sortConfigs["tag_$tagId"] ?: SortConfig()
+        sortConfig: SortConfig = ConfigManager.readAlbumConfig().sortConfigs["tag_$tagId"]
+            ?: defaultSortConfigFor("tag_$tagId")
     ): List<ImageItem> = withContext(Dispatchers.IO) {
         val secureMode = runCatching { SecureModeManager.isSecureModeEnabled(context) }.getOrDefault(false)
         val base = mediaContentManager.allImages + mediaContentManager.allVideos +

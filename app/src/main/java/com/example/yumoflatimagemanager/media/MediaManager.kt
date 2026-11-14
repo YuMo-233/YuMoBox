@@ -231,7 +231,7 @@ object MediaManager {
 
             // 读取该相册已保存的排序配置，用于封面选取
             val savedSortConfig = com.example.yumoflatimagemanager.data.ConfigManager.readAlbumConfig().sortConfigs[folderPath]
-                ?: SortConfig()
+                ?: com.example.yumoflatimagemanager.data.defaultSortConfigFor(folderPath)
             // 使用 MediaCoverHelper 获取最佳封面（按排序取第一张图）
             val (coverUri, coverBitmap) = MediaCoverHelper.getBestCoverFromMediaList(context, images, savedSortConfig)
             

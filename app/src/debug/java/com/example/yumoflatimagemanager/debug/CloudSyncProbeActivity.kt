@@ -80,6 +80,7 @@ class CloudSyncProbeActivity : Activity() {
                     "deleteViaOps" -> deleteViaOps()
                     "prepLocalAlbum" -> prepLocalAlbum()
                     "fixVerify" -> fixVerify()
+                    "timeRoundTrip" -> timeRoundTrip()
                     "releaseGuard" -> releaseGuardProbe()
                     "attachCancelTest" -> attachCancelTest()
                     "attachResumeTest" -> attachResumeTest()
@@ -500,12 +501,14 @@ class CloudSyncProbeActivity : Activity() {
         val unchanged = localMd5Before == localMd5After
         Log.i(TAG, "[RESULT] fixVerify A 本地优先 downloaded=${r.second} md5Before=$localMd5Before md5After=$localMd5After PASS=${r.second == 0 && unchanged}")
 
-        // ---- B) 下载日期保真：删本地 → 设 createdDateTime=已知 → 下载 → 时间应为已知值 ----
+        // ---- B) 下载日期保真：删本地 → 设 createdDateTime(拍摄) + lastModifiedDateTime(修改)已知 → 下载 ----
         f.delete()
-        val knownIso = "2019-06-15T08:30:00Z"
+        val knownIso = "2019-06-15T08:30:00Z"        // 拍摄时间
         val knownMs = java.time.Instant.parse(knownIso).toEpochMilli()
+        val modifiedIso = "2018-03-03T03:03:03Z"     // 修改时间（与拍摄时间不同，验两者解耦）
+        val modifiedMs = java.time.Instant.parse(modifiedIso).toEpochMilli()
         val (pc, pb) = raw("PATCH", "https://graph.microsoft.com/v1.0/me/drive/items/$id", token,
-            """{"fileSystemInfo":{"createdDateTime":"$knownIso"}}""")
+            """{"fileSystemInfo":{"createdDateTime":"$knownIso","lastModifiedDateTime":"$modifiedIso"}}""")
         Log.i(TAG, "[STAGE] fixVerify B patchCreated code=$pc body=${pb.take(200)}")
         // 固定该相册，云端独有图才允许自动下拉（与用户点"固定到设备"同语义）
         com.example.yumoflatimagemanager.data.ConfigManager.updateMediaSyncState {
@@ -519,12 +522,15 @@ class CloudSyncProbeActivity : Activity() {
         }
         val mcm2 = com.example.yumoflatimagemanager.media.MediaContentManager(this)
         mcm2.loadAllMedia()
-        // 该图无 EXIF（纯色 PNG）→ 应写回 createdDateTime 的 mtime
+        // 该图无 EXIF（纯色 PNG）→ 拍摄时间写 createdDateTime、修改时间写 lastModifiedDateTime（两者不同）
         val r2 = com.example.yumoflatimagemanager.sync.media.MediaSyncReconciler(this, mcm2).runOnce(mcm2.allImages)
         val gotMs = if (f.exists()) f.lastModified() else -1L
-        // PNG 支持 EXIF 写入；无 EXIF 时走 mtime 对齐，允许 1s 误差
-        val dateOk = f.exists() && kotlin.math.abs(gotMs - knownMs) < 2000
-        Log.i(TAG, "[RESULT] fixVerify B 日期保真 downloaded=${r2.second} exist=${f.exists()} gotMs=$gotMs knownMs=$knownMs PASS=$dateOk")
+        val gotTaken = if (f.exists()) com.example.yumoflatimagemanager.media.TimeMetadataUpdater.readTakenTimeFromExif(f) else null
+        // 修改时间 == 云端 lastModifiedDateTime（关键：不再停在下刻、也不被拍摄时间顶替）
+        val dateOk = f.exists() && kotlin.math.abs(gotMs - modifiedMs) < 2000
+        // 拍摄时间写进 EXIF == createdDateTime
+        val takenOk = gotTaken != null && kotlin.math.abs(gotTaken - knownMs) < 2000
+        Log.i(TAG, "[RESULT] fixVerify B 时间保真 downloaded=${r2.second} exist=${f.exists()} gotMtimeMs=$gotMs wantModifiedMs=$modifiedMs mtimePASS=$dateOk gotTaken=$gotTaken wantTakenMs=$knownMs takenPASS=$takenOk")
 
         // ---- C) 接入进度持久化 + reconcile 跳过 ----
         com.example.yumoflatimagemanager.data.ConfigManager.markAttachUploading(album, total = 3, done = 1)
@@ -558,6 +564,98 @@ class CloudSyncProbeActivity : Activity() {
     private fun md5(f: java.io.File): String =
         java.security.MessageDigest.getInstance("MD5").digest(f.readBytes())
             .joinToString("") { "%02x".format(it) }
+
+    /**
+     * **上传→下载时间保真闭环**（debug-only，全自动，跑完清理自己的测试相册）。
+     *
+     * 链路（本次修复的核心证据）：
+     * 1) 本地造图，拍摄 mtime=T1、修改 mtime=T2（T1≠T2，验两者解耦）；
+     * 2) 走**真实 `MediaCloudUploader`** 接入 → 云端应写入 createdDateTime=T1、lastModifiedDateTime=T2；
+     * 3) 读回云端 fileSystemInfo 断言两值 == T1/T2（验上传侧回写，D 段）；
+     * 4) 删本地 → reconcile 下载 → 断言本地文件 mtime==T2、EXIF 拍摄==T1（验下载侧，B 段）。
+     */
+    private suspend fun timeRoundTrip() {
+        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
+            Log.e(TAG, "[RESULT] timeRoundTrip=FAIL 未登录"); return
+        }
+        val album = "TimeRoundTrip"
+        val root = SyncRoot.ROOT_NAME
+        val dir = java.io.File(
+            com.example.yumoflatimagemanager.media.FileOperationManager.getAlbumPhysicalPath(this, album, false)
+        ).apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() }
+        val name = "trt.png"
+        val f = java.io.File(dir, name)
+        val png = tinyPng(11)
+        f.writeBytes(png)
+        // 拍摄时间 T1、修改时间 T2（不同）；写 EXIF 拍摄时间，mtime 设成 T2
+        val t1 = java.time.Instant.parse("2017-07-07T07:07:07Z").toEpochMilli()
+        val t2 = java.time.Instant.parse("2016-06-06T06:06:06Z").toEpochMilli()
+        com.example.yumoflatimagemanager.media.TimeMetadataUpdater.updateTakenTimeWithExif(
+            this, android.net.Uri.fromFile(f), t1
+        )
+        // updateTakenTimeWithExif 会把 mtime 也设成 T1 → 改成 T2（真实"修改时间"）
+        f.setLastModified(t2)
+        Log.i(TAG, "[STAGE] timeRoundTrip prep mtime=${f.lastModified()} taken=${com.example.yumoflatimagemanager.media.TimeMetadataUpdater.readTakenTimeFromExif(f)}")
+
+        // 清云端同名相册（避免历史残留干扰"本轮"判据）
+        listByName(token, "$root/album", album)?.let { GraphClientManager.deleteItem(token, it) }
+        GraphClientManager.ensureFolder(token, "", root)
+        GraphClientManager.ensureFolder(token, root, "album")
+
+        // 走真实上传器（它按 img.captureTime/modifyTime 回写两个字段）
+        val mcm = com.example.yumoflatimagemanager.media.MediaContentManager(this)
+        mcm.loadAllMedia()
+        val img = com.example.yumoflatimagemanager.data.ImageItem(
+            id = "trt", uri = android.net.Uri.fromFile(f), albumId = album, name = name,
+            captureTime = t1, modifyTime = t2, size = f.length()
+        )
+        val uploader = com.example.yumoflatimagemanager.sync.media.MediaCloudUploader(
+            this, CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            com.example.yumoflatimagemanager.data.repo.FileTagRepositoryImpl(
+                com.example.yumoflatimagemanager.data.local.AppDatabase.get(this).tagDao(), this
+            )
+        )
+        val latch = java.util.concurrent.CountDownLatch(1)
+        uploader.attachAlbums(mapOf(album to listOf(img))) { latch.countDown() }
+        latch.await(60, java.util.concurrent.TimeUnit.SECONDS)
+
+        // 读回云端 fileSystemInfo 两值
+        val id = listByName(token, "$root/album/$album", name)
+        val (cCreated, cModified) = if (id != null) {
+            val q = raw("GET",
+                "https://graph.microsoft.com/v1.0/me/drive/items/$id?\$select=fileSystemInfo", token, null)
+            val body = q.second
+            fun grab(k: String): String? =
+                Regex("\"$k\":\"([^\"]+)\"").find(body)?.groupValues?.get(1)
+            grab("createdDateTime") to grab("lastModifiedDateTime")
+        } else null to null
+        val cloudCreatedOk = cCreated?.let { kotlin.math.abs(java.time.Instant.parse(it).toEpochMilli() - t1) < 2000 } == true
+        val cloudModifiedOk = cModified?.let { kotlin.math.abs(java.time.Instant.parse(it).toEpochMilli() - t2) < 2000 } == true
+        Log.i(TAG, "[RESULT] timeRoundTrip 上传云端 created=$cCreated(=$t1? $cloudCreatedOk) modified=$cModified(=$t2? $cloudModifiedOk)")
+
+        // 删本地 → 下载 → 验本地时间
+        f.delete()
+        com.example.yumoflatimagemanager.data.ConfigManager.updateMediaSyncState { it.localCloudState[album] = "PINNED" }
+        com.example.yumoflatimagemanager.sync.media.MediaCloudInventory.refresh(this)
+        val mcm2 = com.example.yumoflatimagemanager.media.MediaContentManager(this)
+        mcm2.loadAllMedia()
+        com.example.yumoflatimagemanager.sync.media.MediaSyncReconciler(this, mcm2).runOnce(mcm2.allImages)
+        val gotMtime = if (f.exists()) f.lastModified() else -1L
+        val gotTaken = if (f.exists()) com.example.yumoflatimagemanager.media.TimeMetadataUpdater.readTakenTimeFromExif(f) else null
+        val mtimeOk = f.exists() && kotlin.math.abs(gotMtime - t2) < 2000
+        val takenOk = gotTaken != null && kotlin.math.abs(gotTaken - t1) < 2000
+        Log.i(TAG, "[RESULT] timeRoundTrip 下载本地 mtime=$gotMtime(=$t2? $mtimeOk) taken=$gotTaken(=$t1? $takenOk) PASS=${cloudCreatedOk && cloudModifiedOk && mtimeOk && takenOk}")
+
+        // 清理
+        listByName(token, "$root/album", album)?.let { GraphClientManager.deleteItem(token, it) }
+        dir.listFiles()?.forEach { it.delete() }
+        dir.delete()
+        com.example.yumoflatimagemanager.data.ConfigManager.updateMediaSyncState {
+            it.localCloudState.remove(album)
+        }
+        Log.i(TAG, "[RESULT] timeRoundTrip done（已清理 $album）")
+    }
 
     /**
      * 释放空间的数据安全红线验收：本地造 3 张、云端只上传 1 张（模拟"接入传一半/部分失败"），

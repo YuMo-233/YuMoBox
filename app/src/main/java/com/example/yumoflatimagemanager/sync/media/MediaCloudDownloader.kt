@@ -124,19 +124,23 @@ class MediaCloudDownloader(
                 val captureTrusted = dto.fileSystemInfo?.createdDateTime?.let {
                     runCatching { java.time.Instant.parse(it) }.isSuccess
                 } == true
+                val hint = TimeMetadataUpdater.CloudTimeHint(
+                    takenMillis = captureMillis,
+                    takenTrusted = captureTrusted,
+                    modifiedMillis = MediaCloudScanner.lastModifiedMillisOf(dto),
+                    isVideo = dto.file?.mimeType?.startsWith("video/") == true
+                )
 
-                val albumDir = downloadAlbumDir(albumName)
+                val (albumDir, isPrivate) = downloadAlbumDir(albumName)
                 albumDir.mkdirs()
                 val sink = uniqueSink(albumDir, fileName)
 
                 when (val dl = GraphClientManager.downloadFile(token, remoteId, sink)) {
                     is GraphResult.Ok -> {
-                        // 保序写回：文件自带 EXIF → 只对齐 mtime；否则用可信的云端拍摄时间。
-                        // 绝不拿 lastModifiedDateTime(上传时刻) 冒充拍摄时间（真机 bug）。
+                        // 时间保真：拍摄时间与修改时间各自对齐（见 TimeMetadataUpdater.finalizeDownloadedTime）。
                         // 与 downloadFile 的 `.tmp→rename` 天然串行（同张内先落盘再写 EXIF），并行不影响。
-                        TimeMetadataUpdater.finalizeDownloadedTime(
-                            context, sink, captureMillis, captureTrusted
-                        )
+                        TimeMetadataUpdater.finalizeDownloadedTime(context, sink, hint)
+                        TimeMetadataUpdater.syncPrivateCacheIfNeeded(sink, isPrivate, hint)
                         // **不在此登记 cloudId 槽**：下载后文件在本地，过滤靠 path 命中；
                         // 只有"释放空间"删掉文件后才需要 cloudId，而那时会按落点表零哈希登记
                         // （见 MediaCloudActions）。这里只记录落点，供释放时反查 remoteId。
@@ -228,10 +232,18 @@ class MediaCloudDownloader(
             val captureTrusted = dto.fileSystemInfo?.createdDateTime?.let {
                 runCatching { java.time.Instant.parse(it) }.isSuccess
             } == true
-            val dir = downloadAlbumDir(albumName).apply { mkdirs() }
+            val hint = TimeMetadataUpdater.CloudTimeHint(
+                takenMillis = captureMillis,
+                takenTrusted = captureTrusted,
+                modifiedMillis = MediaCloudScanner.lastModifiedMillisOf(dto),
+                isVideo = dto.file?.mimeType?.startsWith("video/") == true
+            )
+            val (dir, isPrivate) = downloadAlbumDir(albumName)
+            dir.mkdirs()
             val sink = uniqueSink(dir, fileName)
             if (GraphClientManager.downloadFile(token, remoteId, sink) is GraphResult.Ok) {
-                TimeMetadataUpdater.finalizeDownloadedTime(context, sink, captureMillis, captureTrusted)
+                TimeMetadataUpdater.finalizeDownloadedTime(context, sink, hint)
+                TimeMetadataUpdater.syncPrivateCacheIfNeeded(sink, isPrivate, hint)
                 // **不在此登记 cloudId 槽**（同 downloadSelected）：文件在本地靠 path 命中，
                 // 登记只在"释放空间"删文件前做。这里只记录落点。
                 locations[remoteId] = Uri.fromFile(sink).toString()
@@ -266,11 +278,13 @@ class MediaCloudDownloader(
      * 云图下载落点目录：私密相册落 `.名`（含 `.nomedia`，避免被系统图库索引 → 私密外泄），
      * 其余落相册同名公开目录。**与 MediaSyncReconciler / MediaCloudActions 三处保持一致**
      * （此前这里漏改，私密相册按需下载会落公开目录，审查 P0-1 的连带缺口）。
+     * @return (落点目录, 是否私密)——后者供下载后同步 `.metadata_cache` 用。
      */
-    private fun downloadAlbumDir(albumName: String): File {
+    private fun downloadAlbumDir(albumName: String): Pair<File, Boolean> {
         val isPrivate = SecureModeManager.isAlbumPrivate(context, albumName)
-        return if (isPrivate) SecureModeManager.ensurePrivateAlbumDir(context, albumName)
+        val dir = if (isPrivate) SecureModeManager.ensurePrivateAlbumDir(context, albumName)
         else File(FileOperationManager.getAlbumPhysicalPath(context, albumName, false))
+        return dir to isPrivate
     }
 
     /** 目标文件名已存在时追加序号，避免覆盖本地同名文件。 */

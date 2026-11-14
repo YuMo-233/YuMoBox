@@ -149,6 +149,7 @@ class MediaSyncReconciler(
                             if (downloadOne(
                                     token, albumName, action.name, action.remoteId,
                                     action.remoteCaptureMillis, cachedImg?.captureTrusted == true,
+                                    cachedImg?.lastModifiedMillis ?: 0, cachedImg?.isVideo == true,
                                     remoteSize, locations
                                 )
                             ) {
@@ -215,13 +216,18 @@ class MediaSyncReconciler(
             is GraphResult.Ok -> {
                 val id = up.value.id
                 id?.let {
-                    if (img.captureTime > 0) {
+                    // 拍摄时间 → createdDateTime（保序）；修改时间 → lastModifiedDateTime（两端一致）。
+                    val createdIso = img.captureTime.takeIf { c -> c > 0 }
+                        ?.let { c -> GraphClientManager.mtimeMillisToIso(c) }
+                    val modifiedIso = img.modifyTime.takeIf { m -> m > 0 }
+                        ?.let { m -> GraphClientManager.mtimeMillisToIso(m) }
+                    if (createdIso != null || modifiedIso != null) {
                         val patched = GraphClientManager.patchItemFileSystem(
-                            token, it, createdDateTime = GraphClientManager.mtimeMillisToIso(img.captureTime)
+                            token, it, createdDateTime = createdIso, lastModifiedDateTime = modifiedIso
                         )
                         // 保序红线：PATCH 失败不能静默（否则该图云端无拍摄时间，下载回本地排序错位）。
                         if (patched is GraphResult.Err) {
-                            Log.w(TAG, "拍摄时间回写失败（保序风险）$remotePath: ${patched.code} ${patched.message}")
+                            Log.w(TAG, "时间回写失败（保序/时间保真风险）$remotePath: ${patched.code} ${patched.message}")
                         }
                     }
                     // **不在此登记 cloudId 槽**：文件在本地靠 path 命中；登记只在"释放空间"删文件前做
@@ -323,8 +329,8 @@ class MediaSyncReconciler(
 
     private suspend fun downloadOne(
         token: String, albumName: String, name: String, remoteId: String,
-        captureMillis: Long, captureTrusted: Boolean, remoteSize: Long,
-        locations: MutableMap<String, String>
+        captureMillis: Long, captureTrusted: Boolean, cloudModifiedMillis: Long, isVideo: Boolean,
+        remoteSize: Long, locations: MutableMap<String, String>
     ): Boolean {
         // 私密相册的云图必须落 `.名` 目录（含 `.nomedia`）。写死 isPrivate=false 时会落 `Pictures/名`
         // （无 .nomedia，被系统图库索引）→ 私密内容外泄（审查 P0-1）。
@@ -335,6 +341,10 @@ class MediaSyncReconciler(
             File(FileOperationManager.getAlbumPhysicalPath(context, albumName, false)).apply { mkdirs() }
         }
         val sink = File(albumDir, name)
+        val hint = TimeMetadataUpdater.CloudTimeHint(
+            takenMillis = captureMillis, takenTrusted = captureTrusted,
+            modifiedMillis = cloudModifiedMillis, isVideo = isVideo
+        )
         // **本地已有真实文件则跳过**：绝不覆盖（用户决策：本地优先）。0 字节视为需要重下的半截文件。
         if (sink.exists() && sink.length() > 0) {
             locations[remoteId] = Uri.fromFile(sink).toString()
@@ -342,7 +352,8 @@ class MediaSyncReconciler(
         }
         return when (val dl = GraphClientManager.downloadFile(token, remoteId, sink)) {
             is GraphResult.Ok -> {
-                TimeMetadataUpdater.finalizeDownloadedTime(context, sink, captureMillis, captureTrusted)
+                TimeMetadataUpdater.finalizeDownloadedTime(context, sink, hint)
+                TimeMetadataUpdater.syncPrivateCacheIfNeeded(sink, isPrivate, hint)
                 // **不在此登记 cloudId 槽**（同上传）：文件在本地靠 path 命中。
                 // 记录"已下载到本机"（downloadedIds + 落点）：刷新云清单时跳过云占位，避免同图重复显示。
                 // 收集到共享 map，由调用方在相册处理完后一次批量写盘。

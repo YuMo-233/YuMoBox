@@ -22,9 +22,6 @@ import kotlinx.coroutines.*
  */
 object FileOperationManager {
     private const val TAG = "FileOperationManager"
-    
-    /** 等待 MediaStore 扫描回调的上限。OEM 的扫描器偶尔不回回调，超时即放行。 */
-    private const val SCAN_CALLBACK_TIMEOUT_MS = 2000L
 
     /**
      * 更新MediaStore，使文件在系统相册中可见，并尽力保留原始时间戳。
@@ -33,7 +30,7 @@ object FileOperationManager {
      * 3. Android Q+ 通过回调拿到 URI 后，再 update 修正 DATE_ADDED / DATE_TAKEN
      *
      * 为什么必须等：移动的调用方随后会整库重扫并替换列表，扫描没完成时新记录还不存在，
-     * 列表会短暂缺图。等待上限 [SCAN_CALLBACK_TIMEOUT_MS]，超时按"已尽力"继续，绝不无限阻塞。
+     * 列表会短暂缺图。等待与时间列写入收口到 [MediaStoreTimeWriter]，超时按"已尽力"继续，绝不无限阻塞。
      *
      * 调用前提：源记录已不存在或已指向新位置。若是 rename 成功后的 Q+ 场景，源记录由 FUSE
      * 自动跟到新位置，此处 scanFile 命中同一行只刷新时间戳；复制回退（方法2/3）则源记录已被
@@ -49,42 +46,18 @@ object FileOperationManager {
                 file.setLastModified(originalDateModified * 1000L)
             }
 
-            val scannedUri = CompletableDeferred<Uri?>()
-            android.media.MediaScannerConnection.scanFile(
-                context,
-                arrayOf(file.absolutePath),
-                arrayOf(mimeType),
-                android.media.MediaScannerConnection.OnScanCompletedListener { _, uri ->
-                    scannedUri.complete(uri)
-                }
-            )
-            val uri = withTimeoutOrNull(SCAN_CALLBACK_TIMEOUT_MS) { scannedUri.await() }
+            // 扫描等回调拿 uri（公用底层，见 MediaStoreTimeWriter）
+            val uri = MediaStoreTimeWriter.scanAndGetUri(context, file, mimeType)
             if (uri == null) {
                 Log.w(TAG, "扫描回调超时或未返回 URI: ${file.name}")
                 return
             }
 
-            // 修正时间戳（Q+ 才有 DATE_ADDED / DATE_TAKEN）
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                try {
-                    val cv = ContentValues()
-                    var changed = false
-                    if (originalDateAdded != null) {
-                        cv.put(MediaStore.Images.Media.DATE_ADDED, originalDateAdded)
-                        changed = true
-                    }
-                    if (originalDateTaken != null && originalDateTaken > 0) {
-                        cv.put(MediaStore.Images.Media.DATE_TAKEN, originalDateTaken)
-                        changed = true
-                    }
-                    if (changed) {
-                        context.contentResolver.update(uri, cv, null, null)
-                        Log.d(TAG, "修正时间戳: ${file.absolutePath} (added=$originalDateAdded, taken=$originalDateTaken)")
-                    }
-                } catch (e: Exception) {
-                    Log.w(TAG, "修正时间戳失败: ${e.message}")
-                }
-            }
+            // 修正 DATE_ADDED / DATE_TAKEN（Q+ 才有；DATE_MODIFIED 随 mtime 由重扫推导）
+            MediaStoreTimeWriter.updateColumns(
+                context, uri, isVideo = false,
+                dateAddedSec = originalDateAdded, dateTakenMillis = originalDateTaken
+            )
             Log.d(TAG, "已扫描文件到MediaStore: ${file.name}")
         } catch (e: Exception) {
             Log.e(TAG, "扫描MediaStore失败: ${e.message}")

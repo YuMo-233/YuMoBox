@@ -293,10 +293,13 @@ class MediaCloudActions(
                     // 本地已有真实文件（>0 字节）→ 跳过，绝不覆盖（本地优先）。0 字节视为需重下的半截。
                     if (sink.exists() && sink.length() > 0) { ok.incrementAndGet(); return@forEachConcurrent }
                     if (GraphClientManager.downloadFile(token, img.remoteId, sink) is GraphResult.Ok) {
-                        // 文件自带 EXIF → 只对齐 mtime；否则用可信云端拍摄时间；绝不用上传时刻。
-                        TimeMetadataUpdater.finalizeDownloadedTime(
-                            context, sink, img.captureMillis, img.captureTrusted
+                        // 时间保真：拍摄/修改时间各自对齐（runOnce 同款口径）。
+                        val hint = TimeMetadataUpdater.CloudTimeHint(
+                            takenMillis = img.captureMillis, takenTrusted = img.captureTrusted,
+                            modifiedMillis = img.lastModifiedMillis, isVideo = img.isVideo
                         )
+                        TimeMetadataUpdater.finalizeDownloadedTime(context, sink, hint)
+                        TimeMetadataUpdater.syncPrivateCacheIfNeeded(sink, isPrivate, hint)
                         // **不在此登记 cloudId 槽**：固定=下载，文件落在本地靠 path 命中；
                         // 登记只在"释放空间"删文件前做。这里只记录落点。
                         // 记录"已下载到本机"（downloadedIds + 落点）：刷新云清单时跳过云占位

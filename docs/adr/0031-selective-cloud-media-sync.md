@@ -53,6 +53,19 @@ Files On-Demand）——本地与云端同级显示，相册可"选择性接入"
 **已实测**（`CloudSyncProbeActivity`，真机/模拟器 + 真实账号）：`fileSystemInfo.createdDateTime` 可 PATCH
 写入、`$select` 可读回，**完全一致**。官方文档亦明确其为 read/write，且举例正是"本地创建时间早于上传时间"。
 
+**增补（2026-11-14，时间保真）**：真机发现"下载后文件的**修改时间**变成下载那一刻"，「按修改时间排序」
+把老图顶到最前。修正为**拍摄时间与修改时间各自独立保真**：
+- 上传：`captureTime` → `createdDateTime`；`modifyTime`（本地文件真实 mtime）→ `lastModifiedDateTime`
+  （`GraphClientManager.patchFileSystemTimesBatch` 一条 `$batch` 同时写两个字段）。否则 OneDrive 会把
+  `lastModifiedDateTime` 自动填成"上传时刻"，修改时间就丢真。
+- 下载：`finalizeDownloadedTime(context, file, CloudTimeHint(taken,trusted,modified,isVideo))` **解耦**对齐——
+  mtime 优先云端 `lastModifiedDateTime`，EXIF 拍摄优先文件自带，**绝不拿上传时刻冒充拍摄时间、也不停在下载时刻**。
+- 视频写不了 EXIF，显式写 MediaStore **Video 表** `DATE_TAKEN`（旧实现写死图片表，对视频失效）。
+- **创建时间不保**：云端只有 `createdDateTime`/`lastModifiedDateTime` 两个可写时间格，放不下第三个。
+- **`lastModifiedDateTime` 可写性已实测**（`timeRoundTrip` 探针：上传后云端两值 == 本地拍摄/修改时间，
+  删本地再下载后本地两值复原，`PASS=true`）。
+- **看图默认排序改为"按修改时间"**（相机相册除外），见 `data/SortOrder.kt defaultSortConfigFor`。
+
 ### 4. 身份用 Graph `driveItem.id`，不用名字
 
 云端相册身份 = `driveItem.id`（不可变）。改名走改名接口，同名不算同一相册。若用名字当身份，B 设备会

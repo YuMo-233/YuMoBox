@@ -369,16 +369,40 @@ TARGETS = {
     "download_time_finalize": {
         "source": f"{PKG}/media/TimeMetadataUpdater.kt",
         "test_class": "*FinalizeDownloadedTimeTest*",
-        "description": "下载时间校正优先级：文件自带 EXIF 优先、云端不可信不写（保序红线）",
+        "description": "下载时间校正：拍摄/修改时间各自对齐；mtime 用云端修改时间、云端不可信不写 EXIF",
         "mutations": [
-            # 文件自带 EXIF 时改用云端值对齐 mtime → 原图真实拍摄时间被上传时间顶掉
-            ("            return alignModifyTime(context, uri, ownExif)",
-             "            return alignModifyTime(context, uri, cloudMillis)",
-             "不认文件自带 EXIF（改用云端值）→ 应被『文件自带EXIF时只对齐mtime不动EXIF』抓住"),
+            # mtime 不再用云端修改时间（退回拍摄时间/下载时刻）→ 修改时间不保真
+            ("        val mtimeTarget = hint.modifiedMillis.takeIf { it > 0 }",
+             "        val mtimeTarget = hint.modifiedMillis.takeIf { false }",
+             "mtime 不用云端修改时间 → 应被『mtime 用云端修改时间而非拍摄时间』抓住"),
             # 云端值不可信也照写 → 拿上传时刻冒充拍摄时间
-            ("        if (cloudTrusted && cloudMillis > 0) {",
-             "        if (cloudMillis > 0) {",
-             "不校验云端可信度 → 应被『云端不可信则不写』抓住"),
+            ("            if (hint.takenTrusted && hint.takenMillis > 0) {",
+             "            if (hint.takenMillis > 0) {",
+             "不校验云端可信度 → 应被『云端不可信则不写EXIF』抓住"),
+        ],
+        "auto": False,
+    },
+    "cloud_last_modified_parse": {
+        "source": f"{PKG}/sync/media/MediaCloudScanner.kt",
+        "test_class": "*MediaCloudScannerTest*",
+        "description": "云图修改时间取值：优先客户端 fileSystemInfo.lastModifiedDateTime，退顶层",
+        "mutations": [
+            # 只取顶层、不取 fileSystemInfo 里的 → 上传回写的修改时间被忽略
+            ("        val iso = item.fileSystemInfo?.lastModifiedDateTime ?: item.lastModifiedDateTime ?: return 0",
+             "        val iso = item.lastModifiedDateTime ?: return 0",
+             "不取 fileSystemInfo 的 lastModifiedDateTime → 应被『lastModifiedMillis 优先客户端』抓住"),
+        ],
+        "auto": False,
+    },
+    "sort_default_switch": {
+        "source": f"{PKG}/data/SortOrder.kt",
+        "test_class": "*SortDefaultsTest*",
+        "description": "看图默认排序：相机按拍摄时间、其余按修改时间",
+        "mutations": [
+            # 相机相册也按修改时间 → 默认排序需求被破坏
+            ("    return if (isCamera) SortConfig(SortType.CAPTURE_TIME, SortDirection.DESCENDING)\n    else SortConfig(SortType.MODIFY_TIME, SortDirection.DESCENDING)",
+             "    return if (isCamera) SortConfig(SortType.MODIFY_TIME, SortDirection.DESCENDING)\n    else SortConfig(SortType.MODIFY_TIME, SortDirection.DESCENDING)",
+             "相机相册也改按修改时间 → 应被『相机相册默认按拍摄时间』抓住"),
         ],
         "auto": False,
     },

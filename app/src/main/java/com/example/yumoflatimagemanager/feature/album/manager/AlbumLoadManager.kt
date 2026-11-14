@@ -9,6 +9,7 @@ import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.RandomConfig
 import com.example.yumoflatimagemanager.data.SortConfig
+import com.example.yumoflatimagemanager.data.defaultSortConfigFor
 import com.example.yumoflatimagemanager.data.SortDirection
 import com.example.yumoflatimagemanager.data.SortType
 import com.example.yumoflatimagemanager.media.AlbumMembership
@@ -305,7 +306,8 @@ class AlbumLoadManager(
         }
         // 同化检查（切换相册时触发，防抖内部处理）
         SecureModeManager.requestAssimilation(context)
-        val savedSortConfig = ConfigManager.readAlbumConfig().sortConfigs[album.id] ?: SortConfig()
+        val savedSortConfig = ConfigManager.readAlbumConfig().sortConfigs[album.id]
+            ?: defaultSortConfigFor(album.id)
         val sortConfig = mergeRandomConfig(savedSortConfig)
 
         // 根据当前屏幕方向获取该相册的网格列数配置
@@ -367,7 +369,7 @@ class AlbumLoadManager(
     private fun loadGroupedAlbumImages(album: Album) {
         val config = ConfigManager.readAlbumConfig()
         val childIds = config.groupedAlbumChildIds
-        val savedSortConfig = config.sortConfigs[album.id] ?: SortConfig()
+        val savedSortConfig = config.sortConfigs[album.id] ?: defaultSortConfigFor(album.id)
         val sortConfig = mergeRandomConfig(savedSortConfig)
 
         onUpdateGridColumnCount(album)

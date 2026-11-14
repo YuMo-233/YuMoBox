@@ -37,7 +37,15 @@ data class CachedCloudImage(
      * 只是"占位排序值"，**绝不可拿去覆盖下载文件的 EXIF**，否则就把上传时间写成了拍摄时间
      * （真机 bug：下载后日期变上传时间）。默认 false（保守，旧缓存不会被误信）。
      */
-    var captureTrusted: Boolean = false
+    var captureTrusted: Boolean = false,
+    /**
+     * 云端 `lastModifiedDateTime` 的毫秒值——即照片的"修改时间"，上传时由本机回写（=本地真实 mtime）。
+     * 下载回本地时用它作 mtime 目标（最保真）；0 = 旧缓存/未回写，交给下载收尾逻辑兜底。
+     *
+     * 非空 + 默认 0：Moshi codegen 适配器对 JSON 里缺失的字段应用 Kotlin 默认值（ADR 0009），
+     * 旧缓存读出来是 0，不会炸。**必须放在构造器里**（类体属性不被 codegen 序列化）。
+     */
+    var lastModifiedMillis: Long = 0
 ) {
     /** 是否视频（按 MIME 判定，mimeType 以 video/ 开头）。P3 起云端视频可在线流播。 */
     var isVideo: Boolean = false

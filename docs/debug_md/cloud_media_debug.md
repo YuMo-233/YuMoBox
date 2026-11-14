@@ -366,4 +366,60 @@ adb logcat -d -s CloudSyncProbe | grep releaseGuard
 
 **单测/变异**：`ReleaseAndAttachGuardTest`（11 例，Robolectric，`Uri` 需 mock）；变异 target `release_only_uploaded` / `attach_guard` 均 100%。
 
+### 3.13 媒体时间保真：拍摄时间 + 修改时间各自不丢真（2026-11-14）
+
+**问题（真机反馈）**：云图**下载回本地后文件的「修改时间」变成了"下载那一刻"**，用户常用的
+**「按修改时间排序」把老图全顶到最前面**。
+
+**根因**：`TimeMetadataUpdater.finalizeDownloadedTime` 原第三档分支直接 `return false`——"图没自带 EXIF
+且云端没存拍摄时间"时**什么都不写**，文件 mtime 就停在下载瞬间；且原实现有 EXIF 时把 mtime 设成
+**拍摄时间**（mtime 不是独立的修改时间）。视频（mp4）另有两个盲区：写不了 EXIF，而 MediaStore 回退
+**写死图片表**（对视频无效）。
+
+**语义决策（用户拍板）**：
+- **拍摄时间与修改时间各自独立保真**：上传→云端→下载，两个时间都跟原来一样，不变成上传/下载时刻。
+- **创建时间不管**（云端只有两个可写时间格：`createdDateTime` 承载拍摄、`lastModifiedDateTime` 承载修改）。
+- **不造假**：没有真实拍摄时间时绝不拿上传时刻冒充拍摄时间（保留旧红线）。
+- **默认排序改「按修改时间」**，**相机相册仍按「拍摄时间」**；用户手动设过的不受影响；封面同步新默认序。
+- 用户确认**尚未投产、无历史老图包袱**，不做回填/一键校正。
+
+**改动要点**：
+- 缓存 `CachedCloudImage` 增 `lastModifiedMillis`（云端 `fileSystemInfo.lastModifiedDateTime`）；
+  `MediaCloudScanner.lastModifiedMillisOf` 纯函数；云图 `toImageItem.modifyTime` 改用它（列表"按修改时间排序"口径一致）。
+- `finalizeDownloadedTime(context, file, CloudTimeHint(taken,trusted,modified,isVideo))` 改 **suspend** 且**三段解耦**：
+  ① EXIF 拍摄（自带优先、否则可信云端、否则不写）；② mtime 优先云端 `modifiedMillis`、退自带 EXIF、退可信 taken，**绝不退回下载时刻**；③ 视频显式写 MediaStore 的 **Video 表** `DATE_TAKEN`。
+- 新建 `media/MediaStoreTimeWriter`（从 `FileOperationManager.updateMediaStore` 抽出：scanFile+回调+Q+ update），
+  按 `isVideo` 选表；`FileOperationManager.updateMediaStore` 改调它。
+- **上传侧回写云端修改时间**：`GraphClientManager.patchFileSystemTimesBatch`（`FsTimes{createdIso,modifiedIso}`，
+  `$batch` 双字段）取代只写 created 的旧批；上传/跳过自愈分支、`MediaSyncReconciler.uploadOne` 同步带上 `lastModifiedDateTime`。
+- **私密相册账本**：新增 `SecureModeManager.upsertAlbumTimestampCache`（文件名键 upsert，`synchronized`），
+  由 `TimeMetadataUpdater.syncPrivateCacheIfNeeded` 在私密落点后调用——否则 `.metadata_cache` 旧同名条目会盖掉写对的 mtime。
+- **默认排序**：`data/SortOrder.kt` 新增纯函数 `defaultSortConfigFor(id)`（相机→CAPTURE，其余→MODIFY）；
+  `AlbumLoadManager`(2)/`TagAlbumProvider`(3)/`TagVirtualAlbumScreen`/`MainViewModel`/`MediaManager`(封面)/`MediaContentManager`(封面)
+  的 `?: SortConfig()` 兜底改用它（`sortConfigs[id]` 命中即用户选择，不受影响）。
+
+**验收探针**：
+```
+# 上传→下载时间保真闭环（本次最关键证据）
+adb shell am start -n <debug pkg>/<debug pkg>.debug.CloudSyncProbeActivity --es mode timeRoundTrip
+# 四缺陷回归（B 段已扩展为"时间保真"：mtime==modifiedMs 且 EXIF拍摄==createdMs）
+adb shell am start -n <debug pkg>/<debug pkg>.debug.CloudSyncProbeActivity --es mode fixVerify
+```
+**2026-11-14 emulator-5554 实测：**
+- **`timeRoundTrip`**：本地设拍摄 T1=`2017-07-07`、修改 T2=`2016-06-06`（不同）→ 真实上传 →
+  云端 `created=2017-07-07(=T1 true)`、`modified=2016-06-06(=T2 true)` → 删本地 → 下载 →
+  本地 `mtime=T2 true`、`EXIF拍摄=T1 true`、**`PASS=true`**。
+  **关键结论：云端 `lastModifiedDateTime` 实测可写**（此前只是推断，风险消除）。
+- **`fixVerify`**：A 本地优先 `downloaded=0 md5 不变 PASS=true`（未回归）；B 时间保真
+  `gotMtimeMs==wantModifiedMs(1520046183000) mtimePASS=true`、`gotTaken==wantCreatedMs(1560587400000) takenPASS=true`；C 续传持久化 `PASS=true`。
+
+**单测/变异**：`FinalizeDownloadedTimeTest`（6 例：mtime 用 modified 而非拍摄、无可信 taken 时 mtime 仍用
+modified 且不写 EXIF、自带 EXIF 时 EXIF 不动而 mtime 用 modified、mp4 只对齐 mtime、modified=0 退可信拍摄、
+三者都无不动）、`MediaCloudScannerTest`（`lastModifiedMillisOf` 优先 fileSystemInfo 退顶层/非法 0）、
+`SortDefaultsTest`（相机→拍摄、其余→修改）。变异 target `download_time_finalize` / `cloud_last_modified_parse` /
+`sort_default_switch` 均 100% 杀死；全量变异除既有 `badge` 渲染盲区（88%，预期存活）外全 100%。
+
+**已知边界**：用户未投产，无历史老图；若将来有"云端只存了拍摄、从没存过真修改时间"的老图，下载回本地时会退到
+自带 EXIF/可信拍摄时间（不再停在下刻），但不等于"原来的真实修改时间"。
+
 

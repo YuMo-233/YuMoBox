@@ -428,7 +428,8 @@ class MainViewModel private constructor(
     internal fun loadTagAlbumImages(album: Album) = tagAlbumProvider.loadTagAlbumImages(album)
     suspend fun getTagAlbumImages(
         tagId: Long,
-        sortConfig: SortConfig = ConfigManager.readAlbumConfig().sortConfigs["tag_$tagId"] ?: SortConfig()
+        sortConfig: SortConfig = ConfigManager.readAlbumConfig().sortConfigs["tag_$tagId"]
+            ?: com.example.yumoflatimagemanager.data.defaultSortConfigFor("tag_$tagId")
     ): List<ImageItem> = tagAlbumProvider.getTagAlbumImages(tagId, sortConfig)
 
     /**

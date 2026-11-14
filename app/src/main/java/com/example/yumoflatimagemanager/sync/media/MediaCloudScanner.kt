@@ -60,7 +60,8 @@ object MediaCloudScanner {
                     // 可信 = 真命中了 createdDateTime；回退到 lastModifiedDateTime 的只是占位排序值。
                     captureTrusted = item.fileSystemInfo?.createdDateTime?.let {
                         runCatching { Instant.parse(it) }.isSuccess
-                    } == true
+                    } == true,
+                    lastModifiedMillis = lastModifiedMillisOf(item)
                 ).apply {
                     isVideo = item.file?.mimeType?.startsWith("video/") == true
                 }
@@ -80,6 +81,18 @@ object MediaCloudScanner {
     }
 
     /**
+     * 云图"修改时间"（毫秒）：优先客户端 `fileSystemInfo.lastModifiedDateTime`（上传时由本机回写
+     * = 本地真实 mtime），退服务端顶层 `lastModifiedDateTime`。解析失败返回 0。
+     *
+     * 与 [captureMillisOf]（拍摄时间）**是两个值**：拍摄时间承载在 `createdDateTime`，
+     * 修改时间承载在 `lastModifiedDateTime`。云图列表"按修改时间排序"必须用这个。
+     */
+    fun lastModifiedMillisOf(item: DriveItemDto): Long {
+        val iso = item.fileSystemInfo?.lastModifiedDateTime ?: item.lastModifiedDateTime ?: return 0
+        return runCatching { Instant.parse(iso).toEpochMilli() }.getOrDefault(0)
+    }
+
+    /**
      * 缓存条目 → [ImageItem]（纯云态）。`uri` 是合成协议 `yumocloud://<remoteId>`。
      * @param albumName 所属相册名（写入 `albumId`，供相册页按名归属）。
      */
@@ -90,7 +103,8 @@ object MediaCloudScanner {
         albumId = albumName,
         name = cached.name,
         captureTime = cached.captureMillis,
-        modifyTime = cached.captureMillis,
+        // 修改时间用云端 lastModifiedDateTime（上传回写的本地真实 mtime）；缺失才退拍摄时间占位。
+        modifyTime = cached.lastModifiedMillis.takeIf { it > 0 } ?: cached.captureMillis,
         createTime = cached.captureMillis,
         size = cached.size,
         cloudState = CloudState.CLOUD_ONLY,
@@ -219,7 +233,8 @@ object MediaCloudScanner {
                 captureMillis = captureMillisOf(item),
                 captureTrusted = item.fileSystemInfo?.createdDateTime?.let {
                     runCatching { Instant.parse(it) }.isSuccess
-                } == true
+                } == true,
+                lastModifiedMillis = lastModifiedMillisOf(item)
             ).apply { isVideo = item.file?.mimeType?.startsWith("video/") == true }
             val idx = images.indexOfFirst { it.remoteId == id }
             if (idx >= 0) images[idx] = cached else images.add(cached)

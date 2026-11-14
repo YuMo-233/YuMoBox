@@ -73,7 +73,8 @@ object TimeMetadataUpdater {
         if (applyTakenTimeToFile(context, uri, takenTimeMillis)) {
             return true
         }
-        // 回退路径：无法写真实文件时，直接更新 MediaStore 的 DATE_TAKEN / DATE_MODIFIED
+        // 回退路径：无法写真实文件时，直接更新 MediaStore 的 DATE_TAKEN / DATE_MODIFIED。
+        // 图片写 Images 表；视频写不了 EXIF 也不会走这里（调用方按 isVideo 用 MediaStoreTimeWriter）。
         return runCatching {
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DATE_TAKEN, takenTimeMillis)
@@ -185,31 +186,82 @@ object TimeMetadataUpdater {
     }
 
     /**
-     * 下载落盘后的**统一时间校正入口**（保序红线）。优先级：
-     * 1. 文件自带 EXIF 拍摄时间 → **只对齐 mtime，绝不动 EXIF**（原图真实时间优先）；
-     * 2. 无 EXIF 且云端时间可信（真来自 `createdDateTime`）→ 写回 EXIF + mtime；
-     * 3. 都不可用 → 不动（绝不拿"上传时刻"冒充拍摄时间）。
+     * 下载落盘后的时间线索（[finalizeDownloadedTime] 的入参）。
      *
-     * @param cloudMillis 云端记录的拍摄时间
-     * @param cloudTrusted 该值是否可信（来自 `createdDateTime` 而非 `lastModifiedDateTime` 回退）
+     * @param takenMillis 云端"拍摄时间"（`createdDateTime` 解析值），0=未知
+     * @param takenTrusted [takenMillis] 是否**真来自** `createdDateTime`（否则是 lastModified 占位，绝不写进 EXIF）
+     * @param modifiedMillis 云端"修改时间"（`lastModifiedDateTime` 解析值），0=未知
+     * @param isVideo 目标是否视频（决定 MediaStore 的 DATE_TAKEN 写 Images 还是 Video 表）
+     */
+    data class CloudTimeHint(
+        val takenMillis: Long,
+        val takenTrusted: Boolean,
+        val modifiedMillis: Long,
+        val isVideo: Boolean = false
+    )
+
+    /**
+     * 下载落盘后的**统一时间校正入口**（时间保真红线）。**拍摄时间与修改时间各自独立对齐**：
+     *
+     * ① **EXIF 拍摄时间**：文件自带 → 绝不动；否则云端 `createdDateTime` 可信 → 写 EXIF（含 mtime）；
+     *    否则**不写**（绝不拿"上传时刻"冒充拍摄时间）。**必须在②之前**——`saveAttributes()` 会重写
+     *    文件把 mtime 顶回"现在"。
+     * ② **mtime（修改时间）**：优先云端 `lastModifiedDateTime`（上传时回写的本地真 mtime）；退文件自带
+     *    EXIF；再退可信 `takenMillis`；都不动则保持原值。**绝不退回"下载时刻"**——这正是"下载后按
+     *    修改时间排序窜到最前"的根因（旧实现"无 EXIF 无云端时间→什么都不写"）。
+     * ③ **视频**：`DATE_TAKEN` 写不了 EXIF，显式写 MediaStore 的 Video 表（图片靠重扫从 EXIF 反填，无需）。
+     *
      * @return 是否做了任何写入
      */
-    fun finalizeDownloadedTime(
-        context: Context,
-        file: File,
-        cloudMillis: Long,
-        cloudTrusted: Boolean
-    ): Boolean {
+    suspend fun finalizeDownloadedTime(context: Context, file: File, hint: CloudTimeHint): Boolean {
         if (!file.exists()) return false
         val uri = Uri.fromFile(file)
-        val ownExif = readTakenTimeFromExif(file)
-        if (ownExif != null && ownExif > 0) {
-            return alignModifyTime(context, uri, ownExif)
+        val ownExif = readTakenTimeFromExif(file)?.takeIf { it > 0 }
+        var wrote = false
+
+        // ① EXIF 拍摄时间（必须在②之前，见上）
+        if (ownExif == null) {
+            if (hint.takenTrusted && hint.takenMillis > 0) {
+                wrote = updateTakenTimeWithExif(context, uri, hint.takenMillis) || wrote
+            }
         }
-        if (cloudTrusted && cloudMillis > 0) {
-            return updateTakenTimeWithExif(context, uri, cloudMillis)
+
+        // ② mtime（修改时间）：独立于拍摄时间
+        val mtimeTarget = hint.modifiedMillis.takeIf { it > 0 }
+            ?: ownExif
+            ?: hint.takenMillis.takeIf { hint.takenTrusted && it > 0 }
+            ?: 0
+        if (mtimeTarget > 0) {
+            wrote = applyModifyTimeToFile(context, uri, mtimeTarget) || wrote
         }
-        return false
+
+        // ③ 视频 DATE_TAKEN（图片靠重扫从 EXIF 反填）
+        if (hint.isVideo && hint.takenTrusted && hint.takenMillis > 0) {
+            MediaStoreTimeWriter.writeDateTaken(context, file, hint.takenMillis, isVideo = true)
+        }
+        return wrote
+    }
+
+    /**
+     * 下载落到**私密相册**时，把原始时间同步写进该目录的 `.metadata_cache`（键=文件名）。
+     *
+     * 为什么：私密相册读取走另一套账本——[com.example.yumoflatimagemanager.media.MediaManager.loadImagesFromPrivateFolder]
+     * 用 `timestampCache[name] ?: file.lastModified()`。若不 upsert，目录里**旧的同名条目**会盖掉
+     * 刚写对的 mtime；纯云下载新建的私密目录没条目时才恰好回退到 mtime（正确）。
+     *
+     * @param isPrivate 由调用方判定（相册名不带点，物理目录带点，不能靠目录名反查）
+     */
+    fun syncPrivateCacheIfNeeded(file: File, isPrivate: Boolean, hint: CloudTimeHint) {
+        if (!isPrivate) return
+        val parent = file.parentFile ?: return
+        val mt = file.lastModified()
+        val ct = readTakenTimeFromExif(file)?.takeIf { it > 0 }
+            ?: hint.takenMillis.takeIf { hint.takenTrusted && it > 0 }
+            ?: mt
+        runCatching {
+            com.example.yumoflatimagemanager.secure.SecureModeManager
+                .upsertAlbumTimestampCache(parent.absolutePath, file.name, ct, mt, mt)
+        }
     }
 
     /**

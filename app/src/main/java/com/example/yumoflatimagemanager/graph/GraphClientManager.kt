@@ -904,41 +904,53 @@ object GraphClientManager {
     }
 
     /**
-     * 批量回写 fileSystemInfo（保序 `createdDateTime`）。把 N 个 PATCH 打包成 `$batch`（每批 ≤20），
-     * 请求数从 N 降到 ⌈N/20⌉。
+     * 一次 PATCH 要写的 fileSystemInfo 两个时间字段（ISO8601，秒精度）。null = 不写该字段。
+     * @param createdIso 承载"拍摄时间"（保序）
+     * @param modifiedIso 承载"修改时间"（上传后回写本地真实 mtime，使两端一致）
+     */
+    data class FsTimes(val createdIso: String? = null, val modifiedIso: String? = null) {
+        fun isEmpty(): Boolean = createdIso.isNullOrBlank() && modifiedIso.isNullOrBlank()
+    }
+
+    /**
+     * 批量回写 fileSystemInfo（`createdDateTime` 保序 + `lastModifiedDateTime` 修改时间对表）。
+     * 把 N 个 PATCH 打包成 `$batch`（每批 ≤20），请求数从 N 降到 ⌈N/20⌉。
      *
      * 子请求各自算限流配额：整批 **2xx 不代表每条都成功**，必须按 id 核对 `status`。
      * 对失败的 id 用单条 [patchItemFileSystem]（带重试）补一次——批里的失败不牵连成功的。
      *
-     * @param items id → createdDateTime（ISO8601）；为 null 的跳过
+     * @param items id → [FsTimes]；两个字段都为空的条目跳过
      * @return id → 最终是否成功
      */
-    suspend fun patchCreatedDateTimeBatch(
+    suspend fun patchFileSystemTimesBatch(
         token: String,
-        items: Map<String, String>
+        items: Map<String, FsTimes>
     ): Map<String, Boolean> = withContext(Dispatchers.IO) {
-        if (items.isEmpty()) return@withContext emptyMap()
+        val entries = items.entries.filter { !it.value.isEmpty() }
+        if (entries.isEmpty()) return@withContext emptyMap()
         val result = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
-        val entries = items.entries.filter { it.value.isNotBlank() }
         for (group in GraphBatch.chunk(entries)) {
             // body 用嵌套 Map 直接构造（不用 Moshi 二次序列化字符串，避免被当字符串值塞进去）：
-            // PATCH 的 JSON 体是 { "fileSystemInfo": { "createdDateTime": "..." } }。
+            // PATCH 的 JSON 体是 { "fileSystemInfo": { "createdDateTime": "...", "lastModifiedDateTime": "..." } }。
             val built = group.mapIndexed { i, e ->
+                val fs = HashMap<String, String>(2)
+                e.value.createdIso?.takeIf { it.isNotBlank() }?.let { fs["createdDateTime"] = it }
+                e.value.modifiedIso?.takeIf { it.isNotBlank() }?.let { fs["lastModifiedDateTime"] = it }
                 BatchRequestDto(
                     id = "p$i",
                     method = "PATCH",
                     url = "/me/drive/items/${e.key}",
                     headers = mapOf("Content-Type" to "application/json"),
-                    body = mapOf(
-                        "fileSystemInfo" to mapOf("createdDateTime" to e.value)
-                    )
+                    body = mapOf("fileSystemInfo" to fs)
                 )
             }
             val sub = batchRequests(token, built)
             if (sub == null) {
                 // 整批请求失败：这批全部回退单条重试
                 for (e in group) {
-                    result[e.key] = patchItemFileSystem(token, e.key, createdDateTime = e.value) is GraphResult.Ok
+                    result[e.key] = patchItemFileSystem(
+                        token, e.key, createdDateTime = e.value.createdIso, lastModifiedDateTime = e.value.modifiedIso
+                    ) is GraphResult.Ok
                 }
                 continue
             }
@@ -946,11 +958,23 @@ object GraphClientManager {
                 val r = sub["p$i"]
                 val okCode = r?.status != null && r.status in 200..299
                 result[e.key] = if (okCode) true
-                else patchItemFileSystem(token, e.key, createdDateTime = e.value) is GraphResult.Ok
+                else patchItemFileSystem(
+                    token, e.key, createdDateTime = e.value.createdIso, lastModifiedDateTime = e.value.modifiedIso
+                ) is GraphResult.Ok
             }
         }
         result
     }
+
+    /**
+     * 批量回写 `createdDateTime`（保序用）。[patchFileSystemTimesBatch] 的薄包装。
+     * @param items id → createdDateTime（ISO8601）；为 null 的跳过
+     */
+    suspend fun patchCreatedDateTimeBatch(
+        token: String,
+        items: Map<String, String>
+    ): Map<String, Boolean> =
+        patchFileSystemTimesBatch(token, items.mapValues { FsTimes(createdIso = it.value) })
 
     /**
      * 发一个 JSON `$batch`（≤20 个子请求）。返回 id → 子响应；整批请求本身失败返回 null。

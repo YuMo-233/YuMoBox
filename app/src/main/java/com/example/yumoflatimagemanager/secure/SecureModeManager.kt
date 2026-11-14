@@ -1185,6 +1185,33 @@ object SecureModeManager {
         }
     }
 
+    /**
+     * 私密目录 `.metadata_cache` 的**单文件 upsert**（键=文件名）。云图下载落盘后调用，
+     * 避免目录里**旧的同名条目**盖掉刚写对的 mtime。
+     *
+     * 为什么不用 [saveAlbumTimestampsCache]：它按 BUCKET 从 MediaStore 全量重建，而私密目录
+     * 有 `.nomedia` 不入 MediaStore 库 → 查不到、会写空。这里直接按文件名写一条。
+     *
+     * read-modify-write 加锁：与 [mergeTimestampsIntoCache] 并发时不丢更新。
+     */
+    @Synchronized
+    fun upsertAlbumTimestampCache(folderPath: String, fileName: String, ct: Long, mt: Long, crt: Long) {
+        val dir = File(folderPath)
+        if (!dir.isDirectory) return
+        try {
+            val cacheFile = File(dir, TIMESTAMP_CACHE_FILENAME)
+            val json = if (cacheFile.exists()) {
+                runCatching { JSONObject(cacheFile.readText()) }.getOrDefault(JSONObject())
+            } else JSONObject()
+            json.put(fileName, JSONObject().apply {
+                put("ct", ct); put("mt", mt); put("crt", crt)
+            })
+            cacheFile.writeText(json.toString(2))
+        } catch (e: Exception) {
+            FileLogger.e("upsertAlbumTimestampCache error: ${e.message}")
+        }
+    }
+
     fun saveAlbumTimestampsCache(context: Context, folderPath: String) {
         val folder = File(folderPath)
         if (!folder.exists() || !folder.isDirectory) return

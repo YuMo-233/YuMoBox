@@ -617,7 +617,7 @@ class MediaContentManager(private val context: Context) {
 
             // 读取该相册自己的排序配置
             val albumSortConfig = com.example.yumoflatimagemanager.data.ConfigManager.readAlbumConfig()
-                .sortConfigs[albumId] ?: com.example.yumoflatimagemanager.data.SortConfig()
+                .sortConfigs[albumId] ?: com.example.yumoflatimagemanager.data.defaultSortConfigFor(albumId)
 
             // 使用 MediaCoverHelper 按排序获取封面
             val (coverUri, _) = com.example.yumoflatimagemanager.media.MediaCoverHelper.getBestCoverFromMediaList(

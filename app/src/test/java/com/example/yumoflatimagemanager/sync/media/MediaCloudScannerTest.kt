@@ -99,4 +99,53 @@ class MediaCloudScannerTest {
             cached.captureMillis
         )
     }
+
+    @Test
+    fun `lastModifiedMillis 优先客户端 fileSystemInfo 的 lastModifiedDateTime`() {
+        // created 与 modified 不同：lastModifiedMillis 必须取 fileSystemInfo 里的 modified
+        val item = DriveItemDto(
+            id = "I1", name = "a.jpg", eTag = "e",
+            lastModifiedDateTime = "2026-11-09T07:00:00Z",
+            file = FileFacet(mimeType = "image/jpeg"),
+            fileSystemInfo = FileSystemInfoDto(
+                createdDateTime = "2020-01-02T03:04:05Z",
+                lastModifiedDateTime = "2019-05-05T05:05:05Z"
+            )
+        )
+        assertEquals(
+            java.time.Instant.parse("2019-05-05T05:05:05Z").toEpochMilli(),
+            MediaCloudScanner.lastModifiedMillisOf(item)
+        )
+    }
+
+    @Test
+    fun `lastModifiedMillis 退顶层 modified，非法返回 0`() {
+        val noFs = DriveItemDto(id = "I1", name = "a.jpg", lastModifiedDateTime = "2019-05-05T05:05:05Z")
+        assertEquals(
+            java.time.Instant.parse("2019-05-05T05:05:05Z").toEpochMilli(),
+            MediaCloudScanner.lastModifiedMillisOf(noFs)
+        )
+        assertEquals(0, MediaCloudScanner.lastModifiedMillisOf(DriveItemDto(id = "I2", name = "b.jpg")))
+    }
+
+    @Test
+    fun `lastModifiedMillis 填充进缓存条目`() {
+        val cached = MediaCloudScanner.buildAlbumImages(
+            listOf(
+                DriveItemDto(
+                    id = "I1", name = "a.jpg", eTag = "e",
+                    lastModifiedDateTime = "2026-11-09T07:00:00Z",
+                    file = FileFacet(mimeType = "image/jpeg"),
+                    fileSystemInfo = FileSystemInfoDto(
+                        createdDateTime = "2020-01-02T03:04:05Z",
+                        lastModifiedDateTime = "2019-05-05T05:05:05Z"
+                    )
+                )
+            )
+        ).first()
+        assertEquals(
+            java.time.Instant.parse("2019-05-05T05:05:05Z").toEpochMilli(),
+            cached.lastModifiedMillis
+        )
+    }
 }
