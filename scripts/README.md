@@ -8,13 +8,51 @@
 ### 跑
 
 ```bash
+python scripts/mutation_test.py --changed       # 【日常默认】只跑 git 改动沾边的目标
 python scripts/mutation_test.py --list          # 看有哪些目标
 python scripts/mutation_test.py --target badge  # 跑某个目标
 python scripts/mutation_test.py --target all --json report.json
 python scripts/mutation_test.py --selfcheck     # 自检 harness 判定逻辑（不跑 Gradle，秒级）
 ```
 
-退出码：`0` 全杀死；`1` 有存活变异或有被拒变异串；`2` 环境/用法错误。
+退出码：`0` 全杀死；`1` 有存活变异、有被拒变异串、**或 `--changed` 下有 SKIP/INVALID**；
+`2` 环境/用法错误。
+
+### 为什么要分包跑（提速）
+
+单次 `gradlew :app:testDebugUnitTest` 的**固定开销**（起 JVM、连 daemon、配置、增量编译被测文件、
+起测试 JVM、加载 Robolectric 框架）远大于真正跑测试的 3-5 秒。老实现「一个变异体一次 Gradle」
+→ 28 目标 ×（1 基线 + 各变异体）= **106 次调用 ≈ 20-30 分钟**。
+
+现在两处提速（默认开启）：
+
+- **基线只跑一次**：测试代码是同一份，跑一次就等于跑 28 次。
+- **打包**：把互不干扰的变异体放进一次 Gradle（`--tests A --tests B ...`），再**按 JUnit XML
+  逐类**判杀死/存活（不是只看退出码）。78 个变异体 → **约 9 批**（下界 8，见下），全量从
+  20-30 分钟降到 **≈ 4 分钟**。
+
+**批内三条不冲突约束**（任一冲突则不同批）：① 源文件不同；② 测试类不同；③ **无串扰**——
+若 A 的变异文件会被 B 的测试类引用，A 改坏会让 B 的测试失败 → B 被误判 KILLED（**假杀死，会
+盖住真盲区，最危险的方向**）。串扰用 `build_dep_map()`（扫测试源码引用了哪些顶层符号）保守排除；
+宁可多分几批，也不冒误判风险。**批数下界 = 单测试类最大变异簇**（badge 有 8 个 → ≥ 8 批）：
+同一个测试类的多个变异体不能合批，因为跑一次分不清是哪个变异体导致失败。
+
+**安全兜底**：① 某批编译错 / 没产报告 → **整批退回逐个单跑**（`INVALID` 绝不当"全批无效"丢）；
+② 每批精确删除旧 XML，"缺文件=没跑"；③ `finally` 恢复全部源并做字节 idempotency 校验；
+④ `classify_suite()` 是纯函数，有 `--selfcheck` 正对照。
+
+### --changed：日常路径
+
+只看 `git diff --name-only HEAD`（+ 未跟踪）改了哪些文件，映射到 target：源文件精确命中，
+或测试文件 basename 命中 `test_class` 模式（改测试=断言变了，也必须复检）。
+无命中 → `[noop]` **exit 0**（日常不阻塞）。**改了 `scripts/mutation_test.py` 自身** → 打印
+警告（变异串可能失效，建议 `--target all`）。`--base-ref REF` 可换对比基线（默认 `HEAD`）。
+
+### 其它开关
+
+- `--serial`：逐变异体单独跑 Gradle（旧机制；也是批编译失败时的自动回退）。
+- `--verify-batching`：**同一批变异体**先打包跑一遍、再逐个单跑一遍，**逐条 verdict 比对**，
+  不等即 `exit 2`。这是打包正确性的铁证，建议改动调度算法（`build_batches` / `build_dep_map`）后跑一次。
 
 ### 加目标
 
@@ -39,11 +77,14 @@ python scripts/mutation_test.py --selfcheck     # 自检 harness 判定逻辑（
 ### --selfcheck：变异测试的自检（不递归）
 
 「跑变异测试的测试要不要也跑变异测试」——不递归。判杀死/存活的地基是**编译器与进程退出码**，
-无限回归就断在这里（PIT / Stryker 同样不递归）。harness 只补一层**正对照**：
-`classify(returncode, out)` 是纯函数，`--selfcheck` 用 6 条内联样本（含 2 条对抗样本）断言它把
-pass / fail / compile-error 分对，零 Gradle、秒级。
+无限回归就断在这里（PIT / Stryker 同样不递归）。harness 补一层**正对照**，断言两个纯函数：
 
-判定逻辑里两处「看起来没问题」的写法在真实输出上都是错的，自检正是为钉住它们：
+- `classify(returncode, out)`：单次 Gradle 结果 → pass / fail / compile-error（串行路径用）。
+- `classify_suite(xml_text)`：**单个测试类的 JUnit XML** → pass / fail / skipped / missing
+  （**打包路径用**；一批里某类失败、其他类仍通过，只有按类读 XML 才分得清谁被杀死）。
+
+`--selfcheck` 用 13 条内联样本（含对抗样本），零 Gradle、秒级。判定逻辑里两处「看起来没问题」
+的写法在真实输出上都是错的，自检正是为钉住它们：
 
 - `"e: " in out`：失败测试的断言消息可含 `e: `，会把真 KILLED 误判成 INVALID。
 - `"compile" in out and "failed" in out`：纯测试失败也照样打印成功的 `> Task :app:compileDebugKotlin`
@@ -51,7 +92,16 @@ pass / fail / compile-error 分对，零 Gradle、秒级。
 
 现改为**行首匹配** `^e: ` 与任务行 `^> Task :.*[Cc]ompile.* FAILED`。
 
+`classify_suite` 的边界：`failures+errors>0`→fail；全 `skipped`→skipped（**全跳过 ≠ 真验证**，
+不能算存活）；`tests=0` / 空串 / 畸形 XML→missing（编译错不产报告，从 XML 看就是 missing）。
+
 ### 2026-11-11 首次结果（CloudStatusBadgeTest）
 
 判定逻辑 6 个变异全部 KILLED；渲染层 `tint = theme.error → theme.primary` SURVIVED。
 即：该测试类守住「返回哪个角标枚举」，完全不守「角标画成什么颜色」。
+
+### 2026-11-14 提速结果
+
+新增 `--changed`（日常）与打包机制（全量）。全量 `--target all` 从 20-30 分钟降到 **≈ 3分46秒**，
+mutation score 与改前一致（badge 88% 含已知渲染盲区，其余 28 目标全 100%）；
+`--verify-batching` 实测跨 6 个测试类 17 个变异体，**打包 == 串行，逐条一致**。

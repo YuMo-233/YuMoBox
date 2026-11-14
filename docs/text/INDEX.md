@@ -120,7 +120,8 @@ AppDialog / AppScrim / AppSnackbar / EmptyState / ErrorState / ScreenTransitions
 NavStack / GestureModifiers 等统一组件。
 
 测试出口：`run-tests.bat`（AI/CI 用 `CI=1 ./run-tests.bat`，返回退出码）。
-变异测试：`python scripts/mutation_test.py --target all`（声明式单测强度体检）。
+变异测试：日常 `python scripts/mutation_test.py --changed`（只体检改动沾边目标，约 1-2 分钟）；
+全量 `--target all`（打包，约 4 分钟）。`--selfcheck` 秒级自检 harness 判定逻辑。
 
 ## 六、待郁酱确认的分叉（开工前需拍板）
 

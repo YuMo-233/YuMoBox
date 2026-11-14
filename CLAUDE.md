@@ -13,8 +13,9 @@
 - 根 `CONTEXT.md` 是**纯领域术语表**（只收领域语言）；架构决策进 `docs/adr/`，编号取目录现有最大号 +1。
 - 测试：三层（纯 JVM / Robolectric / Roborazzi），出口 `run-tests.bat`；AI/CI 用 `CI=1 ./run-tests.bat`。
   跑测试**永远用 `testDebugUnitTest`**（`./gradlew test` 会因 schema 只在 debug assets 而挂）。需 JDK 21。
-- **测试有效性用变异测试验证，不只看 CI 绿**：`python scripts/mutation_test.py --target <key>`
-  （见 `scripts/README.md`）。CI 通过只证明没编译错、没跑挂，不证明断言抓得住回归。
+- **测试有效性用变异测试验证，不只看 CI 绿**：日常跑 `python scripts/mutation_test.py --changed`
+  （只体检 git 改动沾边的目标，约 1-2 分钟，见 `scripts/README.md`）；发版前/改过 harness 时跑
+  `--target all`（打包，约 4 分钟）。CI 通过只证明没编译错、没跑挂，不证明断言抓得住回归。
   给改动的业务逻辑加/改单测后，应跑一次变异测试；追加目标在脚本 `TARGETS` 里写 `(原文, 替换, 说明)`。
   注意：`rg` 数行数型 UI 验收无法用变异测试覆盖，那类靠 Roborazzi 或渲染断言。
 - 提交：每轮任务完成提交 git；标题 ≤10 字，正文写详细。

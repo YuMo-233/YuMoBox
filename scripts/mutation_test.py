@@ -25,15 +25,14 @@ import io
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
-import tempfile
 import time
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PKG = "app/src/main/java/com/example/yumoflatimagemanager"
 TEST_PKG = "app/src/test/java/com/example/yumoflatimagemanager"
+HARNESS_REL = os.path.join("scripts", "mutation_test.py")
 
 # ---------------------------------------------------------------------------
 # Targets: one entry per source file under test.
@@ -573,18 +572,375 @@ def run_tests(test_class, timeout=900):
     return classify(proc.returncode, out), out
 
 
+def gradle_cmd_tests(test_classes, timeout=900):
+    """Run several test classes in ONE Gradle invocation.
+
+    This is the whole point of batching: the per-invocation fixed cost (JVM
+    start, daemon, configuration, incremental compile of the mutated source,
+    test-JVM boot, Robolectric framework load) dominates the few seconds a
+    single test class takes. Passing N `--tests` patterns runs N classes for
+    the price of one launch.
+
+    Returns (returncode, output). No verdict here: which mutant got killed is
+    decided per test class from the JUnit XML (see read_suite_result), not
+    from the process exit code, because a batch can legitimately fail for one
+    class while passing another.
+    """
+    args = [":app:testDebugUnitTest"]
+    for tc in test_classes:
+        args += ["--tests", tc]
+    args += ["--console=plain", "-q"]
+    try:
+        proc = subprocess.run(
+            gradle_cmd(*args), cwd=REPO_ROOT, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, timeout=timeout, text=True,
+            encoding="utf-8", errors="replace", shell=False,
+        )
+    except subprocess.TimeoutExpired:
+        return 1, "timeout"
+    return proc.returncode, (proc.stdout or "")
+
+
+RESULTS_DIR = os.path.join(REPO_ROOT, "app", "build", "test-results",
+                           "testDebugUnitTest")
+
+
+def suite_xml_path(test_class):
+    """JUnit XML for a Gradle `--tests` pattern or a bare class name.
+
+    Accepts both the `*Pattern*` form used by TARGETS (matched against the
+    fully-qualified class in the filename) and a bare simple name (matched on
+    the last path segment). Only exact `TEST-<fqcn>.xml` files are considered,
+    so the match cannot pick up a different class that merely shares a suffix.
+    Returns None when nothing is found.
+    """
+    if not os.path.isdir(RESULTS_DIR):
+        return None
+    fqcns = [n[len("TEST-"):-len(".xml")] for n in os.listdir(RESULTS_DIR)
+             if n.startswith("TEST-") and n.endswith(".xml")]
+    if "*" in test_class or "." in test_class:
+        pat = re.compile(test_class.replace(".", r"\.").replace("*", ".*"))
+        cand = [f for f in fqcns if pat.fullmatch(f)]
+    else:
+        cand = [f for f in fqcns if f.rsplit(".", 1)[-1] == test_class]
+    if not cand:
+        return None
+    return os.path.join(RESULTS_DIR, "TEST-" + cand[0] + ".xml")
+
+
+def classify_suite(xml_text):
+    """Pure decision for one class from its JUnit XML.
+
+    Returns 'pass' | 'fail' | 'skipped' | 'missing'.
+
+    Why per-class XML instead of the process exit code: a batch runs several
+    injected mutants at once and, on a kill, ONE class fails while its
+    batch-mates still pass. The process exit code cannot say which; the XML
+    can. 'missing' (no file, or tests=0) means the class never ran, which in a
+    batch is what a compile error looks like from the classifier's side.
+    'skipped' (everything skipped) is not real verification, so it must not be
+    scored as SURVIVED.
+
+    Kept pure and self-checked, same trust-base reasoning as classify().
+    """
+    if not xml_text or not xml_text.strip():
+        return "missing"
+    m = re.search(r"<testsuite\b[^>]*>", xml_text)
+    if not m:
+        return "missing"
+    attr = dict(re.findall(r'(\w+)="(\d+)"', m.group(0)))
+    tests = int(attr.get("tests", 0))
+    skipped = int(attr.get("skipped", 0))
+    failures = int(attr.get("failures", 0))
+    errors = int(attr.get("errors", 0))
+    if tests == 0:
+        return "missing"
+    if failures or errors:
+        return "fail"
+    if skipped == tests:
+        return "skipped"
+    return "pass"
+
+
+def read_suite_result(test_class):
+    """classify_suite() applied to the on-disk XML for a test class."""
+    p = suite_xml_path(test_class)
+    if p is None:
+        return "missing"
+    try:
+        return classify_suite(read(p))
+    except Exception:
+        return "missing"
+
+
+def clear_suite_xml(test_classes):
+    """Delete the JUnit XML for these classes before a run.
+
+    So that a `missing` verdict afterwards really means "this class did not
+    run in this batch" — not "a stale file from an earlier run is still on
+    disk". Only exact TEST-<fqcn>.xml matches are removed.
+    """
+    for tc in test_classes:
+        p = suite_xml_path(tc)
+        if p:
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
+
+
+def changed_files(base_ref):
+    """Repo-relative paths of everything touched since `base_ref`.
+
+    Two sources unioned: tracked changes (staged + unstaged) vs base_ref, and
+    untracked, non-ignored files. `-z` gives NUL-separated, unquoted paths, so
+    spaces/Chinese in filenames survive. Git always emits repo-relative,
+    forward-slash paths.
+    """
+    def run(args):
+        try:
+            r = subprocess.run(["git", "-C", REPO_ROOT, *args],
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                               text=True, encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+        return r.stdout or ""
+    tracked = run(["diff", "--name-only", "-z", base_ref])
+    untracked = run(["ls-files", "-z", "--others", "--exclude-standard"])
+    return sorted({p for p in (tracked + untracked).split("\0") if p})
+
+
+def targets_touched_by(paths):
+    """Which TARGETS a set of repo-relative changed paths affects.
+
+    A target is touched if either its `source` file changed (the code under
+    test moved) or its test class file changed (the assertions moved). The
+    test side maps a changed file's basename onto the `--tests` pattern, so
+    `MediaSyncPlannerTest.kt` matches both planner targets — correct, both
+    must be re-checked.
+
+    Returns (target_keys, harness_changed).
+    """
+    abs_changed = {os.path.normpath(os.path.join(REPO_ROOT, p)) for p in paths}
+    stems = {}
+    for p in paths:
+        base = os.path.basename(os.path.normpath(p))
+        if base.endswith(".kt"):
+            stems[base[:-3]] = True
+    harness_changed = any(
+        os.path.normpath(p) == os.path.normpath(HARNESS_REL) for p in paths)
+
+    hits = []
+    for key, t in TARGETS.items():
+        src_hit = os.path.normpath(os.path.join(REPO_ROOT, t["source"])) in abs_changed
+        pattern = t["test_class"].strip("*")
+        test_hit = any(stem in pattern for stem in stems)
+        if src_hit or test_hit:
+            hits.append(key)
+    return hits, harness_changed
+
+
+def test_class_name(pattern):
+    """The simple class name behind a `--tests` pattern.
+
+    `*CloudStatusBadgeTest*` -> `CloudStatusBadgeTest`; a fully-qualified
+    pattern keeps its last segment. Used both as the `--tests` argument and as
+    the key in dep-map / batch bookkeeping.
+    """
+    return pattern.strip("*").split(".")[-1]
+
+
+# ---------------------------------------------------------------------------
+# Batching: run several mutants in one Gradle invocation.
+#
+# The batch invariant that makes this safe: within one Gradle run, EVERY
+# mutated source file must be a pairwise-distinct file (no two mutants edit
+# the same code), and every test class must be distinct (a class appears once,
+# so its XML unambiguously says whether its mutant was killed). The trap is
+# cross-talk: if mutant A's mutated file is also exercised by mutant B's test
+# class, A's breakage makes B's class fail, and B is then read as KILLED when
+# its assertions are actually blind — a false KILLED, the dangerous direction.
+# The dep-map guard below excludes that pairing.
+# ---------------------------------------------------------------------------
+
+def _source_symbols(src_text):
+    """Top-level declaration names of a Kotlin source file (regex, no parser).
+
+    Deliberately coarse: missing a symbol only makes the guard *less*
+    conservative, so we err toward catching common shapes. Symbols are used
+    only to detect "test class B references file A'".
+    """
+    return set(re.findall(
+        r"^(?:internal |private |public |abstract |open |sealed |data |enum )*"
+        r"(?:class|object|interface|fun)\s+(\w+)",
+        src_text, re.M))
+
+
+def _iter_test_files():
+    for root, _dirs, files in os.walk(os.path.join(REPO_ROOT, TEST_PKG)):
+        for f in files:
+            if f.endswith(".kt"):
+                yield f[:-3], os.path.join(root, f)
+
+
+def build_dep_map():
+    """{source file: set of test-class names that reference any of its symbols}.
+
+    Conservative on purpose: a symbol-name collision adds a spurious
+    dependency, which only causes MORE batches (safe); it never removes a real
+    dependency. A missed reference could let a cross-talk pair through, which
+    is why we scan every test file rather than a curated subset.
+    """
+    sym2src = {}
+    for t in TARGETS.values():
+        src_path = os.path.join(REPO_ROOT, t["source"])
+        if not os.path.isfile(src_path):
+            continue
+        for sym in _source_symbols(read(src_path)):
+            sym2src.setdefault(sym, set()).add(t["source"])
+
+    dep = {t["source"]: set() for t in TARGETS.values()}
+    for cls, path in _iter_test_files():
+        try:
+            text = read(path)
+        except OSError:
+            continue
+        for sym, srcs in sym2src.items():
+            if re.search(r"\b" + re.escape(sym) + r"\b", text):
+                for s in srcs:
+                    if s in dep:
+                        dep[s].add(cls)
+    return dep
+
+
+def build_batches(mutants, dep):
+    """Assign mutants to batches so that within a batch there is no conflict.
+
+    Conflict between mutants m, n iff any of:
+      - same source file (can't inject both), or
+      - same test class (can't attribute the failure), or
+      - cross-talk: T(m)'s class references S(n), or T(n)'s class references S(m).
+
+    Greedy first-fit in degree-descending order. The lower bound on batch count
+    is max(largest same-class cluster, largest same-source cluster) = 8 here
+    (badge has 8 mutants sharing CloudStatusBadgeTest); greedy lands at 8-11.
+    """
+    def conflict(m, n):
+        if m["source"] == n["source"]:
+            return True
+        if m["test_class"] == n["test_class"]:
+            return True
+        if test_class_name(m["test_class"]) in dep.get(n["source"], ()):
+            return True
+        if test_class_name(n["test_class"]) in dep.get(m["source"], ()):
+            return True
+        return False
+
+    deg = {id(m): 0 for m in mutants}
+    for i, m in enumerate(mutants):
+        for n in mutants[i + 1:]:
+            if conflict(m, n):
+                deg[id(m)] += 1
+                deg[id(n)] += 1
+
+    batches = []
+    for m in sorted(mutants, key=lambda x: deg[id(x)], reverse=True):
+        for b in batches:
+            if all(not conflict(m, o) for o in b):
+                b.append(m)
+                break
+        else:
+            batches.append([m])
+    return batches
+
+
+def run_batch(batch):
+    """Inject a batch of mutants, run their classes in ONE Gradle call.
+
+    Returns (verdicts, skipped, fallback) where:
+      verdicts: {id(mutant): 'KILLED'|'SURVIVED'|'INVALID'}
+      skipped:  {id(mutant): 'pattern-not-found'|'REJECTED'} (never injected)
+      fallback: mutants the caller must re-run serially — the batch hit a
+                compile error / produced no report (so per-class XML cannot be
+                trusted), or a mutant's own class never ran.
+
+    Rests on the batching invariant (distinct sources, distinct classes), so
+    every injected source is written from its own pristine text. All touched
+    files are restored in `finally`; a byte-compare asserts the restore.
+    """
+    valid, skipped = [], {}
+    for m in batch:
+        p = os.path.join(REPO_ROOT, m["source"])
+        _, n = apply_mutation(read(p), m["find"], m["replace"])
+        if n == 0:
+            skipped[id(m)] = "pattern-not-found"
+        elif n > 1:
+            skipped[id(m)] = "REJECTED"
+        else:
+            valid.append(m)
+
+    verdicts = {}
+    if not valid:
+        return verdicts, skipped, []
+
+    pristine = {os.path.join(REPO_ROOT, m["source"]): read(os.path.join(REPO_ROOT, m["source"]))
+                for m in valid}
+    touched = {os.path.join(REPO_ROOT, m["source"]) for m in valid}
+    try:
+        for m in valid:
+            p = os.path.join(REPO_ROOT, m["source"])
+            write(p, apply_mutation(pristine[p], m["find"], m["replace"])[0])
+        clear_suite_xml([m["test_class"] for m in valid])
+        rc, out = gradle_cmd_tests([m["test_class"] for m in valid])
+
+        if classify(rc, out) == "compile-error":
+            return {}, skipped, valid  # whole batch unusable -> serial retry
+
+        fallback, saw_fail, saw_pass = [], False, False
+        for m in valid:
+            st = read_suite_result(m["test_class"])
+            if st == "fail":
+                verdicts[id(m)] = "KILLED"
+                saw_fail = True
+            elif st == "pass":
+                verdicts[id(m)] = "SURVIVED"
+                saw_pass = True
+            elif st == "skipped":
+                verdicts[id(m)] = "INVALID(skipped)"
+            else:  # missing
+                fallback.append(m)
+        # Every class missing at once means the run produced nothing usable.
+        if not saw_fail and not saw_pass and not verdicts:
+            return {}, skipped, valid
+        return verdicts, skipped, fallback
+    finally:
+        for p, text in pristine.items():
+            write(p, text)
+        for p in touched:
+            # byte-identical restore check; a mismatch means the harness is
+            # broken, and the caller turns that into exit code 2.
+            if p in pristine and read(p) != pristine[p]:
+                raise RuntimeError(f"source not restored: {p}")
+        for p in touched:
+            if not os.path.isfile(p):
+                raise RuntimeError(f"source vanished: {p}")
+
+
 def run_selfcheck():
     """Positive controls for the harness itself. No Gradle, ~instant.
 
     This is the answer to "who tests the mutation tester?" — we do NOT recurse
     (the harness rests on the compiler and process exit codes, which is where
-    the infinite regress terminates). Instead we pin the one part we wrote:
-    classify(), the function that turns a Gradle result into pass/fail/
-    compile-error and therefore decides every KILLED/SURVIVED verdict.
+    the infinite regress terminates). Instead we pin the two pure functions we
+    wrote that decide verdicts: classify() (per-invocation status) and
+    classify_suite() (per-class status under batching).
 
-    Each case is (name, returncode, output, expected). Cases 1 and 3 are
+    classify cases are (name, returncode, output, expected). Cases 1 and 3 are
     adversarial: a real test failure whose output contains the substring "e: "
     and the word "compile", which naive substring matching would misclassify.
+
+    classify_suite cases are (name, xml_head, expected): the smallest XML that
+    exercises each branch (fail / pass / skipped / missing / malformed).
     """
     cases = [
         ("rc0 无输出 -> pass",
@@ -609,18 +965,47 @@ def run_selfcheck():
         ("unresolved reference -> compile-error",
          1, "error: unresolved reference: MediaCloudBadge\n", "compile-error"),
     ]
+    suite_cases = [
+        ("XML: 1 个失败 -> fail",
+         '<testsuite name="X" tests="5" skipped="0" failures="1" errors="0">',
+         "fail"),
+        ("XML: 全通过 -> pass",
+         '<testsuite name="X" tests="5" skipped="0" failures="0" errors="0">',
+         "pass"),
+        ("XML: 有 error 也算失败 -> fail",
+         '<testsuite name="X" tests="3" skipped="0" failures="0" errors="1">',
+         "fail"),
+        ("XML: 全跳过 ≠ 真验证 -> skipped",
+         '<testsuite name="X" tests="2" skipped="2" failures="0" errors="0">',
+         "skipped"),
+        ("XML: tests=0 视为没跑 -> missing",
+         '<testsuite name="X" tests="0" skipped="0" failures="0" errors="0">',
+         "missing"),
+        ("XML: 空串（编译错没产报告）-> missing", "", "missing"),
+        ("XML: 畸形无 testsuite -> missing", "not xml at all", "missing"),
+    ]
     failures = 0
+    total = 0
     for name, rc, out, expected in cases:
+        total += 1
         got = classify(rc, out)
         ok = got == expected
         if not ok:
             failures += 1
         print(f"  [{'PASS' if ok else 'FAIL'}] {name}  -> {got!r}"
               + ("" if ok else f" (expected {expected!r})"))
+    for name, xml, expected in suite_cases:
+        total += 1
+        got = classify_suite(xml)
+        ok = got == expected
+        if not ok:
+            failures += 1
+        print(f"  [{'PASS' if ok else 'FAIL'}] {name}  -> {got!r}"
+              + ("" if ok else f" (expected {expected!r})"))
     if failures:
-        print(f"[selfcheck] {failures}/{len(cases)} failed")
+        print(f"[selfcheck] {failures}/{total} failed")
         return 2
-    print(f"[selfcheck] {len(cases)}/{len(cases)} passed")
+    print(f"[selfcheck] {total}/{total} passed")
     return 0
 
 
@@ -647,6 +1032,159 @@ def apply_mutation(src, find, replace):
     return src.replace(find, replace, 1), n
 
 
+def collect_mutants(keys, limit=0):
+    """Flatten the selected targets into a list of self-describing mutants."""
+    out = []
+    for key in keys:
+        t = TARGETS[key]
+        for idx, (find, replace, why) in enumerate(t["mutations"], 1):
+            out.append({"target": key, "idx": idx, "source": t["source"],
+                        "test_class": t["test_class"], "find": find,
+                        "replace": replace, "why": why})
+    return out[:limit] if limit else out
+
+
+def run_baseline(keys):
+    """One pristine test run for every class the selected targets touch.
+
+    Was once per target (28 runs); the source tree is identical for all of
+    them, so one run proves the same thing. Returns True iff every touched
+    class passes, else prints the offenders and returns False (caller aborts).
+    """
+    classes = sorted({test_class_name(TARGETS[k]["test_class"]) for k in keys})
+    print(f"[baseline] {len(classes)} class(es) ... ", end="", flush=True)
+    rc, out = gradle_cmd_tests(classes)
+    if classify(rc, out) == "compile-error":
+        print("COMPILE-ERROR")
+        print("[ERR] baseline does not compile; abort.")
+        return False
+    bad = [c for c in classes if read_suite_result(c) != "pass"]
+    if bad:
+        print("FAIL")
+        print("[ERR] baseline classes not passing: " + ", ".join(bad))
+        return False
+    print("PASS")
+    return True
+
+
+def run_one_serial(m):
+    """Run a single mutant in its own Gradle call. Returns (status, seconds)."""
+    p = os.path.join(REPO_ROOT, m["source"])
+    original = read(p)
+    t0 = time.time()
+    try:
+        write(p, apply_mutation(original, m["find"], m["replace"])[0])
+        status, _ = run_tests(m["test_class"])
+        verdict = {"pass": "SURVIVED", "fail": "KILLED"}.get(
+            status, "INVALID(compile-error)")
+    finally:
+        write(p, original)
+    return verdict, round(time.time() - t0, 1)
+
+
+def run_all_serial(mutants):
+    """One Gradle run per mutant (the old mechanism; fallback + --serial)."""
+    results = []
+    for m in mutants:
+        _, n = apply_mutation(read(os.path.join(REPO_ROOT, m["source"])),
+                              m["find"], m["replace"])
+        secs = None
+        if n == 0:
+            status = "pattern-not-found"
+        elif n > 1:
+            status = "REJECTED"
+        else:
+            status, secs = run_one_serial(m)
+        print(f"  [{m['target']}#{m['idx']}] {status:<22} {m['why'][:44]}")
+        r = dict(m); r["status"] = status
+        if secs is not None:
+            r["seconds"] = secs
+        results.append(r)
+    return results
+
+
+def run_all_batched(mutants):
+    """Assign mutants to no-conflict batches, one Gradle run per batch."""
+    dep = build_dep_map()
+    batches = build_batches(mutants, dep)
+    print(f"[batch] {len(mutants)} mutant(s) -> {len(batches)} gradle run(s)")
+    status = {}
+    fallback = []
+    for bi, b in enumerate(batches, 1):
+        verdicts, skipped, fb = run_batch(b)
+        status.update(verdicts)
+        status.update(skipped)
+        fallback += fb
+        k = sum(1 for v in verdicts.values() if v == "KILLED")
+        s = sum(1 for v in verdicts.values() if v == "SURVIVED")
+        print(f"  batch {bi}/{len(batches)}: {len(b)} mutant(s)  "
+              f"killed={k} survived={s} fallback={len(fb)} skipped={len(skipped)}")
+    for m in fallback:
+        print(f"  [fallback] {m['target']}#{m['idx']} -> serial retry")
+        status[id(m)] = run_one_serial(m)[0]
+    results = []
+    for m in mutants:
+        r = dict(m)
+        r["status"] = status.get(id(m), "INVALID(unknown)")
+        results.append(r)
+    return results
+
+
+def aggregate(results):
+    """Group per-target, print the report, and return flags for the exit code."""
+    order, per = [], {}
+    for r in results:
+        if r["target"] not in per:
+            per[r["target"]] = []
+            order.append(r["target"])
+        per[r["target"]].append(r)
+
+    report = []
+    any_survived = any_rejected = any_skipped = any_invalid = False
+    for k in order:
+        rs = per[k]
+        killed = sum(1 for r in rs if r["status"] == "KILLED")
+        survived = sum(1 for r in rs if r["status"] == "SURVIVED")
+        invalid = sum(1 for r in rs if r["status"].startswith("INVALID"))
+        rejected = sum(1 for r in rs if r["status"] == "REJECTED")
+        skipped = sum(1 for r in rs if r["status"] == "pattern-not-found")
+        any_survived |= survived > 0
+        any_rejected |= rejected > 0
+        any_skipped |= skipped > 0
+        any_invalid |= invalid > 0
+        total = killed + survived
+        score = (killed / total * 100.0) if total else 0.0
+        print(f"=== {k}: killed={killed} survived={survived} invalid={invalid} "
+              f"rejected={rejected} skipped={skipped} score={score:.0f}% ===")
+        for r in rs:
+            flag = "  <== 盲区(存活)" if r["status"] == "SURVIVED" else ""
+            print(f"    {r['idx']:>2}  {r['status']:<22} {r['why']}{flag}")
+        report.append({"target": k, "score": round(score, 1), "killed": killed,
+                       "survived": survived, "invalid": invalid,
+                       "rejected": rejected, "skipped": skipped, "mutants": rs})
+    return report, any_survived, any_rejected, any_skipped, any_invalid
+
+
+def run_verify(mutants):
+    """Prove batching == serial on the same set, verdict by verdict.
+
+    The safety net for the whole batching idea: if the dep-map guard or the
+    XML reading were subtly wrong, a packaged verdict would disagree with the
+    one-mutant-per-run verdict. Any disagreement is a harness bug -> exit 2.
+    """
+    print("[verify] running BATCHED ...")
+    b = {(r["target"], r["idx"]): r["status"] for r in run_all_batched(mutants)}
+    print("[verify] running SERIAL ...")
+    s = {(r["target"], r["idx"]): r["status"] for r in run_all_serial(mutants)}
+    mism = [(k, b.get(k), s.get(k)) for k in b if b.get(k) != s.get(k)]
+    if mism:
+        for k, a, c in mism:
+            print(f"[MISMATCH] {k[0]}#{k[1]}: batched={a} serial={c}")
+        return 2
+    print(f"[verify] OK: {len(b)} mutant(s), batched == serial")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description="Small mutation tester for this repo")
     ap.add_argument("--target", default="all", help="target key, or 'all'")
@@ -655,6 +1193,16 @@ def main():
     ap.add_argument("--json", default="", help="write JSON report to this path")
     ap.add_argument("--selfcheck", action="store_true",
                     help="run harness self-checks (no Gradle) and exit")
+    ap.add_argument("--changed", action="store_true",
+                    help="only targets touched by git changes (the daily path)")
+    ap.add_argument("--base-ref", default="HEAD",
+                    help="git ref to diff against for --changed (default HEAD)")
+    ap.add_argument("--serial", action="store_true",
+                    help="one Gradle run per mutant (old mechanism; also the "
+                         "automatic fallback when a batch cannot compile)")
+    ap.add_argument("--verify-batching", action="store_true",
+                    help="run batched AND serial, assert equal verdicts, exit 2 "
+                         "on mismatch")
     args = ap.parse_args()
 
     if args.selfcheck:
@@ -668,117 +1216,63 @@ def main():
             print(f"    mutants:{len(v['mutations'])}")
         return 0
 
-    keys = list(TARGETS.keys()) if args.target == "all" else [args.target]
+    # ---- pick targets -------------------------------------------------------
+    if args.changed:
+        paths = changed_files(args.base_ref)
+        keys, harness_changed = targets_touched_by(paths)
+        if not keys:
+            print(f"[noop] no target touched by {len(paths)} changed file(s) "
+                  f"since {args.base_ref}")
+            return 0
+        print(f"[changed] {len(keys)} target(s): {', '.join(keys)}")
+        if harness_changed:
+            print("[warn] scripts/mutation_test.py itself changed -> mutation "
+                  "strings may be stale; run --target all to be sure")
+    else:
+        keys = list(TARGETS.keys()) if args.target == "all" else [args.target]
+        for k in keys:
+            if k not in TARGETS:
+                print(f"[ERR] unknown target: {k}")
+                return 2
+
     for k in keys:
-        if k not in TARGETS:
-            print(f"[ERR] unknown target: {k}")
+        src = os.path.join(REPO_ROOT, TARGETS[k]["source"])
+        if not os.path.isfile(src):
+            print(f"[ERR] source not found: {src}")
             return 2
 
-    report = []
-    any_survived = False
-    any_rejected = False
+    mutants = collect_mutants(keys, args.limit)
+    if not mutants:
+        print("[noop] no mutants selected")
+        return 0
 
-    for key in keys:
-        t = TARGETS[key]
-        src_path = os.path.join(REPO_ROOT, t["source"])
-        if not os.path.isfile(src_path):
-            print(f"[ERR] source not found: {src_path}")
-            return 2
+    # ---- one baseline for the whole selection -------------------------------
+    if not run_baseline(keys):
+        return 2
 
-        print(f"=== target: {key} ({t['description']}) ===")
-        print(f"    {t['source']}")
-        print(f"    baseline test run ... ", end="", flush=True)
-        base_status, _ = run_tests(t["test_class"])
-        if base_status != "pass":
-            print(base_status.upper())
-            print("[ERR] baseline tests must pass before mutating. Abort.")
-            return 2
-        print("PASS")
+    # ---- run ----------------------------------------------------------------
+    try:
+        if args.verify_batching:
+            return run_verify(mutants)
+        results = run_all_serial(mutants) if args.serial else run_all_batched(mutants)
+    except RuntimeError as e:
+        # Idempotency failure: the harness did not restore a source file.
+        print(f"[ERR] {e}")
+        return 2
 
-        original = read(src_path)
-        # Keep a temp copy as a second safety net.
-        tmp_backup = tempfile.NamedTemporaryFile(delete=False, suffix=".kt")
-        tmp_backup.close()
-        shutil.copyfile(src_path, tmp_backup.name)
-
-        results = []
-        try:
-            for idx, (find, replace, why) in enumerate(t["mutations"], 1):
-                if args.limit and len(results) >= args.limit:
-                    break
-                mutated, n_occurrences = apply_mutation(original, find, replace)
-                if n_occurrences == 0:
-                    print(f"  [{idx}] SKIP (pattern not found): {find[:60]}")
-                    results.append({"idx": idx, "status": "pattern-not-found",
-                                    "why": why, "find": find, "replace": replace})
-                    continue
-                if n_occurrences > 1:
-                    # apply_mutation only replaces the FIRST hit, so a non-unique
-                    # pattern silently tests a fragment of what it claims to.
-                    # Reject it: never counts toward the score, and fails the run.
-                    print(f"  [{idx}] REJECTED (not-unique, {n_occurrences}x): {find[:60]}")
-                    results.append({"idx": idx, "status": "REJECTED",
-                                    "why": why, "find": find, "replace": replace,
-                                    "count": n_occurrences})
-                    any_rejected = True
-                    continue
-
-                write(src_path, mutated)
-                t0 = time.time()
-                status, out = run_tests(t["test_class"])
-                dt = time.time() - t0
-
-                if status == "pass":
-                    verdict = "SURVIVED"
-                    any_survived = True
-                elif status == "fail":
-                    verdict = "KILLED"
-                else:
-                    verdict = "INVALID(compile-error)"
-
-                print(f"  [{idx}] {verdict:<20} {dt:5.1f}s  {why}")
-                results.append({"idx": idx, "status": verdict, "why": why,
-                                "find": find, "replace": replace,
-                                "seconds": round(dt, 1)})
-                # restore immediately so the next mutant starts from clean source
-                write(src_path, original)
-        finally:
-            # Always restore the pristine source.
-            write(src_path, original)
-            try:
-                os.unlink(tmp_backup.name)
-            except OSError:
-                pass
-
-        # Idempotency proof: the source file must be byte-identical to before.
-        # Internal string compare (not `git diff`): zero subprocess cost, and it
-        # cannot be fooled by .gitattributes newline normalization. A mismatch
-        # means the harness itself is broken — the most severe state, so ret=2.
-        if read(src_path) != original:
-            print(f"[ERR] source not restored after target {key}: {t['source']}")
-            return 2
-
-        killed = sum(1 for r in results if r["status"] == "KILLED")
-        survived = sum(1 for r in results if r["status"] == "SURVIVED")
-        invalid = sum(1 for r in results if r["status"].startswith("INVALID"))
-        rejected = sum(1 for r in results if r["status"] == "REJECTED")
-        skipped = sum(1 for r in results if r["status"] == "pattern-not-found")
-        total_valid = killed + survived
-        score = (killed / total_valid * 100.0) if total_valid else 0.0
-        print(f"  -> killed={killed} survived={survived} invalid={invalid} "
-              f"rejected={rejected} skipped={skipped}  mutation score={score:.0f}%")
-        report.append({"target": key, "score": round(score, 1),
-                       "killed": killed, "survived": survived,
-                       "invalid": invalid, "rejected": rejected,
-                       "skipped": skipped,
-                       "mutants": results})
+    report, any_survived, any_rejected, any_skipped, any_invalid = aggregate(results)
 
     if args.json:
         with io.open(args.json, "w", encoding="utf-8") as f:
             json.dump(report, f, ensure_ascii=False, indent=2)
         print(f"[report] {args.json}")
 
-    return 1 if (any_survived or any_rejected) else 0
+    ret = 1 if (any_survived or any_rejected) else 0
+    # In --changed mode a SKIP/INVALID is a real signal: the mutation string
+    # likely no longer matches the code you just edited. Don't let it pass.
+    if args.changed and (any_skipped or any_invalid):
+        ret = 1
+    return ret
 
 
 if __name__ == "__main__":
