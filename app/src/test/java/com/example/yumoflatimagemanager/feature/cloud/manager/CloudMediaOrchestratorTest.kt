@@ -76,6 +76,14 @@ class CloudMediaOrchestratorTest {
                 true
             },
             exitSelectionAfterDetach = { tracker.calls.add("exitSelection") },
+            cancelAttachRunner = { names ->
+                tracker.calls.add("cancel:${names.sorted()}")
+                emptyList()
+            },
+            deleteBackupRunner = { a, onDone ->
+                tracker.calls.add("deleteBackup:${a.name}")
+                onDone()
+            },
         )
     }
 
@@ -125,5 +133,30 @@ class CloudMediaOrchestratorTest {
         build(listOf(album("所有", AlbumType.MAIN)), t).attachSelectedAlbumsToCloud()
         awaitUntil { t.calls.isNotEmpty() }
         assertEquals(listOf("notify"), t.calls)
+    }
+
+    @Test
+    fun `取消接入立即进入取消中并提示 收尾后清除`() = runBlocking {
+        val t = Tracker()
+        val orch = build(listOf(album("A")), t)
+        orch.cancelSelectedAlbumsAttach()
+        // 点下即：cancellingAlbums 置入 + 立即 notify（不等 joinAll）——这是"点了有反应"的核心。
+        assertTrue("应立即置取消中", orch.cancellingAlbums.value.contains("A"))
+        assertTrue("应立即发提示", t.calls.contains("notify"))
+        awaitUntil { !orch.cancellingAlbums.value.contains("A") }
+        assertTrue("收尾应清掉取消中", !orch.cancellingAlbums.value.contains("A"))
+        assertTrue("应刷新清单", t.calls.contains("inventory"))
+    }
+
+    @Test
+    fun `删除云端备份成功后必须重建云清单`() = runBlocking {
+        val t = Tracker()
+        val orch = build(listOf(album("A", driveId = "d1")), t)
+        orch.deleteCloudBackup(album("A", driveId = "d1"))
+        // 立即"删除中…" + 提示
+        assertTrue("应立即置删除中", orch.deletingBackups.value.contains("A"))
+        awaitUntil { !orch.deletingBackups.value.contains("A") }
+        assertTrue("删除完成后必须重建云清单（否则设置页重启才消失）", t.calls.contains("inventory"))
+        assertTrue("删除动作应被调用", t.calls.any { it.startsWith("deleteBackup:") })
     }
 }

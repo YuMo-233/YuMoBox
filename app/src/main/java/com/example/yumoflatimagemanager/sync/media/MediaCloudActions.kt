@@ -266,7 +266,8 @@ class MediaCloudActions(
             }
             withContext(Dispatchers.Main) {
                 AppMessageBus.show(if (ok) "已删除云端备份（本地保留）" else "删除云端失败")
-                if (ok) onDone()
+                // **失败也要回调**：调用方靠 onDone 清掉"删除中…"态，否则按钮永久卡住。
+                onDone()
             }
             Log.i(TAG, "删除云端：相册=${album.name} ok=$ok")
         }

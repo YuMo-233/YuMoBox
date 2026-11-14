@@ -426,6 +426,22 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "app_notice_bus": {
+        "source": f"{PKG}/ui/components/AppMessageBus.kt",
+        "test_class": "*AppMessageBusTest*",
+        "description": "唯一提示总线：新覆盖旧、旧动作失效、进度夹取",
+        "mutations": [
+            # 覆盖时不清旧动作 → 旧"撤回"按钮残留，误撤回
+            ("        pendingAction = null // 覆盖旧提示时，旧的动作按钮必须失效，否则会误触发\n        _notice.value = Notice(seq.incrementAndGet(), message)",
+             "        _notice.value = Notice(seq.incrementAndGet(), message)",
+             "覆盖不清旧动作 → 应被『新提示替换时旧动作不能误触发』抓住"),
+            # 不夹取进度 → 越界进度画坏
+            ("progress = progress?.coerceIn(0f, 1f)",
+             "progress = progress",
+             "不夹取进度 → 应被『确定进度被夹到0到1』抓住"),
+        ],
+        "auto": False,
+    },
     "media_account_shard": {
         "source": f"{PKG}/data/ConfigManager.kt",
         "test_class": "*ConfigManagerMediaSyncAccountTest*",

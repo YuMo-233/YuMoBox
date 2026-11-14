@@ -31,8 +31,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import com.example.yumoflatimagemanager.ui.components.showMessage
 import com.example.yumoflatimagemanager.ui.components.AppMessageBus
+import com.example.yumoflatimagemanager.ui.components.AppNoticeBarHost
 import com.example.yumoflatimagemanager.ui.theme.Elevation
 import com.example.yumoflatimagemanager.ui.ScreenTransitions
 import com.example.yumoflatimagemanager.debug.DebugAlbumGenerator
@@ -358,96 +358,6 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * 标签引用提示 Snackbar
- * 与 UndoSnackbar 同风格，无撤回按钮
- */
-@Composable
-private fun ReferenceSnackbar(
-    visible: Boolean,
-    message: String,
-    onDismiss: (() -> Unit)?
-) {
-    val countdownMillis = 4000L
-    val running = remember { mutableStateOf(true) }
-    val remaining = remember { mutableLongStateOf(countdownMillis) }
-
-    LaunchedEffect(visible) {
-        if (visible) {
-            running.value = true
-            remaining.value = countdownMillis
-            // debug 下提示常驻不自动消失：AI 截图节奏慢，4 秒一闪而过的提示容易漏看；点击提示条或按钮才关闭
-            if (DebugEnv.isDebug) return@LaunchedEffect
-            val start = System.currentTimeMillis()
-            while (running.value && System.currentTimeMillis() - start < countdownMillis) {
-                remaining.value = countdownMillis - (System.currentTimeMillis() - start)
-                kotlinx.coroutines.delay(16)
-            }
-            if (running.value) {
-                running.value = false
-                onDismiss?.invoke()
-            }
-        } else {
-            running.value = false
-        }
-    }
-
-    val progress = (remaining.longValue.toFloat() / countdownMillis).coerceIn(0f, 1f)
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .zIndex(20f),
-        contentAlignment = Alignment.BottomCenter
-    ) {
-        AnimatedVisibility(
-            visible = visible,
-            enter = slideInVertically(initialOffsetY = { it / 4 }) +
-                    fadeIn(animationSpec = tween(250, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
-                    scaleIn(
-                        initialScale = 0.9f,
-                        animationSpec = tween(250, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                    ),
-            exit = slideOutVertically(targetOffsetY = { it / 4 }) +
-                    fadeOut(animationSpec = tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
-                    scaleOut(
-                        targetScale = 0.95f,
-                        animationSpec = tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                    )
-        ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 20.dp)
-                    .clickable {
-                        running.value = false
-                        onDismiss?.invoke()
-                    },
-                shape = RoundedCornerShape(14.dp),
-                color = Color(0xFF1C1C1E).copy(alpha = 0.85f),
-                tonalElevation = 6.dp
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    Text(
-                        text = message,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.92f)
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp),
-                        color = Color.White.copy(alpha = 0.5f),
-                        trackColor = Color.Transparent
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
      * 应用的主Compose组件
      */
     @Composable
@@ -563,18 +473,9 @@ private fun ReferenceSnackbar(
         // 主页顶栏透明过渡：与相册详情页同款，由主页网格上报「是否接近顶部」
         var isAlbumsNearTop by remember { mutableStateOf(true) }
 
-        // 全应用统一 Snackbar 宿主（AppSnackbar 议题）
-        val appSnackbarState = com.example.yumoflatimagemanager.ui.components.rememberAppSnackbarState()
-        // 订阅全局消息总线：非 Compose 层（VM/Manager/同步层）发的短暂反馈在这里转成 Snackbar
-        LaunchedEffect(Unit) {
-            com.example.yumoflatimagemanager.ui.components.AppMessageBus.messages.collect { msg ->
-                appSnackbarState.showSnackbar(msg)
-            }
-        }
+        // 全应用**唯一**提示条（AppNoticeBar 议题）：业务层一律走 AppMessageBus，UI 只在这里渲染一次。
+        val appNotice by AppMessageBus.notice.collectAsState()
         Scaffold(
-            snackbarHost = {
-                androidx.compose.material3.SnackbarHost(hostState = appSnackbarState)
-            },
             topBar = {
                 if (currentScreen is Screen.Albums) {
                     AlbumsTopAppBar(
@@ -947,60 +848,49 @@ private fun ReferenceSnackbar(
             )
         }
 
-        // Snackbar显示 - 移到最外层确保最高层级
-    var undoMessageId by remember { mutableLongStateOf(0L) }
-    var snackbarTrigger by remember { mutableStateOf(false) }
-
-    LaunchedEffect(viewModel.tagViewModel.showUndoDeleteMessage, viewModel.tagViewModel.deletedTagName) {
-        if (viewModel.tagViewModel.showUndoDeleteMessage && viewModel.tagViewModel.deletedTagName.isNotEmpty()) {
-            undoMessageId++
-            snackbarTrigger = true
-        }
-    }
-
-    LaunchedEffect(tagViewModel.showUndoDeleteTagGroupMessage, tagViewModel.deletedTagGroupName) {
-        if (tagViewModel.showUndoDeleteTagGroupMessage && tagViewModel.deletedTagGroupName.isNotEmpty()) {
-            undoMessageId++
-            snackbarTrigger = true
-        }
-    }
-
-    // 照片删除：删除后立即弹「撤销」条（5s 窗口内可恢复，见 undo-delete）
-    LaunchedEffect(viewModel.canUndoPhotoDelete, viewModel.pendingDeletePhotoCount) {
-        if (viewModel.canUndoPhotoDelete && viewModel.pendingDeletePhotoCount > 0) {
-            undoMessageId++
-            snackbarTrigger = true
-        }
-    }
-
-    UndoSnackbar(
-        messageId = undoMessageId,
-        visible = snackbarTrigger,
-        message = when {
-            viewModel.canUndoPhotoDelete && viewModel.pendingDeletePhotoCount > 0 -> "已删除 ${viewModel.pendingDeletePhotoCount} 张照片"
-            viewModel.tagViewModel.showUndoDeleteMessage && viewModel.tagViewModel.deletedTagName.isNotEmpty() -> "已删除 ${viewModel.tagViewModel.deletedTagName}"
-            tagViewModel.showUndoDeleteTagGroupMessage && tagViewModel.deletedTagGroupName.isNotEmpty() -> "已删除标签组 ${tagViewModel.deletedTagGroupName}"
-            else -> ""
-        },
-        onUndo = {
-            when {
-                viewModel.canUndoPhotoDelete -> { viewModel.undoDeletePhotos() }
-                viewModel.tagViewModel.showUndoDeleteMessage -> viewModel.undoDeleteTag()
-                tagViewModel.showUndoDeleteTagGroupMessage -> tagViewModel.undoDeleteTagGroup()
+        // ===== 统一提示条（全应用唯一，取代旧 UndoSnackbar/ReferenceSnackbar） =====
+        // 撤销类反馈统一走 AppMessageBus.showAction；各来源仍在自家状态里维护"能否撤销"。
+        LaunchedEffect(viewModel.tagViewModel.showUndoDeleteMessage, viewModel.tagViewModel.deletedTagName) {
+            if (viewModel.tagViewModel.showUndoDeleteMessage && viewModel.tagViewModel.deletedTagName.isNotEmpty()) {
+                AppMessageBus.showAction(
+                    "已删除 ${viewModel.tagViewModel.deletedTagName}", "撤回"
+                ) { viewModel.undoDeleteTag() }
             }
-        },
-        onDismiss = {
-            snackbarTrigger = false
-            viewModel.tagViewModel.hideUndoDeleteMessage()
-            tagViewModel.hideUndoDeleteTagGroupMessage()
         }
-    )
+        LaunchedEffect(tagViewModel.showUndoDeleteTagGroupMessage, tagViewModel.deletedTagGroupName) {
+            if (tagViewModel.showUndoDeleteTagGroupMessage && tagViewModel.deletedTagGroupName.isNotEmpty()) {
+                AppMessageBus.showAction(
+                    "已删除标签组 ${tagViewModel.deletedTagGroupName}", "撤回"
+                ) { tagViewModel.undoDeleteTagGroup() }
+            }
+        }
+        // 照片删除：删除后立即弹「撤回」条（5s 窗口内可恢复，见 undo-delete）
+        LaunchedEffect(viewModel.canUndoPhotoDelete, viewModel.pendingDeletePhotoCount) {
+            if (viewModel.canUndoPhotoDelete && viewModel.pendingDeletePhotoCount > 0) {
+                AppMessageBus.showAction(
+                    "已删除 ${viewModel.pendingDeletePhotoCount} 张照片", "撤回"
+                ) { viewModel.undoDeletePhotos() }
+            }
+        }
+        // 标签引用提示（无动作）。
+        LaunchedEffect(viewModel.tagViewModel.showTagReferenceMessage, viewModel.tagViewModel.tagReferenceMessage) {
+            if (viewModel.tagViewModel.showTagReferenceMessage && viewModel.tagViewModel.tagReferenceMessage.isNotEmpty()) {
+                AppMessageBus.show(viewModel.tagViewModel.tagReferenceMessage)
+            }
+        }
 
-    ReferenceSnackbar(
-        visible = viewModel.tagViewModel.showTagReferenceMessage,
-        message = viewModel.tagViewModel.tagReferenceMessage,
-        onDismiss = { tagViewModel.hideTagReferenceMessage() }
-    )
+        // 唯一渲染点。
+        AppNoticeBarHost(
+            notice = appNotice,
+            onAction = { AppMessageBus.invokeAction() },
+            onDismiss = {
+                AppMessageBus.dismiss()
+                // 清掉各页面"待撤销"的源状态，避免下次组合又弹一次。
+                viewModel.tagViewModel.hideUndoDeleteMessage()
+                tagViewModel.hideUndoDeleteTagGroupMessage()
+                tagViewModel.hideTagReferenceMessage()
+            }
+        )
 
     // debug 相册生成器：一键生成指定张数的测试相册（右下角悬浮按钮，AI 可通过语义标签发现）
     if (DebugEnv.isDebug && currentScreen is Screen.Albums) {
@@ -1146,125 +1036,6 @@ private fun DebugAlbumGeneratorUi(viewModel: MainViewModel) {
 }
 
 /**
- * 简约风格撤回 Snackbar
- * 悬浮圆角卡片，深色半透明，带 4 秒倒计时进度条，弹出/关闭有缩放+滑入滑出动画
- */
-@Composable
-private fun UndoSnackbar(
-    messageId: Long,
-    visible: Boolean,
-    message: String,
-    onUndo: (() -> Unit)?,
-    onDismiss: (() -> Unit)?
-) {
-    val countdownMillis = 4000L
-    val running = remember { mutableStateOf(true) }
-    val remaining = remember { mutableLongStateOf(countdownMillis) }
-
-    LaunchedEffect(visible) {
-        if (visible) {
-            running.value = true
-            remaining.value = countdownMillis
-            // debug 下提示常驻不自动消失：AI 截图节奏慢，4 秒一闪而过的提示容易漏看；点击提示条或按钮才关闭
-            if (DebugEnv.isDebug) return@LaunchedEffect
-            val start = System.currentTimeMillis()
-            while (running.value && System.currentTimeMillis() - start < countdownMillis) {
-                remaining.value = countdownMillis - (System.currentTimeMillis() - start)
-                kotlinx.coroutines.delay(16)
-            }
-            if (running.value) {
-                running.value = false
-                onDismiss?.invoke()
-            }
-        } else {
-            running.value = false
-        }
-    }
-
-    LaunchedEffect(messageId) {
-        running.value = true
-        remaining.value = countdownMillis
-    }
-
-    val progress = (remaining.longValue.toFloat() / countdownMillis).coerceIn(0f, 1f)
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .zIndex(20f),
-        contentAlignment = Alignment.BottomCenter
-    ) {
-        AnimatedVisibility(
-            visible = visible,
-            enter = slideInVertically(initialOffsetY = { it / 4 }) +
-                    fadeIn(animationSpec = tween(250, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
-                    scaleIn(
-                        initialScale = 0.9f,
-                        animationSpec = tween(250, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                    ),
-            exit = slideOutVertically(targetOffsetY = { it / 4 }) +
-                    fadeOut(animationSpec = tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
-                    scaleOut(
-                        targetScale = 0.95f,
-                        animationSpec = tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                    )
-        ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 20.dp)
-                    .clickable {
-                        running.value = false
-                        onDismiss?.invoke()
-                    },
-                shape = RoundedCornerShape(14.dp),
-                color = Color(0xFF1C1C1E).copy(alpha = 0.85f),
-                tonalElevation = 6.dp
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = message,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.92f),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        TextButton(
-                            onClick = {
-                                running.value = false
-                                onUndo?.invoke()
-                                onDismiss?.invoke()
-                            },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = "撤回",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Color.White.copy(alpha = 0.85f)
-                            )
-                        }
-                    }
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp)
-                            .padding(top = 8.dp),
-                        color = Color.White.copy(alpha = 0.5f),
-                        trackColor = Color.Transparent
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
  * 检查并请求必要的权限
  */
 @Composable
@@ -1274,10 +1045,6 @@ private fun CheckAndRequestPermissions(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    // 统一反馈渠道（AppSnackbar 议题）：本 Composable 内的提示走 Snackbar 而非 Toast
-    val snackbarState = com.example.yumoflatimagemanager.ui.components.rememberAppSnackbarState()
-    val snackbarScope = rememberCoroutineScope()
-    val snackbarHostStateLocal = snackbarState
 
     // 当组件生命周期进入ON_RESUME状态时检查权限
     LaunchedEffect(lifecycleOwner) {
@@ -1290,9 +1057,7 @@ private fun CheckAndRequestPermissions(
             
             if (needsManageAllFilesPermission) {
                 // 需要管理所有文件权限，引导用户到设置页面
-                snackbarScope.launch {
-                    snackbarHostStateLocal.showMessage("请授予管理所有文件权限以获得完整功能")
-                }
+                AppMessageBus.show("请授予管理所有文件权限以获得完整功能")
                 // 打开系统设置页面
                 val activity = context as? ComponentActivity
                 if (activity != null) {

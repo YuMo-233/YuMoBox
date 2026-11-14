@@ -82,16 +82,17 @@ class MediaCloudUploader(
         val ackdKeys = fresh.keys.toList()
         val total = fresh.values.sumOf { it.size }
         Log.i(TAG, "接入开始：${fresh.size} 个相册，共 $total 张（跳过已在接入的 ${albums.size - fresh.size} 个）")
-        // 即时反馈：让用户知道已开始（缺此反馈是重复点击的诱因）
-        AppMessageBus.show("正在接入 ${fresh.size} 个相册（共 $total 张）…")
         // 私密相册接入 = 明文上云（用户已决策，放宽 UploadTargets 的"绝不传私密"红线），明告。
         val hasPrivate = fresh.keys.any { name ->
             com.example.yumoflatimagemanager.secure.SecureModeManager.getPrivateAlbumIds(context)
                 .any { name == it || name == ".$it" || it == name.removePrefix(".") }
         }
-        if (hasPrivate) {
-            AppMessageBus.show("注意：私密相册将明文上传到 OneDrive（云端可读），不做加密")
-        }
+        // 即时反馈：让用户知道已开始（缺此反馈是重复点击的诱因）。私密提示**并入同一句**，
+        // 不能先发"正在接入"再发"私密…"——单条提示新覆盖旧，会把"开始了"这条顶掉（用户看不到）。
+        AppMessageBus.show(
+            "正在接入 ${fresh.size} 个相册（共 $total 张）…" +
+                if (hasPrivate) "（注意：私密相册将明文上传到 OneDrive，云端可读）" else ""
+        )
         // 先建 LAZY Job、按相册登记，再统一 start：保证 cancelAttach 一定能找到 Job（哪怕刚启动还没跑）。
         lateinit var job: kotlinx.coroutines.Job
         job = scope.launch(Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.LAZY) {

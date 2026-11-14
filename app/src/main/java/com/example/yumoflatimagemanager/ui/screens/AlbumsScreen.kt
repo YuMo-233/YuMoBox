@@ -366,6 +366,9 @@ fun AlbumsScreen(
                         val pendingUi = com.example.yumoflatimagemanager.sync.media.pendingAttachUiFor(
                             pendingAttach, selectedAlbums.map { it.name }
                         )
+                        // 正在取消：选中相册里有任意一个在取消中 → 按钮显示"取消中…"且不可点。
+                        val cancelling by viewModel.cancellingAlbums.collectAsState()
+                        val isCancelling = selectedAlbums.any { it.name in cancelling }
 
                         Row(
                             modifier = Modifier
@@ -375,6 +378,14 @@ fun AlbumsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             when {
+                                // 取消中：按钮先变"取消中…"且禁用，收尾后自动回落（别让用户以为没点上）。
+                                isCancelling -> SelectionActionButton(
+                                    icon = Icons.Filled.CloudOff,
+                                    label = "取消中…",
+                                    compact = true,
+                                    enabled = false,
+                                    onClick = {}
+                                )
                                 // 接入中：同一个按钮兼作"取消接入"（点了立即中止上传，已传的保留）。
                                 attachUi.busy -> SelectionActionButton(
                                     icon = Icons.Filled.CloudOff,

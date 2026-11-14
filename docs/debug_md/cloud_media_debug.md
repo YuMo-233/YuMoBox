@@ -331,3 +331,19 @@ attachResumeTest   # reconcile 不补传→按钮判据→手动 attachAlbums �
 
 **未做**：Compose UI 的按钮点击本身（探针走的是同一 `cancelSelectedAlbumsAttach`/`attachSelectedAlbumsToCloud`
 下游链路 + `pendingAttachUiFor` 纯函数，覆盖到按钮背后的行为，但没驱动 Compose 点击手势）。
+
+### 3.11 统一提示条 + 云同步按钮反馈（2026-11-14，真实 UI 点击实测）
+
+**背景**：用户反馈取消接入点了没反馈/要等很久、设置页删除云端备份不消失需重启、存在两套吐司（一套带进度条一套不带）。
+
+**改造**：全应用唯一提示条 `ui/components/AppNoticeBar.kt`（`AppNoticeBarHost`）+ `AppMessageBus`（`show/showProgress/showIndeterminate/showAction/dismiss`，单条新覆盖旧）；删掉 Material3 SnackbarHost 与 `AppSnackbar.kt`。规则见 `CLAUDE.md`「反馈与状态」+ `common_debug.md §9.5`。
+
+**真实 UI 点击实测（emulator-5554，uiautomator dump 取证）：**
+- **设置页删除云端备份**：点"删除"→确认后 **≈0.4s 内** 该项变"删除中…" + 提示条"已删除云端备份（本地保留）"；**≈4s 内卡片当场消失**变"暂无已接入云端的相册"，**无需重启**。本地文件保留（`Pictures/.xp` 仍 17 张、公开目录 0）。
+- **取消接入**：点"取消接入 16/39"→ **≈0.35s 内** 提示条变"正在取消接入…"；≤10s 收尾提示"已取消接入（已上传的保留，可继续接入）"；按钮回落 **"继续接入 37/39"**（已传 37 张保留、可续传）。
+- **接入**：点"接入云端"→ 0.6s 内提示"正在接入 1 个相册（共 39 张）…"。
+
+**踩坑**：单条提示新覆盖旧 —— 接入时"私密明文上传"提示曾把"正在接入…"顶掉（看不到开始），已并入同一句。`AppMessageBus` 覆盖提示时须清空旧的动作按钮，否则"撤回"会误触发（单测已锁）。
+
+**未做**：固定/释放/立即同步只补了即时 `notify` 文案，未逐个做点击级截图回归（均为同一 `AppMessageBus` 通道）。
+

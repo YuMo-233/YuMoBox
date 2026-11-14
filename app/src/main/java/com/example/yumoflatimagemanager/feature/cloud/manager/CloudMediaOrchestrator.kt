@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
@@ -70,6 +71,10 @@ class CloudMediaOrchestrator(
     /** 取消在飞接入上传：默认走 [MediaCloudUploader.cancelAttach]，返回被取消的 Job 供 join。 */
     private val cancelAttachRunner: (Collection<String>) -> List<kotlinx.coroutines.Job> = { names ->
         mediaCloudUploader.cancelAttach(names)
+    },
+    /** 设置页"删除云端备份"：默认走 [MediaCloudActions.deleteCloudAlbum]。测试可注入假实现。 */
+    private val deleteBackupRunner: (Album, () -> Unit) -> Unit = { album, onDone ->
+        mediaCloudActions.deleteCloudAlbum(album, onDone)
     },
     /**
      * 取消接入后清理选择态。默认与旧行为一致：清空选择并切一次选择模式。
@@ -132,6 +137,13 @@ class CloudMediaOrchestrator(
     }
 
     /**
+     * 正在取消接入的相册名集合（**可观察**）：点下取消立刻置入，UI 据此把按钮变"取消中…"，
+     * 收尾（≤10s）后移除、自动回落到"继续接入 X/Y"。解决"点了取消界面一动不动像没反应"。
+     */
+    private val _cancellingAlbums = MutableStateFlow<Set<String>>(emptySet())
+    val cancellingAlbums: StateFlow<Set<String>> = _cancellingAlbums
+
+    /**
      * 云相册意图状态（albumDriveId/相册名 → PINNED/RELEASED），**可观察**。
      *
      * 此前 `localCloudState` 只存盘（`media_sync_state.json`），UI 读不到"当前值"——只能靠操作后
@@ -180,6 +192,8 @@ class CloudMediaOrchestrator(
             return
         }
         selectionManager.exitSelectionMode()
+        // 即时反馈：整册下载较多时，先告诉用户"开始了"，按钮随后变"取消固定"。
+        notify("正在固定 ${targets.size} 个相册到本机…")
         targets.forEach { pinAlbumToDevice(it) }
     }
 
@@ -191,6 +205,7 @@ class CloudMediaOrchestrator(
             return
         }
         selectionManager.exitSelectionMode()
+        notify("正在取消固定 ${targets.size} 个相册…")
         targets.forEach { album ->
             mediaCloudActions.unpinAlbum(album) {
                 refreshCloudAlbumState()
@@ -207,6 +222,7 @@ class CloudMediaOrchestrator(
             return
         }
         selectionManager.exitSelectionMode()
+        notify("正在释放 ${targets.size} 个相册的本地空间…")
         targets.forEach { releaseSpaceForAlbum(it) }
     }
 
@@ -225,11 +241,29 @@ class CloudMediaOrchestrator(
         }
     }
 
+    /**
+     * 正在删除云端备份的相册名（可观察），设置页按钮据此显示"删除中…"并禁用。
+     */
+    private val _deletingBackups = MutableStateFlow<Set<String>>(emptySet())
+    val deletingBackups: StateFlow<Set<String>> = _deletingBackups
+
     /** 删除云端备份（取消接入），设置页云空间面板用。 */
     fun deleteCloudBackup(album: Album) {
-        mediaCloudActions.deleteCloudAlbum(album) {
-            refreshCloudAlbumState()
-            loadAlbumData()
+        // 立即反馈：按钮"删除中…" + 提示条（否则点了确认后界面毫无变化 —— 真机反馈）。
+        _deletingBackups.value = _deletingBackups.value + album.name
+        notify("正在删除「${album.name}」的云端备份…")
+        deleteBackupRunner(album) {
+            scope.launch(Dispatchers.IO) {
+                // **重建内存云清单**：deleteCloudAlbum 只清了磁盘状态，设置页读的是内存
+                // `cloudAlbums`/`cloudAlbumNames`，不 refresh 就会一直显示旧卡（真机 bug：重启才消失）。
+                cloudInventorySync()
+                withContext(Dispatchers.Main) {
+                    _deletingBackups.value = _deletingBackups.value - album.name
+                    refreshCloudAlbumState()
+                    refreshCloudPendingAttach()
+                    loadAlbumData()
+                }
+            }
         }
     }
 
@@ -357,16 +391,24 @@ class CloudMediaOrchestrator(
 
     /** 手动/自动触发一次云媒体同步：先双向 reconcile（上/下/冲突），再刷新清单到 UI。 */
     fun refreshCloudMedia() {
+        notify("正在同步云媒体…")
         scope.launch(Dispatchers.IO) {
-            runCatching {
+            val r = runCatching {
                 com.example.yumoflatimagemanager.sync.media.MediaSyncReconciler(
                     context, mediaContentManager
                 ).runOnce(mediaContentManager.allImages)
-            }
+            }.getOrNull()
             com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(
                 context, mediaContentManager
             ).refresh()
-            withContext(Dispatchers.Main) { loadAlbumData() }
+            withContext(Dispatchers.Main) {
+                notify(
+                    if (r == null) "云媒体同步失败"
+                    else if (r.first == 0 && r.second == 0) "云媒体已是最新"
+                    else "云媒体同步完成：上传 ${r.first}，下载 ${r.second}"
+                )
+                loadAlbumData()
+            }
         }
     }
 
@@ -409,14 +451,24 @@ class CloudMediaOrchestrator(
             .filterNot { it.type == AlbumType.MAIN }
             .map { it.name }
         if (names.isEmpty()) return
+        // **立即**给反馈：按钮变"取消中…" + 提示条，别让用户以为没点上（真机反馈）。
+        _cancellingAlbums.value = _cancellingAlbums.value + names.toSet()
+        notify("正在取消接入…")
         val jobs = cancelAttachRunner(names)
         scope.launch(Dispatchers.IO) {
-            runCatching { jobs.joinAll() } // 等 3 路在飞请求收尾（阻塞 IO 不响应取消，只能等其返回）
+            // 最多等 10 秒：阻塞 IO 请求不响应取消，只能等其返回；卡太久也不能无限转圈。
+            val finished = runCatching {
+                withTimeoutOrNull(10_000) { jobs.joinAll(); true } ?: false
+            }.getOrDefault(false)
             cloudInventorySync()
             refreshCloudPendingAttach()
             refreshCloudAlbumState()
             withContext(Dispatchers.Main) {
-                notify("已取消接入（已上传的保留，可继续接入）")
+                _cancellingAlbums.value = _cancellingAlbums.value - names.toSet()
+                notify(
+                    if (finished) "已取消接入（已上传的保留，可继续接入）"
+                    else "已停止后续上传（剩余的正在收尾，已上传的保留）"
+                )
                 loadAlbumData()
             }
         }

@@ -564,6 +564,8 @@ class MainViewModel private constructor(
     val cloudAttachProgress get() = cloudOrchestrator.cloudAttachProgress
     val cloudPendingAttach: StateFlow<Map<String, com.example.yumoflatimagemanager.data.PendingAttach>>
         get() = cloudOrchestrator.cloudPendingAttach
+    val cancellingAlbums: StateFlow<Set<String>> get() = cloudOrchestrator.cancellingAlbums
+    val deletingBackups: StateFlow<Set<String>> get() = cloudOrchestrator.deletingBackups
     val cloudAlbumStateFlow: StateFlow<Map<String, String>> get() = cloudOrchestrator.cloudAlbumStateFlow
 
     /** 启动时同步一次云意图状态（角标首帧就有值）。 */

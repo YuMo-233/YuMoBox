@@ -127,6 +127,7 @@ private fun CloudMediaSection(viewModel: MainViewModel) {
         viewModel.mediaContentManager.isCloudLinked(it) && it.type != com.example.yumoflatimagemanager.data.AlbumType.CLOUD
     }
     val entries = (cloudAlbums + linkedLocal).distinctBy { it.name }
+    val deleting by viewModel.deletingBackups.collectAsState()
 
     Column(modifier = Modifier.padding(16.dp).fillMaxWidth()) {
         Text(
@@ -163,7 +164,11 @@ private fun CloudMediaSection(viewModel: MainViewModel) {
                         )
                     }
                     var confirm by remember { mutableStateOf(false) }
-                    TextButton(onClick = { confirm = true }) { Text("删除云端备份") }
+                    val isDeleting = album.name in deleting
+                    TextButton(
+                        onClick = { confirm = true },
+                        enabled = !isDeleting
+                    ) { Text(if (isDeleting) "删除中…" else "删除云端备份") }
                     if (confirm) {
                         AlertDialog(
                             onDismissRequest = { confirm = false },
@@ -172,6 +177,7 @@ private fun CloudMediaSection(viewModel: MainViewModel) {
                             confirmButton = {
                                 TextButton(onClick = {
                                     confirm = false
+                                    // 立即给反馈（按钮"删除中…" + 提示条），不再等网络返回后界面无变化。
                                     viewModel.deleteCloudBackup(album)
                                 }) { Text("删除") }
                             },

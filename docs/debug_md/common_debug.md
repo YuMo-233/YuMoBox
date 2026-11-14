@@ -205,6 +205,20 @@ $ADB shell cat /sdcard/ui.xml | grep -o 'YuMoBox' | head -1 \
 
 ---
 
+## 9.5 反馈与状态（跨模块硬规则 + 可自动判定）
+
+规则正文见项目 `CLAUDE.md`「反馈与状态」。AI 可自动判定口径（`$PKG=app/src/main/java/com/example/yumoflatimagemanager`）：
+
+1. **只有一套提示条**：
+   ```bash
+   rg -n 'SnackbarHostState\(\)\.showSnackbar' $PKG --glob '!**/AppMessageBus.kt' | wc -l   # 期望 0
+   rg -l 'AppNoticeBarHost' $PKG/ui/components/AppNoticeBar.kt $PKG/MainActivity.kt           # 仅声明+唯一渲染点
+   ```
+2. **不新增裸 Toast**：`rg -o 'Toast\.makeText' $PKG --glob '!**/AppMessageBus.kt' | wc -l` 应恒为 0（注释自命中豁免）。
+3. **云同步每个操作按钮都有反馈**：接入/继续接入/取消接入/删除云端备份/固定/取消固定/释放空间/立即同步，至少满足其一 —— 弹统一提示条，或按钮态切换。
+   - 取消接入：点下**立即**"取消中…"+ 提示条；≤10 秒内回落"继续接入 X/Y"。
+   - 设置页删除云端备份：确认后该项**立刻**"删除中…"+ 提示条，成功后当场消失（无需重启）。
+
 ## 10. 环境基线
 
 > 本手册事实的采样基线。**版本升级后需重采**。

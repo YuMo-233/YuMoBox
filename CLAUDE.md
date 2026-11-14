@@ -22,6 +22,14 @@
 - 临时产物不入库，判据 = **能否从源码或构建重现**（能重现则不入库：构建日志、生成报告、截图等；不能且是人写的知识才入库）。具体忽略项见 `.gitignore`。
 - **模拟器/真机调试产生的所有截图一律放 `docs/debug_shots/`**（该目录已 `.gitignore`，不入库）。不要在仓库根或临时目录散落截图。
 
+## 反馈与状态（硬规则）
+
+- **全应用只有一个提示条**：`ui/components/AppNoticeBar.kt` 的 `AppNoticeBarHost`，由 `AppMessageBus` 驱动，`MainActivity` 只渲染一次。
+- **任何用户可点的操作按钮，必须产生反馈**：即时提示（`AppMessageBus`）**或**可见状态切换（进行中/完成/失败/禁用），二者至少其一。不允许"点了没反应"。
+- **提示一律走 `AppMessageBus`**：`show`（文字）/ `showProgress`（确定进度）/ `showIndeterminate`（不确定长任务）/ `showAction`（带动作，如撤回）/ `dismiss`。
+- **禁止**：新建 `SnackbarHostState().showSnackbar(...)`、裸 `Toast.makeText`（新代码）、另造第二套提示条/吐司组件。
+- **长任务**（接入/下载/删除/同步）必须：开始时立即 `showIndeterminate`/`showProgress`，结束时清掉进行中态并给结果提示；有按钮的页面同时把按钮切成"进行中…"并禁用。
+
 
 # 用户追加规则（AI禁止动以下规则）
  - 禁止自行修改软件版本号
