@@ -493,6 +493,34 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "media_upload_gate": {
+        "source": f"{PKG}/sync/media/MediaUploadGate.kt",
+        "test_class": "*MediaUploadGateTest*",
+        "description": "上传通道互斥：持有时 tryAcquire 必 false（后台同步据此让路、不阻塞）",
+        "mutations": [
+            # tryAcquire 改成永远成功（不退让）→ 应被『空置时 tryAcquire 成功 占用后再次失败』抓住
+            ("    suspend fun tryAcquire(): Boolean = mutex.tryLock()",
+             "    suspend fun tryAcquire(): Boolean = true",
+             "tryAcquire 恒成功 → 应被『空置时 tryAcquire 成功 占用后再次失败』抓住"),
+        ],
+        "auto": False,
+    },
+    "upload_session_name": {
+        "source": f"{PKG}/graph/GraphClientManager.kt",
+        "test_class": "*UploadSessionNameTest*",
+        "description": "createUploadSession body.name 取路径末段（防止与路径不符 400）",
+        "mutations": [
+            # 取路径首段而非末段（错配）→ 应被『取路径末段作为文件名』抓住
+            ("        remotePath.substringAfterLast('/').ifBlank { remotePath }",
+             "        remotePath.substringBefore('/').ifBlank { remotePath }",
+             "name 取路径首段 → 应被『取路径末段作为文件名』抓住"),
+            # JSON 不转义双引号 → 应被『JSON 转义反斜杠与双引号』抓住
+            ("        s.replace(\"\\\\\", \"\\\\\\\\\").replace(\"\\\"\", \"\\\\\\\"\")",
+             "        s",
+             "JSON 不转义 → 应被『JSON 转义反斜杠与双引号』抓住"),
+        ],
+        "auto": False,
+    },
     "media_activity_group": {
         "source": f"{PKG}/sync/media/MediaActivityTracker.kt",
         "test_class": "*MediaActivityTrackerTest*",
@@ -576,6 +604,22 @@ TARGETS = {
             ("                val adopted = root.accounts.remove(LEGACY_ACCOUNT_ID) ?: MediaSyncStateFile()",
              "                val adopted = MediaSyncStateFile()",
              "不认领 legacy 片 → 应被『首次拿到真实账号时认领 legacy 片』抓住"),
+        ],
+        "auto": False,
+    },
+    "cloud_move_restore_time": {
+        "source": f"{PKG}/sync/media/CloudMediaMover.kt",
+        "test_class": "*CloudMediaMoverTimeTest*",
+        "description": "移动后时间回写：修改时间回写、拍摄时间不可信时不写 createdDateTime（防日期失真）",
+        "mutations": [
+            # 不看 captureTrusted，直接用拍摄时间写 createdDateTime → 应被『拍摄时间不可信时绝不写 createdDateTime（红线）』抓住
+            ("        createdIso = captureMillis.takeIf { captureTrusted && it > 0 }",
+             "        createdIso = captureMillis.takeIf { it > 0 }",
+             "不管可信度就写拍摄时间 → 应被『拍摄时间不可信时绝不写 createdDateTime（红线）』抓住"),
+            # 修改时间不回写 → 应被『修改时间总是回写（有值）』抓住
+            ("        modifiedIso = lastModifiedMillis.takeIf { it > 0 }\n            ?.let { GraphClientManager.mtimeMillisToIso(it) }",
+             "        modifiedIso = null",
+             "不写修改时间 → 应被『修改时间总是回写（有值）』抓住"),
         ],
         "auto": False,
     },

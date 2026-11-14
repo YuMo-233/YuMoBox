@@ -99,7 +99,11 @@ class MediaCloudUploader(
         // 先建 LAZY Job、按相册登记，再统一 start：保证 cancelAttach 一定能找到 Job（哪怕刚启动还没跑）。
         lateinit var job: kotlinx.coroutines.Job
         job = scope.launch(Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.LAZY) {
+          var gateHeld = false
           try {
+            // **上传通道互斥**：拿不到说明同步 reconcile 正在传（罕见），挂起等它收尾再传，避免同文件双会话 409。
+            MediaUploadGate.acquire()
+            gateHeld = true
             // **最先落盘"接入中"**（任何网络调用之前）：这样任何时刻被杀/取消都留得下"未完成"记录，
             // 重启显示"继续接入"。放前面正是为了防止"取消发生在建目录/拿 token 阶段 → 完全无痕"。
             fresh.keys.forEach { name ->
@@ -299,6 +303,8 @@ class MediaCloudUploader(
             ackdKeys.forEach { attachJobs.remove(it, job) }
             // 媒体活动收尾：不 finish 进度条会永久停在"接入中"。
             ackdKeys.forEach { MediaActivityTracker.finish("attach_$it") }
+            // 释放上传通道（仅当确实拿到了；acquire 挂起中被取消时没拿到，不能误释放）。
+            if (gateHeld) MediaUploadGate.release()
           }
         }
         // 先登记 Job 再启动，保证取消按钮一出现就能命中。

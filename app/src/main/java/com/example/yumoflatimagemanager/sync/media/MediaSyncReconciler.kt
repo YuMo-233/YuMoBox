@@ -53,6 +53,14 @@ class MediaSyncReconciler(
             if (!config.enabled) return@withContext 0 to 0
             val token = MsalAuthManager.acquireTokenSilentSuspend() ?: return@withContext 0 to 0
 
+            // **上传通道互斥**：reconcile 是机会式后台任务，拿不到（接入/释放前上传正在传）就
+            // 整轮让路、绝不等——否则会与那些上传对同一文件各建会话 → 409（真机只有大图失败）。
+            if (!MediaUploadGate.tryAcquire()) {
+                Log.i(TAG, "上传通道被占用（接入/手动上传中），本轮同步让路，下轮再补")
+                return@withContext 0 to 0
+            }
+            try {
+
             // 先刷云端清单（写缓存）。**返回 true 才说明本轮清单权威**——只有权威时才允许
             // "云端为准→删本地"（见 P0-5），避免一次失败/降级的 delta 误删本地照片。
             val remoteAuthoritative = MediaCloudInventory.refresh(context)
@@ -196,6 +204,9 @@ class MediaSyncReconciler(
                 MediaCloudInventory.refresh(context) // 结果写回缓存
             }
             uploaded to downloaded
+            } finally {
+                MediaUploadGate.release()
+            }
         }
 
     /** 上传一张图；成功返回其云端 remoteId（供调用方登记落点），失败返回 null。 */

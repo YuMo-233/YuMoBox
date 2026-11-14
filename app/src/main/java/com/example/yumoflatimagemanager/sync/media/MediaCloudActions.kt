@@ -115,6 +115,8 @@ class MediaCloudActions(
         val activityId = "release_upload_${pending.size}_${pending.first().id}"
         MediaActivityTracker.begin(activityId, MediaActivityTracker.Kind.RELEASE, pending.size)
         var processed = 0
+        // 上传通道互斥：释放前上传是用户显式动作，挂起等 reconcile（若在传）收尾再传，避免同文件 409。
+        MediaUploadGate.acquire()
         try {
         for (img in pending) {
             val albumName = albumNameOf(img)
@@ -138,6 +140,7 @@ class MediaCloudActions(
         }
         } finally {
             MediaActivityTracker.finish(activityId)
+            MediaUploadGate.release()
         }
         return uploaded
     }

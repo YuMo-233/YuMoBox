@@ -27,7 +27,8 @@ object MediaActivityTracker {
         SYNC("同步"),
         ATTACH("接入"),
         PIN("固定"),
-        RELEASE("上传")
+        RELEASE("上传"),
+        MOVE("移动")
     }
 
     /** 一路进行中的操作。 */

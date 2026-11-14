@@ -12,6 +12,8 @@ import com.example.yumoflatimagemanager.utils.SyncRoot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -93,6 +95,8 @@ class CloudSyncProbeActivity : Activity() {
                     "probeDownloadUrl" -> probeDownloadUrl()
                     "probeBatch" -> probeBatch()
                     "probeContent" -> probeContent()
+                    "probeLarge" -> probeLargeUpload()
+                    "gateReconcile" -> gateReconcileProbe()
                     else -> runProbe()
                 }
             } catch (e: Exception) {
@@ -896,6 +900,22 @@ class CloudSyncProbeActivity : Activity() {
         Log.i(TAG, "[RESULT] reconcile uploaded=${result.first} downloaded=${result.second}")
     }
 
+    /**
+     * 验证上传通道互斥：先占用 [MediaUploadGate]，再跑 reconcile，应**让路**（uploaded=0 downloaded=0）。
+     * 用法：`--es mode gateReconcile`。
+     */
+    private suspend fun gateReconcileProbe() {
+        val mcm = com.example.yumoflatimagemanager.media.MediaContentManager(this)
+        mcm.loadAllMedia()
+        com.example.yumoflatimagemanager.sync.media.MediaUploadGate.acquire()
+        val r = try {
+            com.example.yumoflatimagemanager.sync.media.MediaSyncReconciler(this, mcm).runOnce(mcm.allImages)
+        } finally {
+            com.example.yumoflatimagemanager.sync.media.MediaUploadGate.release()
+        }
+        Log.i(TAG, "[RESULT] gateReconcile uploaded=${r.first} downloaded=${r.second}（持锁时应 0/0=让路）")
+    }
+
     /** 设某相册的意图态（PINNED/RELEASED/clear），模拟"固定/释放"，供端到端验证 P0-3。 */
     private suspend fun setLocalCloudState() {
         val album = intent.getStringExtra("album") ?: run {
@@ -1252,6 +1272,52 @@ class CloudSyncProbeActivity : Activity() {
         }
         Log.i(TAG, "[BATCH] batches=${chunks.size} sizes=${chunks.map { it.size }} okBatches=$okBatches")
         Log.i(TAG, "[RESULT] probeBatch=OK firstStatuses=$statuses batches=${chunks.size}")
+    }
+
+    /**
+     * 探针：对大文件走**分片上传**（`uploadLargeFile`）复现真机 5.35MB 图"创建上传会话 400"。
+     * 直接取 /sdcard/Pictures/BigTest/big_55.png（>4MB）调 uploadLargeFile，打回结果。
+     * 用法：`--es mode probeLarge --es album BigTest`（album 用于定位远端目录，默认 BigTest）。
+     */
+    private suspend fun probeLargeUpload() {
+        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
+            Log.e(TAG, "[RESULT] probeLarge=FAIL 未登录"); return
+        }
+        val root = SyncRoot.ROOT_NAME
+        val album = intent.getStringExtra("album") ?: "BigTest"
+        val fileName = intent.getStringExtra("name") ?: "big_55.png"
+        val src = java.io.File("/sdcard/Pictures/$album/$fileName")
+        Log.i(TAG, "[LARGE] src exists=${src.exists()} len=${src.length()}")
+        if (!src.exists()) { Log.e(TAG, "[RESULT] probeLarge=FAIL 源文件不存在"); return }
+        GraphClientManager.ensureFolder(token, "", root)
+        GraphClientManager.ensureFolder(token, root, "album")
+        GraphClientManager.ensureFolder(token, "$root/album", album)
+        val remotePath = "$root/album/$album/$fileName"
+        if (intent.getStringExtra("race") == "1") {
+            // 并发复现 409：同一 remotePath 同时起两个 uploadLargeFile（模拟"接入 + reconcile 同时传同一张"）。
+            val results: List<GraphResult<com.example.yumoflatimagemanager.graph.DriveItemDto>> =
+                coroutineScope {
+                    val a = async(Dispatchers.IO) {
+                        GraphClientManager.uploadLargeFile(token, remotePath, src)
+                    }
+                    val b = async(Dispatchers.IO) {
+                        GraphClientManager.uploadLargeFile(token, remotePath, src)
+                    }
+                    listOf(a.await(), b.await())
+                }
+            results.forEachIndexed { i, r ->
+                when (r) {
+                    is GraphResult.Ok -> Log.i(TAG, "[RACE] #$i OK id=${r.value.id}")
+                    is GraphResult.Err -> Log.e(TAG, "[RACE] #$i FAIL code=${r.code} retryable=${r.retryable} msg=${r.message}")
+                }
+            }
+            return
+        }
+        val r = GraphClientManager.uploadLargeFile(token, remotePath, src)
+        when (r) {
+            is GraphResult.Ok -> Log.i(TAG, "[RESULT] probeLarge=OK id=${r.value.id} name=${r.value.name}")
+            is GraphResult.Err -> Log.e(TAG, "[RESULT] probeLarge=FAIL code=${r.code} retryable=${r.retryable} msg=${r.message}")
+        }
     }
 
     /**

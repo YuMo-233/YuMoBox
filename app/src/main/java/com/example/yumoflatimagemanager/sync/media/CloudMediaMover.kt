@@ -81,15 +81,30 @@ object CloudMediaMover {
             }
             val taken = state.albums.values.firstOrNull { it.name == targetAlbumName }
                 ?.images?.mapNotNull { it.name }?.toMutableSet() ?: mutableSetOf()
+            // 云端原始时间（remoteId 全局唯一，跨相册取）：Graph move 会把 lastModifiedDateTime
+            // 刷成"移动时刻"，移动成功后必须按原值回写，否则修改时间失真（真机反馈）。
+            val cachedById = state.albums.values.flatMap { it.images }.associateBy { it.remoteId }
+            // 媒体活动：设置页进度条显示"移动 X/Y"（云相册间云端直移较慢时可见）。
+            val activityId = "cloud_move_${targetAlbumName}_${resolved.size}"
+            MediaActivityTracker.begin(activityId, MediaActivityTracker.Kind.MOVE, resolved.size)
+            var processed = 0
+            try {
             for ((img, remoteId) in resolved) {
                 val baseName = img.name ?: "moved_${remoteId.hashCode()}.jpg"
                 val finalName = uniqueName(baseName, taken)
                 when (val r = GraphClientManager.moveItem(
                     token, remoteId, targetFolderId, newName = finalName.takeIf { it != baseName }
                 )) {
-                    is GraphResult.Ok -> { taken.add(finalName); doneIds.add(remoteId); moved++ }
+                    is GraphResult.Ok -> {
+                        taken.add(finalName); doneIds.add(remoteId); moved++
+                        restoreTimesAfterMove(token, remoteId, cachedById[remoteId])
+                    }
                     is GraphResult.Err -> { Log.w(TAG, "云端移动失败 $remoteId: ${r.code} ${r.message}"); failed++ }
                 }
+                MediaActivityTracker.progress(activityId, ++processed)
+            }
+            } finally {
+                MediaActivityTracker.finish(activityId)
             }
         } else {
             for ((_, remoteId) in resolved) {
@@ -114,6 +129,46 @@ object CloudMediaMover {
     }
 
     // ── 纯函数（单测/变异测试） ─────────────────────────────────────────
+
+    /**
+     * 移动后要回写的时间（PATCH fileSystemInfo 的两个 ISO 值；null = 该字段不回写）。
+     * **红线**：`captureTrusted=false` 时**绝不写 createdDateTime**——那会把"上传时刻"当成拍摄时间
+     * 写进云端（旧 bug：下载后日期变上传时间）。lastModified 无此顾虑（缓存里就是原始修改时间，
+     * 0 = 未记录，不回写）。纯函数，便于单测/变异。
+     */
+    internal data class TimesToRestore(val createdIso: String?, val modifiedIso: String?)
+
+    internal fun timesToRestoreAfterMove(
+        captureMillis: Long,
+        captureTrusted: Boolean,
+        lastModifiedMillis: Long
+    ): TimesToRestore = TimesToRestore(
+        createdIso = captureMillis.takeIf { captureTrusted && it > 0 }
+            ?.let { GraphClientManager.mtimeMillisToIso(it) },
+        modifiedIso = lastModifiedMillis.takeIf { it > 0 }
+            ?.let { GraphClientManager.mtimeMillisToIso(it) }
+    )
+
+    /**
+     * 移动成功后按缓存原值回写云端时间：Graph move 会把 lastModifiedDateTime 刷成移动时刻，
+     * 不回写则"修改时间"失真。失败只记日志（时间已失真但不丢数据，下轮可补）。
+     * @param cached 该 remoteId 的云端缓存条目（含移动前的时间）；null（缓存无）则跳过。
+     */
+    private suspend fun restoreTimesAfterMove(
+        token: String,
+        remoteId: String,
+        cached: com.example.yumoflatimagemanager.data.CachedCloudImage?
+    ) {
+        if (cached == null) return
+        val t = timesToRestoreAfterMove(cached.captureMillis, cached.captureTrusted, cached.lastModifiedMillis)
+        if (t.createdIso == null && t.modifiedIso == null) return
+        val r = GraphClientManager.patchItemFileSystem(
+            token, remoteId, createdDateTime = t.createdIso, lastModifiedDateTime = t.modifiedIso
+        )
+        if (r is GraphResult.Err) {
+            Log.w(TAG, "移动后时间回写失败（修改时间可能失真）$remoteId: ${r.code} ${r.message}")
+        }
+    }
 
     /**
      * 把 [images] 里能定位到云端 remoteId 的挑出来，附 remoteId。

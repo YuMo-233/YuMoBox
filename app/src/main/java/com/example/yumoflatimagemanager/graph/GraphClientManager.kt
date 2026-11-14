@@ -91,6 +91,17 @@ object GraphClientManager {
     private fun isRetryable(code: Int): Boolean = code == 0 || code == 429 || code >= 500
 
     /**
+     * 出错时读响应体里的**真实报错**（Graph 的错误码与 message，如 `{"error":{"code":"invalidRequest",
+     * "message":"Name from path does not match name from body"}}`）。
+     *
+     * **为什么必须读它**：OkHttp 在 HTTP/2 下 `response.message` 恒为空（协议取消了 reason phrase），
+     * 只记 `response.message` 的报错会变成"失败 400: "——冒号后空，真因全丢。全仓 18 处曾如此。
+     * 返回截断到 300 字的文本；读不到返回空串（不抛）。@param response 必须在 `use{}` 内（body 只读一次）。
+     */
+    internal fun errorBodyText(response: okhttp3.Response): String =
+        runCatching { response.body?.string() }.getOrNull().orEmpty().take(300)
+
+    /**
      * 解析 429 的 `Retry-After` 头（秒或 HTTP-date），转毫秒；缺省返回 [defaultMillis]。
      * 上层重试时据此退避，尊重服务端限流窗口（个人版限流按账号算）。
      */
@@ -172,7 +183,7 @@ object GraphClientManager {
                         response.code == 409 -> GraphResult.Ok(Unit) // 已存在即就绪
                         else -> GraphResult.Err(
                             response.code,
-                            "建目录失败 ${response.code}: ${response.message}",
+                            "建目录失败 ${response.code}: ${errorBodyText(response)}",
                             isRetryable(response.code)
                         )
                     }
@@ -213,7 +224,7 @@ object GraphClientManager {
                 if (!response.isSuccessful) {
                     return@withContext GraphResult.Err(
                         response.code,
-                        "移动云端文件失败 ${response.code}: ${response.message}",
+                        "移动云端文件失败 ${response.code}: ${errorBodyText(response)}",
                         isRetryable(response.code)
                     )
                 }
@@ -298,7 +309,7 @@ object GraphClientManager {
                         }
                         GraphResult.Err(
                             resp.code,
-                            "上传失败 ${resp.code}: ${resp.message}",
+                            "上传失败 ${resp.code}: ${errorBodyText(resp)}",
                             isRetryable(resp.code)
                         )
                     } else {
@@ -360,7 +371,7 @@ object GraphClientManager {
                                 }
                                 GraphResult.Err(
                                     response.code,
-                                    "列目录失败 ${response.code}: ${response.message}",
+                                    "列目录失败 ${response.code}: ${errorBodyText(response)}",
                                     isRetryable(response.code)
                                 )
                             } else {
@@ -438,7 +449,7 @@ object GraphClientManager {
                                 }
                                 GraphResult.Err(
                                     response.code,
-                                    "delta 失败 ${response.code}: ${response.message}",
+                                    "delta 失败 ${response.code}: ${errorBodyText(response)}",
                                     isRetryable(response.code)
                                 )
                             } else {
@@ -517,7 +528,7 @@ object GraphClientManager {
                         }
                         GraphResult.Err(
                             response.code,
-                            "缩略图下载失败 ${response.code}: ${response.message}",
+                            "缩略图下载失败 ${response.code}: ${errorBodyText(response)}",
                             isRetryable(response.code)
                         )
                     } else {
@@ -565,7 +576,12 @@ object GraphClientManager {
 
         // 1) 建上传会话
         val sessionUrl = "$baseUrl/me/drive/root:/$remotePath:/createUploadSession"
-        val createBody = """{"item":{"@microsoft.graph.conflictBehavior":"replace","name":"${file.name}"}}"""
+        // **name 必须取自路径末段**，不能取 `file.name`：Graph 校验"路径里的 name 必须等于 body 里的 name"，
+        // 否则 400 invalidRequest「Name from path does not match name from body」。真机大文件走 content:// 时
+        // 先落成临时文件（upload_core_<id>.tmp），`file.name` 是 .tmp → 与路径末段（真实图名）不符 → 必 400。
+        // 小文件（直传）body 不带 name，故小图从不触发（真机只有 >4MB 那张失败）。
+        val remoteName = fileNameOfRemotePath(remotePath)
+        val createBody = """{"item":{"@microsoft.graph.conflictBehavior":"replace","name":"${jsonEscape(remoteName)}"}}"""
         val sessionRequest = Request.Builder()
             .url(sessionUrl)
             .addHeader("Authorization", "Bearer $token")
@@ -575,8 +591,11 @@ object GraphClientManager {
         val uploadUrl: String = try {
             fileHttpClient.newCall(sessionRequest).execute().use { resp ->
                 if (!resp.isSuccessful) {
+                    // Graph 的报错原因（如 400 的 invalidRequest 明细）在 body 里，必须读（见 errorBodyText）。
                     return@withContext GraphResult.Err(
-                        resp.code, "创建上传会话失败 ${resp.code}: ${resp.message}", isRetryable(resp.code)
+                        resp.code,
+                        "创建上传会话失败 ${resp.code}: ${errorBodyText(resp)}",
+                        isRetryable(resp.code)
                     )
                 }
                 val raw = resp.body?.string()
@@ -637,9 +656,14 @@ object GraphClientManager {
                             // 服务端可重试错误：查 nextExpectedRanges 续传
                             offset = queryNextOffset(uploadUrl) ?: (end + 1)
                         }
-                        else -> return@withContext GraphResult.Err(
-                            r.code, "分片上传失败 ${r.code}: ${r.message}", isRetryable(r.code)
-                        )
+                        else -> {
+                            // 同 createUploadSession：Graph 的失败原因在 body 里（见 errorBodyText）。
+                            return@withContext GraphResult.Err(
+                                r.code,
+                                "分片上传失败 ${r.code}（offset=$offset/$total）: ${errorBodyText(r)}",
+                                isRetryable(r.code)
+                            )
+                        }
                     }
                 }
             }
@@ -650,6 +674,20 @@ object GraphClientManager {
             runCatching { raf.close() }
         }
     }
+
+    /**
+     * 取远端路径的**最后一段**（文件名）。用于 createUploadSession 的 body.name——
+     * Graph 要求它等于路径末段，否则 400（见 [uploadLargeFile] 内注释）。纯函数，便于单测/变异。
+     */
+    internal fun fileNameOfRemotePath(remotePath: String): String =
+        remotePath.substringAfterLast('/').ifBlank { remotePath }
+
+    /**
+     * JSON 字符串值的最小转义（反斜杠与双引号）。文件名可能含这些字符，直接拼进手写 JSON 会破坏结构。
+     * 纯函数，便于单测/变异。
+     */
+    internal fun jsonEscape(s: String): String =
+        s.replace("\\", "\\\\").replace("\"", "\\\"")
 
     /**
      * 查上传会话的续传点：GET uploadUrl 返回 `nextExpectedRanges:["起始-结束", ...]`，
@@ -715,7 +753,7 @@ object GraphClientManager {
                         }
                         GraphResult.Err(
                             response.code,
-                            "下载失败 ${response.code}: ${response.message}",
+                            "下载失败 ${response.code}: ${errorBodyText(response)}",
                             isRetryable(response.code)
                         )
                     } else {
@@ -862,7 +900,7 @@ object GraphClientManager {
         try {
             fileHttpClient.newCall(request).execute().use { resp ->
                 if (!resp.isSuccessful) {
-                    Log.w(TAG, "取直链失败 ${resp.code} ${resp.message}")
+                    Log.w(TAG, "取直链失败 ${resp.code} ${errorBodyText(resp)}")
                     return@withContext null
                 }
                 val raw = resp.body?.string() ?: return@withContext null
@@ -894,7 +932,7 @@ object GraphClientManager {
                     response.code == 404 -> GraphResult.Ok(Unit) // 已不存在即达成目标
                     else -> GraphResult.Err(
                         response.code,
-                        "删除失败 ${response.code}: ${response.message}",
+                        "删除失败 ${response.code}: ${errorBodyText(response)}",
                         isRetryable(response.code)
                     )
                 }
@@ -971,7 +1009,7 @@ object GraphClientManager {
                         }
                         GraphResult.Err(
                             response.code,
-                            "回写文件时间失败 ${response.code}: ${response.message}",
+                            "回写文件时间失败 ${response.code}: ${errorBodyText(response)}",
                             isRetryable(response.code)
                         )
                     } else {
@@ -1085,7 +1123,7 @@ object GraphClientManager {
         try {
             fileHttpClient.newCall(request).execute().use { resp ->
                 if (!resp.isSuccessful) {
-                    Log.w(TAG, "\$batch 失败 ${resp.code}: ${resp.message}")
+                    Log.w(TAG, "\$batch 失败 ${resp.code}: ${errorBodyText(resp)}")
                     return@withContext null
                 }
                 val raw = resp.body?.string() ?: return@withContext null
@@ -1117,7 +1155,7 @@ object GraphClientManager {
                 fileHttpClient.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         return@withContext GraphResult.Err(
-                            response.code, "改名失败 ${response.code}: ${response.message}", isRetryable(response.code)
+                            response.code, "改名失败 ${response.code}: ${errorBodyText(response)}", isRetryable(response.code)
                         )
                     }
                     val raw = response.body?.string()
@@ -1154,7 +1192,7 @@ object GraphClientManager {
 
             fileHttpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    Log.e(TAG, "获取驱动器配额失败: ${response.code} - ${response.message}")
+                    Log.e(TAG, "获取驱动器配额失败: ${response.code} - ${errorBodyText(response)}")
                     return@use null
                 }
 
@@ -1200,7 +1238,7 @@ object GraphClientManager {
 
             fileHttpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    Log.e(TAG, "获取用户信息失败: ${response.code} - ${response.message}")
+                    Log.e(TAG, "获取用户信息失败: ${response.code} - ${errorBodyText(response)}")
                     return@use null
                 }
 
@@ -1235,7 +1273,7 @@ object GraphClientManager {
 
             fileHttpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    Log.e(TAG, "获取用户头像失败: ${response.code} - ${response.message}")
+                    Log.e(TAG, "获取用户头像失败: ${response.code} - ${errorBodyText(response)}")
                     return@use null
                 }
 
