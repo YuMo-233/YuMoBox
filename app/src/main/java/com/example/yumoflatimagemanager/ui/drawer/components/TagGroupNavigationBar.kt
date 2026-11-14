@@ -20,7 +20,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -43,6 +42,7 @@ import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.data.model.TagGroupData
 import com.example.yumoflatimagemanager.feature.tag.TagViewModelNew
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
@@ -74,10 +74,7 @@ private fun tagGroupColor(index: Int): Pair<Color, Color> {
 @Composable
 fun TagGroupNavigationBar(
     viewModel: MainViewModel,
-    modifier: Modifier = Modifier,
-    // 页面级 Snackbar 状态（由调用方提供并挂到 SnackbarHost 上）。
-    // 不要在这里临时 new：没有对应 Host 时消息不会显示。
-    snackbarHostState: SnackbarHostState? = null
+    modifier: Modifier = Modifier
 ) {
     val tagGroups by viewModel.tagViewModel.tagGroupsFlow.collectAsState(initial = emptyList())
     val tagViewModel = viewModel.tagViewModel
@@ -469,12 +466,8 @@ fun TagGroupNavigationBar(
                                                 }
                                             } catch (e: Exception) {
                                                 withContext(Dispatchers.Main) {
-                                                    // 复用页面级 Host（调用方 TagManagerDrawer 已挂 SnackbarHost），
-                                                    // 不再临时新建 state —— 原实现无对应 Host，消息会静默丢失。
-                                                    snackbarHostState?.showSnackbar(
-                                                        message = "保存标签组失败: ${e.message}",
-                                                        actionLabel = "关闭"
-                                                    )
+                                                    // 走全应用唯一提示条（AppMessageBus），不再用页面级 Snackbar。
+                                                    AppMessageBus.show("保存标签组失败: ${e.message}")
                                                 }
                                                 e.printStackTrace()
                                             }

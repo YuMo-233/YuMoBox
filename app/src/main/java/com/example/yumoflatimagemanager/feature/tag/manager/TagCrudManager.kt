@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.viewModelScope
 import com.example.yumoflatimagemanager.common.DebounceHelper
 import com.example.yumoflatimagemanager.ui.components.AppMessageBus
+import com.example.yumoflatimagemanager.ui.components.NoticeDurations
 import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.data.local.TagReferenceEntity
 import com.example.yumoflatimagemanager.data.model.TagGroupFileManager
@@ -271,9 +272,10 @@ class TagCrudManager(
             }
         }
         
-        // 设置5秒后自动隐藏撤回消息
+        // 窗口到期自动隐藏撤回消息：时长与提示条存活一致（NoticeDurations），
+        // 保证"提示条还在 = 撤回还有效"，避免提示已消失但撤回仍在/已失效的错位。
         undoDeleteJob = scope.launch {
-            delay(5000)
+            delay(NoticeDurations.countdownMillis)
             dialogState.hideUndoDeleteMessage()
             dialogState.clearDeletedTagCache()
         }

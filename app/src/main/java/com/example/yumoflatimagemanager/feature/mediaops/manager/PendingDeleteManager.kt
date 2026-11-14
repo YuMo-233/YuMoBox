@@ -32,6 +32,9 @@ class PendingDeleteManager(
     var canUndo: Boolean = false
         private set
 
+    /** 窗口内待删图片的只读快照（供调用方决定提示文案，如区分"纯云图"）。 */
+    val pendingImages: List<ImageItem> get() = pending
+
     /**
      * 安排一批延迟删除。
      * @param commit 窗口到期后真正执行删除的回调（接收本批图片）

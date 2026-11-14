@@ -347,6 +347,30 @@ attachResumeTest   # reconcile 不补传→按钮判据→手动 attachAlbums �
 
 **未做**：固定/释放/立即同步只补了即时 `notify` 文案，未逐个做点击级截图回归（均为同一 `AppMessageBus` 通道）。
 
+### 3.11b 统一提示条收尾：时长档 / 倒计时白条 / 高度统一 / 云图撤回（2026-11-14，真实 UI 实测）
+
+**背景（承接 3.11，用户真机反馈）**：3.11 收敛不彻底，留下 4 个问题 + 1 个新发现闪退：
+1. debug 包提示条**永不消失**（`AppNoticeBar.kt` 有 `if (DebugEnv.isDebug) return` 短路）——旧代码同样有这个短路，但旧版**同时**还有 Material3 Snackbar 自成一套，收敛后"本该自动消失"的提示也赖着不走了。
+2. 旧版那条 2dp 白条画的是**倒计时**，新版改画业务进度，普通提示退化成"无限滚动条"，`remaining`/`timeProgress` 成死代码。
+3. **标签模块残留 4 处 Material3 Snackbar**（`TagManagerDrawer`/`TagSelectionScreen`/`TagSelectionDialog`/`TagGroupNavigationBar`）——提交声称"删除 SnackbarHost"但没删干净，标签抽屉内同屏两套长相。
+4. 带"撤回"的提示条比不带的**高约 20dp**：Material3 `TextButton` 自带 `defaultMinSize(minHeight = 40.dp)`，`contentPadding` 压不下去。
+5. **删标签闪退**：`TagFileManager.listFiles` 快照与 `FileInputStream` 打开之间有 TOCTOU 窗口，删标签协程与 `_tagChanges` 触发的重列撞上 → `FileNotFoundException` 未捕获冒泡击穿协程。
+
+**改造**：
+- 新增 `ui/components/NoticeDurations.kt`（单一事实源）：**debug 30s / release 4s**，同时是提示条存活与撤回窗口；`DeleteOperations`、`TagCrudManager` 都改读它（旧 `delay(5000)`/`windowMillis=5000` 删除）。
+- `AppNoticeBar.kt`：删 `DebugEnv` 短路；`progress == null` 分支改回画**倒计时** `timeProgress`；`TextButton`→可点击 `Text`（`clip+clickable+padding`），Row 锁 `heightIn(min = 40.dp)`；根 `zIndex` `20f`→**`2000f`**（原值低于标签全屏页 300f/相册编辑 1000f，标签里的提示会被盖住看不见）。
+- 4 处 Snackbar 全迁 `AppMessageBus`；`TagSelectionDialog.kt`（无引用）整文件删除。收尾 `rg 'SnackbarHostState|showSnackbar' $PKG` 期望 0。
+- **纯云图删除纳入延迟真删**：`DeleteOperations` 纯云图分支不再"立即删"，改与本地图共用 `pendingDelete.schedule`；窗口内点"撤回"→云端一次 Graph DELETE 都不发；文案由 `DeleteOperations.deletedMessage` 统一（整批纯云图说"云图"，否则说"图片"）。
+- `TagFileManager.getAllTagsPaged` / `getRootTagsOnly` 两处裸读加 try-catch→跳过（文件没了当该标签不存在）。
+
+**真实 UI 实测（emulator-5554，实测日期 2026-11-14）**：
+- **删标签不闪退**：抽屉左滑→删除"临时"→进程存活（`pidof` 非空）、`logcat -b crash` 计数 0；提示条"已删除 临时"+"撤回"**显示在标签抽屉之上**（zIndex 2000f 生效，见 `docs/debug_shots/tag_after_delete.png`）。
+- **30 秒自动消失**：点删除后按时探测，**T0+25s 仍在、T0+30s 消失**（旧行为永不消失）。
+- **高度一致**：带"撤回"卡与不带按钮的"请输入标签名称"卡，uiautomator bounds **同为 `[44,2081][1036,2285]`=204px**（≈74dp = padding24 + Row40 + Spacer8 + 进度2）。
+- **云图撤回**：纯云相册选 1 张→删除→提示"已删除 1 张云图（含云端）"+"撤回"；点撤回→图片恢复、每张仍带云图标（仍在云端），无崩溃（`docs/debug_shots/cloud_undo.png`）。
+
+**变异目标**：`pending_delete`(5/5)、`app_notice_bus`(2/2)、新增 `cloud_delete_undo`(3/3) 全杀。
+
 ### 3.12 释放空间数据安全 + 主相册接入置灰（2026-11-14）
 
 **问题①（数据丢失风险）**：`releaseSpace`/`releaseImages` 删本地文件前**不校验"这张图是否已上云"**，无条件删全部本地图。接入传一半时，未上传的图云端没有、本地被删 → **永久丢失**。子代理核查确认（`MediaCloudActions.kt` 删除循环原为 `for (img in locals) deleteLocal(img)`）。

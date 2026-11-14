@@ -117,7 +117,6 @@ import com.example.yumoflatimagemanager.ui.components.SelectionBottomBar
 import com.example.yumoflatimagemanager.ui.components.CreateAlbumDialog
 import com.example.yumoflatimagemanager.ui.components.MoveDialog
 import com.example.yumoflatimagemanager.ui.components.AlbumDetailLayout
-import com.example.yumoflatimagemanager.ui.components.TagSelectionDialog
 import com.example.yumoflatimagemanager.ui.components.MoveCopyDialog
 import com.example.yumoflatimagemanager.ui.components.OperationProgressDialog
 import com.example.yumoflatimagemanager.ui.components.DeleteConfirmDialog
@@ -864,11 +863,12 @@ class MainActivity : ComponentActivity() {
                 ) { tagViewModel.undoDeleteTagGroup() }
             }
         }
-        // 照片删除：删除后立即弹「撤回」条（5s 窗口内可恢复，见 undo-delete）
-        LaunchedEffect(viewModel.canUndoPhotoDelete, viewModel.pendingDeletePhotoCount) {
+        // 照片/云图删除：删除后立即弹「撤回」条（窗口内可恢复，时长见 NoticeDurations）。
+        // 文案由 pendingDeleteMessage 统一给出：整批纯云图说"云图"，否则说"图片"。
+        LaunchedEffect(viewModel.canUndoPhotoDelete, viewModel.pendingDeletePhotoCount, viewModel.pendingDeleteMessage) {
             if (viewModel.canUndoPhotoDelete && viewModel.pendingDeletePhotoCount > 0) {
                 AppMessageBus.showAction(
-                    "已删除 ${viewModel.pendingDeletePhotoCount} 张照片", "撤回"
+                    viewModel.pendingDeleteMessage, "撤回"
                 ) { viewModel.undoDeletePhotos() }
             }
         }

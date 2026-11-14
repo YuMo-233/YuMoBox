@@ -209,15 +209,22 @@ $ADB shell cat /sdcard/ui.xml | grep -o 'YuMoBox' | head -1 \
 
 规则正文见项目 `CLAUDE.md`「反馈与状态」。AI 可自动判定口径（`$PKG=app/src/main/java/com/example/yumoflatimagemanager`）：
 
-1. **只有一套提示条**：
+1. **只有一套提示条**（标签模块也含在内，曾残留 4 处 Material3 Snackbar）：
    ```bash
-   rg -n 'SnackbarHostState\(\)\.showSnackbar' $PKG --glob '!**/AppMessageBus.kt' | wc -l   # 期望 0
-   rg -l 'AppNoticeBarHost' $PKG/ui/components/AppNoticeBar.kt $PKG/MainActivity.kt           # 仅声明+唯一渲染点
+   rg -n 'SnackbarHostState|showSnackbar|SnackbarHost\(|SnackbarDuration' $PKG | wc -l   # 期望 0（仅 AppMessageBus.kt 注释可命中）
+   rg -l 'AppNoticeBarHost' $PKG/ui/components/AppNoticeBar.kt $PKG/MainActivity.kt      # 仅声明+唯一渲染点
    ```
 2. **不新增裸 Toast**：`rg -o 'Toast\.makeText' $PKG --glob '!**/AppMessageBus.kt' | wc -l` 应恒为 0（注释自命中豁免）。
-3. **云同步每个操作按钮都有反馈**：接入/继续接入/取消接入/删除云端备份/固定/取消固定/释放空间/立即同步，至少满足其一 —— 弹统一提示条，或按钮态切换。
+3. **提示条存活时长 = 撤回窗口**：单一事实源 `ui/components/NoticeDurations.kt`（**debug 30s / release 4s**）。
+   - 提示条与删除撤回（`DeleteOperations` 延迟真删、`TagCrudManager` 撤回消息）都读它；改一处两边同步变。
+   - 无业务进度的提示画**倒计时白条**（还剩多久消失）；有业务进度（接入/下载）才画业务进度。
+   - **不要**再写 `if (DebugEnv.isDebug) return` 短路自动消失——时长差异由 NoticeDurations 承担。
+   - `AppNoticeBarHost` 根 `zIndex` 必须是 **2000f**（高于标签全屏页 300f / 相册编辑 1000f），否则标签页里的提示被盖住看不见。
+4. **删除=两端都删，且都能撤回**：本地图与**纯云图**共用同一延迟窗口（`DeleteOperations.pendingDelete`）：窗口内点"撤回"→ 云端与本机文件都不动；窗口到期才提交。文案口径由 `DeleteOperations.deletedMessage` 统一（整批纯云图说"云图"，否则说"图片"）。
+5. **云同步每个操作按钮都有反馈**：接入/继续接入/取消接入/删除云端备份/固定/取消固定/释放空间/立即同步，至少满足其一 —— 弹统一提示条，或按钮态切换。
    - 取消接入：点下**立即**"取消中…"+ 提示条；≤10 秒内回落"继续接入 X/Y"。
    - 设置页删除云端备份：确认后该项**立刻**"删除中…"+ 提示条，成功后当场消失（无需重启）。
+6. **标签文件读写要容错并发删除**：`TagFileManager` 的 `listFiles` 快照与 `FileInputStream` 打开之间有 TOCTOU 窗口，删标签协程会与 `_tagChanges` 触发的重列撞上 → 打开失败必须跳过（当该标签不存在），**不得让 FileNotFoundException 冒泡击穿协程导致闪退**。
 
 ## 10. 环境基线
 

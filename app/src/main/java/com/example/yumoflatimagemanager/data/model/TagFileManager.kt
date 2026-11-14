@@ -385,24 +385,32 @@ object TagFileManager {
             }
             
             // 先从缓存中查找，缓存中没有则读取文件
-            val tagData = tagCache[tagId] ?: run {
-                val jsonString = FileInputStream(tagFile).bufferedReader().use { it.readText() }
-                val data = parseTagData(jsonString)
-                data?.let {
+            var tagData = tagCache[tagId]
+            if (tagData == null) {
+                // 竞态：上面 listFiles 拿到的是文件名快照，此处 open 之间文件可能已被删除
+                // （删标签协程与 _tagChanges 触发的重列在同一时刻发生）。文件没了就当该标签
+                // 不存在，跳过继续读下一个——否则 FileNotFoundException 会冒泡击穿协程导致闪退。
+                val jsonString = try {
+                    FileInputStream(tagFile).bufferedReader().use { it.readText() }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Tag file vanished before read (concurrent delete?): ${tagFile.name}")
+                    continue
+                }
+                tagData = parseTagData(jsonString)
+                tagData?.let {
                     tagCache[tagId] = it
                     // 批量加载同样要登记时间戳：否则 readTag() 会认为「缓存无时间戳 = 不可信」，
                     // 导致刚批量解析过的标签又被逐个重读重解析（子标签取名慢的一环）
                     cacheUpdateTimes[tagId] = System.currentTimeMillis()
                 }
-                data
             }
-            
+
             tagData?.let { allTags.add(it) }
         }
-        
+
         return allTags
     }
-    
+
     /**
      * 只获取根标签数据（不包含子标签和引用标签）
      * @return 根标签数据列表
@@ -430,13 +438,20 @@ object TagFileManager {
             }
             
             // 先从缓存中查找，缓存中没有则读取文件
-            val tagData = tagCache[tagId] ?: run {
-                val jsonString = FileInputStream(tagFile).bufferedReader().use { it.readText() }
-                val data = parseTagData(jsonString)
-                data?.let { tagCache[tagId] = it }
-                data
+            var tagData = tagCache[tagId]
+            if (tagData == null) {
+                // 同 getAllTagsPaged：listFiles 快照与 open 之间有 TOCTOU 窗口，
+                // 并发删除时文件可能已不在，跳过即可，不可让异常冒泡闪退。
+                val jsonString = try {
+                    FileInputStream(tagFile).bufferedReader().use { it.readText() }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Tag file vanished before read (concurrent delete?): ${tagFile.name}")
+                    continue
+                }
+                tagData = parseTagData(jsonString)
+                tagData?.let { tagCache[tagId] = it }
             }
-            
+
             // 只添加根标签（parentId为null）
             tagData?.let { if (it.parentId == null) rootTags.add(it) }
         }

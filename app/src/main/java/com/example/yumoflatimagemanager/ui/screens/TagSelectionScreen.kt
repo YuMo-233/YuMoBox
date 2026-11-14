@@ -19,7 +19,6 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,8 +41,8 @@ import com.example.yumoflatimagemanager.ui.theme.StatusColors
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.ui.drawer.DrawerController
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import com.example.yumoflatimagemanager.utils.PinyinUtils
 
@@ -164,17 +163,10 @@ fun TagSelectionScreen(
     // 教程弹窗状态
     var showTutorialDialog by rememberSaveable { mutableStateOf(false) }
     var showTutorialAgain by rememberSaveable { mutableStateOf(true) }
-    val snackbarHostState = remember { SnackbarHostState() }
-    val coroutineScope = rememberCoroutineScope()
-    
-    // 显示提示信息
+
+    // 显示提示信息（走全应用唯一提示条 AppMessageBus，不再用页面级 Snackbar）
     fun showCreateTagHint() {
-        coroutineScope.launch {
-            snackbarHostState.showSnackbar(
-                message = "请输入标签名称",
-                duration = SnackbarDuration.Short
-            )
-        }
+        AppMessageBus.show("请输入标签名称")
     }
     
     // 处理创建标签按钮点击
@@ -460,15 +452,6 @@ fun TagSelectionScreen(
                 }
             }
         }
-        
-        // Snackbar显示
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(16.dp)
-                .zIndex(20f)
-        )
         
         // 教程弹窗
         if (showTutorialDialog) {
