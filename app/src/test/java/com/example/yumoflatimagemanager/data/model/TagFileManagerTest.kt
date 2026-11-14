@@ -160,6 +160,38 @@ class TagFileManagerTest {
         assertThat(TagFileManager.findTagByName("找不到")).isNull()
     }
 
+    // ==================== 并发删除竞态（删标签闪退回归）====================
+
+    /**
+     * 回归：删标签协程删掉 tag_N.json 的同时，_tagChanges 触发的重列正从 listFiles 快照
+     * 逐个 open 这些文件。文件在 open 前被删 → 旧实现抛 FileNotFoundException 冒泡击穿协程导致闪退。
+     *
+     * 复现方式：把 tag_2.json 换成一个**同名目录**——它会出现在 listFiles 结果里（名字匹配），
+     * 但 FileInputStream 打不开它（抛 FileNotFoundException），精确还原"列得到、打不开"的窗口。
+     * 期望：getAllTags / getRootTagsOnly 容错跳过，不抛异常。锁住 try-catch 不被删。
+     */
+    @Test
+    fun `列标签时文件打不开不抛异常`() {
+        TagFileManager.writeTag(tag(1, "A"))
+        TagFileManager.writeTag(tag(2, "B"))
+        // 清缓存与快照，让下一次 getAllTags 真正遍历目录并逐个 open
+        TagFileManager.clearCache()
+        // 把 2 的 json 换成同名目录：listFiles 仍能列出，但 open 会失败
+        val f2 = TagFileManager.getTagFile(2)
+        f2.delete()
+        assertThat(f2.mkdirs()).isTrue()
+
+        // 不应抛异常；2 打不开 → 跳过 → 只剩 A
+        val all = TagFileManager.getAllTags()
+        assertThat(all.map { it.name }).contains("A")
+        assertThat(all.map { it.name }).doesNotContain("B")
+
+        TagFileManager.clearCache()
+        val roots = TagFileManager.getRootTagsOnly()
+        assertThat(roots.map { it.name }).contains("A")
+        assertThat(roots.map { it.name }).doesNotContain("B")
+    }
+
     @Test
     fun `deleteAllTags 清空目录`() {
         TagFileManager.writeTag(tag(1, "A"))

@@ -53,9 +53,10 @@
 - 创建标签教程：`创建标签教程` `请在搜索框中输入标签名称，然后点击加号按钮创建标签` `不再显示此教程` `我知道了`
 
 ### 1.3 关键行为（流程级）
-- **删除标签不走确认框**：左滑 → 点删除按钮 → 直接 `deleteTagWithUndo(tag)`，给 `已删除 X` + `撤回` Snackbar。`DeleteTagDialog` 存在但抽屉主路径未接线。
+- **删除标签不走确认框**：左滑 → 点删除按钮 → 直接 `deleteTagWithUndo(tag)`，给 `已删除 X` + `撤回` 提示条。`DeleteTagDialog` 存在但抽屉主路径未接线。
+- **提示条已统一**：标签抽屉/选择页/标签组不再用 Material3 Snackbar，全部走 `AppMessageBus` → `AppNoticeBarHost`（见 `common_debug.md §9.5`）。`TagSelectionDialog.kt` 无引用，已删除。
 - **「重置标签状态」直接执行不弹框**：有筛选则 `clearTagFilters()`，否则 `clearAllTagFilters()`。
-- **死代码（避免浪费时间去测）**：引用标签排序入口、`TagMigrationStatusIndicator`、`MoveDialog`、`TagSelectionDialog`、`OperationResultDialog`、`AllMediaScreen`、`SlideSelectionDemo` 均无调用点，不可达。
+- **死代码（避免浪费时间去测）**：引用标签排序入口、`TagMigrationStatusIndicator`、`MoveDialog`、`OperationResultDialog`、`AllMediaScreen`、`SlideSelectionDemo` 均无调用点，不可达。
 - 「子标签相册」入口**需该标签有引用/子标签**才出现。
 
 ---

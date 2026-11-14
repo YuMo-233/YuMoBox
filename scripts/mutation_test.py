@@ -94,6 +94,26 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "cloud_delete_undo": {
+        "source": f"{PKG}/feature/mediaops/manager/DeleteOperations.kt",
+        "test_class": "*DeleteOperationsCloudUndoTest*",
+        "description": "纯云图删除纳入延迟窗口（可撤回、窗口到期才提交、文案口径）",
+        "mutations": [
+            # 窗口缩为 0 → 退化成"立即删"，撤回形同虚设
+            ("        windowMillis = NoticeDurations.countdownMillis,",
+             "        windowMillis = 0L,",
+             "撤销窗口缩为 0（云图立即删）→ 应被『窗口内撤回』用例抓住"),
+            # 只把本地图排进延迟窗口 → 纯云图又回到无撤回
+            ("        pendingDelete.schedule(selectedImages) { batch ->",
+             "        pendingDelete.schedule(local) { batch ->",
+             "纯云图不进撤销窗口 → 应被『纯云图删除后应可撤回』抓住"),
+            # 文案口径：整批纯云图才说"云图"；改成 any 会让混合批次也误报云图
+            ("            if (batch.isNotEmpty() && batch.all { it.isCloudOnly }) {",
+             "            if (batch.isNotEmpty() && batch.any { it.isCloudOnly }) {",
+             "纯云图文案判据 all 改 any → 应被『含本地图的批次文案说图片』抓住"),
+        ],
+        "auto": False,
+    },
     "sort_ops": {
         "source": f"{PKG}/feature/tag/manager/TagSortOperations.kt",
         "test_class": "*TagSortOperationsTest*",

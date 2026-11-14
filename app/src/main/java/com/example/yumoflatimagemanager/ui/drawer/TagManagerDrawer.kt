@@ -78,6 +78,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.window.Dialog
 import com.example.yumoflatimagemanager.data.local.TagEntity
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.utils.PinyinUtils
 
 /**
@@ -211,24 +212,16 @@ private fun TagManagerContent(
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     
-    // Snackbar状态
-    val snackbarHostState = remember { SnackbarHostState() }
-    
     // 教程弹窗状态
     var showTutorialDialog by rememberSaveable { mutableStateOf(false) }
     var showTutorialAgain by rememberSaveable { mutableStateOf(true) }
-    
+
     // 双击检测状态
     var lastClickTime by remember { mutableStateOf(0L) }
-    
-    // 显示提示信息
+
+    // 显示提示信息（走全应用唯一提示条 AppMessageBus，不再用页面级 Snackbar）
     fun showCreateTagHint() {
-        coroutineScope.launch {
-            snackbarHostState.showSnackbar(
-                message = "请输入标签名称",
-                duration = SnackbarDuration.Short
-            )
-        }
+        AppMessageBus.show("请输入标签名称")
     }
     
     // 处理创建标签按钮点击
@@ -332,7 +325,7 @@ private fun TagManagerContent(
             )
             
             // 标签组导航栏
-            TagGroupNavigationBar(viewModel = viewModel, snackbarHostState = snackbarHostState)
+            TagGroupNavigationBar(viewModel = viewModel)
             
             Spacer(modifier = Modifier.height(16.dp))
             
@@ -401,16 +394,7 @@ private fun TagManagerContent(
             viewModel = viewModel,
             onClose = onClose
         )
-        
-        // Snackbar显示
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(16.dp)
-                .zIndex(20f)
-        )
-        
+
         // 教程弹窗
         if (showTutorialDialog) {
             AlertDialog(
