@@ -225,11 +225,11 @@ class PhotoViewerActivity : AppCompatActivity() {
         // 入场动画 - 参考PictureSelector的右边滑入效果
         overridePendingTransition(R.anim.slide_in_right, R.anim.fade_out)
 
-        // 底操作栏（photoviewer-incremental）
+        // 操作栏（photoviewer-incremental）
         // 顶部左上角的返回/计数已移除：退出走上系统返回键与下滑关闭手势。
-        // 「信息」从右上角移到底部（原「更多」按钮本就执行信息功能）；「标签」纯视觉占位，不设点击。
+        // 「信息」详情入口在右上角圆钮（btn_info）；底部只留「分享」与「标签」（标签纯视觉占位）。
+        findViewById<ImageButton>(R.id.btn_info).setOnClickListener { toggleInfoPanel() }
         findViewById<ImageButton>(R.id.btn_share).setOnClickListener { shareCurrentImage() }
-        findViewById<ImageButton>(R.id.btn_more).setOnClickListener { toggleInfoPanel() }
 
         // 下滑关闭手势（dragToDismiss：与 ViewPager2 左右翻页并存，只处理纵向手势）
         setupDragToDismiss()
