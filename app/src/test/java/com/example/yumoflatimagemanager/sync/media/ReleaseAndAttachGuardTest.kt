@@ -86,8 +86,59 @@ class ReleaseAndAttachGuardTest {
         assertThat(part.notUploaded.map { it.name }).containsExactly("c.jpg", "d.jpg")
     }
 
-    // ==================== isAttachable / hasAttachable ====================
+    // ==================== partitionsAfterUpload（先上传再释放） ====================
 
+    @Test
+    fun `上传成功的图并入可释放`() {
+        val already = img("a.jpg", remoteId = "r-a")
+        val pending = img("b.jpg")
+        val part = MediaCloudActions.partitionsAfterUpload(
+            alreadyReleasable = listOf(already),
+            notUploaded = listOf(pending),
+            uploadedOkIds = setOf(pending.id)
+        )
+        assertThat(part.releasable.map { it.name }).containsExactly("a.jpg", "b.jpg").inOrder()
+        assertThat(part.notUploaded).isEmpty()
+    }
+
+    @Test
+    fun `上传失败的图必须保留（保命）`() {
+        val pending = img("b.jpg")
+        val part = MediaCloudActions.partitionsAfterUpload(
+            alreadyReleasable = emptyList(),
+            notUploaded = listOf(pending),
+            uploadedOkIds = emptySet() // 上传失败：id 不在成功集合里
+        )
+        assertThat(part.releasable).isEmpty()
+        assertThat(part.notUploaded.map { it.name }).containsExactly("b.jpg")
+    }
+
+    @Test
+    fun `部分成功 只并入成功的`() {
+        val ok = img("ok.jpg")
+        val fail = img("fail.jpg")
+        val part = MediaCloudActions.partitionsAfterUpload(
+            alreadyReleasable = emptyList(),
+            notUploaded = listOf(ok, fail),
+            uploadedOkIds = setOf(ok.id)
+        )
+        assertThat(part.releasable.map { it.name }).containsExactly("ok.jpg")
+        assertThat(part.notUploaded.map { it.name }).containsExactly("fail.jpg")
+    }
+
+    @Test
+    fun `无待上传时 原样返回可释放集`() {
+        val a = img("a.jpg", remoteId = "r")
+        val part = MediaCloudActions.partitionsAfterUpload(
+            alreadyReleasable = listOf(a),
+            notUploaded = emptyList(),
+            uploadedOkIds = emptySet()
+        )
+        assertThat(part.releasable.map { it.name }).containsExactly("a.jpg")
+        assertThat(part.notUploaded).isEmpty()
+    }
+
+    // ==================== isAttachable / hasAttachable ====================
     private fun album(name: String, type: AlbumType = AlbumType.CUSTOM, cloudDriveId: String? = null) =
         Album(id = "id-$name", name = name, coverImage = 0, count = 0, type = type, cloudDriveId = cloudDriveId)
 

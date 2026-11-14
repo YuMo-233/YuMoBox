@@ -469,6 +469,30 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "move_route_cloud_only": {
+        "source": f"{PKG}/feature/mediaops/manager/MoveRouting.kt",
+        "test_class": "*MoveRoutingTest*",
+        "description": "移动路由：只有纯云图+云相册目标才云端直连；本地图必须走本地搬（防丢本地副本）",
+        "mutations": [
+            # 纯云图+云目标不再走云端直连 → 退化成下载再搬
+            ("    targetCloudLinked -> MoveRoute.CLOUD_ONLY_VIA_CLOUD",
+             "    targetCloudLinked -> MoveRoute.DOWNLOAD_THEN_LOCAL",
+             "云+纯云不走云端直连 → 应被『纯云图 目标云相册 走云端直连』抓住"),
+            # 本地图也走云端 move → 会丢本地副本
+            ("    !isCloudOnly -> MoveRoute.LOCAL_MOVE",
+             "    !isCloudOnly -> MoveRoute.CLOUD_ONLY_VIA_CLOUD",
+             "本地图误走云端 move → 应被『本地图 永远走本地搬』抓住"),
+            # 纯云图+本地目标误走云端 → 目标无云目录
+            ("    else -> MoveRoute.DOWNLOAD_THEN_LOCAL",
+             "    else -> MoveRoute.CLOUD_ONLY_VIA_CLOUD",
+             "纯云+本地目标误走云端 → 应被『纯云图 目标纯本地相册 走下载再搬』抓住"),
+            # 拆分把本地图也算进纯云 → 目标云时本地图被云端 move 丢副本
+            ("        if (img.isCloudOnly) cloudOnly.add(img) else local.add(img)",
+             "        cloudOnly.add(img)",
+             "拆分把本地图当纯云 → 应被『拆分 纯云图与本地图』抓住"),
+        ],
+        "auto": False,
+    },
     "release_only_uploaded": {
         "source": f"{PKG}/sync/media/MediaCloudActions.kt",
         "test_class": "*ReleaseAndAttachGuardTest*",
@@ -478,6 +502,14 @@ TARGETS = {
             ("                if (onCloud) releasable.add(img) else notUploaded.add(img)\n            }\n            return ReleasePartition(releasable, notUploaded)",
              "                releasable.add(img)\n            }\n            return ReleasePartition(releasable, notUploaded)",
              "释放不校验已上云 → 应被『未上传的图绝不可释放（保命）』抓住"),
+            # 先上传再释放：上传失败的图也并入可释放 → 会删掉本地云端都没有的图
+            ("                if (img.id in uploadedOkIds) releasable.add(img) else stillLocal.add(img)",
+             "                releasable.add(img)",
+             "上传失败也并入可释放 → 应被『上传失败的图必须保留（保命）』抓住"),
+            # 不管上传成功与否，全部当作成功 → 应被『部分成功 只并入成功的』抓住
+            ("                if (img.id in uploadedOkIds) releasable.add(img) else stillLocal.add(img)",
+             "                stillLocal.add(img)",
+             "待上传一律当作失败 → 应被『上传成功的图并入可释放』抓住"),
         ],
         "auto": False,
     },

@@ -8,10 +8,8 @@ import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.GraphResult
-import com.example.yumoflatimagemanager.media.FileOperationManager
 import com.example.yumoflatimagemanager.media.MediaContentManager
 import com.example.yumoflatimagemanager.media.TimeMetadataUpdater
-import com.example.yumoflatimagemanager.secure.SecureModeManager
 import com.example.yumoflatimagemanager.sync.SyncConcurrency
 import com.example.yumoflatimagemanager.sync.mapConcurrent
 import com.example.yumoflatimagemanager.utils.SyncRoot
@@ -20,7 +18,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 /**
  * 按需下载云图到本地（阶段二 P1）。
@@ -75,6 +72,9 @@ class MediaCloudDownloader(
         // 登记本批（各自独立一条，互不覆盖）。
         val batch = DownloadBatch(targets = targetIds, done = 0, total = total)
         _downloads.value = _downloads.value + batch
+        // 媒体活动：让设置页进度条也能看到"正在下载 X/Y"（不依赖当前所在页面）。
+        val activityId = "download_${targetIds.hashCode()}"
+        MediaActivityTracker.begin(activityId, MediaActivityTracker.Kind.DOWNLOAD, total)
         Log.i(TAG, "下载开始：$total 张（批次 target=${targetIds.size}，只有选中这些目标的页面显示进度）")
         scope.launch(Dispatchers.IO) {
           val okCount = java.util.concurrent.atomic.AtomicInteger(0)
@@ -120,39 +120,28 @@ class MediaCloudDownloader(
                     return@mapConcurrent
                 }
                 val fileName = dto.name ?: "cloud_$remoteId"
-                val captureMillis = MediaCloudScanner.captureMillisOf(dto)
-                val captureTrusted = dto.fileSystemInfo?.createdDateTime?.let {
-                    runCatching { java.time.Instant.parse(it) }.isSuccess
-                } == true
-                val hint = TimeMetadataUpdater.CloudTimeHint(
-                    takenMillis = captureMillis,
-                    takenTrusted = captureTrusted,
-                    modifiedMillis = MediaCloudScanner.lastModifiedMillisOf(dto),
-                    isVideo = dto.file?.mimeType?.startsWith("video/") == true
-                )
+                val hint = CloudMediaDownloadCore.hintOf(dto)
 
-                val (albumDir, isPrivate) = downloadAlbumDir(albumName)
-                albumDir.mkdirs()
-                val sink = uniqueSink(albumDir, fileName)
-
-                when (val dl = GraphClientManager.downloadFile(token, remoteId, sink)) {
-                    is GraphResult.Ok -> {
-                        // 时间保真：拍摄时间与修改时间各自对齐（见 TimeMetadataUpdater.finalizeDownloadedTime）。
-                        // 与 downloadFile 的 `.tmp→rename` 天然串行（同张内先落盘再写 EXIF），并行不影响。
-                        TimeMetadataUpdater.finalizeDownloadedTime(context, sink, hint)
-                        TimeMetadataUpdater.syncPrivateCacheIfNeeded(sink, isPrivate, hint)
+                val (albumDir, isPrivate) = CloudMediaDownloadCore.albumDir(context, albumName)
+                // 按需下载：**遇重名加序号另存**，绝不覆盖本地已有文件。
+                when (val r = CloudMediaDownloadCore.downloadOne(
+                    context = context, token = token, remoteId = remoteId, dir = albumDir,
+                    fileName = fileName, hint = hint, dirIsPrivate = isPrivate,
+                    policy = CloudMediaDownloadCore.DownloadPolicy.UNIQUE_NAME
+                )) {
+                    is CloudMediaDownloadCore.Result.Ok -> {
                         // **不在此登记 cloudId 槽**：下载后文件在本地，过滤靠 path 命中；
                         // 只有"释放空间"删掉文件后才需要 cloudId，而那时会按落点表零哈希登记
                         // （见 MediaCloudActions）。这里只记录落点，供释放时反查 remoteId。
-                        locations[remoteId] = Uri.fromFile(sink).toString()
+                        locations[remoteId] = CloudMediaDownloadCore.locationOf(r.sink)
                         removedIds.add(remoteId)
                         okCount.incrementAndGet()
                     }
-                    is GraphResult.Err -> {
-                        Log.w(TAG, "下载失败 $remoteId: ${dl.code} ${dl.message}")
-                        sink.delete()
-                        failCount.incrementAndGet()
+                    is CloudMediaDownloadCore.Result.Skipped -> {
+                        locations[remoteId] = CloudMediaDownloadCore.locationOf(r.sink)
+                        okCount.incrementAndGet()
                     }
+                    is CloudMediaDownloadCore.Result.Failed -> failCount.incrementAndGet()
                 }
                 val done = processed.incrementAndGet()
                 bumpProgress(targetIds, done, total)
@@ -191,6 +180,7 @@ class MediaCloudDownloader(
             // 无论成功/失败/异常都移除本批并释放目标，否则按钮永久停在"下载中"
             _downloads.update { list -> list.filterNot { it.targets == targetIds } }
             inFlightIds.removeAll(targetIds)
+            MediaActivityTracker.finish(activityId)
           }
         }
     }
@@ -200,6 +190,7 @@ class MediaCloudDownloader(
         _downloads.update { list ->
             list.map { if (it.targets == targets) it.copy(done = done, total = total) else it }
         }
+        MediaActivityTracker.progress("download_${targets.hashCode()}", done)
     }
 
     /**
@@ -228,36 +219,30 @@ class MediaCloudDownloader(
             val albumName = item.albumId
             val dto = listed[albumName]?.get(remoteId) ?: return@mapConcurrent null
             val fileName = dto.name ?: "cloud_$remoteId"
-            val captureMillis = MediaCloudScanner.captureMillisOf(dto)
-            val captureTrusted = dto.fileSystemInfo?.createdDateTime?.let {
-                runCatching { java.time.Instant.parse(it) }.isSuccess
-            } == true
-            val hint = TimeMetadataUpdater.CloudTimeHint(
-                takenMillis = captureMillis,
-                takenTrusted = captureTrusted,
-                modifiedMillis = MediaCloudScanner.lastModifiedMillisOf(dto),
-                isVideo = dto.file?.mimeType?.startsWith("video/") == true
-            )
-            val (dir, isPrivate) = downloadAlbumDir(albumName)
-            dir.mkdirs()
-            val sink = uniqueSink(dir, fileName)
-            if (GraphClientManager.downloadFile(token, remoteId, sink) is GraphResult.Ok) {
-                TimeMetadataUpdater.finalizeDownloadedTime(context, sink, hint)
-                TimeMetadataUpdater.syncPrivateCacheIfNeeded(sink, isPrivate, hint)
-                // **不在此登记 cloudId 槽**（同 downloadSelected）：文件在本地靠 path 命中，
-                // 登记只在"释放空间"删文件前做。这里只记录落点。
-                locations[remoteId] = Uri.fromFile(sink).toString()
-                removedIds.add(remoteId)
-                item.copy(
-                    id = "downloaded_${remoteId.hashCode()}",
-                    uri = Uri.fromFile(sink),
-                    albumId = albumName,
-                    cloudState = com.example.yumoflatimagemanager.data.CloudState.LOCAL,
-                    remoteId = remoteId
-                )
-            } else {
-                sink.delete()
-                null
+            val hint = CloudMediaDownloadCore.hintOf(dto)
+            val (dir, isPrivate) = CloudMediaDownloadCore.albumDir(context, albumName)
+            // 按需下载：遇重名加序号另存，绝不覆盖本地已有文件。
+            when (val r = CloudMediaDownloadCore.downloadOne(
+                context = context, token = token, remoteId = remoteId, dir = dir,
+                fileName = fileName, hint = hint, dirIsPrivate = isPrivate,
+                policy = CloudMediaDownloadCore.DownloadPolicy.UNIQUE_NAME
+            )) {
+                is CloudMediaDownloadCore.Result.Ok, is CloudMediaDownloadCore.Result.Skipped -> {
+                    val sink = (r as? CloudMediaDownloadCore.Result.Ok)?.sink
+                        ?: (r as CloudMediaDownloadCore.Result.Skipped).sink
+                    // **不在此登记 cloudId 槽**（同 downloadSelected）：文件在本地靠 path 命中，
+                    // 登记只在"释放空间"删文件前做。这里只记录落点。
+                    locations[remoteId] = CloudMediaDownloadCore.locationOf(sink)
+                    removedIds.add(remoteId)
+                    item.copy(
+                        id = "downloaded_${remoteId.hashCode()}",
+                        uri = Uri.fromFile(sink),
+                        albumId = albumName,
+                        cloudState = com.example.yumoflatimagemanager.data.CloudState.LOCAL,
+                        remoteId = remoteId
+                    )
+                }
+                is CloudMediaDownloadCore.Result.Failed -> null
             }
         }
 
@@ -280,27 +265,7 @@ class MediaCloudDownloader(
      * （此前这里漏改，私密相册按需下载会落公开目录，审查 P0-1 的连带缺口）。
      * @return (落点目录, 是否私密)——后者供下载后同步 `.metadata_cache` 用。
      */
-    private fun downloadAlbumDir(albumName: String): Pair<File, Boolean> {
-        val isPrivate = SecureModeManager.isAlbumPrivate(context, albumName)
-        val dir = if (isPrivate) SecureModeManager.ensurePrivateAlbumDir(context, albumName)
-        else File(FileOperationManager.getAlbumPhysicalPath(context, albumName, false))
-        return dir to isPrivate
-    }
-
-    /** 目标文件名已存在时追加序号，避免覆盖本地同名文件。 */
-    private fun uniqueSink(dir: File, name: String): File {
-        var f = File(dir, name)
-        if (!f.exists()) return f
-        val dot = name.lastIndexOf('.')
-        val base = if (dot > 0) name.substring(0, dot) else name
-        val ext = if (dot > 0) name.substring(dot) else ""
-        var i = 1
-        while (f.exists()) {
-            f = File(dir, "$base ($i)$ext")
-            i++
-        }
-        return f
-    }
+    // 落盘目录与时间写回统一走 CloudMediaDownloadCore（原 downloadAlbumDir/uniqueSink 已并入其中）。
 
     private companion object {
         const val TAG = "MediaCloudDownloader"

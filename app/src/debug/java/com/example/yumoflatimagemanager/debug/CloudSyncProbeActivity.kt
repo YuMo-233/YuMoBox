@@ -706,12 +706,18 @@ class CloudSyncProbeActivity : Activity() {
             com.example.yumoflatimagemanager.media.FileOperationManager.getAlbumPhysicalPath(this, album, false)
         )
         val remaining = dir.listFiles()?.map { it.name }?.toSet() ?: emptySet()
-        val notUploadedNames = locals.drop(1).mapNotNull { it.name }.toSet()
-        val keptUnuploaded = notUploadedNames.all { it in remaining }
-        val deletedUploaded = locals[0].name !in remaining
-        Log.i(TAG, "[RESULT] releaseGuard uploadedOk=$uploadedOk cloudNames=$cloudNames remaining=$remaining")
-        Log.i(TAG, "[STAGE] releaseGuard 未上传的2张保留=$keptUnuploaded 已上传的第0张已删=$deletedUploaded")
-        Log.i(TAG, "[RESULT] releaseGuard PASS=${uploadedOk && keptUnuploaded && deletedUploaded}")
+        // 新语义（先上传再释放）：本机有、云端无的 2 张**先上传到云端再删本地**，故 3 张应全部释放、本地空。
+        val allDeleted = remaining.isEmpty()
+        // 释放前上传后，云端应有全部 3 张（第 0 张本就上传过，另 2 张释放前补传）。
+        val cloudAfter = runCatching {
+            com.example.yumoflatimagemanager.sync.media.MediaCloudInventory.refresh(this)
+            com.example.yumoflatimagemanager.data.ConfigManager.readMediaSyncState().albums.values
+                .firstOrNull { it.name == album }?.images?.mapNotNull { it.name }?.toSet() ?: emptySet()
+        }.getOrDefault(emptySet())
+        val uploadedAll = locals.mapNotNull { it.name }.all { it in cloudAfter }
+        Log.i(TAG, "[RESULT] releaseGuard uploadedOk=$uploadedOk cloudNames=$cloudNames remaining=$remaining cloudAfter=$cloudAfter")
+        Log.i(TAG, "[STAGE] releaseGuard 3张全部释放=$allDeleted 释放前补传至云端=$uploadedAll")
+        Log.i(TAG, "[RESULT] releaseGuard PASS=${uploadedOk && allDeleted && uploadedAll}")
 
         // 清理
         GraphClientManager.deleteItem(token, listByName(token, "$root/album", album) ?: "")

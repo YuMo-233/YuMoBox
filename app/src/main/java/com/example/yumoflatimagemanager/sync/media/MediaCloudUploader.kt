@@ -18,7 +18,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -93,6 +92,10 @@ class MediaCloudUploader(
             "正在接入 ${fresh.size} 个相册（共 $total 张）…" +
                 if (hasPrivate) "（注意：私密相册将明文上传到 OneDrive，云端可读）" else ""
         )
+        // 媒体活动：设置页进度条据此显示"接入 X/Y"（按相册名逐路登记，各相册独立互不覆盖）。
+        fresh.keys.forEach { name ->
+            MediaActivityTracker.begin("attach_$name", MediaActivityTracker.Kind.ATTACH, fresh.getValue(name).size)
+        }
         // 先建 LAZY Job、按相册登记，再统一 start：保证 cancelAttach 一定能找到 Job（哪怕刚启动还没跑）。
         lateinit var job: kotlinx.coroutines.Job
         job = scope.launch(Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.LAZY) {
@@ -179,21 +182,8 @@ class MediaCloudUploader(
                     }
 
                     val remotePath = "$folderPath/$name"
-                    val up = when {
-                        // <4MB：直读字节走简单 PUT
-                        img.size in 1..(4L * 1024 * 1024) && img.uri.scheme == "content" ->
-                            readBytes(img)?.let { GraphClientManager.uploadSmallFile(token, remotePath, it) }
-                        img.uri.scheme == "file" -> {
-                            val f = img.uri.path?.let { File(it) }
-                            if (f == null || !f.exists()) null
-                            else if (f.length() <= 4L * 1024 * 1024)
-                                GraphClientManager.uploadSmallFile(token, remotePath, f.readBytes())
-                            else GraphClientManager.uploadLargeFile(token, remotePath, f)
-                        }
-                        // content:// 且 >4MB：先落临时文件再分片上传
-                        else -> copyToTemp(img)?.let { GraphClientManager.uploadLargeFile(token, remotePath, it) }
-                            ?.also { tempFiles.remove(img.id)?.delete() }
-                    }
+                    // 传输（file/content + 4MB 分片 + 临时文件）统一走共享核心，与单张上传同源。
+                    val up = CloudMediaUploadCore.putImageBytes(context, token, remotePath, img)
                     when (up) {
                         is GraphResult.Ok -> {
                             // 时间回写**攒批**（本相册上传完后一次 $batch，内部每 20 个切成一批），
@@ -307,6 +297,8 @@ class MediaCloudUploader(
             _attachProgress.update { it - ackdKeys.toSet() }
             // 只移除"还是本 Job"的登记，避免误删同名相册的新一轮接入。
             ackdKeys.forEach { attachJobs.remove(it, job) }
+            // 媒体活动收尾：不 finish 进度条会永久停在"接入中"。
+            ackdKeys.forEach { MediaActivityTracker.finish("attach_$it") }
           }
         }
         // 先登记 Job 再启动，保证取消按钮一出现就能命中。
@@ -320,6 +312,7 @@ class MediaCloudUploader(
             AttachProgress(done = done.get(), total = totals[key] ?: 0)
         }
         _attachProgress.update { cur -> cur + snapshot }
+        syncActivityProgress()
     }
 
     /** 推进某个相册的已处理数并发布（只影响该相册那一条，不覆盖别的相册）。并行下计数用 AtomicInteger。 */
@@ -327,6 +320,7 @@ class MediaCloudUploader(
         val done = processed[albumName]?.incrementAndGet() ?: 0
         // 只更新这一条（CAS），不重建整表——并行下避免互相覆盖其它相册的进度。
         _attachProgress.update { cur -> cur + (albumName to AttachProgress(done, totals[albumName] ?: 0)) }
+        syncActivityProgress()
         // 限流落盘进度（每 20 张一次），供被杀重启后显示"继续接入 X/Y"。不逐张写，避免密集 IO → ANR。
         if (done % 20 == 0) {
             runCatching {
@@ -335,30 +329,15 @@ class MediaCloudUploader(
         }
     }
 
-    /** content:// 直读字节（小文件）。 */
-    private fun readBytes(img: ImageItem): ByteArray? = try {
-        context.contentResolver.openInputStream(img.uri)?.use { it.readBytes() }
-    } catch (e: Exception) {
-        Log.w(TAG, "读取失败 ${img.uri}: ${e.message}")
-        null
-    }
-
-    /** content:// 大文件：复制到 cache 临时文件，供 upload session 分片读。 */
-    private fun copyToTemp(img: ImageItem): File? = try {
-        val dir = File(context.cacheDir, "cloud_upload").apply { mkdirs() }
-        val tmp = File(dir, "up_${img.id}.tmp")
-        context.contentResolver.openInputStream(img.uri)?.use { input ->
-            tmp.outputStream().use { output -> input.copyTo(output) }
+    /** 把接入进度投给媒体活动跟踪器（设置页进度条用）。按相册名逐路推进。 */
+    private fun syncActivityProgress() {
+        _attachProgress.value.forEach { (albumName, progress) ->
+            MediaActivityTracker.progress("attach_$albumName", progress.done)
         }
-        tempFiles[img.id] = tmp
-        tmp
-    } catch (e: Exception) {
-        Log.w(TAG, "复制临时文件失败 ${img.uri}: ${e.message}")
-        null
     }
 
-    /** 上传用的临时文件登记，便于失败/完成后清理。并发上传下用并发 Map。 */
-    private val tempFiles = ConcurrentHashMap<String, File>()
+    // 传输（直读字节 / 临时文件 / 4MB 分片）已统一到 CloudMediaUploadCore.putImageBytes，
+    // 原 readBytes/copyToTemp/tempFiles 一并移除。
 
     private companion object {
         const val TAG = "MediaCloudUploader"

@@ -257,6 +257,15 @@ object GraphClientManager {
         }
 
     /**
+     * 按相册名**只查**云端目录 id（不创建）。`{ROOT}/album/<名>/` 不存在/网络失败返回 null。
+     * 供"删除云端/改名/删源云端文件"等**只作用于已存在目录**的场景（要建用 [ensureAlbumFolderId]）。
+     */
+    suspend fun findAlbumFolderId(token: String, albumName: String): String? {
+        val root = com.example.yumoflatimagemanager.utils.SyncRoot.ROOT_NAME
+        return findChildFolderId(token, "$root/album", albumName)
+    }
+
+    /**
      * 上传小文件（<4MB）到指定远端路径，走简单 PUT。
      * @param remotePath 相对驱动器根的完整路径，如 "YuMoBox/tags/tag_1.json"。
      * @param ifMatch 可选乐观锁：传上一轮的 eTag，若云端已变则返回 412（供上层判定冲突）。

@@ -53,6 +53,7 @@ import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.DriveQuotaInfo
 import com.example.yumoflatimagemanager.sync.AvatarCache
 import com.example.yumoflatimagemanager.sync.OneDriveSyncWorker
+import com.example.yumoflatimagemanager.sync.media.MediaActivityTracker
 import com.example.yumoflatimagemanager.sync.engine.SyncEngine
 import com.example.yumoflatimagemanager.sync.engine.SyncState
 import com.microsoft.identity.client.IAccount
@@ -872,6 +873,8 @@ private fun CloudSyncSection(viewModel: MainViewModel) {
     val context = LocalContext.current
     val state by SyncEngine.state.collectAsState()
     val isBusy = state is SyncState.Running || state is SyncState.Preparing
+    // 云媒体活动（接入/固定/下载/同步/释放前上传）：只要应用确实在跟 OneDrive 传数据就显示进度。
+    val mediaActivity by MediaActivityTracker.activity.collectAsState()
     var autoSync by remember {
         mutableStateOf(PreferencesManager.getInstance(context).isAutoSyncEnabled())
     }
@@ -932,6 +935,24 @@ private fun CloudSyncSection(viewModel: MainViewModel) {
         ) {
             val label = if (isBusy) "同步中…" else "立即同步"
             Text(text = label)
+        }
+
+        // 云媒体活动进度（接入/固定/下载/同步/释放前上传）——只要确实在跟 OneDrive 传数据就显示。
+        mediaActivity?.let { act ->
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "正在${act.label}媒体：${act.done}/${act.total}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            val p = act.progress
+            if (p != null) {
+                LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+            } else {
+                // 总量未知（如双向同步）：画不定长进度条。
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
         }
 
         when (val s = state) {

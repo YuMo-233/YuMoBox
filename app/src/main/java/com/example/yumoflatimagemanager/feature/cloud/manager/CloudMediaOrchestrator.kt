@@ -392,7 +392,13 @@ class CloudMediaOrchestrator(
     /** 手动/自动触发一次云媒体同步：先双向 reconcile（上/下/冲突），再刷新清单到 UI。 */
     fun refreshCloudMedia() {
         notify("正在同步云媒体…")
+        // 一路媒体活动（设置页进度条据此显示"同步中"）。总量未知 → 用不定长进度。
+        val activityId = "reconcile"
+        com.example.yumoflatimagemanager.sync.media.MediaActivityTracker.begin(
+            activityId, com.example.yumoflatimagemanager.sync.media.MediaActivityTracker.Kind.SYNC, total = 0
+        )
         scope.launch(Dispatchers.IO) {
+          try {
             val r = runCatching {
                 com.example.yumoflatimagemanager.sync.media.MediaSyncReconciler(
                     context, mediaContentManager
@@ -409,6 +415,11 @@ class CloudMediaOrchestrator(
                 )
                 loadAlbumData()
             }
+          } finally {
+            withContext(Dispatchers.Main) {
+                com.example.yumoflatimagemanager.sync.media.MediaActivityTracker.finish(activityId)
+            }
+          }
         }
     }
 

@@ -113,6 +113,7 @@ class MediaSyncReconciler(
                     imgRemoteId(img, keyToRemote)?.let { n to it }
                 }.toMap()
 
+                val diskNames = localFileNamesOnDisk(albumName)
                 val plan = MediaSyncPlanner.plan(
                     local = localCapture,
                     remote = remoteByName,
@@ -121,7 +122,17 @@ class MediaSyncReconciler(
                     autoDownloadCloudOnly = pinned || config.autoDownloadCloudOnly,
                     localRemoteIds = localRemoteIds,
                     remoteAuthoritative = remoteAuthoritative,
-                    localOnDiskNames = localFileNamesOnDisk(albumName)
+                    localOnDiskNames = diskNames
+                )
+                // 诊断日志：定位"立即/后台同步为何没上传/没下载"（pinned/released 意图、plan 各动作数、清单/本地规模）。
+                val planUpload = plan.count { it is MediaSyncPlanner.Plan.Upload }
+                val planDownload = plan.count { it is MediaSyncPlanner.Plan.Download }
+                val planDelLocal = plan.count { it is MediaSyncPlanner.Plan.DeleteLocal }
+                Log.i(
+                    TAG,
+                    "相册[$albumName] pinned=$pinned released=$released 云端=${remoteByName.size} 本地=${localByName.size} " +
+                        "磁盘=${diskNames.size} → plan: 上传$planUpload 下载$planDownload 删本地$planDelLocal " +
+                        "(autoDL=${pinned || config.autoDownloadCloudOnly})"
                 )
 
                 // 相册内动作并行（下载/上传互相独立）。计数用原子量，落点收集到共享 map。
@@ -190,61 +201,7 @@ class MediaSyncReconciler(
     /** 上传一张图；成功返回其云端 remoteId（供调用方登记落点），失败返回 null。 */
     private suspend fun uploadOne(
         token: String, root: String, albumName: String, img: ImageItem, ifMatch: String? = null
-    ): String? {
-        val name = img.name ?: return null
-        val remotePath = "$root/album/$albumName/$name"
-        val up = when {
-            img.uri.scheme == "file" -> {
-                val f = img.uri.path?.let { File(it) } ?: return null
-                if (!f.exists()) return null
-                if (f.length() <= 4L * 1024 * 1024) GraphClientManager.uploadSmallFile(token, remotePath, f.readBytes(), ifMatch)
-                else GraphClientManager.uploadLargeFile(token, remotePath, f, ifMatch)
-            }
-            else -> {
-                val bytes = runCatching {
-                    context.contentResolver.openInputStream(img.uri)?.use { it.readBytes() }
-                }.getOrNull() ?: return null
-                if (bytes.size <= 4 * 1024 * 1024) GraphClientManager.uploadSmallFile(token, remotePath, bytes, ifMatch)
-                else {
-                    val tmp = File(context.cacheDir, "reconcile_${img.id}.tmp")
-                    tmp.writeBytes(bytes)
-                    try { GraphClientManager.uploadLargeFile(token, remotePath, tmp, ifMatch) } finally { tmp.delete() }
-                }
-            }
-        }
-        return when (up) {
-            is GraphResult.Ok -> {
-                val id = up.value.id
-                id?.let {
-                    // 拍摄时间 → createdDateTime（保序）；修改时间 → lastModifiedDateTime（两端一致）。
-                    val createdIso = img.captureTime.takeIf { c -> c > 0 }
-                        ?.let { c -> GraphClientManager.mtimeMillisToIso(c) }
-                    val modifiedIso = img.modifyTime.takeIf { m -> m > 0 }
-                        ?.let { m -> GraphClientManager.mtimeMillisToIso(m) }
-                    if (createdIso != null || modifiedIso != null) {
-                        val patched = GraphClientManager.patchItemFileSystem(
-                            token, it, createdDateTime = createdIso, lastModifiedDateTime = modifiedIso
-                        )
-                        // 保序红线：PATCH 失败不能静默（否则该图云端无拍摄时间，下载回本地排序错位）。
-                        if (patched is GraphResult.Err) {
-                            Log.w(TAG, "时间回写失败（保序/时间保真风险）$remotePath: ${patched.code} ${patched.message}")
-                        }
-                    }
-                    // **不在此登记 cloudId 槽**：文件在本地靠 path 命中；登记只在"释放空间"删文件前做
-                }
-                id
-            }
-            is GraphResult.Err -> {
-                if (up.code == 412) {
-                    // If-Match 冲突：云端已被别处改动 → 不覆盖，以云端为准（下轮按时间比对拉云端版）
-                    Log.i(TAG, "上传冲突(412)，以云端为准，跳过覆盖 $remotePath")
-                } else {
-                    Log.w(TAG, "上传失败 $remotePath: ${up.code} ${up.message}")
-                }
-                null
-            }
-        }
-    }
+    ): String? = CloudMediaUploadCore.uploadMediaItem(context, token, root, albumName, img, ifMatch)
 
     /**
      * 本地磁盘上该相册目录里实际存在的文件名（用于抑制"仅云端有→下载"的误判）。
@@ -327,44 +284,39 @@ class MediaSyncReconciler(
         }
     }
 
+    /**
+     * 下载一张云图（reconcile 自动下拉）：落盘 + 时间写回 + 私密缓存，统一走 [CloudMediaDownloadCore]。
+     * 用 [CloudMediaDownloadCore.DownloadPolicy.SKIP_IF_EXISTS]（本地优先，绝不覆盖；0 字节视为半截重下）。
+     * @return true=本次真的下下来了（新文件）；false=已存在跳过或失败。
+     */
     private suspend fun downloadOne(
         token: String, albumName: String, name: String, remoteId: String,
         captureMillis: Long, captureTrusted: Boolean, cloudModifiedMillis: Long, isVideo: Boolean,
-        remoteSize: Long, locations: MutableMap<String, String>
+        @Suppress("UNUSED_PARAMETER") remoteSize: Long, locations: MutableMap<String, String>
     ): Boolean {
         // 私密相册的云图必须落 `.名` 目录（含 `.nomedia`）。写死 isPrivate=false 时会落 `Pictures/名`
         // （无 .nomedia，被系统图库索引）→ 私密内容外泄（审查 P0-1）。
-        val isPrivate = SecureModeManager.isAlbumPrivate(context, albumName)
-        val albumDir = if (isPrivate) {
-            SecureModeManager.ensurePrivateAlbumDir(context, albumName)
-        } else {
-            File(FileOperationManager.getAlbumPhysicalPath(context, albumName, false)).apply { mkdirs() }
-        }
-        val sink = File(albumDir, name)
+        val (dir, isPrivate) = CloudMediaDownloadCore.albumDir(context, albumName)
         val hint = TimeMetadataUpdater.CloudTimeHint(
             takenMillis = captureMillis, takenTrusted = captureTrusted,
             modifiedMillis = cloudModifiedMillis, isVideo = isVideo
         )
-        // **本地已有真实文件则跳过**：绝不覆盖（用户决策：本地优先）。0 字节视为需要重下的半截文件。
-        if (sink.exists() && sink.length() > 0) {
-            locations[remoteId] = Uri.fromFile(sink).toString()
-            return false
-        }
-        return when (val dl = GraphClientManager.downloadFile(token, remoteId, sink)) {
-            is GraphResult.Ok -> {
-                TimeMetadataUpdater.finalizeDownloadedTime(context, sink, hint)
-                TimeMetadataUpdater.syncPrivateCacheIfNeeded(sink, isPrivate, hint)
+        return when (val r = CloudMediaDownloadCore.downloadOne(
+            context = context, token = token, remoteId = remoteId, dir = dir, fileName = name,
+            hint = hint, dirIsPrivate = isPrivate, policy = CloudMediaDownloadCore.DownloadPolicy.SKIP_IF_EXISTS
+        )) {
+            is CloudMediaDownloadCore.Result.Ok -> {
                 // **不在此登记 cloudId 槽**（同上传）：文件在本地靠 path 命中。
                 // 记录"已下载到本机"（downloadedIds + 落点）：刷新云清单时跳过云占位，避免同图重复显示。
                 // 收集到共享 map，由调用方在相册处理完后一次批量写盘。
-                locations[remoteId] = Uri.fromFile(sink).toString()
+                locations[remoteId] = CloudMediaDownloadCore.locationOf(r.sink)
                 true
             }
-            is GraphResult.Err -> {
-                Log.w(TAG, "下载失败 $name: ${dl.code} ${dl.message}")
-                sink.delete()
+            is CloudMediaDownloadCore.Result.Skipped -> {
+                locations[remoteId] = CloudMediaDownloadCore.locationOf(r.sink)
                 false
             }
+            is CloudMediaDownloadCore.Result.Failed -> false
         }
     }
 

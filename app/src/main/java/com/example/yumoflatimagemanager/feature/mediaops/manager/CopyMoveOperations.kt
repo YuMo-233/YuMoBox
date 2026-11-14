@@ -119,7 +119,8 @@ class CopyMoveOperations(
             targetCloudLinked = true // 目标是纯云相册 → 走 move 分支
         )
         // 源是纯本地图（云端无）的项：移到预期本地目录 Pictures/<目标名>，靠 reconcile 自动上传。
-        val cloudUnresolved = snapshot.filter { !it.isCloudOnly && it.remoteId == null }
+        // 用同一套拆分（纯云图已由上面的云端 move 处理，绝不会落到这里被当本地图搬）。
+        val cloudUnresolved = splitMoveSnapshot(snapshot).second.filter { it.remoteId == null }
         if (cloudUnresolved.isNotEmpty()) {
             val targetPath = com.example.yumoflatimagemanager.media.FileOperationManager
                 .getAlbumPhysicalPath(context, targetAlbum.name, targetAlbum.isPrivate)
@@ -275,8 +276,48 @@ class CopyMoveOperations(
                     return@launch
                 }
 
+                // ⓪' 目标=已接入云端的本地相册（混合目标）：纯云图同样直接走云端 move，
+                //     不下载不落本地（真移动语义）。这是修复点——此前只对"纯云相册"目标做云端
+                //     直移，混合目标会把纯云图误下载到本地再搬文件。本地图仍走 ①→②→③。
+                val targetCloudLinked = isCloudLinkedProvider?.invoke(targetAlbum) == true
+                val (cloudOnlyImages, localOnlyImages) = splitMoveSnapshot(snapshotImages)
+                var directCloudNote = ""
+                if (targetCloudLinked && cloudOnlyImages.isNotEmpty()) {
+                    directCloudNote = runCatching {
+                        val mcm = mediaContentManagerProvider?.invoke()
+                        if (mcm == null) "" else {
+                            val outcome = com.example.yumoflatimagemanager.sync.media.CloudMediaMover
+                                .applyCloudSideAfterMove(
+                                    context = context,
+                                    mediaContentManager = mcm,
+                                    snapshot = cloudOnlyImages,
+                                    sourceAlbumNames = sourceAlbumNames,
+                                    targetAlbumName = targetAlbum.name,
+                                    targetCloudLinked = true
+                                )
+                            if (outcome.failed > 0) "（云端处理失败 ${outcome.failed} 张，源相册云端可能仍保留）" else ""
+                        }
+                    }.getOrElse { e ->
+                        android.util.Log.w("MainViewModel", "移动后云端直移失败", e)
+                        "（云端处理失败，源相册云端可能仍保留）"
+                    }
+                }
+
+                // 需要走"下载 + 本地搬"的图：混合目标时只有本地图；否则（目标非云）全部。
+                val imagesToMoveLocally = if (targetCloudLinked) localOnlyImages else snapshotImages
+                if (imagesToMoveLocally.isEmpty()) {
+                    // 全是纯云图且已云端直移完成，本地无可搬 → 直接收尾。
+                    withContext(Dispatchers.Main) {
+                        if (leavingIds.isNotEmpty()) onRemovePendingOperationImageIds(leavingIds)
+                        if (inPlaceIds.isNotEmpty()) onRemoveMovingInPlaceImageIds(inPlaceIds)
+                        onRefreshMedia(null)
+                        AppMessageBus.show("已移动${snapshotImages.size}张图片到${targetAlbum.name}$directCloudNote")
+                    }
+                    return@launch
+                }
+
                 // ① 云图先落地（IO 协程内挂起等待，主线程空闲，不会死锁）。
-                val localImages = downloadCloudItems(snapshotImages, "移动")
+                val localImages = downloadCloudItems(imagesToMoveLocally, "移动")
                 if (localImages.isEmpty()) {
                     withContext(Dispatchers.Main) {
                         if (leavingIds.isNotEmpty()) onRemovePendingOperationImageIds(leavingIds)
@@ -304,11 +345,12 @@ class CopyMoveOperations(
                 )
 
                 // ③ 云端收尾：真移动——源相册云端那份也要消失（目标为云端相册则 move，否则删源）。
+                //    只对**本地搬走的这批**收尾；已走云端直移的纯云图不重复处理（否则重复刷新/误删）。
                 var cloudNote = ""
                 if (result.success) {
                     cloudNote = runCatching {
                         cloudMoveSideAfterLocal(
-                            snapshot = snapshotImages,
+                            snapshot = imagesToMoveLocally,
                             sourceAlbumNames = sourceAlbumNames,
                             targetAlbum = targetAlbum
                         )
@@ -328,7 +370,7 @@ class CopyMoveOperations(
                         if (leavingIds.isNotEmpty()) onRemovePendingOperationImageIds(leavingIds)
                         if (inPlaceIds.isNotEmpty()) onRemoveMovingInPlaceImageIds(inPlaceIds)
                         onRefreshMedia(null)
-                        AppMessageBus.show("已移动${snapshotImages.size}张图片到${targetAlbum.name}$cloudNote")
+                        AppMessageBus.show("已移动${snapshotImages.size}张图片到${targetAlbum.name}$directCloudNote$cloudNote")
                     } else {
                         if (leavingIds.isNotEmpty()) onRemovePendingOperationImageIds(leavingIds)
                         if (inPlaceIds.isNotEmpty()) onRemoveMovingInPlaceImageIds(inPlaceIds)

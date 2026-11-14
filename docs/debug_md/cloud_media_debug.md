@@ -33,13 +33,20 @@
 - 云端组织：`{ROOT}/album/{相册名}/`；`album/` 下的目录**即已接入的相册**，主页自动显示（本地相册 ∪ 云端 `album/` 目录）。
 - **全功能（P0-P3）**：只读显示、按需下载 + 保序写回、接入上传、释放空间（云端保留）、固定到本机、删除云端备份、周期 reconcile、云端视频在线流播。
 - **未下载云图**：分享/复制/移动/删除/加水印/改时间等依赖本地文件的操作会**先下载再走原流程**（`MediaCloudDownloader.ensureLocal`）；失败则剔除并提示，不会崩、不会静默出错。
-- **移动 = 真移动（源相册含云端一起变少）**：想两边都留用「复制」。移动的云端侧由 `CloudMediaMover.applyCloudSideAfterMove` 收尾，分三档：
-  - 目标=**纯云相册** → 只云端 `GraphClientManager.moveItem`（源云目录→目标云目录），**不下载不落本地**；源是纯本地图则移到 `Pictures/<目标名>`，靠 reconcile 上传。
-  - 目标=**已接入云端的本地相册** → 本地搬 + 云端 move 到目标云目录。
-  - 目标=**普通本地相册（未接入云）** → 本地搬 + **删除源云端文件**（进 OneDrive 回收站）——跨设备源云相册也少这张。
+- **移动 = 真移动（源相册含云端一起变少）**：想两边都留用「复制」。移动的路由由纯函数 `MoveRouting.routeMoveItem` 决定（`feature/mediaops/manager/MoveRouting.kt`），云端侧由 `CloudMediaMover.applyCloudSideAfterMove` 收尾，分档：
+  - **纯云图 + 目标是云相册（纯云**或**已接入云的本地相册）** → 只云端 `GraphClientManager.moveItem`（源云目录→目标云目录），**不下载不落本地**。这是修复点：早期只对"纯云相册"目标做云端直移，混合目标会把纯云图误下载到本地再搬文件。
+  - 纯云图 + 目标是**纯本地相册（未接入云）** → 先下载到本地再搬 + **删除源云端文件**（进 OneDrive 回收站）——目标没有云端目录，只能落本地。
+  - 本地图 → 本地搬；云端那份：目标是云相册则 move，否则删源云端文件（跨设备源云相册也少这张）。
   - **坑（已修，真机 ANR）**：早期 `CopyMoveOperations.resolveLocal` 用 `runBlocking` 在**主线程**等 `ensureLocal`；而 `ensureLocal` 内部要 `withContext(Dispatchers.Main){ removeCloudImage }`，主线程被 runBlocking 占住 → 那个派发永不执行 → 死锁 → ANR → 被杀。现改为下载在 IO 协程里挂起执行，主线程只做快照与乐观 UI。下载期 `showIndeterminate("正在下载云图…")`。
-  - **坑（已修，云相册变空）**：下载会写 `downloadedIds`/落点并被 `MediaCloudRepository` 过滤掉云占位；若移动只把本地文件搬走、不清该账，源相册会「本地没有+占位被过滤」= 空。移动的云端收尾必须对成功的 remoteId 清 `downloadedIds`/落点并刷新清单。
+  - **坑（已修，云相册变空）**：下载会写 `downloadedIds`/落点并被 `MediaCloudRepository` 过滤掉云占位；若移动只把本地文件搬走、不清该账，源相册会「本地没有+占位被过滤」= 空。移动的云端收尾必须对成功的 remoteId 清 `downloadedIds`/落点并刷新清单。**验证**：`CloudMediaMover: 云端侧完成：移动 N，删除 0，失败 0` + 全程无 `ensureLocal`/`正在下载云图` 日志 + 本地无落盘。
 - 排序：云图按云端 `fileSystemInfo.createdDateTime`（上传时写入的**拍摄时间**）排序，不是上传时间。下载回本地后会经 EXIF/mtime 写回保序。
+- **释放空间 = 先上传再释放（无需用户干预）**：图片级（选中几张）与相册级（整册）两个入口一致——本机有、云端没有的图**先把本机这份传上云**（`CloudMediaUploadCore.uploadMediaItem`，`ifMatch=null` 以本地为准覆盖），**传成功才删本地**；上传失败的本地文件**必须保留**（红线：本地删了云端又没有=永久丢失）。此前是弹"尚未上传到云端…已取消"，现已改为静默补传后再释放。上传期 `showIndeterminate("正在上传 N 张后释放…")`。
+  - 判"云端是否已有"用 `MediaCloudActions.partitionReleasable`（三依据：图自带 remoteId / 名字命中云端清单 / 落点表）；**本地扫描的图 remoteId 恒为 null**（`MediaManager` 不设），且**接入上传只登记 cloudId 标签槽、不回填 remoteId/落点**，故清单没刷新或名字对不上就会误判"未上传"——这正是此前误弹提示的根因。
+  - 新上传的 remoteId 走 `partitionsAfterUpload` 并入可释放集；顺序红线不变：**先算 remoteIdsToClear → linkBeforeRelease（登记 cloudId 槽）→ 删文件 → 清落点**。
+  - **验证**：`MediaCloudActions: 释放空间：… 本地删除=N 先上传=M 保留上传失败=0`；探针 `CloudSyncProbe --es mode releaseGuard` 应 PASS=true（云端补传齐、本地全清）。
+- **立即同步 / 后台 15 分钟同步 = 同一套媒体逻辑**：设置页「立即同步」(`CloudMediaOrchestrator.refreshCloudMedia` → `MediaSyncReconciler.runOnce`) 与后台 `OneDriveSyncWorker`（先 `MediaCloudInventory.refresh` 再 `runOnce`）都跑双向 reconcile——**上传已接入相册的本地新增图、按 PINNED/autoDownload 下拉云端独有图**。不自动接入/上传"从没接入过云端"的本地相册（安全边界）。
+  - **验证（本机实测）**：PINNED 相册云端新丢 2 张后跑 reconcile，日志 `相册[X] pinned=true … plan: 上传0 下载2 (autoDL=true)` + `双向 reconcile：上传 2，下载 2` → 主链路正常。
+- **进度条（设置页可见的媒体活动）**：`MediaActivityTracker`（`sync/media/`）汇总接入/下载/同步/固定/释放前上传的进行中进度，设置页「云端同步」区在配置同步进度之外，额外显示"正在{上传/下载/同步/…}媒体：X/Y"。这是**状态指示器**（进度条），不是第二条提示条（唯一提示条仍是 `AppMessageBus`）。
 - **标签关联**：给云图打标签会**先静默下载**再打（合成 uri 算不出内容哈希）。把 `yumocloud://<id>` 写进标签身份卡 cloudId 槽的时机只有两个、且**都零哈希**（不解码、不算内容哈希）：**接入上传成功后**（批量写，remoteId 为上传返回值）、**释放空间删文件前**（remoteId 由落点表反查）。**下载/固定不写**（文件在本地靠路径命中，不需要 cloudId）。**释放空间后标签不丢**靠的就是这个槽。存量无 cloudId 的云图在过滤时归入**疑似分区**（"疑似 N 张，下载后可确认"），不影响正式结果。
 - **聚合视图**：`所有` 相册与标签虚拟相册均含云图（计数与封面一并纳入）。
 - **隔离**：Debug 根 `YuMoBox_Debug` / 正式 `YuMoBox`，云端目录同名、互不相通（同 `cloud_sync_debug.md`）。
