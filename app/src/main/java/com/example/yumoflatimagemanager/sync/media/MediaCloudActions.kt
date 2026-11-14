@@ -44,7 +44,47 @@ class MediaCloudActions(
         /** 固定到本机：该相册自动下载云端内容并保持同步。 */
         const val STATE_PINNED = "PINNED"
         private const val TAG = "MediaCloudActions"
+
+        /** 释放判定的结果：可删（云端确认有）与需保留（本机有但没上云）。 */
+        data class ReleasePartition(val releasable: List<ImageItem>, val notUploaded: List<ImageItem>)
+
+        /**
+         * 把待释放的本地图分成"可删"与"必须保留"。
+         *
+         * **红线（真机数据丢失风险）**：释放空间 = 删本地、云端保留。若这张图**根本没上云**
+         * （接入传一半、或单张上传失败），删了就本地云端都没有 → 永久丢失。故只删"确认云端有"的：
+         * - 图自带 `remoteId`（已下载/已登记云端身份），或
+         * - 名字命中云端相册清单 `remoteByName`（attach 上传成功的图在这里），或
+         * - 命中落点表 `keyToRemote`（曾下载过的图）。
+         * 其余（本机有但云端无）一律**保留**。纯函数，便于单测与变异测试。
+         */
+        fun partitionReleasable(
+            locals: List<ImageItem>,
+            remoteByName: Set<String>,
+            keyToRemote: Map<String, String>,
+            pathKeyOf: (String) -> String
+        ): ReleasePartition {
+            val releasable = ArrayList<ImageItem>()
+            val notUploaded = ArrayList<ImageItem>()
+            for (img in locals) {
+                val onCloud = img.remoteId != null ||
+                    (img.name != null && img.name in remoteByName) ||
+                    pathKeyOf(img.uri.toString()) in keyToRemote
+                if (onCloud) releasable.add(img) else notUploaded.add(img)
+            }
+            return ReleasePartition(releasable, notUploaded)
+        }
     }
+
+    /**
+     * 取某相册的云端文件名集合（用于释放前核对"这张图确实上云了"）。无云端目录返回空集。
+     * 相册用 `album.name` 匹配云端缓存的相册名（与意图键同口径）。
+     */
+    private fun cloudNamesOf(albumName: String): Set<String> =
+        ConfigManager.readMediaSyncState().albums.values
+            .firstOrNull { it.name == albumName }
+            ?.images?.mapNotNull { it.name }?.toSet()
+            ?: emptySet()
 
     /**
      * 释放空间（**图片级**）：删除选中图片的本地文件、云端保留。
@@ -52,6 +92,8 @@ class MediaCloudActions(
      * 与相册级 [releaseSpace] 的区别：**不写相册级 RELEASED**——那是"整册不回拉"的意图；
      * 单张释放只是腾空间，之后再打开该图应能重新下载。故只清 `downloadedIds/downloadedLocations`
      * （否则刷新清单会当作"本地已有"跳过，图片既不本地也不云而彻底消失）。
+     *
+     * **红线**：只删"确认已上云"的图；本机有但没上传的保留（见 [partitionReleasable]）。
      */
     fun releaseImages(images: List<ImageItem>, onDone: () -> Unit) {
         val locals = images.filterNot { it.isCloudOnly }
@@ -67,16 +109,36 @@ class MediaCloudActions(
             val state = ConfigManager.readMediaSyncState()
             val keyToRemote = state.downloadedLocations.entries
                 .associate { (rid, loc) -> CloudTagLinker.pathKeyOf(context, loc) to rid }
-            val remoteIdsToClear = locals.mapNotNull { img ->
+
+            // **只删"确认已上云"的图**（同 releaseSpace 红线）。选中图可能跨多个相册，
+            // 故按 image.albumId（=本地相册名）逐张取该相册的云端文件名集合来核对。
+            val cloudNamesByAlbum = state.albums.values
+                .associate { it.name to (it.images.mapNotNull { im -> im.name }.toSet()) }
+            val releasable = ArrayList<ImageItem>()
+            val notUploaded = ArrayList<ImageItem>()
+            for (img in locals) {
+                val onCloud = img.remoteId != null ||
+                    (img.name != null && img.name in (cloudNamesByAlbum[img.albumId] ?: emptySet())) ||
+                    CloudTagLinker.pathKeyOf(context, img.uri.toString()) in keyToRemote
+                if (onCloud) releasable.add(img) else notUploaded.add(img)
+            }
+            if (releasable.isEmpty()) {
+                withContext(Dispatchers.Main) {
+                    AppMessageBus.show("所选图片尚未上传到云端，释放会丢数据，已取消")
+                    onDone()
+                }
+                return@launch
+            }
+            val remoteIdsToClear = releasable.mapNotNull { img ->
                 img.remoteId ?: keyToRemote[CloudTagLinker.pathKeyOf(context, img.uri.toString())]
             }.toSet()
 
             // **删文件前**登记 cloudId 槽：本地文件还在（最后时机）。文件删掉后内容哈希算不出、
             // 落点表也即将被清，就再也补不上。零哈希——remoteId 已由上一行反查得到。
-            linkBeforeRelease(locals, keyToRemote)
+            linkBeforeRelease(releasable, keyToRemote)
 
             var deleted = 0
-            for (img in locals) {
+            for (img in releasable) {
                 if (deleteLocal(img)) deleted++
             }
 
@@ -87,14 +149,18 @@ class MediaCloudActions(
                     st.downloadedLocations.remove(it)
                 }
             }
+            val skipped = notUploaded.size
             withContext(Dispatchers.Main) {
                 // 同 releaseSpace：立即从内存摘掉刚释放的图，避免 applyCached 的 localKeys
                 // 仍认为本地有而过滤掉云占位（释放后图片暂时消失、需手动刷新）。
-                mediaContentManager.removeImages(locals.map { it.id }.toSet())
-                AppMessageBus.show("已释放 $deleted 张图片的本地文件（云端保留）")
+                mediaContentManager.removeImages(releasable.map { it.id }.toSet())
+                AppMessageBus.show(
+                    "已释放 $deleted 张图片的本地文件（云端保留）" +
+                        if (skipped > 0) "；$skipped 张未上传云端，已保留" else ""
+                )
                 onDone()
             }
-            Log.i(TAG, "释放图片级：本地删除=$deleted 清理云占位记录=${remoteIdsToClear.size}")
+            Log.i(TAG, "释放图片级：本地删除=$deleted 保留未上传=$skipped 清理云占位记录=${remoteIdsToClear.size}")
         }
     }
 
@@ -113,15 +179,30 @@ class MediaCloudActions(
             val state = ConfigManager.readMediaSyncState()
             val keyToRemote = state.downloadedLocations.entries
                 .associate { (rid, loc) -> CloudTagLinker.pathKeyOf(context, loc) to rid }
-            val remoteIdsToClear = locals.mapNotNull { img ->
+
+            // **只删"确认已上云"的图**：接入传一半时，未上传的本地图不能删（否则本地云端都没有=永久丢失）。
+            val remoteByName = cloudNamesOf(album.name)
+            val part = partitionReleasable(
+                locals, remoteByName, keyToRemote,
+                pathKeyOf = { CloudTagLinker.pathKeyOf(context, it) }
+            )
+            val releasable = part.releasable
+            if (releasable.isEmpty()) {
+                withContext(Dispatchers.Main) {
+                    AppMessageBus.show("该相册的图片尚未上传到云端，释放会丢数据，已取消")
+                    onDone()
+                }
+                return@launch
+            }
+            val remoteIdsToClear = releasable.mapNotNull { img ->
                 img.remoteId ?: keyToRemote[CloudTagLinker.pathKeyOf(context, img.uri.toString())]
             }.toSet()
 
             // 同 releaseImages：**删文件前**登记 cloudId 槽（零哈希），文件删后无法再补。
-            linkBeforeRelease(locals, keyToRemote)
+            linkBeforeRelease(releasable, keyToRemote)
 
             var deleted = 0
-            for (img in locals) {
+            for (img in releasable) {
                 if (deleteLocal(img)) deleted++
             }
 
@@ -134,15 +215,20 @@ class MediaCloudActions(
                 st.localCloudState[album.name] = STATE_RELEASED
             }
 
+            val skipped = part.notUploaded.size
             withContext(Dispatchers.Main) {
                 // **立即从内存移除刚释放的图**：删文件走的是 File/ContentResolver.delete，不触发
                 // MediaStore 重扫，allImages 仍是旧快照；若不摘掉，applyCached 的 localKeys 会继续
                 // 认为"本地还有"而过滤掉云占位 → 释放后相册暂时空/消失，得手动刷新才回来（真机反馈）。
-                mediaContentManager.removeImages(locals.map { it.id }.toSet())
-                AppMessageBus.show("已释放 $deleted 个本地文件（云端保留）")
+                // 只摘**真删掉**的那些，未上传的仍留在本地、不该摘。
+                mediaContentManager.removeImages(releasable.map { it.id }.toSet())
+                AppMessageBus.show(
+                    "已释放 $deleted 个本地文件（云端保留）" +
+                        if (skipped > 0) "；$skipped 张未上传云端，已保留" else ""
+                )
                 onDone()
             }
-            Log.i(TAG, "释放空间：相册=${album.name} 本地删除=$deleted 清理记录=${remoteIdsToClear.size}")
+            Log.i(TAG, "释放空间：相册=${album.name} 本地删除=$deleted 保留未上传=$skipped")
         }
     }
 

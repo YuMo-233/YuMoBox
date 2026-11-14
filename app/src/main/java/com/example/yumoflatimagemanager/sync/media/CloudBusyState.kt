@@ -39,6 +39,26 @@ data class BusyUi(
 fun albumKeyOf(album: Album): String = album.name
 
 /**
+ * 该相册**能否接入云端**（纯函数，UI 与编排共用）：
+ * - 主要相册（所有/视频）不可接入；
+ * - 纯云相册（本机无本地目录）不可接入——它已经在云端了；
+ * - 系统虚拟相册（相机/截图/录屏）不可接入（阶段二 P0 规格：按目录名收口）。
+ *
+ * 存在理由：此前"接入云端"按钮对主相册也亮着，点了才弹提示（真机反馈：应该直接变灰）。
+ */
+fun isAttachable(album: Album): Boolean =
+    album.type != com.example.yumoflatimagemanager.data.AlbumType.MAIN &&
+        !album.isCloudOnly &&
+        !com.example.yumoflatimagemanager.media.AlbumProjection.isSystemVirtualAlbum(album.name)
+
+/**
+ * 选中相册集合中**至少有一个**可接入 → 接入按钮可点。
+ * 空集返回 false（没有可接入对象）。
+ * 多选时混入主相册不阻挡：只要有自定义相册能接入即可点（真机确认口径）。
+ */
+fun hasAttachable(albums: Collection<Album>): Boolean = albums.any { isAttachable(it) }
+
+/**
  * 选中相册的接入忙态。
  * @param progress 正在接入的相册 key → 进度
  * @param selectedKeys 当前选中相册的 key 集合

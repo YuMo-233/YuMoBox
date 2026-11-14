@@ -415,11 +415,10 @@ class CloudMediaOrchestrator(
     /** 把选中的本地相册接入云端：上传其全部图片，完成后刷新云相册清单。 */
     fun attachSelectedAlbumsToCloud() {
         val all = selectedAlbumsProvider()
-        val selected = all
-            .filterNot { it.type == AlbumType.MAIN }
-            .filterNot { it.isCloudOnly }
-            // 系统虚拟相册（相机/截图/录屏）不参与接入（按目录名收口，阶段二 P0 规格）
-            .filterNot { com.example.yumoflatimagemanager.media.AlbumProjection.isSystemVirtualAlbum(it.name) }
+        // 可接入判定统一走 isAttachable（与 UI 置灰口径同一处）。
+        val selected = all.filter {
+            com.example.yumoflatimagemanager.sync.media.isAttachable(it)
+        }
         android.util.Log.i(
             "CloudMediaOrchestrator",
             "接入云端：选中 ${all.size} 个，可接入 ${selected.size} 个"

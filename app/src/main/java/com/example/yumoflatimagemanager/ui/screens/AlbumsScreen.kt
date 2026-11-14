@@ -361,6 +361,7 @@ fun AlbumsScreen(
                             attachProgress,
                             selectedAlbums.map { com.example.yumoflatimagemanager.sync.media.albumKeyOf(it) }
                         )
+                        val hasAttachable = com.example.yumoflatimagemanager.sync.media.hasAttachable(selectedAlbums)
                         // 未完成接入（被杀/取消后遗留）：按钮显示"继续接入 X/Y"。
                         val pendingAttach by viewModel.cloudPendingAttach.collectAsState()
                         val pendingUi = com.example.yumoflatimagemanager.sync.media.pendingAttachUiFor(
@@ -422,7 +423,9 @@ fun AlbumsScreen(
                                     icon = Icons.Filled.CloudUpload,
                                     label = "接入云端",
                                     compact = true,
-                                    enabled = attachUi.enabled,
+                                    // 主相册/纯云/系统虚拟相册不可接入 → 变灰禁用（真机反馈：原来亮着点了才提示）。
+                                    // 多选时混入主相册不阻挡：只要有任意一个可接入就保持可点。
+                                    enabled = attachUi.enabled && hasAttachable,
                                     onClick = {
                                         moreExpanded.value = false
                                         viewModel.attachSelectedAlbumsToCloud()

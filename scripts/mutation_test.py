@@ -426,6 +426,32 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "release_only_uploaded": {
+        "source": f"{PKG}/sync/media/MediaCloudActions.kt",
+        "test_class": "*ReleaseAndAttachGuardTest*",
+        "description": "释放只删已上云的图（未上传的保留，防本地云端都没有=永久丢失）",
+        "mutations": [
+            # 释放不再校验"已上云"→ 未上传的图也被删
+            ("                if (onCloud) releasable.add(img) else notUploaded.add(img)\n            }\n            return ReleasePartition(releasable, notUploaded)",
+             "                releasable.add(img)\n            }\n            return ReleasePartition(releasable, notUploaded)",
+             "释放不校验已上云 → 应被『未上传的图绝不可释放（保命）』抓住"),
+        ],
+        "auto": False,
+    },
+    "attach_guard": {
+        "source": f"{PKG}/sync/media/CloudBusyState.kt",
+        "test_class": "*ReleaseAndAttachGuardTest*",
+        "description": "接入可点性：主相册/纯云/系统虚拟相册不可接入（按钮置灰）",
+        "mutations": [
+            ("    album.type != com.example.yumoflatimagemanager.data.AlbumType.MAIN &&\n        !album.isCloudOnly &&",
+             "    true &&\n        !album.isCloudOnly &&",
+             "主相册也算可接入 → 应被『主相册不可接入』抓住"),
+            ("    album.type != com.example.yumoflatimagemanager.data.AlbumType.MAIN &&\n        !album.isCloudOnly &&\n        !com.example.yumoflatimagemanager.media.AlbumProjection.isSystemVirtualAlbum(album.name)",
+             "    true",
+             "任何相册都可接入 → 应被『系统虚拟相册不可接入』抓住"),
+        ],
+        "auto": False,
+    },
     "app_notice_bus": {
         "source": f"{PKG}/ui/components/AppMessageBus.kt",
         "test_class": "*AppMessageBusTest*",

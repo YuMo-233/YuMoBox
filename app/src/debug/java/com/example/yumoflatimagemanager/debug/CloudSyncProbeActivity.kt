@@ -80,6 +80,7 @@ class CloudSyncProbeActivity : Activity() {
                     "deleteViaOps" -> deleteViaOps()
                     "prepLocalAlbum" -> prepLocalAlbum()
                     "fixVerify" -> fixVerify()
+                    "releaseGuard" -> releaseGuardProbe()
                     "attachCancelTest" -> attachCancelTest()
                     "attachResumeTest" -> attachResumeTest()
                     "accountShard" -> accountShardProbe()
@@ -557,6 +558,68 @@ class CloudSyncProbeActivity : Activity() {
     private fun md5(f: java.io.File): String =
         java.security.MessageDigest.getInstance("MD5").digest(f.readBytes())
             .joinToString("") { "%02x".format(it) }
+
+    /**
+     * 释放空间的数据安全红线验收：本地造 3 张、云端只上传 1 张（模拟"接入传一半/部分失败"），
+     * 跑真实 `releaseSpace` → 断言**未上传的 2 张仍在本地**（否则本地云端都没有=永久丢失）。
+     * 跑完清理本地目录与云端相册。
+     */
+    private suspend fun releaseGuardProbe() {
+        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
+            Log.e(TAG, "[RESULT] releaseGuard=FAIL 未登录"); return
+        }
+        val album = "ReleaseGuard"
+        val root = SyncRoot.ROOT_NAME
+        val locals = makeLocalImages(album, 3)
+        // 云端只传第 0 张
+        GraphClientManager.ensureFolder(token, "", root)
+        GraphClientManager.ensureFolder(token, root, "album")
+        GraphClientManager.ensureFolder(token, "$root/album", album)
+        val f0 = java.io.File(locals[0].uri.path!!)
+        val up = GraphClientManager.uploadSmallFile(token, "$root/album/$album/${locals[0].name}", f0.readBytes())
+        val uploadedOk = up is GraphResult.Ok
+        // 刷新云清单，让 releaseSpace 能按云相册名读到"已上云文件名"（只含第 0 张）
+        val mcm = com.example.yumoflatimagemanager.media.MediaContentManager(this)
+        mcm.loadAllMedia()
+        com.example.yumoflatimagemanager.sync.media.MediaCloudInventory.refresh(this)
+        // 记录云端文件名集合
+        val cloudNames = com.example.yumoflatimagemanager.data.ConfigManager.readMediaSyncState()
+            .albums.values.firstOrNull { it.name == album }?.images?.mapNotNull { it.name }?.toSet() ?: emptySet()
+
+        // 跑真实释放
+        val repo = com.example.yumoflatimagemanager.data.repo.FileTagRepositoryImpl(
+            com.example.yumoflatimagemanager.data.local.AppDatabase.get(this).tagDao(), this
+        )
+        val actions = com.example.yumoflatimagemanager.sync.media.MediaCloudActions(
+            this, CoroutineScope(SupervisorJob() + Dispatchers.IO), mcm, repo
+        )
+        val done = java.util.concurrent.CountDownLatch(1)
+        actions.releaseSpace(
+            com.example.yumoflatimagemanager.data.Album(
+                id = album, name = album, coverImage = 0, count = 3,
+                type = com.example.yumoflatimagemanager.data.AlbumType.CUSTOM
+            ),
+            locals
+        ) { done.countDown() }
+        done.await(15, java.util.concurrent.TimeUnit.SECONDS)
+        kotlinx.coroutines.delay(1500) // 等释放协程收尾
+
+        val dir = java.io.File(
+            com.example.yumoflatimagemanager.media.FileOperationManager.getAlbumPhysicalPath(this, album, false)
+        )
+        val remaining = dir.listFiles()?.map { it.name }?.toSet() ?: emptySet()
+        val notUploadedNames = locals.drop(1).mapNotNull { it.name }.toSet()
+        val keptUnuploaded = notUploadedNames.all { it in remaining }
+        val deletedUploaded = locals[0].name !in remaining
+        Log.i(TAG, "[RESULT] releaseGuard uploadedOk=$uploadedOk cloudNames=$cloudNames remaining=$remaining")
+        Log.i(TAG, "[STAGE] releaseGuard 未上传的2张保留=$keptUnuploaded 已上传的第0张已删=$deletedUploaded")
+        Log.i(TAG, "[RESULT] releaseGuard PASS=${uploadedOk && keptUnuploaded && deletedUploaded}")
+
+        // 清理
+        GraphClientManager.deleteItem(token, listByName(token, "$root/album", album) ?: "")
+        dir.listFiles()?.forEach { it.delete() }
+        dir.delete()
+    }
 
     /** 造 N 张本地图（album 目录下），返回 ImageItem 列表（用于上传）。 */
     private fun makeLocalImages(album: String, n: Int): MutableList<com.example.yumoflatimagemanager.data.ImageItem> {

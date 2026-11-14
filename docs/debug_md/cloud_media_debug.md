@@ -347,3 +347,23 @@ attachResumeTest   # reconcile 不补传→按钮判据→手动 attachAlbums �
 
 **未做**：固定/释放/立即同步只补了即时 `notify` 文案，未逐个做点击级截图回归（均为同一 `AppMessageBus` 通道）。
 
+### 3.12 释放空间数据安全 + 主相册接入置灰（2026-11-14）
+
+**问题①（数据丢失风险）**：`releaseSpace`/`releaseImages` 删本地文件前**不校验"这张图是否已上云"**，无条件删全部本地图。接入传一半时，未上传的图云端没有、本地被删 → **永久丢失**。子代理核查确认（`MediaCloudActions.kt` 删除循环原为 `for (img in locals) deleteLocal(img)`）。
+
+**修复**：新增纯函数 `MediaCloudActions.partitionReleasable`——只把"确认已上云"的判为可删（云端相册清单同名 ∪ 图自带 remoteId ∪ 落点表），未上传的保留并提示"X 张未上传云端，已保留"。相册级/图片级两个入口都改用它。
+
+**验收探针 `releaseGuard`**（debug-only）：
+```
+adb shell am start -n <debug pkg>/<debug pkg>.debug.CloudSyncProbeActivity --es mode releaseGuard
+adb logcat -d -s CloudSyncProbe | grep releaseGuard
+```
+本地造 3 张、云端只传 1 张 → 跑真实 `releaseSpace` → **2026-11-14 emulator-5554 实测**：
+`cloudNames=[ac_0.png] remaining=[ac_1.png, ac_2.png]`、未上传 2 张保留=true、已上传第 0 张已删=true、`PASS=true`。
+
+**问题②**：主相册（所有/视频）选中的"接入云端"按钮**亮着能点**，点了才弹提示（应直接变灰）。
+**修复**：新增纯函数 `isAttachable`/`hasAttachable`（非 MAIN、非纯云、非系统虚拟相册），UI 与编排共用同一口径；全不可接入时按钮 `enabled=false`；混选时有一个可接入即保持可点。实测：选中"所有"→按钮节点 `clickable=true enabled=false`（置灰）。
+
+**单测/变异**：`ReleaseAndAttachGuardTest`（11 例，Robolectric，`Uri` 需 mock）；变异 target `release_only_uploaded` / `attach_guard` 均 100%。
+
+
