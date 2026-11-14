@@ -938,20 +938,24 @@ private fun CloudSyncSection(viewModel: MainViewModel) {
         }
 
         // 云媒体活动进度（接入/固定/下载/同步/释放前上传）——只要确实在跟 OneDrive 传数据就显示。
-        mediaActivity?.let { act ->
+        // 异类分行（下载 + 同步各自一条，不串味）；同类已在 tracker 内相加成一条。
+        if (mediaActivity.isNotEmpty()) {
             Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "正在${act.label}媒体：${act.done}/${act.total}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            val p = act.progress
-            if (p != null) {
-                LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
-            } else {
-                // 总量未知（如双向同步）：画不定长进度条。
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            mediaActivity.forEach { act ->
+                Text(
+                    text = "正在${act.label}媒体：${act.done}/${act.total}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                val p = act.progress
+                if (p != null) {
+                    LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                } else {
+                    // 总量未知（如双向同步）：画不定长进度条。
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                Spacer(modifier = Modifier.height(6.dp))
             }
         }
 

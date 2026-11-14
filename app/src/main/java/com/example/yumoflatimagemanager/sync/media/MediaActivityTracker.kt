@@ -14,8 +14,9 @@ import kotlinx.coroutines.flow.StateFlow
  * 这是**状态指示器**（进度条），不是第二条提示条。进行中的即时反馈仍走 AppMessageBus；
  * 本对象只负责"给进度条供数"。
  *
- * 并发：多路操作可同时进行（如同一轮 reconcile 的若干相册）。按 [Op.id] 分别登记，
- * 对外给出**汇总**（总 done / 总 total）。空 = 空闲（UI 隐藏媒体进度）。
+ * 并发：多路操作可同时进行（如同一轮 reconcile 的若干相册、后台同步与手点下载撞一起）。
+ * 对外按**活动类型分组**输出：**同类多路相加**（同时接入 3 个相册 → 一条"接入 x/y"）、
+ * **异类各占一条**（下载 + 同步 → 两行，不串味）。空列表 = 空闲（UI 隐藏媒体进度）。
  */
 object MediaActivityTracker {
 
@@ -30,19 +31,20 @@ object MediaActivityTracker {
     }
 
     /** 一路进行中的操作。 */
-    private data class Op(val kind: Kind, val done: Int, val total: Int)
+    internal data class Op(val kind: Kind, val done: Int, val total: Int)
 
-    /** 对外汇总：一次性给进度条用的快照。 */
-    data class MediaActivity(val label: String, val done: Int, val total: Int) {
+    /** 对外汇总（按类型分组后的一条）：一次性给进度条用的快照。 */
+    data class MediaActivity(val kind: Kind, val done: Int, val total: Int) {
+        val label: String get() = kind.label
         /** 进度 0f..1f；total 未知（0）时返回 null（UI 画不定长）。 */
         val progress: Float? get() = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else null
     }
 
     private val _ops = MutableStateFlow<Map<String, Op>>(emptyMap())
-    private val _activity = MutableStateFlow<MediaActivity?>(null)
+    private val _activity = MutableStateFlow<List<MediaActivity>>(emptyList())
 
-    /** 当前媒体活动汇总（null = 无进行中的云媒体操作）。 */
-    val activity: StateFlow<MediaActivity?> = _activity
+    /** 当前媒体活动汇总（按类型分组；空列表 = 无进行中的云媒体操作）。 */
+    val activity: StateFlow<List<MediaActivity>> = _activity
 
     /** 开始一路活动。[id] 由调用方保证唯一（如同一批下载用同一个 id）。 */
     fun begin(id: String, kind: Kind, total: Int) {
@@ -71,16 +73,23 @@ object MediaActivityTracker {
     }
 
     private fun publish() {
-        val ops = _ops.value
-        _activity.value = if (ops.isEmpty()) {
-            null
-        } else {
-            // 多路并发取汇总：总量相加，标签取第一路（同一时刻多为同类操作）。
-            MediaActivity(
-                label = ops.values.first().kind.label,
-                done = ops.values.sumOf { it.done },
-                total = ops.values.sumOf { it.total }
-            )
+        _activity.value = groupActivities(_ops.value.values.toList())
+    }
+
+    /**
+     * 纯函数：把多路进行中的操作按 [Kind] 分组——
+     * **同类相加**（同时接入 3 个相册 → 一条合计 `done`/`total`），**异类各占一条**（下载与同步分行、不串味）。
+     * 输出顺序按 [Kind] 声明序，保证列表渲染稳定不抖动。空输入 → 空列表。
+     *
+     * 抽成纯函数便于单测/变异测试（合并口径易被改错：把异类也合并会串味，把同类拆开会刷屏）。
+     */
+    internal fun groupActivities(ops: List<Op>): List<MediaActivity> {
+        if (ops.isEmpty()) return emptyList()
+        val byKind = LinkedHashMap<Kind, Pair<Int, Int>>()
+        for (op in ops) {
+            val (d, t) = byKind[op.kind] ?: (0 to 0)
+            byKind[op.kind] = (d + op.done) to (t + op.total)
         }
+        return Kind.entries.mapNotNull { k -> byKind[k]?.let { (d, t) -> MediaActivity(k, d, t) } }
     }
 }

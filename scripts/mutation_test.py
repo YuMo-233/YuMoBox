@@ -493,6 +493,26 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "media_activity_group": {
+        "source": f"{PKG}/sync/media/MediaActivityTracker.kt",
+        "test_class": "*MediaActivityTrackerTest*",
+        "description": "媒体活动分组：同类相加、异类分行（异类不相加→不串味）",
+        "mutations": [
+            # 异类也相加成一条（丢失分支）→ 应被『异类各占一条 不合并』抓住
+            ("            val (d, t) = byKind[op.kind] ?: (0 to 0)\n            byKind[op.kind] = (d + op.done) to (t + op.total)",
+             "            byKind[op.kind] = op.done to op.total",
+             "同类不相加（后者覆盖前者）→ 应被『同类多路相加成一条』抓住"),
+            # 不再按 Kind 顺序输出（用输入序）→ 应被『输出按 Kind 声明序 稳定不抖动』抓住
+            ("        return Kind.entries.mapNotNull { k -> byKind[k]?.let { (d, t) -> MediaActivity(k, d, t) } }",
+             "        return byKind.entries.map { (k, v) -> MediaActivity(k, v.first, v.second) }",
+             "不按 Kind 声明序输出 → 应被『输出按 Kind 声明序 稳定不抖动』抓住"),
+            # total 为 0 时也算进度（除零/假进度）→ 应被『进度 total 未知时为 null』抓住
+            ("        val progress: Float? get() = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else null",
+             "        val progress: Float? get() = (done.toFloat() / total).coerceIn(0f, 1f)",
+             "total 未知也硬算进度 → 应被『进度 total 未知时为 null』抓住"),
+        ],
+        "auto": False,
+    },
     "release_only_uploaded": {
         "source": f"{PKG}/sync/media/MediaCloudActions.kt",
         "test_class": "*ReleaseAndAttachGuardTest*",
