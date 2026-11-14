@@ -132,6 +132,21 @@ data class RenameItemRequest(
     @Json(name = "name") val name: String
 )
 
+/**
+ * PATCH 移动（改父目录）的请求体：`{ "parentReference": { "id": "<目标目录 id>" } }`。
+ * 可选带 `name` 以在目标目录重名时改名（同名冲突时 move 会 409）。
+ */
+@JsonClass(generateAdapter = true)
+data class MoveItemRequest(
+    @Json(name = "parentReference") val parentReference: MoveParentReference,
+    @Json(name = "name") val name: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class MoveParentReference(
+    @Json(name = "id") val id: String
+)
+
 /** 子项列表响应，带分页链接与 delta 续链。 */
 @JsonClass(generateAdapter = true)
 data class DriveChildrenDto(

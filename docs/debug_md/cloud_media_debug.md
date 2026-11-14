@@ -33,6 +33,12 @@
 - 云端组织：`{ROOT}/album/{相册名}/`；`album/` 下的目录**即已接入的相册**，主页自动显示（本地相册 ∪ 云端 `album/` 目录）。
 - **全功能（P0-P3）**：只读显示、按需下载 + 保序写回、接入上传、释放空间（云端保留）、固定到本机、删除云端备份、周期 reconcile、云端视频在线流播。
 - **未下载云图**：分享/复制/移动/删除/加水印/改时间等依赖本地文件的操作会**先下载再走原流程**（`MediaCloudDownloader.ensureLocal`）；失败则剔除并提示，不会崩、不会静默出错。
+- **移动 = 真移动（源相册含云端一起变少）**：想两边都留用「复制」。移动的云端侧由 `CloudMediaMover.applyCloudSideAfterMove` 收尾，分三档：
+  - 目标=**纯云相册** → 只云端 `GraphClientManager.moveItem`（源云目录→目标云目录），**不下载不落本地**；源是纯本地图则移到 `Pictures/<目标名>`，靠 reconcile 上传。
+  - 目标=**已接入云端的本地相册** → 本地搬 + 云端 move 到目标云目录。
+  - 目标=**普通本地相册（未接入云）** → 本地搬 + **删除源云端文件**（进 OneDrive 回收站）——跨设备源云相册也少这张。
+  - **坑（已修，真机 ANR）**：早期 `CopyMoveOperations.resolveLocal` 用 `runBlocking` 在**主线程**等 `ensureLocal`；而 `ensureLocal` 内部要 `withContext(Dispatchers.Main){ removeCloudImage }`，主线程被 runBlocking 占住 → 那个派发永不执行 → 死锁 → ANR → 被杀。现改为下载在 IO 协程里挂起执行，主线程只做快照与乐观 UI。下载期 `showIndeterminate("正在下载云图…")`。
+  - **坑（已修，云相册变空）**：下载会写 `downloadedIds`/落点并被 `MediaCloudRepository` 过滤掉云占位；若移动只把本地文件搬走、不清该账，源相册会「本地没有+占位被过滤」= 空。移动的云端收尾必须对成功的 remoteId 清 `downloadedIds`/落点并刷新清单。
 - 排序：云图按云端 `fileSystemInfo.createdDateTime`（上传时写入的**拍摄时间**）排序，不是上传时间。下载回本地后会经 EXIF/mtime 写回保序。
 - **标签关联**：给云图打标签会**先静默下载**再打（合成 uri 算不出内容哈希）。把 `yumocloud://<id>` 写进标签身份卡 cloudId 槽的时机只有两个、且**都零哈希**（不解码、不算内容哈希）：**接入上传成功后**（批量写，remoteId 为上传返回值）、**释放空间删文件前**（remoteId 由落点表反查）。**下载/固定不写**（文件在本地靠路径命中，不需要 cloudId）。**释放空间后标签不丢**靠的就是这个槽。存量无 cloudId 的云图在过滤时归入**疑似分区**（"疑似 N 张，下载后可确认"），不影响正式结果。
 - **聚合视图**：`所有` 相册与标签虚拟相册均含云图（计数与封面一并纳入）。

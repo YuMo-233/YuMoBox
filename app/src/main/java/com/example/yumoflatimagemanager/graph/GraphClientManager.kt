@@ -45,6 +45,7 @@ object GraphClientManager {
     private val driveChildrenAdapter by lazy { graphMoshi.adapter(DriveChildrenDto::class.java) }
     private val createFolderAdapter by lazy { graphMoshi.adapter(CreateFolderRequest::class.java) }
     private val patchItemAdapter by lazy { graphMoshi.adapter(PatchItemRequest::class.java) }
+    private val moveItemAdapter by lazy { graphMoshi.adapter(MoveItemRequest::class.java) }
 
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private val OCTET_MEDIA = "application/octet-stream".toMediaType()
@@ -179,6 +180,80 @@ object GraphClientManager {
             } catch (e: Exception) {
                 GraphResult.Err(0, "建目录网络异常: ${e.message}", true)
             }
+        }
+
+    /**
+     * 移动云端条目到另一个目录（PATCH driveItem 的 `parentReference.id`，**保留 id 与内容**）。
+     *
+     * 用于"纯云相册/已接入相册之间真移动照片"：源相册不再有该文件、目标相册有了——
+     * 与"下载副本+删源"相比不消耗流量、不重算哈希、eTag 可续用。
+     *
+     * 409 常见于目标目录已有同名文件；此时可带 [newName] 重试改名落位（上层按需处理）。
+     *
+     * @param targetFolderId 目标目录的 driveItem id（用 [ensureChildFolderId] 按名解析/创建）。
+     * @param newName 目标目录重名时用的新文件名；null = 保持原名（重名由服务端返回 409）。
+     */
+    suspend fun moveItem(
+        token: String,
+        id: String,
+        targetFolderId: String,
+        newName: String? = null
+    ): GraphResult<DriveItemDto> = withContext(Dispatchers.IO) {
+        val url = "$GRAPH_API_ENDPOINT/me/drive/items/$id"
+        val body = moveItemAdapter
+            .toJson(MoveItemRequest(parentReference = MoveParentReference(id = targetFolderId), name = newName))
+            .toRequestBody(JSON_MEDIA)
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("Authorization", "Bearer $token")
+            .patch(body)
+            .build()
+        try {
+            fileHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext GraphResult.Err(
+                        response.code,
+                        "移动云端文件失败 ${response.code}: ${response.message}",
+                        isRetryable(response.code)
+                    )
+                }
+                val raw = response.body?.string()
+                val item = raw?.let { driveItemAdapter.fromJson(it) }
+                    ?: return@withContext GraphResult.Err(0, "移动响应无法解析", false)
+                GraphResult.Ok(item)
+            }
+        } catch (e: Exception) {
+            GraphResult.Err(0, "移动云端文件网络异常: ${e.message}", true)
+        }
+    }
+
+    /**
+     * 取（必要时创建）`{ROOT}/album/{albumName}` 目录的 driveItem id。
+     *
+     * 用于"移动照片到已接入/纯云相册"前解析目标云端目录。先列 `{ROOT}/album` 找同名目录；
+     * 找不到则建一个（`conflictBehavior=fail`，竞态下已存在按 409 处理=视作就绪）再解析一次。
+     *
+     * @return 目录 id；网络/建目录失败返回 null。
+     */
+    suspend fun ensureAlbumFolderId(token: String, albumName: String): String? {
+        val root = com.example.yumoflatimagemanager.utils.SyncRoot.ROOT_NAME
+        // 1) 已存在 → 直接返回
+        findChildFolderId(token, "$root/album", albumName)?.let { return it }
+        // 2) 不存在 → 建（archive 父目录先确保存在）
+        ensureFolder(token, root, "album")
+        val created = ensureFolder(token, "$root/album", albumName)
+        if (created is GraphResult.Err) {
+            // 409 已由 ensureFolder 归一成 Ok；其余失败仍尝试再解析一次（可能被别处并发建好）
+            Log.w(TAG, "建云端相册目录失败 ${created.code}: ${created.message}（尝试再解析）")
+        }
+        return findChildFolderId(token, "$root/album", albumName)
+    }
+
+    /** 列 [parentPath] 找名为 [name] 的子目录（folder != null），返回其 id。 */
+    private suspend fun findChildFolderId(token: String, parentPath: String, name: String): String? =
+        when (val r = listChildren(token, parentPath)) {
+            is GraphResult.Ok -> r.value.firstOrNull { it.name == name && it.folder != null }?.id
+            is GraphResult.Err -> null
         }
 
     /**

@@ -527,6 +527,38 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "cloud_move_resolve": {
+        "source": f"{PKG}/sync/media/CloudMediaMover.kt",
+        "test_class": "*CloudMediaMoverTest*",
+        "description": "移动的云端侧纯逻辑：resolveCloudItems 定位 remoteId / uniqueName 重名落位",
+        "mutations": [
+            # 落点表用错键（不归一 file://）→ 本地项按路径查不到云端
+            ("            ?: keyToRemote[keyOf(img.uri.toString())]",
+             "            ?: keyToRemote[img.uri.toString()]",
+             "落点表用未归一键查询 → 应被『本地项经落点表反查 remoteId』抓住"),
+            # 跳过文件名回退 → 只上传未登记落点的本地图定位不到
+            ("            ?: img.name?.let { remoteByName[it] }",
+             "            ?: null",
+             "去掉文件名回退 → 应被『落点表未命中时回退按文件名查云端清单』抓住"),
+            # 不用自带 remoteId（改回退兜底）→ 优先级错，应被『remoteId 自带优先』抓住
+            ("        val rid = img.remoteId",
+             "        val rid: String? = null",
+             "丢弃自带 remoteId → 应被『remoteId 自带优先于落点表与文件名』抓住"),
+            # 重名不递增（固定 (1)）→ 连续撞名时生成重复名，应被『连续重名递增到空位』抓住
+            ("        var i = 1\n        while (\"$stem ($i)$ext\" in taken) i++",
+             "        var i = 1",
+             "重名序号不递增 → 应被『连续重名递增到空位』抓住"),
+            # 无冲突时也改名 → 应被『无重名时保持原名』抓住
+            ("        if (baseName !in taken) return baseName",
+             "        if (baseName !in taken) return \"$baseName (0)\"",
+             "无冲突也改名 → 应被『无重名时保持原名』抓住"),
+            # 无扩展名处理错（把整串当 stem 之外）→ 应被『无扩展名文件重名加序号』抓住
+            ("        val stem = if (dot > 0) baseName.substring(0, dot) else baseName",
+             "        val stem = baseName",
+             "无扩展名时误带扩展名 → 应被『无扩展名文件重名加序号』抓住"),
+        ],
+        "auto": False,
+    },
 }
 
 

@@ -144,7 +144,9 @@ internal class MainComponents(
         onAddMovingInPlaceImageIds = { ids -> vm._movingInPlaceImageIds = vm._movingInPlaceImageIds + ids },
         onRemoveMovingInPlaceImageIds = { ids -> vm._movingInPlaceImageIds = vm._movingInPlaceImageIds - ids },
         onRefreshMedia = { onDone -> mediaActions.refreshMedia(onDone) },
-        cloudDownloaderProvider = { mediaCloudDownloader }
+        cloudDownloaderProvider = { mediaCloudDownloader },
+        mediaContentManagerProvider = { vm.mediaContentManager },
+        isCloudLinkedProvider = { album -> vm.mediaContentManager.isCloudLinked(album) }
     )
 
     // 删除选中图片（ADR 0022 ⑤3b）
