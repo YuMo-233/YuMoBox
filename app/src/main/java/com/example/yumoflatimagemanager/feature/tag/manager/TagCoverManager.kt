@@ -136,11 +136,9 @@ class TagCoverManager(
             val filtered = allMedia.filter { it.uri.toString() in pathSet }
             val sorted = com.example.yumoflatimagemanager.media.MediaManager.sortImages(filtered, sortConfig)
 
-            // 取第一张非视频图片作为封面
-            for (item in sorted) {
-                if (!item.isVideo) return@withContext item.uri
-            }
-            sorted.firstOrNull()?.uri
+            // 排序后取第一张非视频图片作为封面（首选非视频以走图片加载快路；全视频退首张）。
+            // 选取规则与相册封面共用 CoverPicker，语义单一来源。
+            com.example.yumoflatimagemanager.media.CoverPicker.pickFirstFromSorted(sorted)
         }
     }
 

@@ -461,6 +461,26 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "cover_picker": {
+        "source": f"{PKG}/media/CoverPicker.kt",
+        "test_class": "*CoverPickerTest*",
+        "description": "单图封面选取：优先非视频、全视频退首张、空为空",
+        "mutations": [
+            # 不再跳过视频 → 视频当选封面（相册/标签卡封面变视频占位）
+            ("            if (!item.isVideo) return item\n",
+             "            return item\n",
+             "不再跳过视频 → 应被『优先取第一张非视频』抓住"),
+            # 全视频时不退首张 → 返回 null（封面空白）
+            ("        return sorted.firstOrNull()",
+             "        return null",
+             "全视频不退首张 → 应被『全是视频时退回第一张』抓住"),
+            # sortConfig 非空时也保持原序 → 排序失效
+            ("        val sorted = if (sortConfig != null) MediaManager.sortImages(mediaItems, sortConfig) else mediaItems",
+             "        val sorted = mediaItems",
+             "忽略排序配置 → 应被『给定排序时先排序再取』抓住"),
+        ],
+        "auto": False,
+    },
     "viewer_chrome": {
         "source": f"{PKG}/feature/viewer/ViewerChromePolicy.kt",
         "test_class": "*ViewerChromePolicyTest*",
