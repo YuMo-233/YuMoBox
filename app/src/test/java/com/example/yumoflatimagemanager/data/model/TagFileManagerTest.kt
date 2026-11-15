@@ -1,6 +1,7 @@
 package com.example.yumoflatimagemanager.data.model
 
 import androidx.test.core.app.ApplicationProvider
+import com.example.yumoflatimagemanager.data.DeleteJournal
 import com.example.yumoflatimagemanager.testutil.SingletonResetRule
 import com.example.yumoflatimagemanager.testutil.TempExternalStorageRule
 import com.google.common.truth.Truth.assertThat
@@ -9,6 +10,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.File
 
 /**
  * TagFileManager 文件持久化测试（ADR 0029）。
@@ -230,5 +232,34 @@ class TagFileManagerTest {
         val diskJson = TagFileManager.getTagFile(7).readText()
         assertThat(diskJson).contains("images")
         assertThat(diskJson).doesNotContain("\"imageHashes\"")
+    }
+
+    // ==================== 删除证据（ADR 0044） ====================
+
+    @Test
+    fun `删除标签后写一条本地删除证据`() {
+        DeleteJournal.clearAll()
+        TagFileManager.writeTag(tag(42, "待删"))
+
+        assertThat(TagFileManager.deleteTag(42)).isTrue()
+
+        assertThat(DeleteJournal.localTombs()).containsKey("tags/tag_42.json")
+    }
+
+    @Test
+    fun `删除不存在的标签不写证据`() {
+        DeleteJournal.clearAll()
+
+        TagFileManager.deleteTag(9999)
+
+        assertThat(DeleteJournal.localTombs()).isEmpty()
+    }
+
+    @Test
+    fun `写盘后不留 tmp 文件`() {
+        TagFileManager.writeTag(tag(1, "旅行"))
+
+        val tmp = File(TagFileManager.getTagsRootDirectory(), "tag_1.json.tmp")
+        assertThat(tmp.exists()).isFalse()
     }
 }

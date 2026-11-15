@@ -4,6 +4,7 @@ import com.example.yumoflatimagemanager.data.BaselineEntry
 import com.example.yumoflatimagemanager.data.LocalFile
 import com.example.yumoflatimagemanager.data.RemoteFile
 import com.example.yumoflatimagemanager.data.SyncAction
+import com.example.yumoflatimagemanager.data.Tomb
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
@@ -23,8 +24,10 @@ class SyncPlannerTest {
         local: Map<String, LocalFile> = emptyMap(),
         remote: Map<String, RemoteFile> = emptyMap(),
         baseline: Map<String, BaselineEntry> = emptyMap(),
-        conflict: (String, LocalFile, RemoteFile) -> Boolean = preferLocal
-    ) = SyncPlanner.plan(local, remote, baseline, conflict)
+        conflict: (String, LocalFile, RemoteFile) -> Boolean = preferLocal,
+        localTombs: Map<String, Tomb> = emptyMap(),
+        remoteTombs: Map<String, Tomb> = emptyMap()
+    ) = SyncPlanner.plan(local, remote, baseline, conflict, localTombs, remoteTombs)
 
     @Test
     fun `全新本地文件且云端没有 应上传`() {
@@ -120,10 +123,11 @@ class SyncPlannerTest {
     }
 
     @Test
-    fun `本地删除 云端还在 应删云端`() {
+    fun `本地删除有证据 云端还在 应删云端`() {
         val items = plan(
             remote = mapOf("tags/tag_1.json" to RemoteFile("id1", "etag1", 10, 100)),
-            baseline = mapOf("tags/tag_1.json" to BaselineEntry(10, 100, "etag1", "id1"))
+            baseline = mapOf("tags/tag_1.json" to BaselineEntry(10, 100, "etag1", "id1")),
+            localTombs = mapOf("tags/tag_1.json" to Tomb("tags/tag_1.json", "id1", Tomb.ORIGIN_LOCAL, 1L))
         )
         assertThat(items).hasSize(1)
         assertThat(items[0].action).isEqualTo(SyncAction.DELETE_REMOTE)
@@ -131,13 +135,64 @@ class SyncPlannerTest {
     }
 
     @Test
-    fun `云端删除 本地还在 应删本地`() {
+    fun `本地删除无证据 云端还在 绝不删云端`() {
+        // 基线有、本地没了但没有删除证据（系统文件管理器直删/存储暂时不可读）→ 不动云端
+        val items = plan(
+            remote = mapOf("tags/tag_1.json" to RemoteFile("id1", "etag1", 10, 100)),
+            baseline = mapOf("tags/tag_1.json" to BaselineEntry(10, 100, "etag1", "id1"))
+        )
+        assertThat(items).isEmpty()
+    }
+
+    @Test
+    fun `本地删除证据的 remoteId 与云端不符 应下载而非删云端`() {
+        // 同路径在云端已是另一个文件，不能凭旧证据删它
+        val items = plan(
+            remote = mapOf("tags/tag_1.json" to RemoteFile("id2", "etag2", 10, 100)),
+            baseline = mapOf("tags/tag_1.json" to BaselineEntry(10, 100, "etag1", "id1")),
+            localTombs = mapOf("tags/tag_1.json" to Tomb("tags/tag_1.json", "id1", Tomb.ORIGIN_LOCAL, 1L))
+        )
+        assertThat(items).hasSize(1)
+        assertThat(items[0].action).isEqualTo(SyncAction.DOWNLOAD)
+    }
+
+    @Test
+    fun `云端删除有证据且本地未变 应删本地`() {
         val items = plan(
             local = mapOf("tags/tag_1.json" to LocalFile(10, 100)),
-            baseline = mapOf("tags/tag_1.json" to BaselineEntry(10, 100, "etag1", "id1"))
+            baseline = mapOf("tags/tag_1.json" to BaselineEntry(10, 100, "etag1", "id1")),
+            remoteTombs = mapOf("tags/tag_1.json" to Tomb("tags/tag_1.json", "id1", Tomb.ORIGIN_REMOTE, 1L))
         )
         assertThat(items).hasSize(1)
         assertThat(items[0].action).isEqualTo(SyncAction.DELETE_LOCAL)
+        assertThat(items[0].localSize).isEqualTo(10)
+        assertThat(items[0].localMtime).isEqualTo(100)
+    }
+
+    @Test
+    fun `云端删除有证据但本地已被改写 ID复用 应上传而非删本地`() {
+        // 核心回归：删掉最大 id 的标签后新建 → 复用同一路径。云端那份确实被删了（有证据），
+        // 但本地这份是**新内容**（size/mtime 与基线不符），绝不能删，应上传。
+        val items = plan(
+            local = mapOf("tags/tag_5.json" to LocalFile(999, 888)),
+            baseline = mapOf("tags/tag_5.json" to BaselineEntry(10, 100, "etag1", "id1")),
+            remoteTombs = mapOf("tags/tag_5.json" to Tomb("tags/tag_5.json", "id1", Tomb.ORIGIN_REMOTE, 1L))
+        )
+        assertThat(items).hasSize(1)
+        assertThat(items[0].action).isEqualTo(SyncAction.UPLOAD)
+    }
+
+    @Test
+    fun `云端缺失且无删除证据 应上传而非删本地 核心回归`() {
+        // 用户报的原场景：新建标签 → 立刻同步。首轮上传成功、基线已写；
+        // 第二轮云端清单还没有它（索引延迟），此时**没有删除证据** → 必须上传，不能删。
+        val items = plan(
+            local = mapOf("tags/tag_7.json" to LocalFile(50, 500)),
+            baseline = mapOf("tags/tag_7.json" to BaselineEntry(50, 500, "etag7", "id7"))
+        )
+        assertThat(items).hasSize(1)
+        assertThat(items[0].action).isEqualTo(SyncAction.UPLOAD)
+        assertThat(items[0].note).contains("无删除证据")
     }
 
     @Test
@@ -167,8 +222,9 @@ class SyncPlannerTest {
         val items = SyncPlanner.plan(
             local = mapOf("config/tag.json" to LocalFile(20, 200)),
             remote = mapOf("config/tag.json" to RemoteFile("id1", "etag2", 30, 100)),
-            baseline = mapOf("config/tag.json" to BaselineEntry(10, 50, "etag1", "id1"))
-        ) { _, l, r -> SyncPlanner.preferLocalOnConflict(l.mtime, r.mtime) }
+            baseline = mapOf("config/tag.json" to BaselineEntry(10, 50, "etag1", "id1")),
+            conflictPreferLocal = { _, l, r -> SyncPlanner.preferLocalOnConflict(l.mtime, r.mtime) }
+        )
         assertThat(items.single().action).isEqualTo(SyncAction.UPLOAD)
     }
 
@@ -177,8 +233,9 @@ class SyncPlannerTest {
         val items = SyncPlanner.plan(
             local = mapOf("config/tag.json" to LocalFile(20, 200)),
             remote = mapOf("config/tag.json" to RemoteFile("id1", "etag2", 30, 300)),
-            baseline = mapOf("config/tag.json" to BaselineEntry(10, 50, "etag1", "id1"))
-        ) { _, l, r -> SyncPlanner.preferLocalOnConflict(l.mtime, r.mtime) }
+            baseline = mapOf("config/tag.json" to BaselineEntry(10, 50, "etag1", "id1")),
+            conflictPreferLocal = { _, l, r -> SyncPlanner.preferLocalOnConflict(l.mtime, r.mtime) }
+        )
         assertThat(items.single().action).isEqualTo(SyncAction.DOWNLOAD)
     }
 

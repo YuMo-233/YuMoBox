@@ -581,6 +581,34 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "cloud_delete_by_identity": {
+        "source": f"{PKG}/sync/media/MediaCloudActions.kt",
+        "test_class": "*CloudDeleteByIdentityTest*",
+        "description": "云端删除优先按 remoteId（ADR 0044）：同名不同图不误删",
+        "mutations": [
+            # 退化为纯按名字匹配 → 同名不同图被误删
+            ("        ): Boolean = when {\n            remoteIds.isNotEmpty() -> childId in remoteIds\n            else -> childName != null && childName in names\n        }",
+             "        ): Boolean = when {\n            else -> childName != null && childName in names\n        }",
+             "有 remoteId 也退回按名匹配 → 应被『有 remoteId 时同名不同 id 不删』抓住"),
+        ],
+        "auto": False,
+    },
+    "delta_deletion_extract": {
+        "source": f"{PKG}/sync/engine/SyncEngine.kt",
+        "test_class": "*RemoteDeletionTombsTest*",
+        "description": "delta 删除事件提取（ADR 0044）：只认 deleted+id+基线命中",
+        "mutations": [
+            # 不检查 deleted → 新增/更新项被当成删除，误删本地
+            ("            if (item.deleted == null) continue",
+             "            if (false) continue",
+             "更新项也当删除 → 应被『未删除的项不产出墓碑』抓住"),
+            # 不查基线 → 历史删除被重复处理
+            ("            val relPath = idToPath[id] ?: continue",
+             "            val relPath = idToPath[id] ?: (\"X\" + id)",
+             "基线未命中也给路径 → 应被『删除项但基线里没有对应 id 忽略』抓住"),
+        ],
+        "auto": False,
+    },
     "release_only_uploaded": {
         "source": f"{PKG}/sync/media/MediaCloudActions.kt",
         "test_class": "*ReleaseAndAttachGuardTest*",
@@ -612,6 +640,26 @@ TARGETS = {
             ("    album.type != com.example.yumoflatimagemanager.data.AlbumType.MAIN &&\n        !album.isCloudOnly &&\n        !com.example.yumoflatimagemanager.media.AlbumProjection.isSystemVirtualAlbum(album.name)",
              "    true",
              "任何相册都可接入 → 应被『系统虚拟相册不可接入』抓住"),
+        ],
+        "auto": False,
+    },
+    "sync_delete_evidence": {
+        "source": f"{PKG}/sync/engine/SyncPlanner.kt",
+        "test_class": "*SyncPlannerTest*",
+        "description": "删除必须有证据（ADR 0043）：无墓碑不删；有 REMOTE 墓碑且本地未变才删本地",
+        "mutations": [
+            # 退回旧行为：云端缺失就删本地（这正是"新建标签立刻同步就消失"的元凶）
+            ("                        remoteTomb == null -> {\n                            // 基线里有、云端现在没有，但**没有任何删除证据**。",
+             "                        remoteTomb == null -> {\n                            result.add(SyncPlanItem(path, SyncAction.DELETE_LOCAL, null, null, 0L, \"旧行为\"))\n                            // 基线里有、云端现在没有，但**没有任何删除证据**。",
+             "云端缺失无证据也删本地 → 应被『云端缺失且无删除证据 应上传』抓住"),
+            # 有 REMOTE 墓碑时不再核对本地是否被改写 → 复用 id 的新标签被误删
+            ("                        b.localSize != l.size || b.localMtime != l.mtime -> {",
+             "                        false -> {",
+             "有墓碑时不核对本地内容 → 应被『云端删除有证据但本地已被改写 应上传』抓住"),
+            # 本地删除证据不校验 remoteId → 同路径新文件被误删云端
+            ("                        localTomb != null &&\n                            (b.remoteId == r.id || localTomb.remoteId == r.id) -> {",
+             "                        localTomb != null -> {",
+             "本地墓碑不校验云端身份 → 应被『本地删除证据与云端 id 不符 应下载』抓住"),
         ],
         "auto": False,
     },

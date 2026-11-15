@@ -489,6 +489,84 @@ object GraphClientManager {
     }
 
     /**
+     * 对配置同步的**单个子目录**做 delta（ADR 0044）。
+     *
+     * 与 [listAlbumDelta] 的差别：作用域是 `{ROOT}/<dirName>`（`tags` / `tag_groups` /
+     * `tags_recycle` / `watermarks` / `config` 之一），不是 `album/` 整棵媒体树。
+     * **刻意不做根级 delta**：`{ROOT}:/delta` 会把 album/ 下一万张照片一起拉下来。
+     * 固定 5 个目录各一次 delta，请求数不随数据量增长。
+     *
+     * 用途：拿到**云端确实被删除**的项（`deleted != null`），而不是靠"全量列举里没有"去猜。
+     *
+     * 首轮 [deltaLink] 为空 → 返回当前全量并给出续链；之后只返回变更。
+     * 410/404（链过期）原样返回 Err，由调用方清链回退全量（回退那轮没有删除事件，安全）。
+     */
+    suspend fun listDirDelta(
+        token: String,
+        dirPath: String,
+        deltaLink: String?
+    ): GraphResult<DeltaPage> = withContext(Dispatchers.IO) {
+        var nextUrl: String? = deltaLink
+            ?: "$GRAPH_API_ENDPOINT/me/drive/root:/$dirPath:/delta$DELTA_SELECT"
+        val collected = mutableListOf<DriveItemDto>()
+        var newDelta: String? = null
+        try {
+            while (nextUrl != null) {
+                val pageUrl = nextUrl!!
+                var retryAfter: Long? = null
+                val outcome = retrying("config delta", retryAfterOf = { retryAfter }) {
+                    retryAfter = null
+                    val request = Request.Builder()
+                        .url(pageUrl)
+                        .addHeader("Authorization", "Bearer $token")
+                        .get()
+                        .build()
+                    try {
+                        fileHttpClient.newCall(request).execute().use { response ->
+                            if (!response.isSuccessful) {
+                                if (response.code == 429) {
+                                    retryAfter = retryAfterMillis(429, response.header("Retry-After"))
+                                }
+                                GraphResult.Err(
+                                    response.code,
+                                    "config delta 失败 ${response.code}: ${errorBodyText(response)}",
+                                    isRetryable(response.code)
+                                )
+                            } else {
+                                val raw = response.body?.string()
+                                if (raw == null) GraphResult.Err(0, "config delta 响应为空", false)
+                                else {
+                                    val page = driveChildrenAdapter.fromJson(raw)
+                                    if (page == null) GraphResult.Err(0, "config delta 响应无法解析", false)
+                                    else GraphResult.Ok(page)
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        GraphResult.Err(0, "config delta 网络异常: ${e.message}", true)
+                    }
+                }
+                if (outcome is GraphResult.Err) return@withContext outcome
+                val page = (outcome as GraphResult.Ok).value
+                page.value?.let { collected.addAll(it) }
+                if (page.nextLink != null) {
+                    nextUrl = page.nextLink
+                } else {
+                    newDelta = page.deltaLink
+                    nextUrl = null
+                }
+            }
+            // 作用域根：本批 folder 项里 parentReference.id 不在本批 id 集合内的那个。
+            // 对配置同步没有意义（它只关心文件），但保持与 listAlbumDelta 同形便于复用解析。
+            val ids = collected.mapNotNull { it.id }.toSet()
+            val scopeRoot = collected.firstOrNull { it.folder != null && it.parentReference?.id !in ids }?.id
+            GraphResult.Ok(DeltaPage(collected, newDelta, scopeRoot))
+        } catch (e: Exception) {
+            GraphResult.Err(0, "config delta 网络异常: ${e.message}", true)
+        }
+    }
+
+    /**
      * 列出 `{ROOT}/album/` 下的全部子目录（即"已接入的云相册"）。
      * 只保留 folder 项；文件（散落在 album/ 根的）忽略。
      */
@@ -540,8 +618,8 @@ object GraphClientManager {
                             body.byteStream().use { input ->
                                 tmp.outputStream().use { output -> input.copyTo(output) }
                             }
-                            if (sink.exists()) sink.delete()
-                            if (!tmp.renameTo(sink)) GraphResult.Err(0, "缩略图重命名失败", false)
+                            val err = replaceWithBackup(tmp, sink)
+                            if (err != null) GraphResult.Err(0, "缩略图$err", false)
                             else GraphResult.Ok(Unit)
                         }
                     }
@@ -765,9 +843,9 @@ object GraphClientManager {
                             body.byteStream().use { input ->
                                 tmp.outputStream().use { output -> input.copyTo(output) }
                             }
-                            // 原子替换：Android/Linux 上 rename 是原子的
-                            if (sink.exists()) sink.delete()
-                            if (!tmp.renameTo(sink)) GraphResult.Err(0, "下载后重命名失败", false)
+                            // 原子替换（.bak 中转）：失败时旧文件仍在，绝不"两端皆失"
+                            val err = replaceWithBackup(tmp, sink)
+                            if (err != null) GraphResult.Err(0, err, false)
                             else GraphResult.Ok(Unit)
                         }
                     }
@@ -819,8 +897,9 @@ object GraphClientManager {
                     }
                 }
             }
-            if (sink.exists()) sink.delete()
-            if (!tmp.renameTo(sink)) GraphResult.Err(0, "下载后重命名失败", false)
+            // 原子替换（.bak 中转）：失败时旧文件仍在，绝不"两端皆失"
+            val err = replaceWithBackup(tmp, sink)
+            if (err != null) GraphResult.Err(0, err, false)
             else GraphResult.Ok(Unit)
         } catch (e: Exception) {
             tmp.delete()
@@ -1287,6 +1366,41 @@ object GraphClientManager {
         }
     }
     
+    /**
+     * 把已写好的 [tmp] 原子替换到 [sink]（下载收尾用）。
+     *
+     * **为什么不直接 `sink.delete()` 再 rename**：那不是原子替换。rename 一旦失败
+     * （跨挂载点、权限、目标被占用），旧文件已删、新文件没到位 → 两端皆失，用户的图就没了。
+     *
+     * 正确顺序：旧文件先改名为 `.bak` → tmp rename 到位 → 删 `.bak`。
+     * 中途任何一步失败都能靠 `.bak` 回滚，最坏保留旧内容。
+     *
+     * @return null = 成功；否则是需要返回给调用方的错误描述
+     */
+    internal fun replaceWithBackup(tmp: java.io.File, sink: java.io.File): String? {
+        val backup = java.io.File(sink.parentFile, sink.name + ".bak")
+        val hadOld = sink.exists()
+        if (hadOld) {
+            backup.delete() // 清掉上一轮可能残留的 .bak
+            if (!sink.renameTo(backup)) {
+                // 连改名都失败：退回原地覆盖写。此时旧内容会被新内容替换，
+                // 但至少结果是"完整的新文件"，而不是"旧的被删、新的没到"。
+                Log.w(TAG, "旧文件改名 .bak 失败，退回覆盖写：${sink.name}")
+                tmp.copyTo(sink, overwrite = true)
+                tmp.delete()
+                return null
+            }
+        }
+        if (!tmp.renameTo(sink)) {
+            // tmp 没到位：把旧文件改回去，保证"失败后旧内容仍在"
+            if (hadOld) backup.renameTo(sink)
+            tmp.delete()
+            return "下载后重命名失败"
+        }
+        if (hadOld) backup.delete()
+        return null
+    }
+
     /**
      * 格式化字节大小为可读格式
      */

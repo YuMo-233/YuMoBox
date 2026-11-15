@@ -126,7 +126,16 @@ class WatermarkStore(private val context: Context) {
     /** 删除预设包 */
     fun deletePackage(name: String) {
         val f = File(presetDir, sanitizeName(name) + PACKAGE_EXTENSION)
-        if (f.delete()) Log.i(TAG, "包已删除：${f.name}") else Log.w(TAG, "包删除失败或不存在：${f.name}")
+        if (f.delete()) {
+            // 删除证据（ADR 0044）：同步只凭这条证据才敢删云端
+            com.example.yumoflatimagemanager.data.DeleteJournal.record(
+                "watermarks/${f.name}",
+                origin = com.example.yumoflatimagemanager.data.Tomb.ORIGIN_LOCAL
+            )
+            Log.i(TAG, "包已删除：${f.name}")
+        } else {
+            Log.w(TAG, "包删除失败或不存在：${f.name}")
+        }
     }
 
     // ==================== 素材读取（一体式：从包内取） ====================

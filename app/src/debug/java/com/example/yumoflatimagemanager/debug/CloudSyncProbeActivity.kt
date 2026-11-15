@@ -7,6 +7,7 @@ import android.util.Log
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
 import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.GraphResult
+import com.example.yumoflatimagemanager.sync.engine.SyncEngine
 import com.example.yumoflatimagemanager.sync.media.MediaCloudScanner
 import com.example.yumoflatimagemanager.utils.SyncRoot
 import kotlinx.coroutines.CoroutineScope
@@ -97,6 +98,7 @@ class CloudSyncProbeActivity : Activity() {
                     "probeContent" -> probeContent()
                     "probeLarge" -> probeLargeUpload()
                     "gateReconcile" -> gateReconcileProbe()
+                    "deleteGuard" -> deleteGuardProbe()
                     else -> runProbe()
                 }
             } catch (e: Exception) {
@@ -930,6 +932,101 @@ class CloudSyncProbeActivity : Activity() {
     }
 
     /** 删云端单文件（模拟"网页删除"），供端到端验证 P0-4/P0-5。参数 album + name。 */
+    /**
+     * 端到端验收「配置同步删除必须有证据」（ADR 0044）。
+     *
+     * 三条断言，全部对真实 OneDrive Debug 根目录执行：
+     * 1. **新建标签 → 同步 → 本地文件仍在**（用户报的原场景；旧代码会在此删掉本地）。
+     * 2. **立刻再同步一次 → 仍在**（模拟"云端还没索引到刚上传的文件"这一下）。
+     * 3. **云端被删 → 本机同步 → 本地被删**（验证云端删除能正确传播，不是退化成只增不减）。
+     *
+     * 用法：`--es mode deleteGuard`。会真实写入/删除 `{debug根}/tags/tag_9901.json`。
+     */
+    private suspend fun deleteGuardProbe() {
+        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
+            Log.e(TAG, "[RESULT] deleteGuard=FAIL 未登录"); return
+        }
+        val root = SyncRoot.ROOT_NAME
+        val fileName = "tag_9901.json"
+        val relPath = "tags/$fileName"
+        val localFile = com.example.yumoflatimagemanager.data.model.TagFileManager.getTagFile(9901L)
+        val remotePath = "$root/$relPath"
+
+        // 清场：删掉可能残留的本地与云端文件、清空墓碑与基线，从干净状态开始
+        runCatching { localFile.delete() }
+        listByName(token, "$root/tags", fileName)?.let { GraphClientManager.deleteItem(token, it) }
+        runCatching { com.example.yumoflatimagemanager.data.DeleteJournal.clearAll() }
+
+        // ---- 断言 1：新建标签 → 同步 → 本地仍在 ----
+        com.example.yumoflatimagemanager.data.model.TagFileManager.createTagsDirectory()
+        val written = com.example.yumoflatimagemanager.data.model.TagFileManager.writeTag(
+            com.example.yumoflatimagemanager.data.model.TagData(id = 9901L, name = "删除保护测试")
+        )
+        if (!written) {
+            Log.e(TAG, "[RESULT] deleteGuard=FAIL 本地标签写入失败"); return
+        }
+        // 越过 SyncEngine 的 2 秒"正在写"护栏（RECENT_WRITE_GUARD_MS），否则上传会被 SKIPPED
+        Thread.sleep(2_500)
+        val ran1 = runSyncAwait()
+        val stillLocal1 = localFile.exists()
+        val onCloud1 = listByName(token, "$root/tags", fileName) != null
+        Log.i(TAG, "[STAGE] 断言1 同步跑成=$ran1 本地存在=$stillLocal1 云端存在=$onCloud1")
+
+        // ---- 断言 2：立刻再同步一次 → 本地仍在（索引延迟窗口）----
+        val ran2 = runSyncAwait()
+        val stillLocal2 = localFile.exists()
+        Log.i(TAG, "[STAGE] 断言2 同步跑成=$ran2 本地存在=$stillLocal2")
+
+        // ---- 断言 3：云端被删 → 同步 → 本地跟随删 ----
+        // 直接删云端来模拟"另一台设备删除"。delta 应在下一轮带 deleted 项，写 REMOTE 墓碑，进而删本地。
+        val cloudId = listByName(token, "$root/tags", fileName)
+        var stillLocal3 = stillLocal2
+        var propagated = false
+        var ran3 = false
+        if (cloudId == null) {
+            Log.w(TAG, "[STAGE] 断言3 跳过：云端没有该文件（断言1未真正上传）")
+        } else {
+            GraphClientManager.deleteItem(token, cloudId)
+            // 跑两轮：第一轮 delta 拿删除事件写墓碑，同一轮规划即应删本地；第二轮兜底顺序差异
+            ran3 = runSyncAwait()
+            stillLocal3 = localFile.exists()
+            if (stillLocal3) {
+                runSyncAwait()
+                stillLocal3 = localFile.exists()
+            }
+            propagated = !stillLocal3
+            Log.i(TAG, "[STAGE] 断言3 云端删除后 同步跑成=$ran3 本地存在=$stillLocal3")
+        }
+
+        // 收尾：清掉本地与残留
+        runCatching { localFile.delete() }
+
+        val pass = ran1 && ran2 && stillLocal1 && stillLocal2 && propagated
+        if (pass) {
+            Log.i(TAG, "[RESULT] deleteGuard=OK 断言1(建后仍在)=$stillLocal1 断言2(再同步仍在)=$stillLocal2 断言3(云端删→本地删)=$propagated")
+        } else {
+            Log.e(TAG, "[RESULT] deleteGuard=FAIL 跑成=($ran1,$ran2,$ran3) 断言1=$stillLocal1 断言2=$stillLocal2 断言3=$propagated 断言3跳过=${cloudId == null}")
+        }
+    }
+
+    /**
+     * 等到没有别的同步在跑，再执行一轮，并确认**真的跑成了**。
+     *
+     * 为什么要等：`SyncEngine.runOnce` 用 `tryLock` 抢锁，前台触发/Worker/其它探针都会占锁，
+     * 抢不到直接返回 null（什么都没做）。不校验返回值会得到"文件还在"的假阳性。
+     */
+    private suspend fun runSyncAwait(maxWaitMs: Long = 90_000): Boolean {
+        val deadline = System.currentTimeMillis() + maxWaitMs
+        while (System.currentTimeMillis() < deadline) {
+            if (!SyncEngine.isBusy) {
+                if (SyncEngine.runOnce() != null) return true
+            }
+            kotlinx.coroutines.delay(500)
+        }
+        Log.w(TAG, "runSyncAwait 超时：始终拿不到同步锁")
+        return false
+    }
+
     private suspend fun deleteCloudFile() {
         val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
             Log.e(TAG, "[RESULT] deleteCloudFile=FAIL 未登录"); return
