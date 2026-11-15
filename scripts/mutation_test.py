@@ -413,6 +413,46 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "all_album_cover": {
+        "source": f"{PKG}/media/AllAlbumCover.kt",
+        "test_class": "*AllAlbumCoverTest*",
+        "description": "「所有」拼图封面与相册网格同源（按排序取前 4）",
+        "mutations": [
+            # 退回裸拼接（原真机缺陷）→ 封面不再跟随排序
+            ("        val picked = MediaManager.sortImages(\n            allImages + allVideos + allPrivateImages,\n            savedSortConfig ?: defaultSortConfigFor(ALL_ALBUM_ID),\n        ).take(MAX_TILES)",
+             "        val picked = (allImages + allVideos + allPrivateImages).take(MAX_TILES)",
+             "封面退回未排序裸拼接 → 应被『按修改时间倒序取前4』抓住"),
+            # 忽略用户设过的排序 → 永远走默认序
+            ("            savedSortConfig ?: defaultSortConfigFor(ALL_ALBUM_ID),",
+             "            defaultSortConfigFor(ALL_ALBUM_ID),",
+             "忽略用户在「所有」里设的排序 → 应被『用户设过的排序优先』抓住"),
+            # 只取 1 张 → 拼图退化成单图
+            (").take(MAX_TILES)",
+             ").take(1)",
+             "拼图只取 1 张 → 应被『最多取4张』抓住"),
+        ],
+        "auto": False,
+    },
+    "viewer_chrome": {
+        "source": f"{PKG}/feature/viewer/ViewerChromePolicy.kt",
+        "test_class": "*ViewerChromePolicyTest*",
+        "description": "查看器顶/底栏显隐：全屏 或 放大 任一成立即隐藏",
+        "mutations": [
+            # 去掉全屏来源（原真机缺陷：视频全屏不隐藏菜单）
+            ("        isFullscreen || scale > ZOOM_HIDE_THRESHOLD",
+             "        scale > ZOOM_HIDE_THRESHOLD",
+             "全屏不再隐藏顶/底栏 → 应被『视频全屏时隐藏』抓住"),
+            # 阈值 > 变 >= → 恰好 1.02 被误判为看细节
+            ("        isFullscreen || scale > ZOOM_HIDE_THRESHOLD",
+             "        isFullscreen || scale >= ZOOM_HIDE_THRESHOLD",
+             "阈值 > 改 >=（1.02 误隐藏）→ 应被『等于阈值不隐藏』抓住"),
+            # 去掉放大来源 → 图片放大不再让位
+            ("        isFullscreen || scale > ZOOM_HIDE_THRESHOLD",
+             "        isFullscreen",
+             "放大不再隐藏顶/底栏 → 应被『放大超过阈值时隐藏』抓住"),
+        ],
+        "auto": False,
+    },
     "sort_default_switch": {
         "source": f"{PKG}/data/SortOrder.kt",
         "test_class": "*SortDefaultsTest*",

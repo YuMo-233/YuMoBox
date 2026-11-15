@@ -235,22 +235,35 @@ class PhotoViewerActivity : AppCompatActivity() {
         setupDragToDismiss()
     }
 
-    /** 当前是否因放大而隐藏了顶/底栏 */
-    private var chromeHiddenByZoom = false
+    /** 当前顶/底栏是否被隐藏（放大看细节 或 视频全屏）。 */
+    private var chromeHidden = false
+    /** 视频是否处于全屏（横屏沉浸式）。与图片缩放共同决定顶/底栏显隐。 */
+    private var isVideoFullscreen = false
+    /** 最近一次上报的图片缩放倍率；非图片页恒为 1f。 */
+    private var lastZoomScale = 1f
 
     /**
-     * 根据当前缩放决定顶/底栏显隐。
-     * - 缩放到 >1.02（用户在看细节）→ 隐藏，避免遮挡图片
-     * - 回到 ≈1x（整图可见）→ 显示
+     * 根据当前状态决定顶/底栏（信息钮 + 底部分享/标签栏 + 底部计数器）显隐。
+     * - 视频全屏（沉浸式观看）→ 隐藏
+     * - 图片缩放到 >1.02（用户在看细节）→ 隐藏，避免遮挡图片
+     * 两个来源任一成立即隐藏（判定在 [ViewerChromePolicy.shouldHideChrome]）。
      * 只在状态翻转时改 visibility，避免每帧重复设置。
      */
     private fun updateChromeVisibilityForZoom(scale: Float) {
-        val shouldHide = scale > 1.02f
-        if (shouldHide == chromeHiddenByZoom) return
-        chromeHiddenByZoom = shouldHide
-        val target = if (shouldHide) View.GONE else View.VISIBLE
+        lastZoomScale = scale
+        refreshChromeVisibility()
+    }
+
+    /** 汇总两个隐藏来源，应用到三处 chrome。 */
+    private fun refreshChromeVisibility() {
+        val hide = com.example.yumoflatimagemanager.feature.viewer.ViewerChromePolicy
+            .shouldHideChrome(isVideoFullscreen, lastZoomScale)
+        if (hide == chromeHidden) return
+        chromeHidden = hide
+        val target = if (hide) View.GONE else View.VISIBLE
         findViewById<View?>(R.id.viewer_bottom_bar)?.visibility = target
         findViewById<View?>(R.id.image_counter)?.visibility = target
+        findViewById<View?>(R.id.btn_info)?.visibility = target
     }
 
     /** 分享当前图（只加 UI 入口，复用系统分享，不改解码/缩放） */
@@ -1127,9 +1140,14 @@ class PhotoViewerActivity : AppCompatActivity() {
      * @param isFullscreen 是否进入全屏模式
      */
     fun onFullscreenChanged(isFullscreen: Boolean) {
-        // 全屏（横屏）时隐藏底部计数器 "1/8"，退出全屏恢复
-        findViewById<TextView>(R.id.image_counter).visibility =
-            if (isFullscreen) View.GONE else View.VISIBLE
+        // 全屏（横屏）时隐藏顶/底栏（信息钮 + 底部分享/标签栏 + 底部计数器 "1/8"），退出全屏恢复。
+        // 与"图片放大隐藏"共用同一套判定（refreshChromeVisibility），避免两条显隐路径互不感知。
+        isVideoFullscreen = isFullscreen
+        if (isFullscreen) {
+            // 进入全屏时若信息面板开着，先收起（否则面板浮在全屏视频上，且退出时不还原）
+            if (isInfoPanelVisible) hideInfoPanel()
+        }
+        refreshChromeVisibility()
 
         if (isFullscreen) {
             // 进入全屏时，设置为横屏

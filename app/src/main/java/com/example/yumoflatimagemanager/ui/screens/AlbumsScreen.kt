@@ -104,11 +104,19 @@ fun AlbumsScreen(
     val nearTopForGradient = remember { mutableStateOf(true) }
     val configuration = LocalConfiguration.current
 
-    // "所有"相册封面预览：合并公开+私密图片，响应式更新
+    // "所有"相册拼图封面：与相册网格**同源**——按「所有」相册的排序设置取前 4 张，
+    // 响应式更新（媒体变化经 snapshot state 重算；排序变更靠返回首页重进 composition 重算）。
     val allAlbumCoverImages = remember {
         derivedStateOf {
             val mc = viewModel.mediaContentManager
-            (mc.allImages + mc.allVideos + mc.allPrivateImages).take(4)
+            com.example.yumoflatimagemanager.media.AllAlbumCover.tiles(
+                mc.allImages,
+                mc.allVideos,
+                mc.allPrivateImages,
+                com.example.yumoflatimagemanager.data.ConfigManager
+                    .readAlbumConfig()
+                    .sortConfigs[com.example.yumoflatimagemanager.media.AllAlbumCover.ALL_ALBUM_ID],
+            )
         }
     }
 
