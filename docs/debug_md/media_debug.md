@@ -136,6 +136,60 @@
 
 ---
 
+### 3.8.1 缺陷验收：「所有」拼图封面与视频/云图兼容（2026-11-15 修）
+
+**背景**：两个真机缺陷，都是"渲染层静默失败"——不崩不报错，只有人眼能看出。
+1. **云图被跳过**：首页「所有」卡片的 2×2 拼图封面，取图时**不含云图**（只吃本地三表），
+   而点进「所有」后的网格**含云图**。纯云/云图多的用户封面永远出不来云照片。
+   现已让封面与网格**共用** `AllAlbumCover.mergeCandidates`（本地三表 + 云图，按名隐藏同名云占位）。
+2. **视频格显示空气（透明空块）**：拼图/网格里选到视频时，用了只认图片的加载器或
+   `MediaMetadataRetriever` 去解 `yumocloud://` 合成 uri，必失败 → 透明空块。
+   现按 `MediaThumbPolicy` 三态分派：云图/云视频走 Coil 的 Graph 缩略图、本地视频抽首帧、
+   本地图直接解码；拼图格底层铺 `MediaPlaceholder`，失败也不再透明。
+
+**前置数据**：
+- 云端要**有图**（登录态 + 云端 album 目录非空）。要验"云视频格"，需云端相册里放一个视频文件。
+- 造云端视频：把任意 `.mp4` 拷到 PC 镜像目录
+  `REDACTED_USER\OneDrive\YuMoBox_Debug\album\<相册名>\`，等 OneDrive 上传完成
+  （属性变 ReparsePoint 表示已转云端），再重启 App 拉到清单。**用完删除**（别留在云端）。
+- 本地要有**视频**（`DCIM/Camera/*.mp4`，见 §3.8）。
+
+**AI 可自动判定的步骤（封面含云图）**：
+1. `adb logcat -c`；重启 App 回首页 → `adb logcat -d -s AllAlbumCover | tail -1`。
+2. 读日志 `cover=[...]` 的 4 个名字，与云清单
+   `/sdcard/YuMoBox_Debug/config/media_sync_state.json` 里的云端文件名对照。
+
+**期望值（确切）**：云图文件名**能出现在封面候选里**（当云图修改时间足够新时会进前 4）；
+不再出现"云端只有图、封面全是本地"的固定现象。纯云端环境下封面应全是云图。
+
+**AI 可自动判定的步骤（云视频格出图）**：
+1. 云清单里确认视频存在：`grep -c '"isVideo":true' media_sync_state.json` ≥ 1。
+2. 进该云相册，`uiautomator dump` 找 `content-desc="<视频名>.mp4"` 节点。
+3. 截图看该格是**真实画面**而非"灰底 + 红色视频图标"。
+
+**期望值（确切）**：云视频格 `content-desc` 在树里，截图为真实首帧/海报。
+`adb logcat -d | grep -c "could not access yumocloud"` = **0**（旧路径失败不应再出现）。
+
+**实测基线（2026-11-15，emulator-5554，debug 包，已登录云）**：
+- 造一个云端视频 `cloudvid_probe.mp4`（OneDrive 镜像目录 → 上传 → 探针 `listAlbum` 确认
+  `album=DebugAlbum_50_1794402949 files=51 first=cloudvid_probe.mp4`），App 清单出现 `"isVideo":true` ×1。
+- **修复后**：进该云相册，第一格（bounds `[0,338][262,600]`，`content-desc="cloudvid_probe.mp4"`）
+  显示 testvid 真实画面 + 云角标；`grep -c "could not access yumocloud"` = 0。**PASS**。
+- **对照（临时关掉修复分支 `if (false && ...)` 重装）**：同一格变成**灰底 + 红色视频图标**空白，
+  日志明确报 `IllegalArgumentException: could not access yumocloud://...sac7f5...`
+  `获取视频缩略图失败`，`MediaMetadataRetriever.setDataSource` 失败栈。→ 证明修复前的空白就是这条路径。
+- 云图封面：`cover=[testvid.mp4, DebugAlbum_50_..._0.jpg, ...]`（该环境本地图修改时间新于云图，
+  云图排在后面属正常；云图渲染已在网格中验证——xp 相册纯云图格正常显示）。
+  **要验"云图进封面前 4"须造云图时间更新的环境**（纯云端相册最直接）。
+
+**注意**：
+- `AllAlbumCover` / 云缩略图日志仅 **debug 包**有。
+- 云图需**联网 + 登录**；离线或未登录时云缩略图拉不到，属预期（非缺陷）。
+- 本次遇到的 Graph `406 NotAcceptable`（`ImageProcessingFailure`）是云端对个别图片缩略图的
+  服务端限制，与本缺陷无关，不要误判成代码问题。
+
+---
+
 ### 3.9 给其他 agent 的启动真机调试提示词（可直接复制）
 
 ```
