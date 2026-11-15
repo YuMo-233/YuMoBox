@@ -2,6 +2,8 @@ package com.example.yumoflatimagemanager.data.model
 
 import android.util.Log
 import com.example.yumoflatimagemanager.AppApplication
+import com.example.yumoflatimagemanager.data.DeleteJournal
+import com.example.yumoflatimagemanager.utils.AtomicFile
 import com.example.yumoflatimagemanager.utils.StoragePathCompat
 import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.JsonDataException
@@ -9,7 +11,6 @@ import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -154,8 +155,8 @@ object TagRecycleManager {
         return try {
             val adapter: JsonAdapter<TagRecycleData> = moshi.adapter(TagRecycleData::class.java)
             val jsonString = adapter.toJson(TagRecycleData(tagId = tagId, entries = entries.toMutableList()))
-            FileOutputStream(file).bufferedWriter().use { it.write(jsonString) }
-            true
+            // 原子写（.tmp → rename），理由同 TagFileManager.writeTag
+            AtomicFile.writeText(file, jsonString)
         } catch (e: IOException) {
             Log.e(TAG, "IO error writing recycle file for tag $tagId: ${e.message}")
             false
@@ -208,7 +209,15 @@ object TagRecycleManager {
      */
     fun deleteTagRecycle(tagId: Long) {
         try {
-            getRecycleFile(tagId).delete()
+            val file = getRecycleFile(tagId)
+            val deleted = file.delete()
+            if (deleted) {
+                // 删除证据（ADR 0043）：同步只凭这条证据才敢删云端
+                DeleteJournal.record(
+                    "tags_recycle/${file.name}",
+                    origin = com.example.yumoflatimagemanager.data.Tomb.ORIGIN_LOCAL
+                )
+            }
         } catch (e: Exception) {
             Log.e(TAG, "删除标签回收站档案失败：tagId=$tagId, ${e.message}")
         }

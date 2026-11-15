@@ -5,9 +5,9 @@ import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.JsonDataException
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import com.example.yumoflatimagemanager.utils.AtomicFile
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.io.IOException
 
 /**
@@ -221,14 +221,8 @@ object ConfigManager {
             // 为什么（真机教训）：进程被杀/写入中断时，直接截断写会留下半截 JSON，
             // 读取时解析失败 → 返回空 root → 云清单 + deltaLink + 接入进度**全部丢失**。
             // rename 在 Linux 上原子，最坏保留旧文件，不会出现"半个文件"。
-            val tmp = File(configFile.parentFile, "${configFile.name}.tmp")
-            FileOutputStream(tmp).bufferedWriter().use { it.write(jsonString) }
-            if (!tmp.renameTo(configFile)) {
-                // 极少数文件系统 rename 失败：退回覆盖写（仍比丢数据好）
-                FileOutputStream(configFile).bufferedWriter().use { it.write(jsonString) }
-                tmp.delete()
-            }
-            true
+            // 实现已抽到 AtomicFile，供标签/标签组/回收站/墓碑共用同一份语义。
+            AtomicFile.writeText(configFile, jsonString)
         } catch (e: IOException) {
             Log.e(TAG, "IO error writing config file $fileName: ${e.message}")
             false

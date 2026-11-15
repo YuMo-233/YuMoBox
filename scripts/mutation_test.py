@@ -615,6 +615,26 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "sync_delete_evidence": {
+        "source": f"{PKG}/sync/engine/SyncPlanner.kt",
+        "test_class": "*SyncPlannerTest*",
+        "description": "删除必须有证据（ADR 0043）：无墓碑不删；有 REMOTE 墓碑且本地未变才删本地",
+        "mutations": [
+            # 退回旧行为：云端缺失就删本地（这正是"新建标签立刻同步就消失"的元凶）
+            ("                        remoteTomb == null -> {\n                            // 基线里有、云端现在没有，但**没有任何删除证据**。",
+             "                        remoteTomb == null -> {\n                            result.add(SyncPlanItem(path, SyncAction.DELETE_LOCAL, null, null, 0L, \"旧行为\"))\n                            // 基线里有、云端现在没有，但**没有任何删除证据**。",
+             "云端缺失无证据也删本地 → 应被『云端缺失且无删除证据 应上传』抓住"),
+            # 有 REMOTE 墓碑时不再核对本地是否被改写 → 复用 id 的新标签被误删
+            ("                        b.localSize != l.size || b.localMtime != l.mtime -> {",
+             "                        false -> {",
+             "有墓碑时不核对本地内容 → 应被『云端删除有证据但本地已被改写 应上传』抓住"),
+            # 本地删除证据不校验 remoteId → 同路径新文件被误删云端
+            ("                        localTomb != null &&\n                            (b.remoteId == r.id || localTomb.remoteId == r.id) -> {",
+             "                        localTomb != null -> {",
+             "本地墓碑不校验云端身份 → 应被『本地删除证据与云端 id 不符 应下载』抓住"),
+        ],
+        "auto": False,
+    },
     "app_notice_bus": {
         "source": f"{PKG}/ui/components/AppMessageBus.kt",
         "test_class": "*AppMessageBusTest*",

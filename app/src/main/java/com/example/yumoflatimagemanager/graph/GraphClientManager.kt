@@ -489,6 +489,84 @@ object GraphClientManager {
     }
 
     /**
+     * 对配置同步的**单个子目录**做 delta（ADR 0043）。
+     *
+     * 与 [listAlbumDelta] 的差别：作用域是 `{ROOT}/<dirName>`（`tags` / `tag_groups` /
+     * `tags_recycle` / `watermarks` / `config` 之一），不是 `album/` 整棵媒体树。
+     * **刻意不做根级 delta**：`{ROOT}:/delta` 会把 album/ 下一万张照片一起拉下来。
+     * 固定 5 个目录各一次 delta，请求数不随数据量增长。
+     *
+     * 用途：拿到**云端确实被删除**的项（`deleted != null`），而不是靠"全量列举里没有"去猜。
+     *
+     * 首轮 [deltaLink] 为空 → 返回当前全量并给出续链；之后只返回变更。
+     * 410/404（链过期）原样返回 Err，由调用方清链回退全量（回退那轮没有删除事件，安全）。
+     */
+    suspend fun listDirDelta(
+        token: String,
+        dirPath: String,
+        deltaLink: String?
+    ): GraphResult<DeltaPage> = withContext(Dispatchers.IO) {
+        var nextUrl: String? = deltaLink
+            ?: "$GRAPH_API_ENDPOINT/me/drive/root:/$dirPath:/delta$DELTA_SELECT"
+        val collected = mutableListOf<DriveItemDto>()
+        var newDelta: String? = null
+        try {
+            while (nextUrl != null) {
+                val pageUrl = nextUrl!!
+                var retryAfter: Long? = null
+                val outcome = retrying("config delta", retryAfterOf = { retryAfter }) {
+                    retryAfter = null
+                    val request = Request.Builder()
+                        .url(pageUrl)
+                        .addHeader("Authorization", "Bearer $token")
+                        .get()
+                        .build()
+                    try {
+                        fileHttpClient.newCall(request).execute().use { response ->
+                            if (!response.isSuccessful) {
+                                if (response.code == 429) {
+                                    retryAfter = retryAfterMillis(429, response.header("Retry-After"))
+                                }
+                                GraphResult.Err(
+                                    response.code,
+                                    "config delta 失败 ${response.code}: ${errorBodyText(response)}",
+                                    isRetryable(response.code)
+                                )
+                            } else {
+                                val raw = response.body?.string()
+                                if (raw == null) GraphResult.Err(0, "config delta 响应为空", false)
+                                else {
+                                    val page = driveChildrenAdapter.fromJson(raw)
+                                    if (page == null) GraphResult.Err(0, "config delta 响应无法解析", false)
+                                    else GraphResult.Ok(page)
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        GraphResult.Err(0, "config delta 网络异常: ${e.message}", true)
+                    }
+                }
+                if (outcome is GraphResult.Err) return@withContext outcome
+                val page = (outcome as GraphResult.Ok).value
+                page.value?.let { collected.addAll(it) }
+                if (page.nextLink != null) {
+                    nextUrl = page.nextLink
+                } else {
+                    newDelta = page.deltaLink
+                    nextUrl = null
+                }
+            }
+            // 作用域根：本批 folder 项里 parentReference.id 不在本批 id 集合内的那个。
+            // 对配置同步没有意义（它只关心文件），但保持与 listAlbumDelta 同形便于复用解析。
+            val ids = collected.mapNotNull { it.id }.toSet()
+            val scopeRoot = collected.firstOrNull { it.folder != null && it.parentReference?.id !in ids }?.id
+            GraphResult.Ok(DeltaPage(collected, newDelta, scopeRoot))
+        } catch (e: Exception) {
+            GraphResult.Err(0, "config delta 网络异常: ${e.message}", true)
+        }
+    }
+
+    /**
      * 列出 `{ROOT}/album/` 下的全部子目录（即"已接入的云相册"）。
      * 只保留 folder 项；文件（散落在 album/ 根的）忽略。
      */

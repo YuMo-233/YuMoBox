@@ -2,6 +2,8 @@ package com.example.yumoflatimagemanager.data.model
 
 import android.os.Environment
 import android.util.Log
+import com.example.yumoflatimagemanager.data.DeleteJournal
+import com.example.yumoflatimagemanager.utils.AtomicFile
 import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.JsonDataException
 import com.squareup.moshi.Moshi
@@ -10,7 +12,6 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -187,7 +188,11 @@ object TagGroupFileManager {
         return try {
             val adapter: JsonAdapter<TagGroupData> = tagGroupAdapter
             val jsonString = adapter.toJson(tagGroupData)
-            FileOutputStream(tagGroupFile).bufferedWriter().use { it.write(jsonString) }
+            // 原子写（.tmp → rename），理由同 TagFileManager.writeTag
+            if (!AtomicFile.writeText(tagGroupFile, jsonString)) {
+                Log.e(TAG, "标签组写盘失败，缓存保持不变：id=${tagGroupData.id}")
+                return false
+            }
             // 更新缓存和缓存时间
             tagGroupCache[tagGroupData.id] = tagGroupData
             cacheUpdateTimes[tagGroupData.id] = System.currentTimeMillis()
@@ -216,6 +221,11 @@ object TagGroupFileManager {
         return try {
             val deleted = tagGroupFile.delete()
             if (deleted) {
+                // 删除证据（ADR 0043）：同步只凭这条证据才敢删云端
+                DeleteJournal.record(
+                    "tag_groups/${tagGroupFile.name}",
+                    origin = com.example.yumoflatimagemanager.data.Tomb.ORIGIN_LOCAL
+                )
                 // 从缓存中移除
                 tagGroupCache.remove(groupId)
                 cacheUpdateTimes.remove(groupId)

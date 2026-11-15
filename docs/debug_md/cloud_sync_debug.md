@@ -45,6 +45,10 @@
   （判据见 `ConfigMigrationContent`：只有 SharedPreferences 真有用户数据才写盘；滚动位置等纯默认不算），
   于是 `本地无 + 云端有 + 无基线 → 下载`。下载完成后进程内配置/标签缓存自动失效，**无需重启**即生效。
 - **不要为了让"本地看起来有配置"而手写/拷贝空默认 json**：它们的 mtime 是当刻，会被判「本地较新」并上传覆盖云端。
+- **删除必须有证据（ADR 0043）**：某端"没列到"**不再**触发删除。删本地只认两种证据——
+  本地删除入口写的墓碑（`config/sync_tombs.json` 里 `origin=LOCAL`）、Cloud delta 返回的 `deleted` 项
+  （引擎写 `origin=REMOTE`）。没有证据时：本地有/云端无 → 补上传；本地无/云端有 → 按兵不动。
+  排查"文件莫名被删"先看 `sync_tombs.json` 有没有对应条目，没有就说明不是同步删的。
 
 ---
 
@@ -52,11 +56,24 @@
 
 ### 2.1 已有覆盖
 - 纯逻辑：三方比对各分支、冲突"时间戳新者赢"规则、同步根隔离常量、msraph 无关的 mtime→ISO8601 转换。
+- **删除证据（ADR 0043）**：`SyncPlannerTest` 覆盖"无证据不删/有证据核对内容/id 不符不删云端"；
+  `DeleteJournalTest` 覆盖墓碑读写与 TTL；`AtomicFileTest` 覆盖原子写。变异目标 `sync_delete_evidence`。
 - 命令与框架见 `test_framework_debug.md`。
 
 ### 2.2 缺口
 - 云同步分区界面：无 Compose 测试。TODO。
 - 真实端到端：需真实账号 + 联网，**保留 TODO：依赖外部 OneDrive 与 MSAL，无法无人化。**
+- **delta 路径无自动化覆盖**：`GraphClientManager.listDirDelta` 需真实 Graph 才能验证，单测只覆盖规划器与墓碑。
+
+### 2.3 排查"配置/标签文件莫名消失"
+1. 看 `YuMoBox{,_Debug}/config/sync_tombs.json`，找该 relPath：
+   - 有 `origin=LOCAL` → 是本机删除入口删的（用户删标签/标签组/回收站/水印）。
+   - 有 `origin=REMOTE` → 是云端 delta 告知删除后同步删的，去 OneDrive 回收站找。
+   - **没有条目** → 不是同步删的，去查文件管理器/安全模式/其他模块。
+2. 看 `config/sync_state.json` 的 `deltaLinks`：某目录缺键说明链过期或首轮未建，
+   该目录本轮"拿不到云端删除事件"（表现为云端删除没同步过来，属预期降级，不是 bug）。
+3. 半截文件排查：`tags/`、`tag_groups/`、`tags_recycle/` 下若出现 `.tmp` 残留，
+   说明原子写 rename 失败（极少数 FUSE 文件系统），内容仍完整、可忽略。
 - **2026-11-13 端到端复现（下载端点 401 的根因已定死）**：OneDrive 个人版 `/content` 会 302 到
   `my.microsoftpersonalcontent.com`。**模拟器的全局代理**（`settings get global http_proxy`，本项目实测
   `10.0.2.2:REDACTED_PORT`，端口属宿主 agent 代理）会对该内容域做 MITM，返回 **585 字节 HTML 401**

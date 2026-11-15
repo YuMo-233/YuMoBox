@@ -4,10 +4,12 @@ import android.util.Log
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
 import com.example.yumoflatimagemanager.data.BaselineEntry
 import com.example.yumoflatimagemanager.data.ConfigManager
+import com.example.yumoflatimagemanager.data.DeleteJournal
 import com.example.yumoflatimagemanager.data.RemoteFile
 import com.example.yumoflatimagemanager.data.SyncAction
 import com.example.yumoflatimagemanager.data.SyncPlanItem
 import com.example.yumoflatimagemanager.data.SyncStateFile
+import com.example.yumoflatimagemanager.data.Tomb
 import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.GraphResult
 import com.example.yumoflatimagemanager.sync.SyncConcurrency
@@ -99,6 +101,9 @@ object SyncEngine {
             return
         }
 
+        // 0) 清掉过期删除证据（防账本无限增长）。这一步失败不影响同步。
+        runCatching { DeleteJournal.purgeExpired() }
+
         // 1) 建云端目录结构（幂等）
         if (!ensureRemoteDirs(token)) {
             _state.value = SyncState.Failed("创建云端目录失败，请检查网络后重试", retryable = true)
@@ -115,11 +120,21 @@ object SyncEngine {
 
         // 3) 三方比对
         val stateFile = ConfigManager.readSyncState()
+
+        // 3a) 先跑 delta，把**云端确切的删除事件**记进删除账本。
+        //     这是"新建标签立刻同步被删"的根治点：旧逻辑靠"云端清单里没有"推断删除，
+        //     而刚上传的文件可能还没被索引到；delta 只在云端真的删除时才返回 deleted 项。
+        //     delta 失败/链过期 → 回退全量，本轮拿不到删除事件（不影响正确性，只是删除传播延后）。
+        syncRemoteDelta(token, stateFile)
+
         val plan = SyncPlanner.plan(
             local = local,
             remote = remote,
-            baseline = stateFile.baseline
-        ) { _, l, r -> SyncPlanner.preferLocalOnConflict(l.mtime, r.mtime) }
+            baseline = stateFile.baseline,
+            conflictPreferLocal = { _, l, r -> SyncPlanner.preferLocalOnConflict(l.mtime, r.mtime) },
+            localTombs = DeleteJournal.localTombs(),
+            remoteTombs = DeleteJournal.remoteTombs()
+        )
 
         if (plan.isEmpty()) {
             _state.value = SyncState.Finished(0, 0, 0, emptyList(), System.currentTimeMillis() - startedAt)
@@ -199,7 +214,11 @@ object SyncEngine {
         }
 
         stateFile.lastRunAt = System.currentTimeMillis()
-        ConfigManager.writeSyncState(stateFile)
+        // 基线写失败绝不能静默：基线落后会让下一轮重复判定，历史上正是"写失败被忽略"
+        // 叠加上"云端缺失即删"造成误删。现在删除需要证据，写失败不再危险，但仍要可见。
+        if (!ConfigManager.writeSyncState(stateFile)) {
+            Log.e(TAG, "同步基线写入失败：本轮结果未持久化，下轮会重新判定")
+        }
 
         // 有下载=本地配置文件被整体替换（典型场景：新设备/清空配置后从云端拉回）。必须让进程级
         // 缓存失效，否则 UI 仍读旧内存副本、要重启才「看到配置」——真机反馈的直接观感问题。
@@ -239,6 +258,56 @@ object SyncEngine {
         }
     }
 
+    /**
+     * 对 5 个同步目录各跑一次 delta，把**云端明确删除**的文件记进 [DeleteJournal]（ADR 0043）。
+     *
+     * 为什么需要：旧逻辑用「基线里有该路径 + 本轮云端清单里没有」推断"云端删了"，然后删本地。
+     * 这是猜——云端可能只是还没索引到刚上传的文件（用户"建完标签立刻同步"），
+     * 或该路径被复用（标签 id 复用）。delta 是云端**主动告知**"这一项被删了"，是确凿证据。
+     *
+     * 关键取舍：
+     * - delta 拿不到删除事件（首轮/链过期/网络失败）时**什么都不记**，回退到"没有删除证据"
+     *   → 规划器不会删任何本地文件。删除传播延后一轮，但绝不误删。
+     * - delta 返回的 deleted 项只有 id，用基线（relPath → remoteId）反查得出 relPath。
+     *   反查不到的删除项忽略（那是本轮之前就已完成同步的历史删除）。
+     */
+    private suspend fun syncRemoteDelta(token: String, stateFile: SyncStateFile) {
+        // 反查表：remoteId → relPath
+        val idToPath = stateFile.baseline.entries
+            .filter { it.value.remoteId.isNotBlank() }
+            .associate { it.value.remoteId to it.key }
+
+        for (target in UploadTargets.all) {
+            val dirName = target.dirName
+            val dirPath = "${UploadTargets.REMOTE_ROOT}/$dirName"
+            val link = stateFile.deltaLinks[dirName]
+            when (val r = GraphClientManager.listDirDelta(token, dirPath, link)) {
+                is GraphResult.Ok -> {
+                    val page = r.value
+                    for (item in page.items) {
+                        // 只有"确实被删除"的项才产生 REMOTE 墓碑；新增/更新的项由全量列举覆盖。
+                        if (item.deleted != null) {
+                            val id = item.id ?: continue
+                            val relPath = idToPath[id] ?: continue
+                            DeleteJournal.record(relPath, remoteId = id, origin = Tomb.ORIGIN_REMOTE)
+                        }
+                    }
+                    // 续链落盘供下轮使用（空链不覆盖，避免把有效链误清）
+                    page.deltaLink?.takeIf { it.isNotBlank() }?.let { stateFile.deltaLinks[dirName] = it }
+                }
+                is GraphResult.Err -> {
+                    // 410/404 = 链过期：清掉该目录的链，下轮走全量重建（安全的降级）
+                    if (r.code == 410 || r.code == 404) {
+                        Log.w(TAG, "delta 链过期，回退全量：$dirName")
+                        stateFile.deltaLinks.remove(dirName)
+                    } else {
+                        Log.w(TAG, "delta 失败（本轮不做删除传播）：$dirName ${r.message}")
+                    }
+                }
+            }
+        }
+    }
+
     /** 单个计划项的执行结果。 */
     private enum class ItemOutcome { OK, SKIPPED, FAILED }
 
@@ -259,7 +328,21 @@ object SyncEngine {
             SyncAction.DOWNLOAD -> doDownload(token, item, localFile, baselineUpdates, updateToken)
             SyncAction.DELETE_REMOTE -> doDeleteRemote(token, item, baselineUpdates, updateToken)
             SyncAction.DELETE_LOCAL -> {
-                localFile?.delete()
+                // 规划→执行之间文件可能已被改写（用户刚新建同名文件、标签 id 复用）。
+                // 与规划时的 size/mtime 快照比对，不一致就放弃删除——这是 ADR 0043 的最后一道闸。
+                if (localFile != null && item.localSize >= 0 &&
+                    (localFile.length() != item.localSize || localFile.lastModified() != item.localMtime)
+                ) {
+                    Log.w(TAG, "文件在规划后被改写，放弃删除：${item.relPath}")
+                    return ItemOutcome.SKIPPED
+                }
+                val deleted = localFile?.delete() ?: true // 文件本就不在，视作已达成
+                if (!deleted) {
+                    Log.w(TAG, "删除本地失败：${item.relPath}")
+                    return ItemOutcome.FAILED
+                }
+                // 删除落实：清掉这条云端删除证据，并清基线
+                DeleteJournal.clear(item.relPath, Tomb.ORIGIN_REMOTE)
                 baselineUpdates[item.relPath] = null
                 ItemOutcome.OK
             }
@@ -390,6 +473,8 @@ object SyncEngine {
         while (true) {
             when (val r = GraphClientManager.deleteItem(currentToken, id)) {
                 is GraphResult.Ok -> {
+                    // 云端删除落实：清掉这条本地删除证据（否则会一直挂着，下轮重新判一次）
+                    DeleteJournal.clear(item.relPath, Tomb.ORIGIN_LOCAL)
                     baselineUpdates[item.relPath] = null
                     return ItemOutcome.OK
                 }

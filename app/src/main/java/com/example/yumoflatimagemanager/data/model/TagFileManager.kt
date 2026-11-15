@@ -2,6 +2,8 @@ package com.example.yumoflatimagemanager.data.model
 
 import android.os.Environment
 import android.util.Log
+import com.example.yumoflatimagemanager.data.DeleteJournal
+import com.example.yumoflatimagemanager.utils.AtomicFile
 import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.JsonDataException
 import com.squareup.moshi.Moshi
@@ -10,7 +12,6 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -242,7 +243,13 @@ object TagFileManager {
                 Log.d(TAG, "JSON 前 500 字符：${jsonString.take(500)}")
             }
             
-            FileOutputStream(tagFile).bufferedWriter().use { it.write(jsonString) }
+            // 原子写（.tmp → rename）：直接覆盖写会在进程被杀时留下半截 JSON，
+            // 读取方parse 失败当作"标签不存在"，云同步还会把半截文件传上去。
+            if (!AtomicFile.writeText(tagFile, jsonString)) {
+                // 写盘失败：绝不能更新缓存，否则内存认为写成功、磁盘上没有 → 下次重启标签消失
+                Log.e(TAG, "标签写盘失败，缓存保持不变：id=${tagData.id}")
+                return false
+            }
             // 更新缓存和缓存时间
             tagCache[tagData.id] = tagData
             cacheUpdateTimes[tagData.id] = System.currentTimeMillis()
@@ -278,6 +285,12 @@ object TagFileManager {
         return try {
             val deleted = tagFile.delete()
             if (deleted) {
+                // 删除证据（ADR 0043）：同步只凭这条证据才敢删云端。
+                // 写在本地删除**成功之后**；记录失败不阻塞删除（宁可云端残留，不可误删）。
+                DeleteJournal.record(
+                    "tags/${tagFile.name}",
+                    origin = com.example.yumoflatimagemanager.data.Tomb.ORIGIN_LOCAL
+                )
                 // 从缓存中移除
                 tagCache.remove(tagId)
                 cacheUpdateTimes.remove(tagId)

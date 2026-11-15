@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.ArrayDeque
 
@@ -133,6 +135,15 @@ class FileTagRepositoryImpl(
     
     // 计数器，用于生成新标签ID
     private var tagIdCounter: Long = 0L
+
+    /**
+     * 串行化"算号 + 落盘"。
+     *
+     * 为什么必须：`addTagImmediate`（引用对话框快速创建）没有防抖，两处并发创建会同时读到同一个
+     * max(id)，生成同一个 id → 后者覆盖前者的 `tag_N.json`，表现为"新建的标签丢了一个"。
+     * 顺带也让"跳过已占用 id"的循环在并发下仍然正确。
+     */
+    private val createTagMutex = Mutex()
     
     override fun observeRootTags(): Flow<List<TagWithChildren>> = flow {
         // 初始获取一次标签数?
@@ -203,18 +214,26 @@ class FileTagRepositoryImpl(
     }
     
     override suspend fun createTag(name: String, parentId: Long?): Long = withContext(Dispatchers.IO) {
-        // 获取所有标签，找到最大ID
-        val allTags = TagFileManager.getAllTags()
-        tagIdCounter = allTags.maxByOrNull { it.id }?.id?.plus(1) ?: 1L
-        
-        val newTagData = TagData(
-            id = tagIdCounter,
-            name = name,
-            parentId = parentId
-        )
-        
-        TagFileManager.writeTag(newTagData)
-        tagIdCounter
+        createTagMutex.withLock {
+            // 获取所有标签，从 max(id)+1 起找第一个**磁盘上不存在**的号。
+            // 为什么不能直接用 max+1：删掉最大 id 的标签后新建，会复用同一 id 与同一路径
+            // （tags/tag_N.json）。一旦基线里还留着这个路径，同步就可能把它当成"旧的同一个文件"，
+            // 这是"新建标签立刻同步就消失"的放大器（ADR 0043）。
+            val existingIds = TagFileManager.getAllTags().mapTo(java.util.HashSet()) { it.id }
+            var nextId = (existingIds.maxOrNull() ?: 0L) + 1
+            while (nextId in existingIds) nextId++
+
+            tagIdCounter = nextId
+
+            val newTagData = TagData(
+                id = tagIdCounter,
+                name = name,
+                parentId = parentId
+            )
+
+            TagFileManager.writeTag(newTagData)
+            tagIdCounter
+        }
     }
     
     override suspend fun renameTag(id: Long, newName: String, parentId: Long?) = withContext(Dispatchers.IO) {
