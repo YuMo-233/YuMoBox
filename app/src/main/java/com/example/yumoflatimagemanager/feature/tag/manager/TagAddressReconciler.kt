@@ -110,8 +110,8 @@ object TagAddressReconciler {
                             identityOf(context, Uri.parse(normalize(it)), hash) == hash
                         } ?: continue // 身份对不上活地址：地址疑似易主，保守不动，交给删除档案线
                         val realSize = sizeOf(confirmed, uriToSize, ::mediaIdOf) ?: continue
-                        if (identity.size != realSize) {
-                            identity.size = realSize
+                        // size 写入收口到单一事实源（与过滤热路径同一条规则：观测到真值即覆盖坏值）
+                        if (TagIdentityBackfill.writeSize(identity, realSize)) {
                             sizesFixed++
                             changed = true
                         }
