@@ -63,7 +63,12 @@
 ### 2.2 缺口
 - 云同步分区界面：无 Compose 测试。TODO。
 - 真实端到端：需真实账号 + 联网，**保留 TODO：依赖外部 OneDrive 与 MSAL，无法无人化。**
-- **delta 路径无自动化覆盖**：`GraphClientManager.listDirDelta` 需真实 Graph 才能验证，单测只覆盖规划器与墓碑。
+- **delta 路径**：真实链路已由探针 `CloudSyncProbeActivity -e mode deleteGuard` 端到端验证通过
+  （2026-11-15，emulator-5554）：新建标签→同步→本地仍在、再同步仍在、云端删→本地跟随删，三项全 PASS。
+  但**无 CI 自动化**（需真实账号），靠人工/探针回归。
+  - 探针使用注意：`runOnce` 是 `tryLock`，抢不到锁会静默返回 null（看起来"同步过了"其实没跑）。
+    必须轮询 `SyncEngine.isBusy` 等空闲，并校验返回值；新建文件后要 `sleep 2500` 越过
+    `RECENT_WRITE_GUARD_MS=2000`，否则上传被 SKIPPED。
 
 ### 2.3 排查"配置/标签文件莫名消失"
 1. 看 `YuMoBox{,_Debug}/config/sync_tombs.json`，找该 relPath：

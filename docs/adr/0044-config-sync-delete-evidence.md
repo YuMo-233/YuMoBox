@@ -84,5 +84,23 @@
 ## 验证
 
 - 纯 JVM：`SyncPlannerTest` 新增覆盖无证据不删、有证据核对内容、id 不符不删云端等 6 例，原 17 例全保持。
-- Robolectric：`DeleteJournalTest`（读写 / 去重 / 来源隔离 / TTL / 坏 JSON）、`AtomicFileTest`、`TagFileManagerTest` 的删除证据用例。
-- 变异测试：`sync_delete_evidence` 目标 3 个变异 100% 被抓住（其中"退回旧行为：云端缺失就删本地"直接对应本 bug）。
+- Robolectric：`DeleteJournalTest`（读写 / 去重 / 来源隔离 / TTL / 坏 JSON）、`AtomicFileTest`、`TagFileManagerTest` 的删除证据用例、
+  `TagRepositoryDataTest`（撤回复用原 id / 清墓碑）、`ReplaceWithBackupTest`（下载原子替换）、`CloudDeleteByIdentityTest`、`RemoteDeletionTombsTest`。
+- 变异测试：`sync_delete_evidence`（3 个变异）、`cloud_delete_by_identity`、`delta_deletion_extract` 均 100% 被抓住。
+  其中"退回旧行为：云端缺失就删本地"直接对应本 bug。
+
+### 端到端（2026-11-15，emulator-5554，真实 OneDrive Debug 目录）
+
+探针 `CloudSyncProbeActivity -e mode deleteGuard`，三条断言全 PASS：
+
+| 断言 | 结果 |
+|---|---|
+| 1. 新建 `tags/tag_9901.json` → 同步 → 本地仍在（且已上传云端） | PASS |
+| 2. 立刻再同步一次 → 本地仍在（模拟云端尚未索引到） | PASS |
+| 3. 云端删掉该文件 → 同步 → 本地跟随删除 | PASS |
+
+**踩到的探针坑（写后续验收必读）**：首版探针出现过**假阳性**——`SyncEngine.runOnce` 内部是
+`runMutex.tryLock()`，前台自动同步/Worker 占着锁时会直接返回 null 且**什么都没做**，
+于是"文件还在"被误判为通过。修法：`runSyncAwait()` 轮询 `SyncEngine.isBusy` 直到空闲再跑，
+并且**校验 runOnce 的返回值非 null**才算真的跑过；另外写入后需 `Thread.sleep(2500)` 越过
+`RECENT_WRITE_GUARD_MS = 2000` 的"正在写"护栏，否则上传被 SKIPPED、云端根本没文件。
