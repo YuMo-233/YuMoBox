@@ -114,6 +114,7 @@
 
 > 用途：验证"新建标签→给 2 张图打标签→启用过滤"不再慢。**无云相册环境即可**，不需要接 OneDrive。
 > 判据全部是 logcat 里的数字，AI 与人工都能照抄判定；禁形容词。
+> **注意**：本节只覆盖「过滤计算内部」（哈希/预筛）。若装了真机、有云下载历史时"点标签仍卡十几秒"，见 §4.8 的「过滤外固定开销」根因（ADR 0043）。
 
 ### 4.1 前置
 - 环境准备见 `common_debug.md §2.1`（appops 静默授权 + 媒体权限 grant + 锁竖屏 / 浅色）。
@@ -164,3 +165,26 @@ adb logcat -c && adb logcat -s MainViewModel TagAddressReconciler
 - **二次过滤**：`预筛跳过 48 条，身份计算 0 条，内存不足跳过 0 条，回填 0 条，耗时 129ms`。
 - `门作废`/`全部残缺` 告警**全程未出现**。
 - 结论 **PASS**：首/二次身份计算均 0、回填均 0、耗时 ~128ms（远小于 50×2500ms）。新建标签写入侧已带 size，size 门首轮即生效，连回填都没触发（比"首次可能补几张"的预期更好）。
+
+### 4.8 过滤外固定开销（ADR 0043，2026-11-15 真机实测）
+
+**现象**：真机（vivo V2203A，媒体库 9934 张，182 个标签）点标签卡 ~30 秒，**次次卡**；同一份数据在 debug 版却 ~1 秒。关键鉴别点：**新标签数据全也慢、退云也慢 ⇒ 慢点与标签内容/登录态无关，只与相册总张数成正比。**
+
+**根因**：`FilterEngine.triggerFilterUpdate` 曾在过滤计算**之前**同步跑「云图补登记」`CloudTagLinker.backfillKnownLocal`。它对**整个媒体库逐张** `pathKeyOf`——每张 `content://` 触发一次 MediaStore `_data` 查询，9934 张 = 实测单轮 **28 秒**。而 debug 版没登录过云、`downloadedLocations` 空 → 首句即返回 → 0ms（这就是 debug 快 release 慢的真相）。
+
+**修复**（ADR 0043）：
+1. 地址校准 + 云图补登记**移到出图之后**（`onResult` 后），先给用户看图。
+2. `backfillKnownLocal` **只遍历落点表**（`downloadedLocations`，真机 165 条，`file://` 零查询），用 `File.exists` 判存活——**不再遍历整个媒体库**。
+3. 补登记加 **10 分钟进程内节流**（`lastBackfillAt`）。它本就是罕见兜底：上传成功时已直写 cloudId（`MediaCloudUploader`），过滤补登记只补"上传时登记失败"的漏网。
+
+**验收 SOP（真机，非纯本地）**：
+- 需 debug 版（release 的 `Log.d` 被 R8 删，`Log.w` 保留；若要分段耗时临时把关键日志提到 `Log.w` 或 `PerfDiag`）。
+- `adb logcat -c && adb logcat -s MainViewModel`，点标签后看：
+  - **通过**：`标签筛选明细 … 耗时 < 200ms`（过滤本体），且**没有**在出图前看到超久等待；点标签到网格出图 **< 1 秒**。
+  - **排除**：`身份计算` 是 0（证明不是哈希慢）；`缓存失效重算`/`计算新哈希` 计数为 0（证明不是哈希缓存不命中）。
+- 客观判据（墙钟）：点标签到网格出图 < 1 秒，连点多次稳定。**这是唯一判定口径**，不以 CI 绿替代。
+
+**踩过的坑**：
+- 误把 debug↔release 差异当 R8 bug：实际 debug 关 R8 只是巧合快，真因是数据（`downloadedLocations`）不同。定位法=复制 release 的 tags 到 debug 目录做同数据对照，或临时给 debug 开 R8——两者都证明"同数据同 R8 时 debug 仍快，因为 debug 没有云落点表"。
+- vivo 系统**吞 `Log.d`**（仅保留 GC 等系统日志），debug 版也抓不到 `MainViewModel` 的 d 级日志；只能靠 `Log.w` 或 `PerfDiag`（提级）。
+- 用 `top -H -p PID` 看线程 CPU：`HeapTaskDaemon`（GC）狂转 = 大量对象分配，可辅助判断是在解码还是大循环。

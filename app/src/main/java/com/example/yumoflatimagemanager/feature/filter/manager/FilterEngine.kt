@@ -136,25 +136,7 @@ class FilterEngine(
                     // "所有"等聚合相册的列表本身已含私密图（见 getImagesByAlbumId），
                     // 私密相册的列表只含本相册私密图，普通相册则完全不含——
                     // 因此不再并入全量私密图（废止 ADR 0011 Q4a，见 ADR 0014）。
-
-                    // 地址校准（大小找候选 → 多候选哈希确认 → 回填地址槽）挂在过滤流程上：
-                    // 安全模式切换/换机后地址变化，这里顺带回填文件路径槽等新地址；内置 5 分钟节流。
-                    runCatching {
-                        com.example.yumoflatimagemanager.feature.tag.manager.TagAddressReconciler.reconcileIfDue(
-                            context = context,
-                            media = reconcilerMediaProvider(),
-                            tagRepo = tagRepo
-                        )
-                    }.onFailure { Log.w("MainViewModel", "地址校准失败（筛选继续，用现有地址）", it) }
-
-                    // 云图门牌号补登记：只对"已下载落点仍在当前列表"的已知一一对应补 cloudId 槽
-                    // （禁名/禁大小猜，见 CloudTagLinker）。让先前下载的图在标签档案里补齐云图槽。
-                    runCatching {
-                        com.example.yumoflatimagemanager.sync.media.CloudTagLinker
-                            .backfillKnownLocal(context, current, tagRepo)
-                    }.onFailure { Log.w("MainViewModel", "云图门牌号补登记失败（筛选继续）", it) }
-
-                    // 执行过滤计算
+                    // 执行过滤计算（**只做过滤**：地址校准/云图补登记已移出热路径，见下，ADR 0043）
                     computeFilteredImages(current, filters, excludes)
                 }
 
@@ -189,6 +171,23 @@ class FilterEngine(
                     onSuspectedChanged(suspected)
                     lastFilterState = currentFilterState
                     onFilteringChanged(false)
+                }
+
+                // === 出图之后的后台维护（ADR 0043：不挡过滤出图，且各自内置节流）===
+                // 这一段**绝不能**放在过滤计算之前：真机实测「云图补登记」每轮对全库逐张查 MediaStore，
+                // 曾把点标签卡 28 秒（过滤本身只要 51ms）。用户看到图后，维护在后台慢慢做。
+                if (hasActiveFilter) {
+                    runCatching {
+                        com.example.yumoflatimagemanager.feature.tag.manager.TagAddressReconciler.reconcileIfDue(
+                            context = context,
+                            media = reconcilerMediaProvider(),
+                            tagRepo = tagRepo
+                        )
+                    }.onFailure { Log.w("MainViewModel", "地址校准失败（筛选继续，用现有地址）", it) }
+                    runCatching {
+                        com.example.yumoflatimagemanager.sync.media.CloudTagLinker
+                            .backfillKnownLocal(context, current, tagRepo)
+                    }.onFailure { Log.w("MainViewModel", "云图门牌号补登记失败（筛选继续）", it) }
                 }
             } catch (e: Exception) {
                 Log.e("MainViewModel", "过滤失败: ${e.message}", e)

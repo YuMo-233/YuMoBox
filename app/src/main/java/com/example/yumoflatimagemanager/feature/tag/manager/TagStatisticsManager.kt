@@ -120,11 +120,15 @@ class TagStatisticsManager(
      * 计算未分类标签的统计信息
      */
     private suspend fun calculateUntaggedStatistics(): TagStatistics {
-        val taggedPaths = tagRepo.getAllTaggedMediaPaths()
+        // 必须转 HashSet：getAllTaggedMediaPaths() 返回 List（真机可达 8000+ 地址），
+        // 下面用它做逐张 membership 判断。List.contains 是 O(n) 线性扫描，
+        // 与 9000+ 张图相乘 = 数千万次字符串比较（实测单次「未分类」重算 239 秒，
+        // 霸占 IO 线程池拖垮后续所有过滤）。HashSet 降到 O(1)，整体 O(n+m)。
+        val taggedPathSet = tagRepo.getAllTaggedMediaPaths().toHashSet()
         // 获取所有媒体内容，而不仅仅是当前相册的图片
         val allMediaImages = mediaContentManager.allImages + mediaContentManager.allVideos
         val allImagePaths = allMediaImages.map { it.uri.toString() }
-        val untaggedPaths = allImagePaths.filter { !taggedPaths.contains(it) }
+        val untaggedPaths = allImagePaths.filter { it !in taggedPathSet }
         return TagStatistics(
             tagId = -1L,
             directImageCount = untaggedPaths.size,
