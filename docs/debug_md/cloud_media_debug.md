@@ -50,6 +50,17 @@
 - **标签关联**：给云图打标签会**先静默下载**再打（合成 uri 算不出内容哈希）。把 `yumocloud://<id>` 写进标签身份卡 cloudId 槽的时机只有两个、且**都零哈希**（不解码、不算内容哈希）：**接入上传成功后**（批量写，remoteId 为上传返回值）、**释放空间删文件前**（remoteId 由落点表反查）。**下载/固定不写**（文件在本地靠路径命中，不需要 cloudId）。**释放空间后标签不丢**靠的就是这个槽。存量无 cloudId 的云图在过滤时归入**疑似分区**（"疑似 N 张，下载后可确认"），不影响正式结果。
 - **聚合视图**：`所有` 相册与标签虚拟相册均含云图（计数与封面一并纳入）。
 - **隔离**：Debug 根 `YuMoBox_Debug` / 正式 `YuMoBox`，云端目录同名、互不相通（同 `cloud_sync_debug.md`）。
+- **大文件上传（>4MB）走分片，小图走直传**：>4MB 走 `GraphClientManager.uploadLargeFile`（createUploadSession + 分片），
+  <4MB 走 `uploadSmallFile`。**两个坑（已修，真机实测）**：① `createUploadSession` 的 body `name` 必须取自**远端路径末段**，
+  不能取本地 `file.name`——大文件走 content:// 时先落临时文件 `upload_core_<id>.tmp`，名字对不上 → Graph 400
+  「Name from path does not match name from body」；小图直传 body 不带 name 故不触发（真机"只有最大那张失败"即此）。
+  ② **接入与自动同步是两条独立上传路径，无互斥时会同时对同一文件建上传会话 → 409 `resourceModified`**（大图慢、点接入时正好撞）。
+  已加 `MediaUploadGate` 全局互斥：接入/释放前上传挂起等待、reconcile 拿不到即整轮让路。**验证**：探针 `--es mode gateReconcile`
+  持锁时应 `uploaded=0 downloaded=0`；探针 `--es mode probeLarge --es race 1` 可复现旧 409。
+- **移动保持修改时间**：云端 `moveItem`（PATCH parentReference）会把 `lastModifiedDateTime` 刷成移动时刻；
+  `CloudMediaMover` 移动成功后按缓存原值回写（拍摄时间不可信时**不写** createdDateTime）。
+- **报错可读性**：全仓云操作出错统一读响应体（`GraphClientManager.errorBodyText`）——OkHttp 在 HTTP/2 下
+  `response.message` 恒空，只记它会让日志变成"失败 400: "（空），真因在 body 里。**排查云报错先看 body**。
 
 ---
 
