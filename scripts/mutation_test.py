@@ -655,6 +655,22 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "cloud_live_downloaded_ids": {
+        "source": f"{PKG}/sync/media/MediaCloudScanner.kt",
+        "test_class": "*MediaCloudScannerTest*",
+        "description": "云占位过滤判据：只有落点文件真实存在的 remoteId 才算『本地已有』",
+        "mutations": [
+            # 不查文件存在性、账本照单全收 → 残留账本会把云占位误滤（应被『账本条数多于落点文件时只留存在的』抓住）
+            ("        .mapNotNullTo(HashSet()) { (remoteId, loc) -> remoteId.takeIf { exists(loc) } }",
+             "        .mapNotNullTo(HashSet()) { (remoteId, loc) -> remoteId }",
+             "不看文件存在性直接收录 → 应被『账本条数多于落点文件时只留存在的』抓住"),
+            # 存在性判反 → 只有文件已删的才收录（应被『落点文件存在的才算本地已有』抓住）
+            ("remoteId.takeIf { exists(loc) }",
+             "remoteId.takeIf { !exists(loc) }",
+             "存在性判反 → 应被『落点文件存在的才算本地已有』抓住"),
+        ],
+        "auto": False,
+    },
 }
 
 

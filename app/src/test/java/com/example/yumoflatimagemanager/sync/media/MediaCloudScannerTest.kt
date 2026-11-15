@@ -148,4 +148,33 @@ class MediaCloudScannerTest {
             cached.lastModifiedMillis
         )
     }
+
+    /**
+     * 云占位过滤判据：只有落点文件**真实存在**的 remoteId 才算"本地已有"。
+     * 账本残留（文件已删）绝不能进入结果——否则云占位被误滤（真机/模拟器：残留整册消失）。
+     */
+    @Test
+    fun `落点文件存在的才算本地已有`() {
+        val locations = mapOf(
+            "R-alive" to "file:///sdcard/Pictures/A/a.jpg",
+            "R-gone" to "file:///sdcard/Pictures/A/b.jpg"
+        )
+        val live = MediaCloudScanner.liveDownloadedRemoteIds(locations) {
+            it == "file:///sdcard/Pictures/A/a.jpg"
+        }
+        assertEquals(setOf("R-alive"), live)
+    }
+
+    @Test
+    fun `空账本得空集`() {
+        assertEquals(emptySet<String>(), MediaCloudScanner.liveDownloadedRemoteIds(emptyMap()) { true })
+    }
+
+    @Test
+    fun `账本条数多于落点文件时只留存在的`() {
+        // 3 条账，只有 1 个文件真的在 → 只该留那 1 个（防止"整册残留吞掉云占位"）
+        val locations = mapOf("R1" to "file:///x/1", "R2" to "file:///x/2", "R3" to "file:///x/3")
+        val live = MediaCloudScanner.liveDownloadedRemoteIds(locations) { it == "file:///x/2" }
+        assertEquals(setOf("R2"), live)
+    }
 }

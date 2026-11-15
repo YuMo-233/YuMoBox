@@ -61,6 +61,13 @@
   `CloudMediaMover` 移动成功后按缓存原值回写（拍摄时间不可信时**不写** createdDateTime）。
 - **报错可读性**：全仓云操作出错统一读响应体（`GraphClientManager.errorBodyText`）——OkHttp 在 HTTP/2 下
   `response.message` 恒空，只记它会让日志变成"失败 400: "（空），真因在 body 里。**排查云报错先看 body**。
+- **云占位过滤判据 = 落点文件是否真存在（不是账本）**：`MediaCloudRepository.applyCached` 隐藏"本地已有"的
+  云占位时，判据取 `MediaCloudScanner.liveDownloadedRemoteIds`——**只有 `downloadedLocations` 里记的落点
+  文件此刻真的存在**才算本地已有。不直接信 `downloadedIds` 账本：它是"**曾**下载/上传到本机"的历史账，
+  释放空间删了文件、下载中途失败、或被杀导致清账漏项时，账会残留 → 若按账过滤，云占位被误滤，相册只剩
+  "没被记账的那几张"（真机/模拟器实测：把 19 条残留注回账本 → 整册显示 **0** 张；还原即恢复 19 张）。
+  **排查"释放后相册变空/只剩几张"先看这条**：对照 `downloadedIds`/`downloadedLocations` 与磁盘落点文件。
+  验证：`--es mode dumpOne --es album <名>`，有云图但本地无文件时应 `cloud=N`（而非 0）。
 
 ---
 

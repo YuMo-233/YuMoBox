@@ -114,6 +114,23 @@ object MediaCloudScanner {
     /** 从合成 uri 取云端 id（供封面/详情按 id 拉缩略图）。 */
     fun remoteIdOfUri(uri: Uri): String? = CloudUri.remoteIdOf(uri)
 
+    /**
+     * 账本中"落点文件**真实存在**"的 remoteId 集合（纯函数，注入 [exists] 便于单测）。
+     *
+     * **为什么需要它**：`downloadedLocations`/`downloadedIds` 记的是"**曾**下载到本机"的账本，
+     * 不是"**此刻**文件还在"的事实——文件可能已被释放空间删掉、被外部删除、或下载中途失败。
+     * 云占位过滤若依据账本，一条残留就把该图（成片残留则整册）的云占位误滤掉，相册只剩
+     * "没被记账的那张"（真机/模拟器实测：注入 19 条残留 → 整册显示 0 张）。
+     *
+     * 故过滤判据取**事实**：落点文件确实存在的才算"本地已有，云占位该隐藏"。
+     * 落点是 `file://` 串，调用方先归一成磁盘路径再判存在。
+     */
+    fun liveDownloadedRemoteIds(
+        locations: Map<String, String>,
+        exists: (String) -> Boolean
+    ): Set<String> = locations.entries
+        .mapNotNullTo(HashSet()) { (remoteId, loc) -> remoteId.takeIf { exists(loc) } }
+
     // ==================== delta 应用（纯函数，便于单测） ====================
 
     /**

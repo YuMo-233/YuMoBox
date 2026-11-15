@@ -79,11 +79,20 @@ class MediaCloudRepository(
                 }
             }
         }
+        // 账本 `downloadedIds` 只证明"曾下载"，不证明"文件现在还在"。释放空间删了文件、或下载
+        // 中途失败，账没清干净时，按账本过滤会把云占位误滤掉（真机/模拟器实测：一条残留让整册
+        // 只剩 1 张、成片残留则整册消失）。故过滤判据改取**事实**——落点文件确实存在才算"本地已有"。
+        // 落点是 file:// 串，先经 pathKeyOf 归一成磁盘路径再判存在。账本可上百条，stat 放 IO 线程。
+        val liveDownloaded = withContext(Dispatchers.IO) {
+            MediaCloudScanner.liveDownloadedRemoteIds(
+                state.downloadedLocations
+            ) { loc -> java.io.File(CloudTagLinker.pathKeyOf(context, loc)).exists() }
+        }
         for (cached in state.albums.values) {
             val albumId = MediaCloudScanner.albumIdOf(cached.cloudDriveId)
             // 跳过本机已有同名的图：本地已有真实文件，不再显示云占位（避免重复）
             val images = cached.images
-                .filterNot { it.remoteId in state.downloadedIds }
+                .filterNot { it.remoteId in liveDownloaded }
                 .filterNot { "${cached.name}/${it.name}" in localKeys }
                 .map { MediaCloudScanner.toImageItem(it, cached.name) }
             imagesByAlbum[albumId] = images
