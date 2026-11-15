@@ -15,6 +15,10 @@ import com.example.yumoflatimagemanager.data.defaultSortConfigFor
  *
  * 修法：封面与网格**同源**——用同一份排序配置（`sortConfigs["all"] ?: defaultSortConfigFor("all")`）
  * 先排序再取前 [MAX_TILES] 张。纯函数，便于单测/变异测试。
+ *
+ * 云图（阶段二 T2）也要进封面候选：此前 `tiles` 只吃本地三表，云端图片在独立的 `allCloudImages`
+ * 里，纯云/云图多的用户封面永远出不来云照片（"跳过"）。而网格的 all 分支本来就含云图——两处
+ * 取图逻辑不一致。现统一走 [mergeCandidates]，封面与网格同源。
  */
 object AllAlbumCover {
     /** 拼图最多 2×2 = 4 格（对齐 [com.example.yumoflatimagemanager.ui.components.AlbumCard] 的渲染）。 */
@@ -24,11 +28,31 @@ object AllAlbumCover {
     const val ALL_ALBUM_ID = "all"
 
     /**
+     * 合并「所有」相册的候选媒体：本地三表 + 云图，并按文件名隐藏"本地已有"的同名云占位。
+     *
+     * **封面与网格共用此函数**，保证两处候选集一致（消除"封面不含云图 / 网格含云图"的双数据源）。
+     *
+     * 拼接顺序固定为 图 → 视频 → 私密 → 云：RANDOM 排序的洗牌基于此顺序，换序会让既有随机封面
+     * 结果漂移。去重判据用文件名（云占位与已下载本地文件 uri 不同、仅名字相同）。
+     */
+    fun mergeCandidates(
+        allImages: List<ImageItem>,
+        allVideos: List<ImageItem>,
+        allPrivateImages: List<ImageItem>,
+        allCloudImages: List<ImageItem>,
+    ): List<ImageItem> {
+        val locals = allImages + allVideos + allPrivateImages
+        val localNames = locals.mapNotNull { it.name }.toHashSet()
+        return locals + allCloudImages.filterNot { it.name != null && it.name in localNames }
+    }
+
+    /**
      * 取「所有」相册拼图的封面图（已排序，最多 4 张）。
      *
      * @param allImages 所有本地图片
      * @param allVideos 所有本地视频
      * @param allPrivateImages 所有私密图
+     * @param allCloudImages 所有云图（未下载，纯云态）；与网格同源，纳入候选
      * @param savedSortConfig 用户在「所有」相册里设过的排序；null 时用 [defaultSortConfigFor] 兜底
      *                        （"所有" → 修改时间倒序）
      */
@@ -36,10 +60,11 @@ object AllAlbumCover {
         allImages: List<ImageItem>,
         allVideos: List<ImageItem>,
         allPrivateImages: List<ImageItem>,
+        allCloudImages: List<ImageItem>,
         savedSortConfig: SortConfig?,
     ): List<ImageItem> {
         val picked = MediaManager.sortImages(
-            allImages + allVideos + allPrivateImages,
+            mergeCandidates(allImages, allVideos, allPrivateImages, allCloudImages),
             savedSortConfig ?: defaultSortConfigFor(ALL_ALBUM_ID),
         ).take(MAX_TILES)
         // 实机验收锚点：debug 日志打出封面 4 张，agent 抓 `adb logcat -s AllAlbumCover` 即可自动判序。

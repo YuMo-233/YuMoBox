@@ -533,11 +533,11 @@ class MediaContentManager(private val context: Context) {
         val filteredImages = when (albumId) {
             // "所有"聚合相册 = 本地（图+视频+私密） + 云图（阶段二 T2）。
             // 本地已有同名文件时隐藏同名云占位，避免下载过程中的暂态重复（同 else 分支）。
-            "all" -> {
-                val locals = allMediaItems + allPrivateImages
-                val localNames = locals.mapNotNull { it.name }.toHashSet()
-                locals + allCloudImages.filterNot { it.name != null && it.name in localNames }
-            }
+            // 与首页拼图封面**同源**：共用 AllAlbumCover.mergeCandidates，消除"封面不含云图 /
+            // 网格含云图"的双数据源（云图封面"跳过"/空白缺陷的根因）。
+            "all" -> com.example.yumoflatimagemanager.media.AllAlbumCover.mergeCandidates(
+                allImages, allVideos, allPrivateImages, allCloudImages
+            )
             "video" -> allVideos + allPrivateImages.filter { it.isVideo }
             "screenshots" -> {
                 val normal = allMediaItems.filter { item ->

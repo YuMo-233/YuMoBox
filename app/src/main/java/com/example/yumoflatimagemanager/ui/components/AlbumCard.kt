@@ -104,9 +104,8 @@ fun AlbumCard(
                             Row(modifier = Modifier.weight(1f)) {
                                 if (images.isNotEmpty()) {
                                     Box(modifier = Modifier.weight(1f)) {
-                                        PixelArtAsyncImage(
-                                            model = images[0].uri,
-                                            contentDescription = null,
+                                        MediaThumb(
+                                            image = images[0],
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
                                         )
@@ -116,9 +115,8 @@ fun AlbumCard(
                                 }
                                 if (images.size > 1) {
                                     Box(modifier = Modifier.weight(1f)) {
-                                        PixelArtAsyncImage(
-                                            model = images[1].uri,
-                                            contentDescription = null,
+                                        MediaThumb(
+                                            image = images[1],
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
                                         )
@@ -130,9 +128,8 @@ fun AlbumCard(
                             Row(modifier = Modifier.weight(1f)) {
                                 if (images.size > 2) {
                                     Box(modifier = Modifier.weight(1f)) {
-                                        PixelArtAsyncImage(
-                                            model = images[2].uri,
-                                            contentDescription = null,
+                                        MediaThumb(
+                                            image = images[2],
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
                                         )
@@ -142,9 +139,8 @@ fun AlbumCard(
                                 }
                                 if (images.size > 3) {
                                     Box(modifier = Modifier.weight(1f)) {
-                                        PixelArtAsyncImage(
-                                            model = images[3].uri,
-                                            contentDescription = null,
+                                        MediaThumb(
+                                            image = images[3],
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
                                         )

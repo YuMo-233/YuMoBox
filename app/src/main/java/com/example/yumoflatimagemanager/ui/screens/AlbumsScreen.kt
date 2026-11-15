@@ -113,6 +113,7 @@ fun AlbumsScreen(
                 mc.allImages,
                 mc.allVideos,
                 mc.allPrivateImages,
+                mc.allCloudImages,
                 com.example.yumoflatimagemanager.data.ConfigManager
                     .readAlbumConfig()
                     .sortConfigs[com.example.yumoflatimagemanager.media.AllAlbumCover.ALL_ALBUM_ID],

@@ -416,10 +416,10 @@ TARGETS = {
     "all_album_cover": {
         "source": f"{PKG}/media/AllAlbumCover.kt",
         "test_class": "*AllAlbumCoverTest*",
-        "description": "「所有」拼图封面与相册网格同源（按排序取前 4）",
+        "description": "「所有」拼图封面与相册网格同源（按排序取前 4，含云图）",
         "mutations": [
             # 退回裸拼接（原真机缺陷）→ 封面不再跟随排序
-            ("        val picked = MediaManager.sortImages(\n            allImages + allVideos + allPrivateImages,\n            savedSortConfig ?: defaultSortConfigFor(ALL_ALBUM_ID),\n        ).take(MAX_TILES)",
+            ("        val picked = MediaManager.sortImages(\n            mergeCandidates(allImages, allVideos, allPrivateImages, allCloudImages),\n            savedSortConfig ?: defaultSortConfigFor(ALL_ALBUM_ID),\n        ).take(MAX_TILES)",
              "        val picked = (allImages + allVideos + allPrivateImages).take(MAX_TILES)",
              "封面退回未排序裸拼接 → 应被『按修改时间倒序取前4』抓住"),
             # 忽略用户设过的排序 → 永远走默认序
@@ -430,6 +430,34 @@ TARGETS = {
             (").take(MAX_TILES)",
              ").take(1)",
              "拼图只取 1 张 → 应被『最多取4张』抓住"),
+            # 不并入云图（原真机缺陷：云端图片被"跳过"）→ 纯云封面出不来
+            ("        val locals = allImages + allVideos + allPrivateImages\n        val localNames = locals.mapNotNull { it.name }.toHashSet()\n        return locals + allCloudImages.filterNot { it.name != null && it.name in localNames }",
+             "        val locals = allImages + allVideos + allPrivateImages\n        val localNames = locals.mapNotNull { it.name }.toHashSet()\n        return locals",
+             "候选不并入云图 → 应被『云图纳入候选』抓住"),
+            # 去掉同名去重 → 已下载的同名图在封面里重复
+            ("        return locals + allCloudImages.filterNot { it.name != null && it.name in localNames }",
+             "        return locals + allCloudImages",
+             "不去重同名云占位 → 应被『本地已有同名文件时隐藏同名云占位』抓住"),
+        ],
+        "auto": False,
+    },
+    "media_thumb_policy": {
+        "source": f"{PKG}/ui/components/MediaThumbPolicy.kt",
+        "test_class": "*MediaThumbPolicyTest*",
+        "description": "缩略图取图来源：云图/云视频→云端缩略图、本地视频→抽首帧、本地图→解码",
+        "mutations": [
+            # 先判 isVideo：云视频会被误判成本地抽帧 → 必空白（原真机缺陷）
+            ("        image.isCloudOnly -> ThumbSource.CLOUD_THUMB\n        image.isVideo -> ThumbSource.LOCAL_VIDEO_FRAME",
+             "        image.isVideo -> ThumbSource.LOCAL_VIDEO_FRAME\n        image.isCloudOnly -> ThumbSource.CLOUD_THUMB",
+             "先判视频再判云 → 云视频误入本地抽帧，应被『云端视频走云端缩略图』抓住"),
+            # 云图不特殊处理 → 退回本地图片分支（虽然 uri 仍能走 Coil，但语义错、且视频会漏）
+            ("        image.isCloudOnly -> ThumbSource.CLOUD_THUMB\n",
+             "",
+             "去掉云图分支 → 应被『云端图片走云端缩略图』抓住"),
+            # 本地视频不抽帧 → 退回本地图片（原真机缺陷：视频格透明"空气"）
+            ("        image.isVideo -> ThumbSource.LOCAL_VIDEO_FRAME\n",
+             "",
+             "本地视频不抽帧 → 应被『本地视频抽首帧』抓住"),
         ],
         "auto": False,
     },

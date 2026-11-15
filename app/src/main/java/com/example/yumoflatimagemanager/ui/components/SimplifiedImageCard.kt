@@ -42,6 +42,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.request.CachePolicy
 import com.example.yumoflatimagemanager.ui.theme.Spacing
 import com.example.yumoflatimagemanager.ui.theme.StatusColors
 import com.example.yumoflatimagemanager.data.ImageItem
@@ -301,7 +302,9 @@ fun SimplifiedImageCard(
         }
         
         // 视频时长显示 - 保持原有功能
-        if (image.isVideo && !imageLoadError) {
+        // 云端视频不取时长（走 Graph 缩略图，MediaMetadataRetriever 解不了合成 uri），
+        // 否则徽标恒显示 "0:00"。故 cloudOnly 不画时长。
+        if (image.isVideo && !imageLoadError && !image.isCloudOnly) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -558,9 +561,29 @@ private fun VideoContent(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    var fallbackThumbnail by remember { mutableStateOf<Bitmap?>(null) }
     // 视频缩略图解码较重：只有 LOAD（停稳/慢速）才真正发起；DEFERRED/HOLD 不发起，等回到 LOAD 再补
     val decodeAllowed = loadMode == ScrollLoadMode.LOAD
+
+    // 云端视频：本机无文件，MediaMetadataRetriever 解 yumocloud:// 必失败 → 必空白。
+    // 改走 Coil 的 CloudImageFetcher（Graph /thumbnails 出服务端缩略图），并保留 decodeAllowed 门控，
+    // 避免快滚时对每个云视频发 Graph 请求。
+    if (MediaThumbPolicy.of(image) == ThumbSource.CLOUD_THUMB) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            MediaPlaceholder(modifier = Modifier.fillMaxSize(), loading = false)
+            if (decodeAllowed) {
+                PixelArtAsyncImage(
+                    model = image.uri,
+                    contentDescription = image.name ?: "视频",
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                    diskCachePolicy = CachePolicy.READ_ONLY,
+                )
+            }
+        }
+        return
+    }
+
+    var fallbackThumbnail by remember { mutableStateOf<Bitmap?>(null) }
     var isLoading by remember(image.uri) { mutableStateOf(decodeAllowed) }
 
     // 视频缩略图加载
