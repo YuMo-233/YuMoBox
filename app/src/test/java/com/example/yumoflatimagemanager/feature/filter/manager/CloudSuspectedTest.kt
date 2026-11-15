@@ -80,11 +80,11 @@ class CloudSuspectedTest {
             uriSet = setOf(cloudUri),
             addressToSize = mapOf(cloudUri to 550L) // 档案记的是写 EXIF 后的 550
         )
-        assertThat(verdict).isTrue()
+        assertThat(verdict).isEqualTo(FilterEngine.AddressVerdict.CLOUD_CONFIRMED)
     }
 
     @Test
-    fun `本地图地址命中但大小不符仍需复核`() {
+    fun `本地图地址命中但大小不符需复核`() {
         val local = localItem("x", 267L)
         val uri = local.uri.toString()
         val verdict = FilterEngine.addressHitVerdictPure(
@@ -92,7 +92,7 @@ class CloudSuspectedTest {
             uriSet = setOf(uri),
             addressToSize = mapOf(uri to 550L)
         )
-        assertThat(verdict).isFalse()
+        assertThat(verdict).isEqualTo(FilterEngine.AddressVerdict.SIZE_MISMATCH)
     }
 
     @Test
@@ -101,12 +101,24 @@ class CloudSuspectedTest {
         val uri = local.uri.toString()
         assertThat(
             FilterEngine.addressHitVerdictPure(local, setOf(uri), mapOf(uri to 550L))
-        ).isTrue()
+        ).isEqualTo(FilterEngine.AddressVerdict.CONFIRMED)
     }
 
     @Test
-    fun `地址未命中返回null`() {
+    fun `地址命中但档案无大小走NO_SIZE`() {
+        // 老数据：地址命中、档案没记大小 → 仍是成员，但标记出来后要当场算哈希回填
+        val local = localItem("n", 123L)
+        val uri = local.uri.toString()
+        assertThat(
+            FilterEngine.addressHitVerdictPure(local, setOf(uri), emptyMap())
+        ).isEqualTo(FilterEngine.AddressVerdict.NO_SIZE)
+    }
+
+    @Test
+    fun `地址未命中返回MISS`() {
         val local = localItem("z", 100L)
-        assertThat(FilterEngine.addressHitVerdictPure(local, setOf("other"), emptyMap())).isNull()
+        assertThat(
+            FilterEngine.addressHitVerdictPure(local, setOf("other"), emptyMap())
+        ).isEqualTo(FilterEngine.AddressVerdict.MISS)
     }
 }

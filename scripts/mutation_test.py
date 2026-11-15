@@ -655,6 +655,70 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "tag_filter_size_gate": {
+        "source": f"{PKG}/feature/filter/manager/FilterEngine.kt",
+        "test_class": "*FilterEngineTest*",
+        "description": "大小预筛门（残缺不参与候选、门作废条件、大小命中判定）",
+        "mutations": [
+            # size<=0 也算完整身份 → 应被『残缺身份计入缺口但不进候选集』抓住
+            ("                    if (size == null || size <= 0) {",
+             "                    if (size == null) {",
+             "把 size<=0 也当完整候选 → 应被『残缺身份计入缺口但不进候选集』抓住"),
+            # 去掉 complete 前置 → 门作废也能跳过 → 应被『候选集为空时门作废永不跳过』抓住
+            ("            complete && itemSize > 0 && itemSize !in sizes",
+             "            itemSize > 0 && itemSize !in sizes",
+             "门作废仍能跳过 → 应被『候选集为空时门作废永不跳过』抓住"),
+            # 去掉 itemSize>0 → 尺寸未知也判跳过 → 应被『条目尺寸未知时保守不跳过』抓住
+            ("            complete && itemSize > 0 && itemSize !in sizes",
+             "            complete && itemSize !in sizes",
+             "尺寸未知也跳过 → 应被『条目尺寸未知时保守不跳过』抓住"),
+        ],
+        "auto": False,
+    },
+    "tag_filter_backfill": {
+        "source": f"{PKG}/feature/tag/manager/TagIdentityBackfill.kt",
+        "test_class": "*TagIdentityBackfillTest*",
+        "description": "分级回写（幂等、size 覆盖语义、地址入槽、绝不造新身份卡）",
+        "mutations": [
+            # 去掉"哈希必须在档案里"红线 → 会凭空造新身份卡 → 应被『哈希不在档案时不新增身份卡』抓住
+            ("        val identity = tagData.images[hash] ?: return false",
+             "        val identity = tagData.images.getOrPut(hash) { TagData.ImageIdentity() }",
+             "地址/大小可造新身份卡 → 应被『哈希不在档案时不新增身份卡』抓住"),
+            # size 只在缺失时写（不覆盖坏值）→ 应被『大小坏掉时用观测值覆盖』抓住
+            ("        if (identity.size == size) return false",
+             "        if (identity.size != null) return false",
+             "坏大小不被覆盖 → 应被『大小坏掉时用观测值覆盖』抓住"),
+            # 忽略 size<=0 校验 → 无效大小也写 → 应被『观测大小无效时不写大小』抓住
+            ("        if (size == null || size <= 0) return false",
+             "        if (size == null) return false",
+             "无效大小(<=0)也写入 → 应被『观测大小无效时不写大小』抓住"),
+            # 槽位分发错（路径也当 uri 槽）→ 应被『文件路径入path槽』『槽位按地址形态分发』抓住
+            ("        address.startsWith(\"content://\") -> Slot.URI",
+             "        address.startsWith(\"content://\") -> Slot.PATH",
+             "content 地址入错槽 → 应被『content地址入uri槽』抓住"),
+        ],
+        "auto": False,
+    },
+    "tag_filter_address_verdict": {
+        "source": f"{PKG}/feature/filter/manager/FilterEngine.kt",
+        "test_class": "*CloudSuspectedTest*",
+        "description": "地址命中分级（NO_SIZE 待回填 / 大小不符复核 / 云图直通 / 未命中）",
+        "mutations": [
+            # 未命中返回 NO_SIZE 而非 MISS → 应被『地址未命中返回MISS』抓住
+            ("                else -> return AddressVerdict.MISS",
+             "                else -> return AddressVerdict.NO_SIZE",
+             "未命中当成待回填 → 应被『地址未命中返回MISS』抓住"),
+            # 档案无大小当成已确认 → 应被『地址命中但档案无大小走NO_SIZE』抓住
+            ("addressToSize[hitKey] ?: addressToSize[uriString] ?: return AddressVerdict.NO_SIZE",
+             "addressToSize[hitKey] ?: addressToSize[uriString] ?: return AddressVerdict.CONFIRMED",
+             "无大小当成已确认(不回填) → 应被『地址命中但档案无大小走NO_SIZE』抓住"),
+            # 云图不再直通（走大小复核）→ 应被『云图地址命中即使大小不符也放行』抓住
+            ("            if (CloudUri.isCloud(image.uri)) return AddressVerdict.CLOUD_CONFIRMED",
+             "            if (false) return AddressVerdict.CLOUD_CONFIRMED",
+             "云图不走直通 → 应被『云图地址命中即使大小不符也放行』抓住"),
+        ],
+        "auto": False,
+    },
 }
 
 
