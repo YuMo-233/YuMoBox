@@ -127,7 +127,7 @@ class WatermarkStore(private val context: Context) {
     fun deletePackage(name: String) {
         val f = File(presetDir, sanitizeName(name) + PACKAGE_EXTENSION)
         if (f.delete()) {
-            // 删除证据（ADR 0043）：同步只凭这条证据才敢删云端
+            // 删除证据（ADR 0044）：同步只凭这条证据才敢删云端
             com.example.yumoflatimagemanager.data.DeleteJournal.record(
                 "watermarks/${f.name}",
                 origin = com.example.yumoflatimagemanager.data.Tomb.ORIGIN_LOCAL

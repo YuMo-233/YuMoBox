@@ -34,7 +34,12 @@ interface TagRepository {
 	fun observeRootTags(): Flow<List<TagWithChildren>>
 	fun getAllTags(): Flow<List<TagEntity>>
 	suspend fun getAllTagsList(): List<TagEntity>
-	suspend fun createTag(name: String, parentId: Long? = null): Long
+	/**
+	 * 创建标签。
+	 * @param preferredId 撤回删除时传入原 id：能复用就复用（云端那条还是同一个文件，
+	 *   不会变成"删旧建新"留下孤儿），并顺手清掉该 id 的墓碑。已被占用/非法时退回自动发号。
+	 */
+	suspend fun createTag(name: String, parentId: Long? = null, preferredId: Long? = null): Long
 	suspend fun renameTag(id: Long, newName: String, parentId: Long? = null)
 	suspend fun deleteTag(id: Long)
 	suspend fun addTagToMedia(mediaPath: String, tagId: Long): Boolean
@@ -213,17 +218,24 @@ class FileTagRepositoryImpl(
         TagFileManager.getAllTags().map { it.toTagEntity() }
     }
     
-    override suspend fun createTag(name: String, parentId: Long?): Long = withContext(Dispatchers.IO) {
+    override suspend fun createTag(name: String, parentId: Long?, preferredId: Long?): Long = withContext(Dispatchers.IO) {
         createTagMutex.withLock {
             // 获取所有标签，从 max(id)+1 起找第一个**磁盘上不存在**的号。
             // 为什么不能直接用 max+1：删掉最大 id 的标签后新建，会复用同一 id 与同一路径
             // （tags/tag_N.json）。一旦基线里还留着这个路径，同步就可能把它当成"旧的同一个文件"，
-            // 这是"新建标签立刻同步就消失"的放大器（ADR 0043）。
+            // 这是"新建标签立刻同步就消失"的放大器（ADR 0044）。
             val existingIds = TagFileManager.getAllTags().mapTo(java.util.HashSet()) { it.id }
-            var nextId = (existingIds.maxOrNull() ?: 0L) + 1
-            while (nextId in existingIds) nextId++
 
-            tagIdCounter = nextId
+            // 撤回删除优先复用原 id：文件路径不变，云端那条仍是同一个对象，
+            // 不会退化成"删旧建新"。同时清掉旧墓碑，避免下轮同步凭残留证据删云端。
+            val reusable = preferredId != null && preferredId > 0 && preferredId !in existingIds
+            tagIdCounter = if (reusable) {
+                preferredId!!
+            } else {
+                var nextId = (existingIds.maxOrNull() ?: 0L) + 1
+                while (nextId in existingIds) nextId++
+                nextId
+            }
 
             val newTagData = TagData(
                 id = tagIdCounter,
@@ -232,6 +244,16 @@ class FileTagRepositoryImpl(
             )
 
             TagFileManager.writeTag(newTagData)
+
+            // 无论是否复用了原 id，都清掉这个 id 的墓碑：
+            // 复用 → 文件"复活"，删除证据失效；不复用 → 原 id 的删除仍需保留（那是另一条真实删除），
+            // 故只在复用时清。
+            if (reusable) {
+                com.example.yumoflatimagemanager.data.DeleteJournal.clear(
+                    "tags/${TagFileManager.getTagFile(tagIdCounter).name}"
+                )
+            }
+
             tagIdCounter
         }
     }

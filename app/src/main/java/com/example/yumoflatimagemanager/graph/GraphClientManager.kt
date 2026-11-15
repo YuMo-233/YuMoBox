@@ -489,7 +489,7 @@ object GraphClientManager {
     }
 
     /**
-     * 对配置同步的**单个子目录**做 delta（ADR 0043）。
+     * 对配置同步的**单个子目录**做 delta（ADR 0044）。
      *
      * 与 [listAlbumDelta] 的差别：作用域是 `{ROOT}/<dirName>`（`tags` / `tag_groups` /
      * `tags_recycle` / `watermarks` / `config` 之一），不是 `album/` 整棵媒体树。
@@ -618,8 +618,8 @@ object GraphClientManager {
                             body.byteStream().use { input ->
                                 tmp.outputStream().use { output -> input.copyTo(output) }
                             }
-                            if (sink.exists()) sink.delete()
-                            if (!tmp.renameTo(sink)) GraphResult.Err(0, "缩略图重命名失败", false)
+                            val err = replaceWithBackup(tmp, sink)
+                            if (err != null) GraphResult.Err(0, "缩略图$err", false)
                             else GraphResult.Ok(Unit)
                         }
                     }
@@ -843,9 +843,9 @@ object GraphClientManager {
                             body.byteStream().use { input ->
                                 tmp.outputStream().use { output -> input.copyTo(output) }
                             }
-                            // 原子替换：Android/Linux 上 rename 是原子的
-                            if (sink.exists()) sink.delete()
-                            if (!tmp.renameTo(sink)) GraphResult.Err(0, "下载后重命名失败", false)
+                            // 原子替换（.bak 中转）：失败时旧文件仍在，绝不"两端皆失"
+                            val err = replaceWithBackup(tmp, sink)
+                            if (err != null) GraphResult.Err(0, err, false)
                             else GraphResult.Ok(Unit)
                         }
                     }
@@ -897,8 +897,9 @@ object GraphClientManager {
                     }
                 }
             }
-            if (sink.exists()) sink.delete()
-            if (!tmp.renameTo(sink)) GraphResult.Err(0, "下载后重命名失败", false)
+            // 原子替换（.bak 中转）：失败时旧文件仍在，绝不"两端皆失"
+            val err = replaceWithBackup(tmp, sink)
+            if (err != null) GraphResult.Err(0, err, false)
             else GraphResult.Ok(Unit)
         } catch (e: Exception) {
             tmp.delete()
@@ -1365,6 +1366,41 @@ object GraphClientManager {
         }
     }
     
+    /**
+     * 把已写好的 [tmp] 原子替换到 [sink]（下载收尾用）。
+     *
+     * **为什么不直接 `sink.delete()` 再 rename**：那不是原子替换。rename 一旦失败
+     * （跨挂载点、权限、目标被占用），旧文件已删、新文件没到位 → 两端皆失，用户的图就没了。
+     *
+     * 正确顺序：旧文件先改名为 `.bak` → tmp rename 到位 → 删 `.bak`。
+     * 中途任何一步失败都能靠 `.bak` 回滚，最坏保留旧内容。
+     *
+     * @return null = 成功；否则是需要返回给调用方的错误描述
+     */
+    internal fun replaceWithBackup(tmp: java.io.File, sink: java.io.File): String? {
+        val backup = java.io.File(sink.parentFile, sink.name + ".bak")
+        val hadOld = sink.exists()
+        if (hadOld) {
+            backup.delete() // 清掉上一轮可能残留的 .bak
+            if (!sink.renameTo(backup)) {
+                // 连改名都失败：退回原地覆盖写。此时旧内容会被新内容替换，
+                // 但至少结果是"完整的新文件"，而不是"旧的被删、新的没到"。
+                Log.w(TAG, "旧文件改名 .bak 失败，退回覆盖写：${sink.name}")
+                tmp.copyTo(sink, overwrite = true)
+                tmp.delete()
+                return null
+            }
+        }
+        if (!tmp.renameTo(sink)) {
+            // tmp 没到位：把旧文件改回去，保证"失败后旧内容仍在"
+            if (hadOld) backup.renameTo(sink)
+            tmp.delete()
+            return "下载后重命名失败"
+        }
+        if (hadOld) backup.delete()
+        return null
+    }
+
     /**
      * 格式化字节大小为可读格式
      */

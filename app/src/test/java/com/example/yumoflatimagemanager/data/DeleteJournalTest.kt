@@ -10,7 +10,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /**
- * 删除证据账本（ADR 0043）。
+ * 删除证据账本（ADR 0044）。
  *
  * 它的正确性直接决定"会不会误删本地文件"：漏记 → 该删的没删（云端残留，可接受）；
  * 记错 → 不该删的被删（不可逆，必须杜绝）。故这里逐条锁死读写/去重/隔离/TTL。

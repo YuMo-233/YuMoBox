@@ -291,8 +291,13 @@ class TagCrudManager(
         
         scope.launch(Dispatchers.IO) {
             try {
-                // 重新创建标签
-                val newTagId = tagRepo.createTag(cache.tag.name, cache.tag.parentId)
+                // 重新创建标签：优先复用原 id。否则会"删 tag_5 → 重建出 tag_6"，
+                // 云端 tag_5 变成孤儿，而下轮同步还可能凭残留墓碑把云端 tag_5 删掉。
+                val newTagId = tagRepo.createTag(
+                    cache.tag.name,
+                    cache.tag.parentId,
+                    preferredId = cache.tag.id
+                )
                 
                 // 恢复标签关联的图片
                 cache.associatedMediaPaths.forEach { mediaPath ->

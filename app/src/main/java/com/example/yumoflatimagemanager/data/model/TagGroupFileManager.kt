@@ -221,7 +221,7 @@ object TagGroupFileManager {
         return try {
             val deleted = tagGroupFile.delete()
             if (deleted) {
-                // 删除证据（ADR 0043）：同步只凭这条证据才敢删云端
+                // 删除证据（ADR 0044）：同步只凭这条证据才敢删云端
                 DeleteJournal.record(
                     "tag_groups/${tagGroupFile.name}",
                     origin = com.example.yumoflatimagemanager.data.Tomb.ORIGIN_LOCAL

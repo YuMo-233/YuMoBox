@@ -581,6 +581,34 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "cloud_delete_by_identity": {
+        "source": f"{PKG}/sync/media/MediaCloudActions.kt",
+        "test_class": "*CloudDeleteByIdentityTest*",
+        "description": "云端删除优先按 remoteId（ADR 0044）：同名不同图不误删",
+        "mutations": [
+            # 退化为纯按名字匹配 → 同名不同图被误删
+            ("        ): Boolean = when {\n            remoteIds.isNotEmpty() -> childId in remoteIds\n            else -> childName != null && childName in names\n        }",
+             "        ): Boolean = when {\n            else -> childName != null && childName in names\n        }",
+             "有 remoteId 也退回按名匹配 → 应被『有 remoteId 时同名不同 id 不删』抓住"),
+        ],
+        "auto": False,
+    },
+    "delta_deletion_extract": {
+        "source": f"{PKG}/sync/engine/SyncEngine.kt",
+        "test_class": "*RemoteDeletionTombsTest*",
+        "description": "delta 删除事件提取（ADR 0044）：只认 deleted+id+基线命中",
+        "mutations": [
+            # 不检查 deleted → 新增/更新项被当成删除，误删本地
+            ("            if (item.deleted == null) continue",
+             "            if (false) continue",
+             "更新项也当删除 → 应被『未删除的项不产出墓碑』抓住"),
+            # 不查基线 → 历史删除被重复处理
+            ("            val relPath = idToPath[id] ?: continue",
+             "            val relPath = idToPath[id] ?: (\"X\" + id)",
+             "基线未命中也给路径 → 应被『删除项但基线里没有对应 id 忽略』抓住"),
+        ],
+        "auto": False,
+    },
     "release_only_uploaded": {
         "source": f"{PKG}/sync/media/MediaCloudActions.kt",
         "test_class": "*ReleaseAndAttachGuardTest*",

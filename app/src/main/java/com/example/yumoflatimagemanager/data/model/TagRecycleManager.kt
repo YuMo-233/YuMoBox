@@ -212,7 +212,7 @@ object TagRecycleManager {
             val file = getRecycleFile(tagId)
             val deleted = file.delete()
             if (deleted) {
-                // 删除证据（ADR 0043）：同步只凭这条证据才敢删云端
+                // 删除证据（ADR 0044）：同步只凭这条证据才敢删云端
                 DeleteJournal.record(
                     "tags_recycle/${file.name}",
                     origin = com.example.yumoflatimagemanager.data.Tomb.ORIGIN_LOCAL

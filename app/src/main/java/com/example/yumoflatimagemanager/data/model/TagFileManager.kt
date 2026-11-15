@@ -285,7 +285,7 @@ object TagFileManager {
         return try {
             val deleted = tagFile.delete()
             if (deleted) {
-                // 删除证据（ADR 0043）：同步只凭这条证据才敢删云端。
+                // 删除证据（ADR 0044）：同步只凭这条证据才敢删云端。
                 // 写在本地删除**成功之后**；记录失败不阻塞删除（宁可云端残留，不可误删）。
                 DeleteJournal.record(
                     "tags/${tagFile.name}",

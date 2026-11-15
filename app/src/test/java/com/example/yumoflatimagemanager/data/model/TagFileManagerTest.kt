@@ -234,7 +234,7 @@ class TagFileManagerTest {
         assertThat(diskJson).doesNotContain("\"imageHashes\"")
     }
 
-    // ==================== 删除证据（ADR 0043） ====================
+    // ==================== 删除证据（ADR 0044） ====================
 
     @Test
     fun `删除标签后写一条本地删除证据`() {

@@ -45,7 +45,7 @@
   （判据见 `ConfigMigrationContent`：只有 SharedPreferences 真有用户数据才写盘；滚动位置等纯默认不算），
   于是 `本地无 + 云端有 + 无基线 → 下载`。下载完成后进程内配置/标签缓存自动失效，**无需重启**即生效。
 - **不要为了让"本地看起来有配置"而手写/拷贝空默认 json**：它们的 mtime 是当刻，会被判「本地较新」并上传覆盖云端。
-- **删除必须有证据（ADR 0043）**：某端"没列到"**不再**触发删除。删本地只认两种证据——
+- **删除必须有证据（ADR 0044）**：某端"没列到"**不再**触发删除。删本地只认两种证据——
   本地删除入口写的墓碑（`config/sync_tombs.json` 里 `origin=LOCAL`）、Cloud delta 返回的 `deleted` 项
   （引擎写 `origin=REMOTE`）。没有证据时：本地有/云端无 → 补上传；本地无/云端有 → 按兵不动。
   排查"文件莫名被删"先看 `sync_tombs.json` 有没有对应条目，没有就说明不是同步删的。
@@ -56,7 +56,7 @@
 
 ### 2.1 已有覆盖
 - 纯逻辑：三方比对各分支、冲突"时间戳新者赢"规则、同步根隔离常量、msraph 无关的 mtime→ISO8601 转换。
-- **删除证据（ADR 0043）**：`SyncPlannerTest` 覆盖"无证据不删/有证据核对内容/id 不符不删云端"；
+- **删除证据（ADR 0044）**：`SyncPlannerTest` 覆盖"无证据不删/有证据核对内容/id 不符不删云端"；
   `DeleteJournalTest` 覆盖墓碑读写与 TTL；`AtomicFileTest` 覆盖原子写。变异目标 `sync_delete_evidence`。
 - 命令与框架见 `test_framework_debug.md`。
 

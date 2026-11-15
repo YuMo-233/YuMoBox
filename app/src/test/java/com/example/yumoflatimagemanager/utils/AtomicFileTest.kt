@@ -9,7 +9,7 @@ import org.robolectric.RobolectricTestRunner
 import java.io.File
 
 /**
- * AtomicFile 语义（ADR 0043 的写盘完整性基础）。
+ * AtomicFile 语义（ADR 0044 的写盘完整性基础）。
  *
  * 核心承诺：写成功则内容完整、目标位置有且仅有一个完整文件；失败则旧内容原样保留，
  * **绝不出现半截文件**。这是"标签写到一半被杀 → 标签消失"的根治点。

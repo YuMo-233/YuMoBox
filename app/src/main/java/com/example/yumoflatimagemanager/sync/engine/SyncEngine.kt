@@ -259,7 +259,7 @@ object SyncEngine {
     }
 
     /**
-     * 对 5 个同步目录各跑一次 delta，把**云端明确删除**的文件记进 [DeleteJournal]（ADR 0043）。
+     * 对 5 个同步目录各跑一次 delta，把**云端明确删除**的文件记进 [DeleteJournal]（ADR 0044）。
      *
      * 为什么需要：旧逻辑用「基线里有该路径 + 本轮云端清单里没有」推断"云端删了"，然后删本地。
      * 这是猜——云端可能只是还没索引到刚上传的文件（用户"建完标签立刻同步"），
@@ -284,13 +284,9 @@ object SyncEngine {
             when (val r = GraphClientManager.listDirDelta(token, dirPath, link)) {
                 is GraphResult.Ok -> {
                     val page = r.value
-                    for (item in page.items) {
-                        // 只有"确实被删除"的项才产生 REMOTE 墓碑；新增/更新的项由全量列举覆盖。
-                        if (item.deleted != null) {
-                            val id = item.id ?: continue
-                            val relPath = idToPath[id] ?: continue
-                            DeleteJournal.record(relPath, remoteId = id, origin = Tomb.ORIGIN_REMOTE)
-                        }
+                    // 抽取逻辑抽成纯函数，便于单测（这条链路的"确凿证据"就在这一步）
+                    for (tomb in remoteDeletionTombs(page.items, idToPath)) {
+                        DeleteJournal.record(tomb.relPath, remoteId = tomb.remoteId, origin = Tomb.ORIGIN_REMOTE)
                     }
                     // 续链落盘供下轮使用（空链不覆盖，避免把有效链误清）
                     page.deltaLink?.takeIf { it.isNotBlank() }?.let { stateFile.deltaLinks[dirName] = it }
@@ -303,9 +299,35 @@ object SyncEngine {
                     } else {
                         Log.w(TAG, "delta 失败（本轮不做删除传播）：$dirName ${r.message}")
                     }
+                    // 本轮拿不到删除事件 → 不产生任何 REMOTE 墓碑 → 规划器不会删任何本地文件。
+                    // 这是有意的安全降级：删除传播延后，绝不误删。
                 }
             }
         }
+    }
+
+    /**
+     * 从 delta 返回项里提取"云端确实删除了哪些文件"（纯函数，ADR 0044 的证据来源）。
+     *
+     * 三条过滤，缺一不可：
+     * 1. `deleted != null` —— delta 也会返回新增/更新的项，那些由全量列举处理，不是删除；
+     * 2. 有 `id` —— 反查靠它；
+     * 3. `idToPath` 命中 —— 基线里没有的删除项说明本轮之前就已完成同步，忽略即可。
+     *
+     * @param idToPath 基线反查表：remoteId → relPath（基线的 remoteId 为空的条目不参与）
+     */
+    internal fun remoteDeletionTombs(
+        items: List<com.example.yumoflatimagemanager.graph.DriveItemDto>,
+        idToPath: Map<String, String>
+    ): List<Tomb> {
+        val result = ArrayList<Tomb>()
+        for (item in items) {
+            if (item.deleted == null) continue
+            val id = item.id ?: continue
+            val relPath = idToPath[id] ?: continue
+            result.add(Tomb(relPath, id, Tomb.ORIGIN_REMOTE, System.currentTimeMillis()))
+        }
+        return result
     }
 
     /** 单个计划项的执行结果。 */
@@ -329,7 +351,7 @@ object SyncEngine {
             SyncAction.DELETE_REMOTE -> doDeleteRemote(token, item, baselineUpdates, updateToken)
             SyncAction.DELETE_LOCAL -> {
                 // 规划→执行之间文件可能已被改写（用户刚新建同名文件、标签 id 复用）。
-                // 与规划时的 size/mtime 快照比对，不一致就放弃删除——这是 ADR 0043 的最后一道闸。
+                // 与规划时的 size/mtime 快照比对，不一致就放弃删除——这是 ADR 0044 的最后一道闸。
                 if (localFile != null && item.localSize >= 0 &&
                     (localFile.length() != item.localSize || localFile.lastModified() != item.localMtime)
                 ) {

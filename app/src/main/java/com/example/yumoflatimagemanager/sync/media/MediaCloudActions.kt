@@ -49,6 +49,23 @@ class MediaCloudActions(
         data class ReleasePartition(val releasable: List<ImageItem>, val notUploaded: List<ImageItem>)
 
         /**
+         * 判断云端某个子项是否该被删除（纯函数，便于单测与变异测试）。
+         *
+         * 规则：**只要本批有任何 remoteId，就只认 remoteId**，绝不因为名字撞上就删
+         * （同名不同图是真实存在的：改名、重导入、跨相册同名）。一个 remoteId 都没有时
+         * （纯本地图 / 从未上云）才退回按名字匹配。
+         */
+        fun shouldDeleteCloudChild(
+            childId: String,
+            childName: String?,
+            names: Set<String>,
+            remoteIds: Set<String>
+        ): Boolean = when {
+            remoteIds.isNotEmpty() -> childId in remoteIds
+            else -> childName != null && childName in names
+        }
+
+        /**
          * 把待释放的本地图分成"可删"与"必须保留"。
          *
          * **红线（真机数据丢失风险）**：释放空间 = 删本地、云端保留。若这张图**根本没上云**
@@ -492,38 +509,57 @@ class MediaCloudActions(
     }
 
     /**
-     * 供"删除"动作调用：删除一批本地图片**在云端的对应文件**（按文件名匹配相册云端目录）。
+     * 供"删除"动作调用：删除一批本地图片**在云端的对应文件**。
+     *
+     * **身份优先按 remoteId**（ADR 0044 顺带修）：文件名在相册内虽唯一，但用户可能
+     * 改名/重导入/跨相册同名，只按名字删会误删"同名不同图"。有 remoteId 时只删 id 命中的那一条；
+     * 没有 remoteId（纯本地图、从未上云）才退回按名字匹配。
+     *
      * 已接入云端的相册才会命中；纯本地相册无动作。失败不抛出，仅记日志。
      */
     suspend fun deleteCloudCounterparts(albumName: String, names: Set<String>) {
-        if (names.isEmpty()) return
+        deleteCloudCounterparts(albumName, names, remoteIds = emptySet())
+    }
+
+    /**
+     * @param remoteIds 这批图已知的云端 id。命中即删；不传则退化为按名字匹配。
+     */
+    suspend fun deleteCloudCounterparts(
+        albumName: String,
+        names: Set<String>,
+        remoteIds: Set<String>
+    ) {
+        if (names.isEmpty() && remoteIds.isEmpty()) return
         val token = MsalAuthManager.acquireTokenSilentSuspend() ?: return
         val folderId = GraphClientManager.findAlbumFolderId(token, albumName) ?: return
         val children = when (val r = GraphClientManager.listChildren(token, "${SyncRoot.ROOT_NAME}/album/$albumName")) {
             is GraphResult.Ok -> r.value
             is GraphResult.Err -> return
         }
+        var deleted = 0
         for (c in children) {
-            val n = c.name ?: continue
-            if (n in names) {
-                c.id?.let { GraphClientManager.deleteItem(token, it) }
+            val id = c.id ?: continue
+            if (MediaCloudActions.shouldDeleteCloudChild(id, c.name, names, remoteIds)) {
+                GraphClientManager.deleteItem(token, id)
+                deleted++
             }
         }
-        Log.i(TAG, "删除：云端 $albumName 删了 ${names.size} 个对应文件（folder=$folderId）")
+        Log.i(TAG, "删除：云端 $albumName 删了 $deleted 个对应文件（folder=$folderId）")
     }
 
     /**
      * 删除选中图片的**云端对应文件**（"删除=两端都删"，审查 P0-4）。按 albumId（=相册名）归组，
-     * 逐组调 [deleteCloudCounterparts]（按文件名匹配云端文件）。纯云图没有本地文件也有 name，
-     * 同样能命中云端。归档/删本地由调用方负责；这里只删云端。失败仅记日志，不阻断本地删除。
+     * 逐组调 [deleteCloudCounterparts]。身份优先用 remoteId，没有的才按名字匹配。
+     * 归档/删本地由调用方负责；这里只删云端。失败仅记日志，不阻断本地删除。
      */
     suspend fun deleteCloudFilesForImages(images: List<ImageItem>) {
         val byAlbum = images
-            .filter { !it.name.isNullOrBlank() }
+            .filter { !it.name.isNullOrBlank() || it.remoteId != null }
             .groupBy { it.albumId }
         for ((albumName, imgs) in byAlbum) {
             val names = imgs.mapNotNull { it.name }.toSet()
-            runCatching { deleteCloudCounterparts(albumName, names) }
+            val remoteIds = imgs.mapNotNull { it.remoteId }.toSet()
+            runCatching { deleteCloudCounterparts(albumName, names, remoteIds) }
                 .onFailure { Log.w(TAG, "删除云端失败 $albumName（本地删除照常）", it) }
         }
     }
