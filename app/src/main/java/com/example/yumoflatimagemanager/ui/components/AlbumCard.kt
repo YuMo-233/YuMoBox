@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -107,11 +108,18 @@ fun AlbumCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(0.65f)
             ) {
+                // 封面解码目标尺寸（像素）：取 Box 的长边。此前不传 targetSize → Coil 按原图尺寸
+                // 整张解码去填这张小卡，是内存与冷启动耗时的浪费。Crop 显示下方格短边由长边决定。
+                val coverTargetPx = with(LocalDensity.current) {
+                    maxOf(maxWidth, maxHeight).roundToPx().coerceAtLeast(1)
+                }
+                // 2×2 拼图每格约为一半宽高
+                val tileTargetPx = (coverTargetPx / 2).coerceAtLeast(1)
                 if (coverImageItem != null) {
                     // 首选：调用方指定了封面项 → 走 MediaThumb 三态（视频抽帧/云图缩略图/本地图直解），
                     // 底层铺占位，失败也不黑屏。
@@ -119,6 +127,7 @@ fun AlbumCard(
                         image = coverImageItem,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
+                        targetSize = coverTargetPx,
                         onLoaded = { reportCoverLoadedOnce() }
                     )
                 } else if (imageLoadError || (album.coverUri == null)) {
@@ -150,6 +159,7 @@ fun AlbumCard(
                                             image = images[0],
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize(),
+                                            targetSize = tileTargetPx,
                                             onLoaded = onTileLoaded
                                         )
                                     }
@@ -162,6 +172,7 @@ fun AlbumCard(
                                             image = images[1],
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize(),
+                                            targetSize = tileTargetPx,
                                             onLoaded = onTileLoaded
                                         )
                                     }
@@ -176,6 +187,7 @@ fun AlbumCard(
                                             image = images[2],
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize(),
+                                            targetSize = tileTargetPx,
                                             onLoaded = onTileLoaded
                                         )
                                     }
@@ -188,6 +200,7 @@ fun AlbumCard(
                                             image = images[3],
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize(),
+                                            targetSize = tileTargetPx,
                                             onLoaded = onTileLoaded
                                         )
                                     }
@@ -211,6 +224,7 @@ fun AlbumCard(
                         contentDescription = album.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
+                        targetSize = coverTargetPx,
                         onLoaded = { reportCoverLoadedOnce() }
                     )
                 }

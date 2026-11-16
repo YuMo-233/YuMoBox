@@ -38,6 +38,8 @@ fun MediaThumb(
     image: ImageItem,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
+    /** 解码目标尺寸（像素）。null = 不指定（按原图/全尺寸解码，仅适合大图预览，不适合小封面）。 */
+    targetSize: Int? = null,
     /** 封面加载完成回调（首页封面耗时埋点用；本地视频抽帧成功/失败均回调一次，避免埋点永不完成）。 */
     onLoaded: (() -> Unit)? = null,
 ) {
@@ -53,6 +55,7 @@ fun MediaThumb(
                     contentDescription = image.name,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = contentScale,
+                    targetSize = targetSize,
                     diskCachePolicy = CachePolicy.READ_ONLY,
                     onLoaded = onLoaded,
                 )
