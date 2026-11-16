@@ -12,6 +12,17 @@
           }
         ]
       }
+    ],
+    "PostCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash .claude/hooks/reset-debug-hint.sh",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }
