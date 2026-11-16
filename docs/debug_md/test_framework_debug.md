@@ -58,6 +58,9 @@ set CI=1 && run-tests.bat        无头（AI/CI 用，纯文本 + 退出码，�
 | 跨界面流程 | ❌ 零 | 全部 |
 | instrumentation | ❌ 仅 1 占位 | 全部 |
 
+> 遗留 TODO（未执行）：`AppDispatchers` 注入机制已建，但业务代码尚未全面改用，仍有大量硬编码 `Dispatchers.*`
+> （写 this 时约 361 处）。属测试可注入性改造，未排期。
+
 ---
 
 ## 3. 三条必知坑（ADR 0029 固化）
