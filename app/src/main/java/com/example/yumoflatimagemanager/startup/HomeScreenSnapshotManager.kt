@@ -84,7 +84,13 @@ object HomeScreenSnapshotManager {
         )
     }
 
-    fun loadSnapshot(): Bitmap? {
+    /**
+     * 解码首页快照。**应在 IO 线程调用**（整屏 JPEG 解码，主线程调用会拖慢冷启动首帧）。
+     *
+     * 用 [android.graphics.BitmapFactory.Options.inSampleSize] 按屏幕尺寸采样，而不是 inSampleSize=1
+     * 全分辨率解码——快照只需垫在开屏期当背景，没必要解到原始像素。
+     */
+    fun loadSnapshot(targetWidth: Int = 0, targetHeight: Int = 0): Bitmap? {
         val file = snapshotFile ?: run {
             Log.e(TAG, "未初始化，无法加载快照")
             return null
@@ -97,13 +103,26 @@ object HomeScreenSnapshotManager {
             }
             val fileSize = file.length()
             Log.d(TAG, "快照文件存在, 大小=${fileSize} bytes")
+            // 先读尺寸再算采样：目标宽高都给了才采样（0 表示按原分辨率）
+            var sample = 1
+            if (targetWidth > 0 && targetHeight > 0) {
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeFile(file.absolutePath, bounds)
+                if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                    while (bounds.outWidth / (sample * 2) >= targetWidth &&
+                        bounds.outHeight / (sample * 2) >= targetHeight
+                    ) {
+                        sample *= 2
+                    }
+                }
+            }
             val options = android.graphics.BitmapFactory.Options().apply {
                 inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
-                inSampleSize = 1
+                inSampleSize = sample
             }
             val bitmap = android.graphics.BitmapFactory.decodeFile(file.absolutePath, options)
             if (bitmap != null) {
-                Log.d(TAG, "快照加载成功: ${bitmap.width}x${bitmap.height}")
+                Log.d(TAG, "快照加载成功: ${bitmap.width}x${bitmap.height}, inSampleSize=$sample")
             } else {
                 Log.e(TAG, "快照文件解码返回null, 可能文件损坏")
             }

@@ -53,6 +53,46 @@ class MediaContentManager(private val context: Context) {
         }
     }
     val mediaUriSet: Set<String> get() = mediaUriSetState.value
+
+    /**
+     * 相册 id → (本地数, 云图数)。供首页云角标 `badgeFor` 用，替代"每卡每次重组都全库 filter+sort"。
+     *
+     * 为什么是 derivedStateOf 而非每次现算：角标只需计数、**不需要排序**；此前 `badgeFor` 每张卡
+     * 每帧都调 `getImagesByAlbumId`（内部对 allImages+allVideos 全表 filter + sortImages），相册一多
+     * 就是"相册数 × 图片数"的主线程尖峰。这里只在**媒体状态本身变化**时重算一次(≈每次扫描完成后)，
+     * 其余重组直接读缓存。计数口径与网格同源：复用 [countForAlbum]（与 getImagesByAlbumId 同一过滤逻辑，仅不排序）。
+     */
+    private val badgeCountsState = androidx.compose.runtime.derivedStateOf {
+        // 读取全部相关状态，使其变化时失效重算
+        val local = allImages
+        val localV = allVideos
+        val priv = allPrivateImages
+        val cloudByAlbum = cloudImagesByAlbum
+        val cloudByName = cloudImagesByName
+        if (local.isEmpty() && localV.isEmpty() && priv.isEmpty() && cloudByAlbum.isEmpty()) {
+            emptyMap<String, Pair<Int, Int>>()
+        } else {
+            val ids = buildSet {
+                // 虚拟聚合相册（"所有/视频/截图/录屏"）的 id 不出现在任何 item.albumId 里，
+                // 但首页如果它们已接入云端也要画角标 → 显式纳入。
+                add("all"); add("video"); add("screenshots"); add("screen_recordings")
+                local.forEach { add(it.albumId) }
+                localV.forEach { add(it.albumId) }
+                priv.forEach { add(it.albumId) }
+                cloudByAlbum.keys.forEach { add(it) }
+                cloudByName.keys.forEach { add(it) }
+            }
+            ids.associateWith { id ->
+                val items = countForAlbum(id, local, localV, priv, cloudByAlbum, cloudByName)
+                val cloudCount = items.first
+                val localCount = items.second - cloudCount
+                localCount to cloudCount
+            }
+        }
+    }
+
+    /** 相册 id → (本地数, 云图数)。O(1) 读缓存，供首页角标。 */
+    fun badgeCountsFor(albumId: String): Pair<Int, Int>? = badgeCountsState.value[albumId]
     
     // 私密相册列表
     var privateAlbums: List<Album> by mutableStateOf(emptyList())
@@ -538,22 +578,38 @@ class MediaContentManager(private val context: Context) {
      * 根据相册ID获取相册中的图片
      */
     fun getImagesByAlbumId(albumId: String, sortConfig: SortConfig): List<ImageItem> {
-        val allMediaItems = allImages + allVideos
-        
-        val filteredImages = when (albumId) {
+        val filteredImages = filterForAlbum(albumId)
+        // 应用排序
+        return MediaManager.sortImages(filteredImages, sortConfig)
+    }
+
+    /**
+     * 相册过滤（**不排序**）。首页角标计数与网格取图共用同一份过滤逻辑，避免两处各写一遍导致语义分叉。
+     * 参数可显式传入，供 [badgeCountsState] 在 derivedStateOf 内以快照值计算（不重复读 state）。
+     */
+    private fun filterForAlbum(
+        albumId: String,
+        images: List<ImageItem> = allImages,
+        videos: List<ImageItem> = allVideos,
+        privateImages: List<ImageItem> = allPrivateImages,
+        cloudByAlbum: Map<String, List<ImageItem>> = cloudImagesByAlbum,
+        cloudByName: Map<String, List<ImageItem>> = cloudImagesByName,
+    ): List<ImageItem> {
+        val allMediaItems = images + videos
+        return when (albumId) {
             // "所有"聚合相册 = 本地（图+视频+私密） + 云图（阶段二 T2）。
             // 本地已有同名文件时隐藏同名云占位，避免下载过程中的暂态重复（同 else 分支）。
             // 与首页拼图封面**同源**：共用 AllAlbumCover.mergeCandidates，消除"封面不含云图 /
             // 网格含云图"的双数据源（云图封面"跳过"/空白缺陷的根因）。
             "all" -> com.example.yumoflatimagemanager.media.AllAlbumCover.mergeCandidates(
-                allImages, allVideos, allPrivateImages, allCloudImages
+                images, videos, privateImages, allCloudImages
             )
-            "video" -> allVideos + allPrivateImages.filter { it.isVideo }
+            "video" -> videos + privateImages.filter { it.isVideo }
             "screenshots" -> {
                 val normal = allMediaItems.filter { item ->
                     AlbumProjection.isScreenshotItem(item)
                 }
-                val private = allPrivateImages.filter { item ->
+                val private = privateImages.filter { item ->
                     AlbumProjection.isScreenshotItem(item)
                 }
                 normal + private
@@ -562,7 +618,7 @@ class MediaContentManager(private val context: Context) {
                 val normal = allMediaItems.filter { item ->
                     AlbumProjection.isScreenRecordingItem(item)
                 }
-                val private = allPrivateImages.filter { item ->
+                val private = privateImages.filter { item ->
                     AlbumProjection.isScreenRecordingItem(item)
                 }
                 normal + private
@@ -572,22 +628,33 @@ class MediaContentManager(private val context: Context) {
                 // 云的 key 可能是 `cloud_<driveId>`（详情页按卡 id 取）或裸相册名（按名配对）；
                 // 两者都试，避免私密/本地卡吸收云图时漏取（审查 P0-2 连带）。
                 val normalImages = allMediaItems.filter { it.albumId == albumId }
-                val privateImages = allPrivateImages.filter { it.albumId == albumId }
-                val locals = normalImages + privateImages
+                val privateImagesMatched = privateImages.filter { it.albumId == albumId }
+                val locals = normalImages + privateImagesMatched
                 // 下载中暂态去重：本地已有同名文件时，隐藏同名的云占位。否则下载落盘的图（content://）
                 // 与云占位（yumocloud://）uri 不同、distinctBy 合不掉，会在**下载过程中**同一张图重复
                 // 显示（下载完 removeCloudImage 才合并）。按文件名即时隐藏，消除这个闪态。
                 val localNames = locals.mapNotNull { it.name }.toHashSet()
-                val cloudImages = (cloudImagesByAlbum[albumId]
-                    ?: cloudImagesByName[albumId]
+                val cloudImages = (cloudByAlbum[albumId]
+                    ?: cloudByName[albumId]
                     ?: emptyList())
                     .filterNot { it.name != null && it.name in localNames }
                 (locals + cloudImages).distinctBy { it.uri.toString() }
             }
         }
-        
-        // 应用排序
-        return MediaManager.sortImages(filteredImages, sortConfig)
+    }
+
+    /** 计数辅助：[filterForAlbum] 的结果 + (云图数, 总数)。云角标只需这个，不排序。 */
+    private fun countForAlbum(
+        albumId: String,
+        images: List<ImageItem>,
+        videos: List<ImageItem>,
+        privateImages: List<ImageItem>,
+        cloudByAlbum: Map<String, List<ImageItem>>,
+        cloudByName: Map<String, List<ImageItem>>,
+    ): Pair<Int, Int> {
+        val items = filterForAlbum(albumId, images, videos, privateImages, cloudByAlbum, cloudByName)
+        val cloudCount = items.count { it.isCloudOnly }
+        return cloudCount to items.size
     }
 
     /**

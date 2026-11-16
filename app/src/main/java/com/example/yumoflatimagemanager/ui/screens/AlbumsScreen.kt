@@ -55,8 +55,6 @@ import androidx.compose.ui.text.font.FontWeight
 
 @Composable
 fun AlbumsScreen(
-    mainAlbums: List<Album>,
-    customAlbums: List<Album>,
     onAlbumClick: (Album) -> Unit,
     onCreateAlbumClick: () -> Unit,
     viewModel: MainViewModel,
@@ -74,6 +72,10 @@ fun AlbumsScreen(
     outerBottomInset: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
+    // 相册列表在**本组件内**读取（而非由 App 传入）：这样 mainAlbums/customAlbums 变化只重组
+    // AlbumsScreen 子树，不牵连 MainActivity.App 那棵巨型单体的其余分支（状态隔离，见 ADR）。
+    val mainAlbums = viewModel.mainAlbums
+    val customAlbums = viewModel.customAlbums
     val showRenameDialog = remember { mutableStateOf(false) }
     // 云状态角标：意图状态（PINNED/RELEASED，可观察）+ 相册内本地/云图计数 → 画角标
     val cloudAlbumState by viewModel.cloudAlbumStateFlow.collectAsState()
@@ -81,11 +83,12 @@ fun AlbumsScreen(
         // 是否已接入云端：用 isCloudLinked（看云端目录名集合，而非 cloudDriveId/云图列表）
         val linked = a.type == AlbumType.CLOUD || viewModel.mediaContentManager.isCloudLinked(a)
         if (!linked) return null
-        val items = viewModel.mediaContentManager.getImagesByAlbumId(
-            a.id, com.example.yumoflatimagemanager.data.SortConfig()
-        )
-        val cloudCount = items.count { it.isCloudOnly }
-        val localCount = items.size - cloudCount
+        // 计数走 MediaContentManager 的缓存 map（媒体变化时算一次），O(1) 读取。
+        // 此前每卡每次重组都 getImagesByAlbumId（全库 filter + sort）→ 相册多时主线程尖峰。
+        val counts = viewModel.mediaContentManager.badgeCountsFor(a.id)
+            ?: (0 to 0) // 媒体尚未加载/该相册暂无条目：给 0，badgeForAlbum 自会按空处理
+        val localCount = counts.first
+        val cloudCount = counts.second
         val stateKey = a.name // 意图键统一用相册名（与 MediaCloudActions/reconcile 一致，见 P0-3）
         return com.example.yumoflatimagemanager.ui.components.badgeForAlbum(
             a, localCount, cloudCount, cloudAlbumState[stateKey], isLinked = linked
@@ -323,7 +326,7 @@ fun AlbumsScreen(
                     }
                 }
 
-                items(mainAlbums, contentType = { "album" }) {
+                items(mainAlbums, key = { it.id }, contentType = { "album" }) {
                     // 增删/重排时平滑过渡，避免相册列表整屏闪变
                     Box(modifier = Modifier.animateItem()) {
                         AlbumCard(
@@ -363,7 +366,7 @@ fun AlbumsScreen(
                     }
                 }
 
-                items(customAlbums, contentType = { "album" }) {
+                items(customAlbums, key = { it.id }, contentType = { "album" }) {
                     Box(modifier = Modifier.animateItem()) {
                         AlbumCard(
                             album = it,

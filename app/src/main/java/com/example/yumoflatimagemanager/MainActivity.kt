@@ -219,8 +219,17 @@ class MainActivity : ComponentActivity() {
         drawerController.attach(this)
         
         HomeScreenSnapshotManager.initialize(this)
-        val snapshotBitmap = HomeScreenSnapshotManager.loadSnapshot()
-    android.util.Log.d("HomeScreenSnapshot", "onCreate: snapshotBitmap=${snapshotBitmap != null}, ${snapshotBitmap?.width}x${snapshotBitmap?.height}")
+        // 快照解码挪到 IO 线程，避免整屏 JPEG 主线程解码拖慢冷启动首帧。
+        // 用 mutableStateOf 承载：异步就绪后 App 重组补显（配合 windowBackground/主题底色防白闪）。
+        val snapshotBitmapState = mutableStateOf<Bitmap?>(null)
+        lifecycleScope.launch {
+            val metrics = resources.displayMetrics
+            val bmp = withContext(Dispatchers.IO) {
+                HomeScreenSnapshotManager.loadSnapshot(metrics.widthPixels, metrics.heightPixels)
+            }
+            snapshotBitmapState.value = bmp
+            android.util.Log.d("HomeScreenSnapshot", "异步快照就绪: ${bmp != null}, ${bmp?.width}x${bmp?.height}")
+        }
         
         com.example.yumoflatimagemanager.startup.StartupPerformanceMonitor.startStage("Activity创建")
         
@@ -241,7 +250,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val activity = this@MainActivity
             YuMoFlatImageManagerTheme(selectedPresetId = viewModel!!.selectedThemePresetId) {
-                App(viewModel, drawerController, watermarkPreviewLauncher, manageAllFilesLauncher, activity::captureHomeScreenSnapshot, snapshotBitmap)
+                App(viewModel, drawerController, watermarkPreviewLauncher, manageAllFilesLauncher, activity::captureHomeScreenSnapshot, snapshotBitmapState)
             }
         }
         
@@ -363,7 +372,8 @@ class MainActivity : ComponentActivity() {
      * 应用的主Compose组件
      */
     @Composable
-    fun App(viewModel: MainViewModel?, drawerController: DrawerController, watermarkPreviewLauncher: ActivityResultLauncher<Intent>, manageAllFilesLauncher: ActivityResultLauncher<Intent>, onSnapshotCapture: () -> Unit, snapshotBitmap: Bitmap?) {
+    fun App(viewModel: MainViewModel?, drawerController: DrawerController, watermarkPreviewLauncher: ActivityResultLauncher<Intent>, manageAllFilesLauncher: ActivityResultLauncher<Intent>, onSnapshotCapture: () -> Unit, snapshotBitmapState: androidx.compose.runtime.State<Bitmap?>) {
+        val snapshotBitmap = snapshotBitmapState.value
         // 如果ViewModel还未初始化，显示加载界面
         if (viewModel == null) {
             Box(
@@ -422,6 +432,10 @@ class MainActivity : ComponentActivity() {
     }
     
     var snapshotVisible by remember { mutableStateOf(snapshotBitmap != null) }
+    // 快照异步就绪（IO 解码完成）后补显，直到相册数据就绪再淡出（与下面的淡出条件配合）。
+    LaunchedEffect(snapshotBitmap) {
+        if (snapshotBitmap != null) snapshotVisible = true
+    }
     android.util.Log.d("HomeScreenSnapshot", "Compose: snapshotBitmap存在=${snapshotBitmap != null}, snapshotVisible=$snapshotVisible")
     val snapshotImageBitmap = remember(snapshotBitmap) {
         snapshotBitmap?.asImageBitmap()
@@ -524,8 +538,6 @@ class MainActivity : ComponentActivity() {
                 modifier = Modifier.fillMaxSize()
             ) {
                 AlbumsScreen(
-                    mainAlbums = viewModel.mainAlbums,
-                    customAlbums = viewModel.customAlbums,
                     onAlbumClick = { viewModel.onAlbumClick(it) },
                     onCreateAlbumClick = { showCreateAlbumDialog = true },
                     viewModel = viewModel,
