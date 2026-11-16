@@ -45,6 +45,9 @@ import com.example.yumoflatimagemanager.data.ConfigManager
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -60,6 +63,23 @@ private val stripRegionCache = object : LruCache<String, Bitmap>(12 * 1024 * 102
 
 // 源图最短边缓存：避免每格/每次封面都重复读文件头。key = model.toString()
 private val sourceShortSideCache = LruCache<String, Int>(512)
+
+// 渐进显示（路线 A）：清晰图迟迟未到时，延迟这么久才去取系统低清缩略图垫底。
+// 缓存命中的图清晰图会先到（<此值），直接跳过低清，避免"每张图双份解码"（ADR 0001 教训）。
+private const val LOW_RES_PLACEHOLDER_DELAY_MS = 120L
+// 低清占位 → 清晰图 的交叉淡入时长（验收要求"200ms 内换清晰图"）。
+private const val CLEAR_FADE_MS = 180
+
+/**
+ * 能否为该 model 取系统低清缩略图：仅本地 content:// 图片（API 29+ 才有 loadThumbnail），
+ * 且已知目标尺寸。云图（yumocloud:// 由 CloudThumbCache 自管）、file://、无尺寸的大图预览一律不走。
+ */
+private fun canLoadSystemThumbnail(model: Any?, targetSize: Int?): Boolean {
+    if (targetSize == null || targetSize <= 0) return false
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) return false
+    val uri = model as? Uri ?: return false
+    return uri.scheme == ContentResolver.SCHEME_CONTENT
+}
 
 /**
  * 读取源图最短边（像素画判定要用"源图真实尺寸"，不能用解码后尺寸：
@@ -203,6 +223,11 @@ fun PixelArtAsyncImage(
     // 源图最短边：像素画判定基准。解码前后都可能触发重组，须作为 state 参与判定的正确性
     var sourceShortSide by remember(model, targetSize) { mutableStateOf<Int?>(null) }
     var loaded by remember(model, targetSize) { mutableStateOf(false) }
+    // 渐进显示：清晰图未到时先垫一张系统低清缩略图（仅慢路径才产生，见下方说明）
+    var placeholderBitmap by remember(model, targetSize) { mutableStateOf<ImageBitmap?>(null) }
+    // 清晰图淡入透明度：默认 1（直接显示）；仅当此前垫过低清占位时从 0 淡入（crossfade）。
+    // 用普通 state 而非 Animatable 的暂停/恢复，避免每格常驻一个可动画对象；见下方 LaunchedEffect。
+    var clearAlpha by remember(model, targetSize) { mutableStateOf(1f) }
 
     LaunchedEffect(model, targetSize) {
         // 先读源图真实短边：若 16×16 像素画被放大解码到格尺寸(338)，解码短边越过阈值会被
@@ -255,8 +280,45 @@ fun PixelArtAsyncImage(
         }
     }
 
+    // 渐进低清占位（路线 A，成熟方案）：仅当清晰图**没能很快到位**（≈内存缓存未命中/大图慢）时，
+    // 才用系统 ContentResolver.loadThumbnail 在 IO 线程取一张低清小图垫底，清晰图到位后淡入替换。
+    // 刻意延迟 LOW_RES_PLACEHOLDER_DELAY_MS 再取：缓存命中的图清晰图会先到，直接跳过低清（不双份解码）。
+    // 这是 ADR 0001 回退教训的反面：低清只在慢路径、且全程 IO 线程，绝不在主线程同步读盘。
+    LaunchedEffect(model, targetSize) {
+        if (!canLoadSystemThumbnail(model, targetSize)) return@LaunchedEffect
+        delay(LOW_RES_PLACEHOLDER_DELAY_MS)
+        if (bitmap != null) return@LaunchedEffect // 清晰图先到了 → 不需要低清
+        val uri = model as Uri
+        val signal = android.os.CancellationSignal()
+        // 随组合销毁/切换 model 取消系统缩略图请求
+        currentCoroutineContext()[Job]?.invokeOnCompletion { signal.cancel() }
+        val low = withContext(Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.loadThumbnail(
+                    uri, android.util.Size(targetSize!!, targetSize!!), signal
+                )
+            }.getOrNull()
+        }
+        // 只在清晰图仍未到、且 !recycled 时采用；一旦采用，清晰图将从 0 淡入（crossfade）
+        if (low != null && !low.isRecycled && bitmap == null) {
+            clearAlpha = 0f
+            placeholderBitmap = low.asImageBitmap()
+        }
+    }
+
+    // 清晰图到位后：若此前垫过低清占位则淡入，否则直接显示（常见快路径，不做逐格动画）。
+    LaunchedEffect(bitmap) {
+        if (bitmap != null && placeholderBitmap != null) {
+            androidx.compose.animation.core.animate(
+                initialValue = 0f, targetValue = 1f,
+                animationSpec = androidx.compose.animation.core.tween(CLEAR_FADE_MS)
+            ) { v, _ -> clearAlpha = v }
+        }
+    }
+
     val bmp = bitmap
-    if (bmp == null) {
+    val placeholder = placeholderBitmap
+    if (bmp == null && placeholder == null) {
         // 加载中 / 出错：中性静态占位（不再是透明空盒 → 消除"空白"）。
         // 刻意 loading=false：一屏几十格，逐格 shimmer 动画会压主线程。
         MediaPlaceholder(modifier = modifier.fillMaxSize(), loading = false)
@@ -264,7 +326,7 @@ fun PixelArtAsyncImage(
     }
 
     // 像素画判定优先用源图真实短边；读不到源尺寸时退回解码后短边兜底
-    val isPixel = isPixelArt(sourceShortSide ?: min(bmp.width, bmp.height))
+    val isPixel = bmp != null && isPixelArt(sourceShortSide ?: min(bmp.width, bmp.height))
     Canvas(
         modifier = modifier
             .fillMaxSize()
@@ -277,19 +339,27 @@ fun PixelArtAsyncImage(
                 } else Modifier
             )
     ) {
-        val scale = when (contentScale) {
-            ContentScale.Fit -> minOf(size.width / bmp.width, size.height / bmp.height)
-            else -> maxOf(size.width / bmp.width, size.height / bmp.height)
+        // 画一张图（按 contentScale 计算 Fit/Crop 几何）
+        fun drawScaled(img: ImageBitmap, alpha: Float, filter: FilterQuality) {
+            val scale = when (contentScale) {
+                ContentScale.Fit -> minOf(size.width / img.width, size.height / img.height)
+                else -> maxOf(size.width / img.width, size.height / img.height)
+            }
+            val dstW = (img.width * scale).roundToInt()
+            val dstH = (img.height * scale).roundToInt()
+            val ox = ((size.width - dstW) / 2f).roundToInt()
+            val oy = ((size.height - dstH) / 2f).roundToInt()
+            drawImage(
+                image = img,
+                dstOffset = IntOffset(ox, oy),
+                dstSize = IntSize(dstW, dstH),
+                alpha = alpha,
+                filterQuality = filter
+            )
         }
-        val dstW = (bmp.width * scale).roundToInt()
-        val dstH = (bmp.height * scale).roundToInt()
-        val ox = ((size.width - dstW) / 2f).roundToInt()
-        val oy = ((size.height - dstH) / 2f).roundToInt()
-        drawImage(
-            image = bmp,
-            dstOffset = IntOffset(ox, oy),
-            dstSize = IntSize(dstW, dstH),
-            filterQuality = if (isPixel) FilterQuality.None else FilterQuality.Low
-        )
+        // 低清占位垫底（平滑绘制，系统缩略图本就小）
+        placeholder?.let { drawScaled(it, 1f, FilterQuality.Low) }
+        // 清晰图叠加：像素画用最近邻（保留锯齿），普通图平滑；有占位时按 clearAlpha 淡入
+        bmp?.let { drawScaled(it, if (placeholder != null) clearAlpha else 1f, if (isPixel) FilterQuality.None else FilterQuality.Low) }
     }
 }
