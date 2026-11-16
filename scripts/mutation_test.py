@@ -1630,6 +1630,14 @@ def prepare_worktrees(n):
         wt = os.path.join(WORKTREES_DIR, f"w{i}")
         if not os.path.isdir(os.path.join(wt, "app")):
             _run_git(["worktree", "add", "-f", wt, "HEAD"])
+        # Fast-forward the reusable worktree to the main repo's current HEAD so it
+        # is not stuck on whatever commit it was first created at. (Mutations are
+        # always restored by run_batch's finally, so a hard reset is safe here and
+        # drops any stale edit.) We reset to the resolved commit rather than
+        # `pull`, which this local-only workflow never uses.
+        main_head = (_run_git(["rev-parse", "HEAD"]).stdout or "").strip()
+        if main_head:
+            _run_git(["reset", "--hard", main_head], cwd=wt)
         # Disable CRLF translation inside the worktree so its LF files match the
         # LF HEAD blobs exactly. With the main repo's core.autocrlf=true, every
         # checked-out file would otherwise look "modified" (LF vs expected CRLF),

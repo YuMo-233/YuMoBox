@@ -11,9 +11,13 @@
 python scripts/mutation_test.py --changed       # 【日常默认】只跑 git 改动沾边的目标
 python scripts/mutation_test.py --list          # 看有哪些目标
 python scripts/mutation_test.py --target badge  # 跑某个目标
-python scripts/mutation_test.py --target all --json report.json
+python scripts/mutation_test.py --target all --json report.json   # 全量（默认 --workers auto 并行）
+python scripts/mutation_test.py --target all --workers 1          # 全量串行（旧行为）
+python scripts/mutation_test.py --clean         # 清掉持久 worktree 池
 python scripts/mutation_test.py --selfcheck     # 自检 harness 判定逻辑（不跑 Gradle，秒级）
 ```
+
+耗时（16GB/20 核）：全量 `--workers auto`(=3) 冷首次 ~130s、热态 ~110-125s（串行 ~244s）；单 target 秒级。
 
 退出码：`0` 全杀死；`1` 有存活变异、有被拒变异串、**或 `--changed` 下有 SKIP/INVALID**；
 `2` 环境/用法错误。
@@ -47,6 +51,31 @@ python scripts/mutation_test.py --selfcheck     # 自检 harness 判定逻辑（
 或测试文件 basename 命中 `test_class` 模式（改测试=断言变了，也必须复检）。
 无命中 → `[noop]` **exit 0**（日常不阻塞）。**改了 `scripts/mutation_test.py` 自身** → 打印
 警告（变异串可能失效，建议 `--target all`）。`--base-ref REF` 可换对比基线（默认 `HEAD`）。
+
+### 并行池（--workers）：把 12 批摊到多个 worktree
+
+每批的**固定开销**（KSP 注解处理 + Kotlin 增量编译 + 起测试 JVM/加载 Robolectric）约 15s，
+与批内变异数几乎无关；12 个安全批串行 ≈ 4 分钟。唯一降本是**并行重叠**：
+
+```bash
+python scripts/mutation_test.py --target all              # 默认 --workers auto = min(3, 核数/6)
+python scripts/mutation_test.py --target all --workers 3  # 显式 3 路
+python scripts/mutation_test.py --workers 1               # 关并行（旧就地行为）
+python scripts/mutation_test.py --clean                   # 清掉持久 worktree 池
+```
+
+- 每个 worker 一个独立 **git worktree**（`<repo>/.mutation_worktrees/w{i}`，已 git-ignore，
+  可从 HEAD 重建），互不干扰改写源码。
+- 每 worker 传**不同的 `-Dorg.gradle.jvmargs` 签名**（含 `-Dmut.worker=i`）——Gradle 按 JVM 参数
+  复用 daemon，签名相同会把多个 worker 塞进同一个 daemon 串行化，签名不同才真正并行。
+- worktree **跨运行持久化**：首次冷建（跑一遍全量）后 daemon 与测试缓存保持热，重复运行更快。
+  每次进入前 `git reset --hard <主仓 HEAD>` 跟随主仓新提交，并镜像主仓**未提交改动**（`--changed` 才正确）；
+  worktree 内 `core.autocrlf=false` 消除 CRLF 假脏（否则主仓 autocrlf=true 会让每个文件都像被改过，
+  触发全量重置、砍掉增量缓存 ~25s）。
+- 正确性不变：worker 复用同一个 `run_batch()`——同变异串、同串扰安全分包、同 XML 逐类判定、
+  同 finally 还原+字节校验。`--workers` 只改「批在哪跑」，不改「怎么判」。
+- **实测（16GB / 20 核）**：串行 244s；`--workers 3` 冷首次 ~130-155s、热态稳态 ~110-125s；
+  `--workers 4` 因内存/IO 争抢反而变慢（~135-160s）。**3 路是甜点**。
 
 ### 其它开关
 
