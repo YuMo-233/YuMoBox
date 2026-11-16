@@ -42,3 +42,8 @@ __pycache__/
 # 变异测试并行池（scripts/mutation_test.py --workers N 建的持久 git worktree；
 # 可从源码/HEAD 重建，属临时产物不入库。用 --clean 清理）
 /.mutation_worktrees/
+
+# Claude Code 本地态：settings.json + hooks/ 入库共享；以下为本地/临时，不入库
+.claude/worktrees/
+.claude/settings.local.json
+.claude/shell-snapshots/

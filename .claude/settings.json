@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash .claude/hooks/debug-reminder.sh",
+            "timeout": 10,
+            "statusMessage": "检查是否调试动作"
+          }
+        ]
+      }
+    ]
+  }
+}
