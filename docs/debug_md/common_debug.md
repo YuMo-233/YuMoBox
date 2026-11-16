@@ -21,6 +21,7 @@
 | 无登录门禁 / onboarding / splash | 绝大多数界面无需登录态 |
 | `MANAGE_EXTERNAL_STORAGE` 缺失时，MainActivity 每次 RESUMED 会跳系统设置页 | **必须 appops 静默授权**（见 §2.1） |
 | appops 不跨模拟器重启持久 | 每次重启重跑 §2.1 |
+| **重装/重启后授权晚于启动 → 首页停在「0 个项目」，且 app 不会自动重扫** | 授权必须**在 app 冷启动前**：`am force-stop` → `appops set` + `pm grant` → 再 `am start`。授权晚了要再 force-stop 重启一次（权限生效前的启动不会触发刷新）；见 §2.1 |
 | debug 包名带 `.debug`，Activity canonical name 不带 | `am start -n <pkg>/com.example.yumoflatimagemanager.MainActivity` |
 
 ### 1.2 锚点取法

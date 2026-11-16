@@ -544,8 +544,8 @@ private fun ImageContent(
             onLoaded = { markImageLoaded(uriKey) }
         )
     } else {
-        // 未到加载时机：完全空白，不发起请求
-        Box(modifier = Modifier.fillMaxSize())
+        // 未到加载时机（HOLD 极快滚动 / DEFERRED 驻留中）：铺静态占位底，不发起请求也不留空白。
+        MediaPlaceholder(modifier = Modifier.fillMaxSize(), loading = false)
     }
 }
 

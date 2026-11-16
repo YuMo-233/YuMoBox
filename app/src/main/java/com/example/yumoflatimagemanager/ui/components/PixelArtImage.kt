@@ -257,8 +257,9 @@ fun PixelArtAsyncImage(
 
     val bmp = bitmap
     if (bmp == null) {
-        // 加载中 / 出错：留空占位（尺寸由调用方 modifier 保证）
-        Box(modifier = modifier.fillMaxSize())
+        // 加载中 / 出错：中性静态占位（不再是透明空盒 → 消除"空白"）。
+        // 刻意 loading=false：一屏几十格，逐格 shimmer 动画会压主线程。
+        MediaPlaceholder(modifier = modifier.fillMaxSize(), loading = false)
         return
     }
 

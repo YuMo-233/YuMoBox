@@ -583,6 +583,10 @@ private fun findNearestColumn(
  */
 private const val PREFETCH_SETTLE_DELAY_MS = 600L // 停稳后先让首屏格子发起解码，再开始预取
 
+// 预取最低源文件大小：≥1MB 的照片才预解成磁盘缩略图（此前是 ≥5MB，只覆盖超大图）。
+// 普通小图 decode 本来就快，但停稳时预取成磁盘缓存对滚入仍有益；提升过多会放大磁盘 I/O。
+private const val PREFETCH_MIN_BYTES = 1L * 1024 * 1024
+
 /**
  * 网格顶部留白：**内容偏移，不是间距档位**。
  * 顶部导航/标题是叠加在网格上的，格子需要让出这块高度才不会被挡住。
@@ -621,9 +625,10 @@ private fun AlbumGridClearImagePreloader(
                 for (idx in start until end) {
                     val image = images.getOrNull(idx) ?: continue
                     if (image.isVideo) continue // 视频缩略图解码独立且较重，不在此预取
-                    // 只预取超大原图（≥5MB）：普通本地图 decode/IO 本来就快，预取写盘只会放大磁盘 I/O
-                    // 与缓存占用；超大图重读文件全量采样成本高，写缓存才有实际收益
-                    if (image.size < SimpleImageEngine.GRID_DISK_CACHE_LARGE_IMAGE_BYTES) continue
+                    // 预取阈值：从「仅≥5MB 大图」放宽到「≥1MB」，让多数照片在停稳时被预解成磁盘缩略图，
+                    // 滚入时磁盘直接命中 → 减少滚动出图空白。仍只写磁盘、不占内存缓存（见下方策略）。
+                    // 若真机出现滚动 jank（磁盘 I/O 竞争），把阈值调回 GRID_DISK_CACHE_LARGE_IMAGE_BYTES。
+                    if (image.size < PREFETCH_MIN_BYTES) continue
                     val request = ImageRequest.Builder(context)
                         .data(image.uri)
                         .size(size)
