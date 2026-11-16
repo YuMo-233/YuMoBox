@@ -228,6 +228,30 @@
 **实测（2026-11-17，emulator-5554，debug 包）**：①②③④⑤ 全 PASS，证据见 `docs/debug_shots/`（gitignore）。
 未见回归。
 
+**⑥ 搜索联想（emoji 拼音）** —— 输入 `xingxing`/`xx` 命中 ⭐ 类标签：
+- ⚠️ `adb shell input text` 打不出 emoji（Android 12+ 抛 `NullPointerException: length of null array`）。
+  实机验法：先用文件注入一个名字含 ⭐ 的标签（`/sdcard/YuMoBox_Debug/tags/tag_<id>.json`，
+  `name` 填 `⭐`；**注意 `migrationStatus` 必须是 `COMPLETED` 等枚举值，写 `DONE` 会让 App 启动即崩**），
+  再在标签抽屉搜索框输 ASCII `xingxing` / `xx` → `uiautomator dump` 里出现 `text="⭐"` 即通过。
+- 本机实测：`xingxing` 与 `xx` 均过滤出 ⭐ 标签（`text="⭐"`）。修复前两者都搜不到。
+
+**⑦ 云相册封面按排序（6a）** —— 排序=修改时间时封面==最新修改那张：
+- 取纯云相册（如 `DebugAlbum_50_1794394023`，38 张 CLOUD_ONLY）。进相册看网格首张文件名（dump
+  `content-desc`），回首页看卡片封面缩略图上的数字/图案，二者应同图。
+- 本机实测：按修改时间倒序首张 = `DebugAlbum_50_1794394023_3.jpg`（其生效修改时间最大），
+  卡片封面显示「3」→ **封面 == 网格首张**。改成按名称后网格首张变 `_49`（云端冷相册封面需重进刷新）。
+
+**⑧ 标签虚拟相册封面按排序（6b）** —— 封面==列表第一张、且随排序变：
+- 标签封面卡只出现在**子标签相册页**（父标签有子标签时才出卡，`SubTagAlbumCard`）。
+  验法：造一个含 3 张本地图的标签挂成某父标签的**子标签**（写 tag json 的 `referencedTags` /
+  `parentReferences`，字段 `childTagId` / `parentTagId`），进父标签 ⊞ 子标签相册页看卡封面，
+  进该卡网格看首张，二者应同图；再切换卡网格排序（如按大小 升↔降），卡封面应随之变。
+- 本机实测：封面卡「41」↔ 改按大小降序后「43」，均 == 对应排序下网格首张。**封面随排序、且等于第一张**。
+
+> 环境坑：模拟器混合库里标签命中的多为私密图/未下载云图，标签网格常"暂无图片"；要验封面必须用
+> **真实本地图**造标签（不能只写假 uri 的 tag json——App 靠 MediaStore 地址匹配，假 uri 渲染不出）。
+
+
 ---
 
 ### 3.9 给其他 agent 的启动真机调试提示词（可直接复制）
