@@ -38,6 +38,8 @@ fun MediaThumb(
     image: ImageItem,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
+    /** 封面加载完成回调（首页封面耗时埋点用；本地视频抽帧成功/失败均回调一次，避免埋点永不完成）。 */
+    onLoaded: (() -> Unit)? = null,
 ) {
     Box(modifier = modifier) {
         // 底层：中性静态占位。加载成功后被上层图片盖住；失败/加载中即长期显示，避免透明空块。
@@ -52,10 +54,11 @@ fun MediaThumb(
                     modifier = Modifier.fillMaxSize(),
                     contentScale = contentScale,
                     diskCachePolicy = CachePolicy.READ_ONLY,
+                    onLoaded = onLoaded,
                 )
             }
             ThumbSource.LOCAL_VIDEO_FRAME -> {
-                LocalVideoFrame(image = image, contentScale = contentScale)
+                LocalVideoFrame(image = image, contentScale = contentScale, onLoaded = onLoaded)
             }
         }
     }
@@ -68,7 +71,7 @@ fun MediaThumb(
  * 避免离开组合后仍往已失效的 state 写值。
  */
 @Composable
-private fun LocalVideoFrame(image: ImageItem, contentScale: ContentScale) {
+private fun LocalVideoFrame(image: ImageItem, contentScale: ContentScale, onLoaded: (() -> Unit)? = null) {
     val context = LocalContext.current
     var bitmap by remember(image.uri) { mutableStateOf<Bitmap?>(null) }
 
@@ -77,6 +80,8 @@ private fun LocalVideoFrame(image: ImageItem, contentScale: ContentScale) {
             runCatching { VideoThumbnailHelper.getVideoThumbnail(context, image.uri) }.getOrNull()
         }
         bitmap = bmp?.takeIf { !it.isRecycled }
+        // 抽帧失败也回调：埋点等的是"不再变化"，不是"一定成功"，否则单个坏视频会让指标永不完成。
+        onLoaded?.invoke()
     }
 
     // 缓存淘汰会 recycle 旧 Bitmap：渲染前必须再判一次，失效则退回底层占位。

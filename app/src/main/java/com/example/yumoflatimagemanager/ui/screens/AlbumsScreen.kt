@@ -15,8 +15,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.State
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -64,6 +66,8 @@ fun AlbumsScreen(
     isAlbumSelected: (Album) -> Boolean,
     // 与相册详情页同款：把「是否接近顶部」上报给顶栏，用于透明/变色过渡
     onScrollPositionChange: (Boolean) -> Unit = {},
+    // 首屏相册条目封面全部显示时回调一次（首页封面耗时埋点，见 HomeCoverMilestone）。
+    onFirstScreenCoversLoaded: () -> Unit = {},
     // 外层 Scaffold 的顶部/底部 inset。内容不再整体 padding，改由网格 contentPadding 让出，
     // 这样顶部渐变遮罩才能盖到顶栏下沿（与详情页一致的层级关系）。
     outerTopInset: Dp = 0.dp,
@@ -88,6 +92,32 @@ fun AlbumsScreen(
         )
     }
     val albumToRename = remember { mutableStateOf<Album?>(null) }
+
+    // ==== 首屏封面完成埋点（见 HomeCoverMilestone）====
+    // 首屏候选 = 前 2 行的相册卡（列数 × 2）。等这些卡的封面全部显示后再报"封面完成"，
+    // 与「开屏图消失后 500ms 内首页封面全部可见」的目标口径一致。
+    val firstScreenIds = remember(mainAlbums, customAlbums, viewModel.albumsGridColumnCount) {
+        val perRow = viewModel.albumsGridColumnCount.coerceAtLeast(1)
+        (mainAlbums + customAlbums).take(perRow * 2).map { it.id }
+    }
+    val coversLoadedIds = remember { mutableStateMapOf<String, Boolean>() }
+    val onFirstScreenCoversLoadedState = rememberUpdatedState(onFirstScreenCoversLoaded)
+    LaunchedEffect(firstScreenIds, coversLoadedIds.size) {
+        if (firstScreenIds.isNotEmpty() &&
+            firstScreenIds.all { coversLoadedIds[it] == true }
+        ) {
+            onFirstScreenCoversLoadedState.value()
+        }
+    }
+    // 兜底：个别封面失败/卡住时，最多 3s 也上报一次，避免指标永不完成。
+    LaunchedEffect(firstScreenIds) {
+        if (firstScreenIds.isEmpty()) return@LaunchedEffect
+        kotlinx.coroutines.delay(3000)
+        onFirstScreenCoversLoadedState.value()
+    }
+    val onCoverLoaded: (Album) -> Unit = { album ->
+        if (album.id in firstScreenIds) coversLoadedIds[album.id] = true
+    }
     // “更多”浮层展开状态
     val moreExpanded = remember { mutableStateOf(false) }
     val totalAlbumCount = mainAlbums.size + customAlbums.size
@@ -306,7 +336,8 @@ fun AlbumsScreen(
                             allAlbumCoverImages = if (it.id == "all") allAlbumCoverImages.value else null,
                             // "视频"卡借 MediaThumb 抽首帧，消除黑屏（详见 videoCoverItem 注释）
                             coverImageItem = if (it.id == "video") videoCoverItem.value else null,
-                            cloudBadge = badgeFor(it)
+                            cloudBadge = badgeFor(it),
+                            onCoverLoaded = { onCoverLoaded(it) }
                         )
                     }
                 }
@@ -341,7 +372,8 @@ fun AlbumsScreen(
                             onAlbumLongClick = onAlbumLongClick,
                             isSelectionMode = isSelectionMode,
                             isSelected = isAlbumSelected(it),
-                            cloudBadge = badgeFor(it)
+                            cloudBadge = badgeFor(it),
+                            onCoverLoaded = { onCoverLoaded(it) }
                         )
                     }
                 }

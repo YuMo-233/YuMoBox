@@ -382,6 +382,9 @@ class MainActivity : ComponentActivity() {
         // debug 触摸点回显：记录最后一次按下的屏幕坐标，供 AI 截图核对点击位置
         var debugLastTouch by remember { mutableStateOf<Offset?>(null) }
 
+        // 供首页封面埋点回调 reportFullyDrawn（App 不直接持有 Activity 实例，从 Context 取）
+        val hostActivity = LocalContext.current as? android.app.Activity
+
         // 获取当前屏幕状态
         val currentScreen = viewModel.currentScreen
         // 获取是否处于相册详情页顶部的状态
@@ -450,6 +453,8 @@ class MainActivity : ComponentActivity() {
             android.util.Log.d("HomeScreenSnapshot", "LaunchedEffect: hasAlbums=$hasAlbums, snapshotVisible=$snapshotVisible")
             if (hasAlbums && snapshotVisible) {
                 android.util.Log.d("HomeScreenSnapshot", "相册数据就绪，立即隐藏快照")
+                // 开屏图开始淡出 → 埋点起点（首页封面耗时指标从这里算，见 HomeCoverMilestone）
+                com.example.yumoflatimagemanager.startup.HomeCoverMilestone.onSnapshotFadeStart()
                 snapshotVisible = false
             }
         }
@@ -529,6 +534,11 @@ class MainActivity : ComponentActivity() {
                     onAlbumLongClick = { viewModel.onAlbumLongClick(it) },
                     isAlbumSelected = { viewModel.isAlbumSelected(it) },
                     onScrollPositionChange = { isAlbumsNearTop = it },
+                    // 首屏封面全部显示 → 收尾埋点并 reportFullyDrawn（驱动 StartupTimingMetric）
+                    onFirstScreenCoversLoaded = {
+                        com.example.yumoflatimagemanager.startup.HomeCoverMilestone
+                            .onFirstScreenCoversLoaded { hostActivity?.reportFullyDrawn() }
+                    },
                     outerTopInset = innerPadding.calculateTopPadding(),
                     outerBottomInset = innerPadding.calculateBottomPadding()
                 )

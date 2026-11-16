@@ -32,3 +32,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "YuMoFlatImageManager"
 include(":app")
+include(":macrobenchmark")

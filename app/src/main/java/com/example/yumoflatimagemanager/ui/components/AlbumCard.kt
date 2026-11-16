@@ -47,10 +47,25 @@ fun AlbumCard(
      */
     coverImageItem: ImageItem? = null,
     /** 云状态角标（阶段二）。null = 不画（纯本地未接入相册）。 */
-    cloudBadge: MediaCloudBadge? = null
+    cloudBadge: MediaCloudBadge? = null,
+    /**
+     * 封面**完全显示**回调（首页封面耗时埋点用，见 [com.example.yumoflatimagemanager.startup.HomeCoverMilestone]）。
+     * 单封面卡在唯一封面加载完成时回调一次；「所有」2×2 拼图卡在**四格全部**就位时回调一次。
+     * 走静态资源图（无 coverUri / 加载失败退回）的卡，视为立即完成。
+     */
+    onCoverLoaded: (() -> Unit)? = null
 ) {
     var imageLoadError by remember { mutableStateOf(false) }
     val hapticFeedback = LocalHapticFeedback.current
+
+    // 封面完成只上报一次（无论哪条分支先完成）；用 remember 使同一卡片实例内幂等。
+    val coverLoadedReported = remember { mutableStateOf(false) }
+    val reportCoverLoadedOnce = {
+        if (!coverLoadedReported.value) {
+            coverLoadedReported.value = true
+            onCoverLoaded?.invoke()
+        }
+    }
 
     val baseStrokeColor = if (album.type == AlbumType.MAIN || album.type == AlbumType.GROUPED) {
         MaterialTheme.colorScheme.secondary
@@ -103,9 +118,12 @@ fun AlbumCard(
                     MediaThumb(
                         image = coverImageItem,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.fillMaxSize(),
+                        onLoaded = { reportCoverLoadedOnce() }
                     )
                 } else if (imageLoadError || (album.coverUri == null)) {
+                    // 静态资源图：无异步加载，视为立即完成（LaunchedEffect 避免在组合期触发状态写入）
+                    LaunchedEffect(album.id) { reportCoverLoadedOnce() }
                     Image(
                         painter = painterResource(id = album.coverImage),
                         contentDescription = album.name,
@@ -114,6 +132,15 @@ fun AlbumCard(
                     )
                 } else if (album.id == "all") {
                     val images = allAlbumCoverImages
+                    // 拼图卡：四格全部就位才上报"封面完成"。计数器不随列表对象变化重置（单调累加），
+                    // 否则重组后计数归零、而 MediaThumb 的 onLoaded 不会二次触发 → 埋点永不完成。
+                    // 提前多报无害：reportCoverLoadedOnce 本身只生效一次。
+                    val tileCount = images?.size?.coerceAtMost(4) ?: 0
+                    var loadedTiles by remember { mutableStateOf(0) }
+                    LaunchedEffect(loadedTiles, tileCount) {
+                        if (tileCount > 0 && loadedTiles >= tileCount) reportCoverLoadedOnce()
+                    }
+                    val onTileLoaded = { loadedTiles += 1 }
                     if (images != null && images.isNotEmpty()) {
                         Column(modifier = Modifier.fillMaxSize()) {
                             Row(modifier = Modifier.weight(1f)) {
@@ -122,7 +149,8 @@ fun AlbumCard(
                                         MediaThumb(
                                             image = images[0],
                                             contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
+                                            modifier = Modifier.fillMaxSize(),
+                                            onLoaded = onTileLoaded
                                         )
                                     }
                                 } else {
@@ -133,7 +161,8 @@ fun AlbumCard(
                                         MediaThumb(
                                             image = images[1],
                                             contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
+                                            modifier = Modifier.fillMaxSize(),
+                                            onLoaded = onTileLoaded
                                         )
                                     }
                                 } else {
@@ -146,7 +175,8 @@ fun AlbumCard(
                                         MediaThumb(
                                             image = images[2],
                                             contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
+                                            modifier = Modifier.fillMaxSize(),
+                                            onLoaded = onTileLoaded
                                         )
                                     }
                                 } else {
@@ -157,7 +187,8 @@ fun AlbumCard(
                                         MediaThumb(
                                             image = images[3],
                                             contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
+                                            modifier = Modifier.fillMaxSize(),
+                                            onLoaded = onTileLoaded
                                         )
                                     }
                                 } else {
@@ -166,6 +197,7 @@ fun AlbumCard(
                             }
                         }
                     } else {
+                        LaunchedEffect(album.id) { reportCoverLoadedOnce() }
                         Image(
                             painter = painterResource(id = album.coverImage),
                             contentDescription = album.name,
@@ -178,7 +210,8 @@ fun AlbumCard(
                         model = album.coverUri,
                         contentDescription = album.name,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.fillMaxSize(),
+                        onLoaded = { reportCoverLoadedOnce() }
                     )
                 }
 

@@ -69,6 +69,21 @@ android {
             manifestPlaceholders["appIcon"] = "@mipmap/yumo"
             manifestPlaceholders["appRoundIcon"] = "@mipmap/yumo"
         }
+        // 性能度量专用变体（macrobenchmark 的 targetProjectPath 会对到它）。
+        // 必须与 release 同配置（收缩/签名/图标占位符），否则 benchmark 数字不代表真实发布包；
+        // 缺 manifestPlaceholders 会直接让清单合并因 ${appIcon} 失败。
+        create("benchmark") {
+            resValue("string", "app_name", "YuMoBox")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            signingConfig = signingConfigs.getByName("release")
+            manifestPlaceholders["appIcon"] = "@mipmap/yumo"
+            manifestPlaceholders["appRoundIcon"] = "@mipmap/yumo"
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
@@ -248,6 +263,8 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.room.ktx)
     implementation(libs.androidx.exifinterface)
+    // macrobenchmark 冷启动/CompilationMode 需要 profileinstaller 才能由 shell 杀进程并注入编译产物
+    implementation(libs.androidx.profileinstaller)
 
     implementation(libs.exo.core)
     implementation(libs.exo.ui)

@@ -47,3 +47,7 @@ __pycache__/
 .claude/worktrees/
 .claude/settings.local.json
 .claude/shell-snapshots/
+
+# macrobenchmark 产物与原始 perfetto/JSON（可从源码重建，不入库）
+macrobenchmark/build/
+/app/build/outputs/apk/benchmark/
