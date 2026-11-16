@@ -6,25 +6,22 @@
   要做任何界面调试（AI 或人工），**先读这份索引**，再打开对应 `{模块}_debug.md`。
   跨模块的通用方法在 `common_debug.md`，测试框架全景在 `test_framework_debug.md`。
   清洗原则见 `INDEX.md` 顶部三条；全仓文档判定快照见 `docs/debug_md/LEDGER.md`。
-  （原 `docs/debug_map.md` 与 `docs/testing_handbook.md` 已并入上述文件并删除。）
 
 ## 项目约定
 
 - 根 `CONTEXT.md` 是**纯领域术语表**（只收领域语言）；架构决策进 `docs/adr/`，编号取目录现有最大号 +1。
 - 测试：三层（纯 JVM / Robolectric / Roborazzi），出口 `run-tests.bat`；AI/CI 用 `CI=1 ./run-tests.bat`。
   跑测试**永远用 `testDebugUnitTest`**（`./gradlew test` 会因 schema 只在 debug assets 而挂）。需 JDK 21。
-  **单测并行**：`testOptions` 里 `maxParallelForks` 默认按 CPU 自适应（`min(4, 核数/4)`，16-20 核=4），
-  可用环境变量 `YUMO_TEST_FORKS` 覆盖（=1 纯串行）。这是唯一的单测提速开关，不改断言/覆盖率。
+  **单测并行**：`testOptions` 里 `maxParallelForks` 默认按 CPU 自适应（`min(4, 核数/4)`）。
+  环境变量 `YUMO_TEST_FORKS` 覆盖（=1 纯串行回退）。不改断言/覆盖率。
 - **测试有效性用变异测试验证，不只看 CI 绿**：日常跑 `python scripts/mutation_test.py --changed`
   （只体检 git 改动沾边的目标，见 `scripts/README.md`）；发版前/改过 harness 时跑
   `--target all`。CI 通过只证明没编译错、没跑挂，不证明断言抓得住回归。
   给改动的业务逻辑加/改单测后，应跑一次变异测试；追加目标在脚本 `TARGETS` 里写 `(原文, 替换, 说明)`。
   注意：`rg` 数行数型 UI 验收无法用变异测试覆盖，那类靠 Roborazzi 或渲染断言。
-  **变异并行**：默认 `--workers auto`（`min(3, 核数/6)`，16-20 核=3），用持久 git worktree
-  （`.mutation_worktrees/`，已 git-ignore）隔离，每 worker 独立 daemon。**首次运行建池较慢（~2 分钟），
-  之后复用热态（~1.5-2 分钟）**；`--workers 1` 回退旧就地行为、`--clean` 清池。
-  瓶颈是每批固定税（KSP+编译+Robolectric 启动 ~15s，12 批串行 ~4 分钟），并行是唯一降本手段，
-  16GB 机器上 3 路是甜点、4 路因争抢反而更慢。
+  **变异并行**：默认 `--workers auto`，用持久 git worktree（`.mutation_worktrees/`，已 git-ignore）隔离。
+  `--workers 1` 回退旧就地行为、`--clean` 清池。**首次运行建池较慢，之后复用热态**。
+  （并行度与提速实测数据、瓶颈分析见 `docs/test-speedup-report.md`。）
 - 提交：每轮任务完成提交 git；标题 ≤10 字，正文写详细。
 - **手册维护**：改调试手册遵循 `docs/debug_md/INDEX.md` 顶部清洗三原则；新增/删除模块文档须同步更新 INDEX 索引。
 - 临时产物不入库，判据 = **能否从源码或构建重现**（能重现则不入库：构建日志、生成报告、截图等；不能且是人写的知识才入库）。具体忽略项见 `.gitignore`。
@@ -57,6 +54,11 @@
 - **代码能读到的，一律不写文档**。例如：Activity类名、Compose路由字符串、build.gradle中的依赖版本——这些直接在代码里找。
 - **文档只记录“代码之外”的信息**：测试怎么跑、模拟器怎么配、哪个界面需要登录、哪个按钮没有id只能用文本定位、卡住判定规则等。
 - **记忆只记录“会话内临时状态”**：本次探索到哪里中断了、某个崩溃的初步猜测、尚未验证的假设。
+- **禁止流水账**：文档与记忆一律写**结论/规则/指针**，不写“某轮干了啥”的过程叙事。
+  禁：逐轮时间线（“第二轮…四修…”“实见（一次干净收口）…”）、提交号堆砌、把“我做了 X”当规则写。
+  留：**为什么这么定**（取舍/红线，代码读不到）、**怎么验证**、**指向 ADR/调试手册/报告**的指针。
+  过程细节该沉到 `docs/` 里对应的报告或 ADR（如实测数字沉 `docs/test-speedup-report.md`），正文只留指针。
+  判据一句话：这条信息**不写，未来的 AI 会不会做错事**？不会 → 别写。
 
 ### 3. 任务完成后的同步动作
 
