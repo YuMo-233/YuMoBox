@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .claude/hooks/debug-reminder.sh",
+            "command": "bash .claude/hooks/debug-hint/remind.sh",
             "timeout": 10,
             "statusMessage": "检查是否调试动作"
           }
@@ -18,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .claude/hooks/reset-debug-hint.sh",
+            "command": "bash .claude/hooks/debug-hint/reset.sh",
             "timeout": 10
           }
         ]
