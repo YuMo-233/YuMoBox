@@ -39,9 +39,7 @@ class TagActionsImpl(
     private val onApplyTagFlash: (green: Set<String>, red: Set<String>) -> Unit,
     private val onInvalidateFilterCache: () -> Unit,
     private val onRemoveTagCover: (tagId: Long) -> Unit,
-    private val onTagGroupSwitch: (tagId: Long, hasReferences: Boolean) -> Unit,
-    /** 施加/移除标签发起后退出多选（宿主传入，避免反向依赖 MainViewModel）。 */
-    private val onExitSelection: () -> Unit = {}
+    private val onTagGroupSwitch: (tagId: Long, hasReferences: Boolean) -> Unit
 ) : TagActions {
 
     private val tagVm get() = tagViewModelProvider()
@@ -95,7 +93,8 @@ class TagActionsImpl(
             }
             tagVm.clearTagSelection()
             tagVm.hideTagSelectionDialog()
-            onExitSelection()
+            // 编辑标签后**不退出多选**：只关标签选择弹层、清标签选择态，保留选中图片与多选模式，
+            // 便于用户连续给同一批图做后续操作（用户要求）。须在清选中**之前**不做 exitSelection。
             // 4.2 秒后清除边框闪烁（比淡出时长 4 秒稍长，保证动画播完）
             launch {
                 delay(4200)

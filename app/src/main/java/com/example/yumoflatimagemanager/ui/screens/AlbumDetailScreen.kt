@@ -276,7 +276,8 @@ fun AlbumDetailScreen(
                                 )
                             },
                             tagFlashGreen = viewModel.tagFlashGreen,
-                            tagFlashRed = viewModel.tagFlashRed
+                            tagFlashRed = viewModel.tagFlashRed,
+                            sortType = viewModel.selectedAlbum?.sortConfig?.type
                         )
 
                         // 时间排序时给日期气泡，其余排序给百分比（由组件内兜底）

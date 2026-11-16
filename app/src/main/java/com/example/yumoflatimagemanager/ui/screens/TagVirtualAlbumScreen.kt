@@ -133,7 +133,7 @@ fun TagVirtualAlbumScreen(
             val uris = images.map { it.uri }
             val activity = context as? android.app.Activity
             if (activity != null) {
-                PhotoViewerActivity.start(activity, uris, position)
+                PhotoViewerActivity.start(activity, uris, position, sortConfig.type)
             }
         }
     }
@@ -190,6 +190,7 @@ fun TagVirtualAlbumScreen(
                 dragThumbLabel = tagThumbLabel,
                 // 与普通相册详情页一致的顶部占位：首行图片不顶入透明标题栏
                 topContentPadding = 120.dp,
+                sortType = sortConfig.type,
                 modifier = Modifier.fillMaxSize()
             )
 

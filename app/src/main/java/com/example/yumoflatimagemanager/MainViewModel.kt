@@ -517,6 +517,19 @@ class MainViewModel private constructor(
     fun handleBackPress(
         state: com.example.yumoflatimagemanager.feature.nav.NavigationCoordinator.BackLayerState
     ): com.example.yumoflatimagemanager.ui.BackAction = navCoordinator.handleBackPress(state)
+
+    /**
+     * 离开当前界面（退后台）时清掉"仅当前视图有效"的瞬态 UI 状态：
+     * 多选选中集合（角标）与"已移动"文件名角标。幂等。
+     *
+     * 与 [com.example.yumoflatimagemanager.ui.RefreshManager.refreshSelectionMode] 同口径——
+     * 后者在"离开相册回首页"时调用；本方法补上"退后台"这条没有经过导航的路径
+     * （切后台再回来，选中与移动角标不该还在）。
+     */
+    fun clearTransientViewStateForLeave() {
+        selectionManager.exitSelectionMode()
+        clearMovedImages() // 经 MediaActions 委托（by mediaActions）转发
+    }
     
     // 此处的对话框显示/隐藏方法已在文件上方提供，不再重复定义
     
@@ -671,8 +684,7 @@ class MainViewModel private constructor(
                 onApplyTagFlash = { green, red -> ref.vm.applyTagFlashState(green, red) },
                 onInvalidateFilterCache = { ref.vm.filterEngine.clearFilterCache() },
                 onRemoveTagCover = { tagId -> ref.vm.removeTagCoverPersistence(tagId) },
-                onTagGroupSwitch = { tagId, hasRefs -> ref.vm.handleTagGroupSwitch(tagId, hasRefs) },
-                onExitSelection = { ref.vm.selectionManager.exitSelectionMode() }
+                onTagGroupSwitch = { tagId, hasRefs -> ref.vm.handleTagGroupSwitch(tagId, hasRefs) }
             )
             val mediaActions = com.example.yumoflatimagemanager.feature.media.manager.MediaActionsImpl(
                 contextProvider = { ref.vm.context },

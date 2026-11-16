@@ -275,6 +275,9 @@ class MainActivity : ComponentActivity() {
     
     override fun onStop() {
         super.onStop()
+        // 退到后台即离开当前界面：清空多选选中与移动角标，避免"退后台再回来角标还在"。
+        // 幂等，正常使用无副作用（前台内操作不会触发 onStop）。
+        viewModel?.clearTransientViewStateForLeave()
     }
     
     override fun onDestroy() {

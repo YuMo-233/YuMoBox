@@ -79,3 +79,16 @@ fun defaultSortConfigFor(albumIdOrPath: String): SortConfig {
     return if (isCamera) SortConfig(SortType.CAPTURE_TIME, SortDirection.DESCENDING)
     else SortConfig(SortType.MODIFY_TIME, SortDirection.DESCENDING)
 }
+
+/**
+ * 某相册**生效的**排序配置：用户手动设过的（[saved] 里有）走它，否则用 [defaultSortConfigFor] 兜底。
+ *
+ * 存在理由（真机缺陷）：虚拟相册（视频/截图/录屏/云/标签）建卡封面时**写死了 `SortConfig()`**
+ * （= 拍摄时间倒序）或另一套默认（标签卡用名称升序），而网格取数走的就是"保存值 ?: 默认"。
+ * 封面与网格两套口径 → 用户按修改时间排序，网格顺序变了、封面不跟（"封面不是第一张"）。
+ * 抽成纯函数作为单一事实源：封面与网格**必须**用同一个生效配置，才能"封面 == 排序后第一张"。
+ */
+fun effectiveSortConfigFor(
+    saved: Map<String, SortConfig>,
+    albumIdOrPath: String
+): SortConfig = saved[albumIdOrPath] ?: defaultSortConfigFor(albumIdOrPath)

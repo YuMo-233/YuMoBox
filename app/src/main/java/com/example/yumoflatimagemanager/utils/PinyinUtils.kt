@@ -364,26 +364,59 @@ object PinyinUtils {
         return effective
     }
 
-    /** pinyin4j 兜底：逐字取首读音（= 旧实现行为，保证无回归）。 */
+    /** 文本按码点切出的一个逻辑字符：字面串 + 它在原串里的起始 char 下标。 */
+    private class CharUnit(val text: String, val charStart: Int, val charCount: Int)
+
+    /**
+     * 把文本按**码点**切成逻辑字符。为什么不用 `text.map { }`：⭐(U+2B50)/✨(U+2728) 在 BMP 内占 1 个
+     * char，但 🌟(U+1F31F)/💫(U+1F4AB)/🌠(U+1F320) 是**增补平面**字符，UTF-16 里占 2 个 char（代理对）。
+     * 按 char 遍历会把这类 emoji 劈成两个孤立代理，既查不到 EMOJI_PINYIN 也匹配不上——这是旧实现的隐形 bug。
+     *
+     * 兜底变体与 HanLP 变体**共用**本函数（HanLP 靠 charStart/charCount 切汉字段），保证两条路径
+     * 对增补平面 emoji 的处理一致；变异测试盯这一处即可覆盖两路。
+     */
+    private fun codePointUnits(text: String): List<CharUnit> {
+        val out = ArrayList<CharUnit>(text.length)
+        var i = 0
+        while (i < text.length) {
+            val cp = Character.codePointAt(text, i)
+            val charCount = Character.charCount(cp)
+            out.add(CharUnit(text.substring(i, i + charCount), i, charCount))
+            i += charCount
+        }
+        return out
+    }
+
+    /**
+     * 一个**逻辑字符**（按码点切出，可能是多 char 的 emoji）的 emoji 读音格：
+     * 值用空格分音节，**每音节各占一格**（`"xing xing star"` → 三格）。非 emoji 返回 null。
+     *
+     * 单一事实源：兜底路径与 HanLP 路径共用，保证两个变体逐格对齐（变异测试也只需盯这一处）。
+     * 旧实现把整串 `replace(" ","")` 压成一格 → ⭐ 只贡献单字母 x，"xingxing"/"xx" 都命中不了。
+     */
+    private fun emojiSyllablesOf(chStr: String): List<String>? =
+        EMOJI_PINYIN[chStr]?.split(' ')?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }
+
+    /** pinyin4j 兜底：逐字取首读音（= 旧实现行为，保证无回归）。emoji 按空格拆成多格。 */
     private fun buildFallbackPinyinArray(text: String): Array<String> {
-        return text.map { ch ->
-            val chStr = ch.toString()
-            // 1. 先查 emoji 映射（多字拼音去掉空格，作为单字符整体参与匹配）
-            EMOJI_PINYIN[chStr]?.let { pinyinStr ->
-                pinyinStr.replace(" ", "")
-            } ?: run {
-                // 2. 汉字用 pinyin4j 单字首读音
-                if (ch.code in 19968..40869) {
-                    val pinyinArray = PinyinHelper.toHanyuPinyinStringArray(ch)
-                    if (pinyinArray != null && pinyinArray.isNotEmpty()) {
+        return codePointUnits(text).flatMap { unit ->
+            val chStr = unit.text
+            // 1. 先查 emoji 映射（按空格拆成多格）
+            val emojiSyllables = emojiSyllablesOf(chStr)
+            when {
+                emojiSyllables != null -> emojiSyllables
+                // 2. 汉字用 pinyin4j 单字首读音（汉字恒为单个 char/码点）
+                chStr.codePointAt(0) in 19968..40869 -> {
+                    val pinyinArray = PinyinHelper.toHanyuPinyinStringArray(chStr[0])
+                    val single = if (pinyinArray != null && pinyinArray.isNotEmpty()) {
                         pinyinArray[0].replace(Regex("[0-9]"), "")
                     } else {
                         chStr
                     }
-                } else {
-                    // 3. 其他字符保留原字符（含 emoji 未映射、标点、字母等）
-                    chStr
+                    listOf(single)
                 }
+                // 3. 其他字符保留原字符（含 emoji 未映射、标点、字母等）
+                else -> listOf(chStr)
             }
         }.toTypedArray()
     }
@@ -395,7 +428,7 @@ object PinyinUtils {
      */
     private fun buildHanLpPinyinArray(text: String): Array<String>? {
         val result = ArrayList<String>(text.length)
-        var runStart = -1 // 当前汉字段起点，-1 表示不在段内
+        var runStart = -1 // 当前汉字段起点（char 下标），-1 表示不在段内
 
         fun flushRun(endExclusive: Int): Boolean {
             if (runStart < 0) return true
@@ -403,7 +436,7 @@ object PinyinUtils {
             val converted = runCatching { HanLP.convertToPinyinList(run) }.getOrNull()
             // HanLP 对段内每个汉字返回一个 Pinyin；长度不一致说明有字未覆盖，放弃该变体
             if (converted == null || converted.size != run.length) return false
-            for ((i, p) in converted.withIndex()) {
+            for (p in converted) {
                 if (p === Pinyin.none5) return false // none5 表示非汉字占位，不应出现在纯汉字段内
                 val syllable = p.getPinyinWithoutTone()
                 if (syllable.isNullOrBlank()) return false
@@ -413,18 +446,23 @@ object PinyinUtils {
             return true
         }
 
-        for ((index, ch) in text.withIndex()) {
-            val isHanzi = ch.code in 19968..40869
+        // 与兜底同源：按码点遍历（共用 codePointUnits），增补平面 emoji 不会被劈成两个代理。
+        for (unit in codePointUnits(text)) {
+            val cp = unit.text.codePointAt(0)
+            val isHanzi = cp in 19968..40869
             if (isHanzi) {
-                if (runStart < 0) runStart = index
+                if (runStart < 0) runStart = unit.charStart
             } else {
                 if (runStart >= 0) {
-                    if (!flushRun(index)) return null
+                    if (!flushRun(unit.charStart)) return null
                 }
-                // 非汉字：逐字符走与兜底一致的逻辑，保证两个变体逐字对齐
-                val chStr = ch.toString()
-                val syllable = EMOJI_PINYIN[chStr]?.replace(" ", "") ?: chStr
-                result.add(syllable)
+                // 非汉字：emoji 按空格拆成**多格**（与兜底同口径，共用 emojiSyllablesOf），其余字符保留原字符。
+                val emojiSyllables = emojiSyllablesOf(unit.text)
+                if (emojiSyllables != null) {
+                    result.addAll(emojiSyllables)
+                } else {
+                    result.add(unit.text)
+                }
             }
         }
         if (runStart >= 0) {

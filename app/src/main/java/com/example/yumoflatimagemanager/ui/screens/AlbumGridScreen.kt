@@ -61,7 +61,9 @@ fun AlbumGridScreen(
     slideSelectionHandler: SlideSelectionHandler? = null,
     dragThumbLabel: ((Int) -> String?)? = null,
     // 顶部占位：让首行图片不顶入透明标题栏（与普通相册详情页 120dp 一致）；默认 0 保持原行为
-    topContentPadding: Dp = 0.dp
+    topContentPadding: Dp = 0.dp,
+    // 当前相册/虚拟相册排序类型（供打开大图时传下去，信息面板时间行跟随排序口径）
+    sortType: com.example.yumoflatimagemanager.data.SortType? = null
 ) {
     // 云角标：本地有文件的图不画；纯云图显示蓝云；下载中**只对真正的下载目标**显示"同步中"。
     // 用下载器持有的权威目标集合（不再从当前选区推算——切相册/改选区时不会漂移）。
@@ -260,7 +262,7 @@ fun AlbumGridScreen(
                                                 val position = images.indexOf(previewImage)
                                                 if (position >= 0) {
                                                     val uris = images.map { it.uri }
-                                                    PhotoViewerActivity.start(activity, uris, position)
+                                                    PhotoViewerActivity.start(activity, uris, position, sortType)
                                                 }
                                             }
                                         },

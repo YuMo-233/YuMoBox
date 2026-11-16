@@ -3,6 +3,9 @@
     <string name="image_info">图片信息</string>
     <string name="label_name">名称</string>
     <string name="label_time">时间</string>
+    <string name="label_time_capture">拍摄时间</string>
+    <string name="label_time_modify">修改时间</string>
+    <string name="label_time_create">创建时间</string>
     <string name="label_size">大小</string>
     <string name="label_params">参数</string>
     <string name="label_path">路径</string>

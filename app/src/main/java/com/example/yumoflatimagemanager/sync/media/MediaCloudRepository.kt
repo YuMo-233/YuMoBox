@@ -12,8 +12,10 @@ import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.MediaSyncStateFile
 import com.example.yumoflatimagemanager.data.SortConfig
+import com.example.yumoflatimagemanager.data.effectiveSortConfigFor
 import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.GraphResult
+import com.example.yumoflatimagemanager.media.CoverPicker
 import com.example.yumoflatimagemanager.media.MediaContentManager
 import com.example.yumoflatimagemanager.utils.SyncRoot
 import kotlinx.coroutines.Dispatchers
@@ -88,23 +90,29 @@ class MediaCloudRepository(
                 state.downloadedLocations
             ) { loc -> java.io.File(CloudTagLinker.pathKeyOf(context, loc)).exists() }
         }
+        // 云相册封面/排序读**用户生效的排序配置**：网格取数按 `sortConfigs[id] ?: 默认`，
+        // 封面必须同一口径，才能"封面 == 按排序的第一张"（真机缺陷：改了排序封面不跟）。
+        val savedSortConfigs = ConfigManager.readAlbumConfig().sortConfigs
         for (cached in state.albums.values) {
             val albumId = MediaCloudScanner.albumIdOf(cached.cloudDriveId)
-            // 跳过本机已有同名的图：本地已有真实文件，不再显示云占位（避免重复）
+            // 跳过本机已有同名的图：本地已有真实文件，不再显示云占位（避免重复）。
+            // 跳过**删除墓碑**命中的图：本机明确删过（"删了又回来"的根治，见 MediaDeletionTomb）。
             val images = cached.images
                 .filterNot { it.remoteId in liveDownloaded }
                 .filterNot { "${cached.name}/${it.name}" in localKeys }
+                .filterNot { MediaDeletionTomb.isTombstoned(state.deletedMedia, cached.name, it.name) }
                 .map { MediaCloudScanner.toImageItem(it, cached.name) }
             imagesByAlbum[albumId] = images
+            val sortConfig = effectiveSortConfigFor(savedSortConfigs, albumId)
             albums += Album(
                 id = albumId,
                 name = cached.name,
                 coverImage = R.drawable.ic_launcher_foreground,
-                // 封面：取第一张云图的合成 uri，交给 Coil 的云图 Fetcher 渲染缩略图
-                coverUri = images.firstOrNull()?.uri,
+                // 封面：按生效排序取第一张的合成 uri，交给 Coil 的云图 Fetcher 渲染缩略图
+                coverUri = CoverPicker.pickFirstCover(images, sortConfig),
                 count = images.size,
                 type = AlbumType.CLOUD,
-                sortConfig = SortConfig(),
+                sortConfig = sortConfig,
                 cloudDriveId = cached.cloudDriveId
             )
         }

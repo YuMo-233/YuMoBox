@@ -8,8 +8,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.data.AlbumType
+import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.SortConfig
+import com.example.yumoflatimagemanager.data.effectiveSortConfigFor
 import com.example.yumoflatimagemanager.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -406,13 +408,18 @@ class MediaContentManager(private val context: Context) {
     private fun scanAlbums() {
         // 合并所有图片和视频
         val allMediaItems = allImages + allVideos
-        
+
+        // 虚拟相册封面一律走**用户生效的排序配置**（保存值 ?: 默认），与点进相册后网格取数同源——
+        // 否则用户改了排序、网格顺序变了、封面还停在旧的写死 `SortConfig()`（"封面不是第一张"）。
+        val savedSortConfigs = ConfigManager.readAlbumConfig().sortConfigs
+
         // 扫描相册
         val scannedAlbums = MediaManager.scanMediaFolders(context, allMediaItems)
-        
+
         // 创建"所有"相册 - 使用 MediaCoverHelper 获取最佳封面
         // 计数与封面纳入云图（阶段二 T2）：本地为空时退回首张云图合成 uri，保证"所有"不空封面
-        val (localCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, allMediaItems, SortConfig())
+        val allSortConfig = effectiveSortConfigFor(savedSortConfigs, "all")
+        val (localCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, allMediaItems, allSortConfig)
         val allCoverUri = localCoverUri ?: allCloudImages.firstOrNull()?.uri
         val allAlbum = Album(
             id = "all",
@@ -421,11 +428,12 @@ class MediaContentManager(private val context: Context) {
             coverUri = allCoverUri,
             count = allMediaItems.size + allCloudImages.size,
             type = AlbumType.MAIN,
-            sortConfig = SortConfig()
+            sortConfig = allSortConfig
         )
-        
+
         // 创建"视频"相册 - 使用 MediaCoverHelper 获取最佳封面
-        val (videoCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, allVideos, SortConfig())
+        val videoSortConfig = effectiveSortConfigFor(savedSortConfigs, "video")
+        val (videoCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, allVideos, videoSortConfig)
         val videoAlbum = Album(
             id = "video",
             name = "视频",
@@ -433,24 +441,25 @@ class MediaContentManager(private val context: Context) {
             coverUri = videoCoverUri,
             count = allVideos.size,
             type = AlbumType.MAIN,
-            sortConfig = SortConfig()
+            sortConfig = videoSortConfig
         )
-        
+
         // 筛选出相机相册
         val cameraAlbum = scannedAlbums.find { it.name == "相机" || isCameraAlbum(it.name) }
-        
+
         // 分离截图和录屏文件
         val screenshotItems = allMediaItems.filter { item ->
             AlbumProjection.isScreenshotItem(item)
         }
-        
+
         val screenRecordingItems = allMediaItems.filter { item ->
             AlbumProjection.isScreenRecordingItem(item)
         }
-        
+
         // 创建截图相册 - 使用 MediaCoverHelper 获取最佳封面
         val screenshotsAlbum = if (screenshotItems.isNotEmpty()) {
-            val (screenshotCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, screenshotItems, SortConfig())
+            val cfg = effectiveSortConfigFor(savedSortConfigs, "screenshots")
+            val (screenshotCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, screenshotItems, cfg)
             Album(
                 id = "screenshots",
                 name = "截图",
@@ -458,15 +467,16 @@ class MediaContentManager(private val context: Context) {
                 coverUri = screenshotCoverUri,
                 count = screenshotItems.size,
                 type = AlbumType.MAIN,
-                sortConfig = SortConfig()
+                sortConfig = cfg
             )
         } else {
             null
         }
-        
+
         // 创建录屏相册 - 使用 MediaCoverHelper 获取最佳封面
         val screenRecordingAlbum = if (screenRecordingItems.isNotEmpty()) {
-            val (screenRecordingCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, screenRecordingItems, SortConfig())
+            val cfg = effectiveSortConfigFor(savedSortConfigs, "screen_recordings")
+            val (screenRecordingCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, screenRecordingItems, cfg)
             Album(
                 id = "screen_recordings",
                 name = "录屏",
@@ -474,7 +484,7 @@ class MediaContentManager(private val context: Context) {
                 coverUri = screenRecordingCoverUri,
                 count = screenRecordingItems.size,
                 type = AlbumType.MAIN,
-                sortConfig = SortConfig()
+                sortConfig = cfg
             )
         } else {
             null
@@ -651,6 +661,7 @@ class MediaContentManager(private val context: Context) {
      */
     fun refreshSystemAlbumCounts() {
         if (allPrivateImages.isEmpty()) return
+        val savedSortConfigs = ConfigManager.readAlbumConfig().sortConfigs
         val privateVideos = allPrivateImages.filter { it.isVideo }
         val privateScreenshots = allPrivateImages.filter {
             AlbumProjection.isScreenshotItem(it)
@@ -662,12 +673,12 @@ class MediaContentManager(private val context: Context) {
             when (album.id) {
                 "all" -> {
                     val combined = allImages + allVideos + allPrivateImages
-                    val (coverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, combined, com.example.yumoflatimagemanager.data.SortConfig())
+                    val (coverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, combined, effectiveSortConfigFor(savedSortConfigs, "all"))
                     album.copy(count = combined.size, coverUri = coverUri)
                 }
                 "video" -> {
                     val combined = allVideos + privateVideos
-                    val (coverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, combined, com.example.yumoflatimagemanager.data.SortConfig())
+                    val (coverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, combined, effectiveSortConfigFor(savedSortConfigs, "video"))
                     album.copy(count = combined.size, coverUri = coverUri)
                 }
                 "screenshots" -> {

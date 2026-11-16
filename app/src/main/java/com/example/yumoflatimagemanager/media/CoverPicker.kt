@@ -46,4 +46,16 @@ object CoverPicker {
         val sorted = if (sortConfig != null) MediaManager.sortImages(mediaItems, sortConfig) else mediaItems
         return pickFirstFromSorted(sorted)
     }
+
+    /**
+     * 候选列表（未排序）→ 按 [sortConfig] 排序 → 封面**条目**（非 uri）。
+     *
+     * 供相册卡把封面交给 [com.example.yumoflatimagemanager.ui.components.MediaThumb] 渲染用——
+     * 视频需要"条目"才能走抽帧（只给 uri 的话调用方分不清图/视频，抽帧失败就黑屏）。
+     * 与 [pickFirstCover] 同一套排序 + 同一条"优先非视频、全视频退首张"规则。
+     */
+    fun pickFirstItem(mediaItems: List<ImageItem>, sortConfig: SortConfig?): ImageItem? {
+        val sorted = if (sortConfig != null) MediaManager.sortImages(mediaItems, sortConfig) else mediaItems
+        return pickFirstImage(sorted)
+    }
 }

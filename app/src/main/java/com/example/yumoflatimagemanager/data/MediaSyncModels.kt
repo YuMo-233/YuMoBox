@@ -117,7 +117,17 @@ data class MediaSyncStateFile(
      * 既不续传也看不出没传完。落盘后 UI 能显示"继续接入 X/Y"，且 reconcile 会跳过这些相册
      * （用户决策：被杀等同取消，不自动续传）。每设备 + 每账号，与 [localCloudState] 同性质，不入上传白名单。
      */
-    var pendingAttach: MutableMap<String, PendingAttach> = mutableMapOf()
+    var pendingAttach: MutableMap<String, PendingAttach> = mutableMapOf(),
+    /**
+     * 媒体删除墓碑：本机**明确删除过**的媒体（key = `"相册名/文件名"`，见
+     * [com.example.yumoflatimagemanager.sync.media.MediaDeletionTomb]），value = 删除时刻毫秒。
+     *
+     * 存在理由（真机缺陷"删了又回来"）：删除=两端都删，但若云端那步没删成/还没同步，
+     * 下轮 reconcile 看到"本地无、云端有"就当"云端独有"**又下载回来**；`applyCached` 也会把
+     * 内存云占位重新显示。墓碑是"有人明确说删了"的**证据**，据此**绝不回拉**（消除危险动作，
+     * 而非"删完再补清账"）。每设备独立、不入上传白名单，TTL 到期自动清理。
+     */
+    var deletedMedia: MutableMap<String, Long> = mutableMapOf()
 )
 
 /**

@@ -40,6 +40,19 @@ class MediaSyncPlannerTest {
     }
 
     @Test
+    fun `命中删除墓碑的仅云端图绝不回拉`() {
+        // 真机缺陷"删了又回来"：用户删过、云端那份还没同步删掉时，reconcile 不得把它当"云端独有"下载。
+        val plan = MediaSyncPlanner.plan(
+            local = emptyMap(),
+            remote = mapOf("b.jpg" to cached("b.jpg", 200L)),
+            albumReleased = false,
+            autoDownloadCloudOnly = true,
+            tombstonedNames = setOf("b.jpg")
+        )
+        assertTrue("墓碑命中的图不得下载", plan.isEmpty())
+    }
+
+    @Test
     fun `仅云端有但未开启自动下载则不动`() {
         val plan = MediaSyncPlanner.plan(
             local = emptyMap(),

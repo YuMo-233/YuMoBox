@@ -550,12 +550,49 @@ class MediaCloudActions(
     /**
      * 删除选中图片的**云端对应文件**（"删除=两端都删"，审查 P0-4）。按 albumId（=相册名）归组，
      * 逐组调 [deleteCloudCounterparts]。身份优先用 remoteId，没有的才按名字匹配。
-     * 归档/删本地由调用方负责；这里只删云端。失败仅记日志，不阻断本地删除。
+     * 归档/删本地由调用方负责；这里只删云端。
+     *
+     * **顺序刻意如此（真机缺陷"删了又回来"）**：
+     * 1) 先写**删除墓碑**并清账（磁盘 `media_sync_state.json` 的云清单 + 下载账本），
+     * 2) 再清内存云占位，
+     * 3) 最后才删云端（失败也不回滚——墓碑已保证不回拉）。
+     * 若反过来先删云端、网络失败就没留下任何"删过"的证据，下轮 reconcile 看到
+     * "本地无、云端有"又会下载回来，云占位也会从缓存重新冒出来。
      */
     suspend fun deleteCloudFilesForImages(images: List<ImageItem>) {
-        val byAlbum = images
-            .filter { !it.name.isNullOrBlank() || it.remoteId != null }
-            .groupBy { it.albumId }
+        val targets = images.filter { !it.name.isNullOrBlank() || it.remoteId != null }
+        if (targets.isEmpty()) return
+        val now = System.currentTimeMillis()
+
+        // 1) 墓碑 + 清账（磁盘）：删完即便云端那步失败，也不再回拉 / 不再从缓存显示。
+        runCatching {
+            ConfigManager.updateMediaSyncState { st ->
+                st.deletedMedia = MediaDeletionTomb.extended(st.deletedMedia, targets, now)
+                targets.forEach { img ->
+                    val name = img.name
+                    if (name != null) {
+                        // 与相册名一致的云相册缓存里，按文件名移除该条（云端图名与本地名一致）
+                        st.albums.values.forEach { a ->
+                            if (a.name == img.albumId) {
+                                a.images = a.images.filterNot { it.name == name }.toMutableList()
+                            }
+                        }
+                    }
+                    img.remoteId?.let { rid ->
+                        st.downloadedIds.remove(rid)
+                        st.downloadedLocations.remove(rid)
+                    }
+                }
+            }
+        }.onFailure { Log.w(TAG, "写删除墓碑/清账失败（仍继续删云端）", it) }
+
+        // 2) 清内存云占位（纯云图删除后立即从网格消失，不等下次刷新）
+        withContext(Dispatchers.Main) {
+            targets.forEach { img -> img.remoteId?.let { mediaContentManager.removeCloudImage(it) } }
+        }
+
+        // 3) 删云端（失败仅记日志，墓碑已兜住"不回拉"）
+        val byAlbum = targets.groupBy { it.albumId }
         for ((albumName, imgs) in byAlbum) {
             val names = imgs.mapNotNull { it.name }.toSet()
             val remoteIds = imgs.mapNotNull { it.remoteId }.toSet()

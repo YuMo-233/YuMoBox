@@ -78,7 +78,9 @@ fun AlbumDetailGrid(
     movingInPlaceImageIds: Set<String> = emptySet(), // 原地移动中的图片 id（显示旋转圈）
     tagFlashGreen: Set<String> = emptySet(), // 绿闪（新增）
     tagFlashRed: Set<String> = emptySet(), // 红闪（已存在重复）
-    cloudBadgeProvider: (ImageItem) -> com.example.yumoflatimagemanager.ui.components.MediaCloudBadge? = { null }
+    cloudBadgeProvider: (ImageItem) -> com.example.yumoflatimagemanager.ui.components.MediaCloudBadge? = { null },
+    // 当前相册排序类型：打开大图查看器时传下去，供信息面板"时间"行跟随排序口径显示
+    sortType: com.example.yumoflatimagemanager.data.SortType? = null
 ) {
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -264,9 +266,10 @@ fun AlbumDetailGrid(
                             if (position >= 0) {
                                 val uris = optimizedImages.map { it.uri }
                                 com.example.yumoflatimagemanager.ui.components.PhotoViewerActivity.start(
-                                    activity, 
-                                    uris, 
-                                    position
+                                    activity,
+                                    uris,
+                                    position,
+                                    sortType
                                 )
                             }
                         }
@@ -343,9 +346,10 @@ fun AlbumDetailGrid(
                             val uris = optimizedImages.map { it.uri }
                             // 启动图片查看器
                             com.example.yumoflatimagemanager.ui.components.PhotoViewerActivity.start(
-                                activity, 
-                                uris, 
-                                position
+                                activity,
+                                uris,
+                                position,
+                                sortType
                             )
                         }
                     }

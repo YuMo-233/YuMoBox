@@ -1,11 +1,13 @@
 package com.example.yumoflatimagemanager.utils
 
+// 值用空格分隔**音节**：一个 emoji 可对应多个读音格（如"星星"= xing xing）。
+// 这样 ⭐ 既可按全拼 xingxing、也可按首字母缩写 xx 命中（见 PinyinUtils emoji 搜索）。
 internal val EMOJI_PINYIN = mapOf(
-    "⭐" to "xing",
-    "🌟" to "xing",
-    "✨" to "xing",
+    "⭐" to "xing xing star",
+    "🌟" to "xing xing star",
+    "✨" to "xing xing star",
     "🌠" to "liuxing xing",
-    "💫" to "xing",
+    "💫" to "xing xing star",
     "😀" to "xiaolian xiao",
     "😃" to "xiaolian xiao",
     "😄" to "xiaolian xiao ha",

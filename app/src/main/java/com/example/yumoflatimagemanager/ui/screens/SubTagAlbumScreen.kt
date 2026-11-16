@@ -404,11 +404,10 @@ private fun SubTagAlbumCard(
             persistedUri != null && viewModel.isTagCoverUriValid(persistedUri)
         }
         if (persistedValid) return@LaunchedEffect
-        val tagSortConfig = ConfigManager.readAlbumConfig().sortConfigs[tagAlbumKey]
-            ?: com.example.yumoflatimagemanager.data.SortConfig(
-                com.example.yumoflatimagemanager.data.SortType.NAME,
-                com.example.yumoflatimagemanager.data.SortDirection.ASCENDING
-            )
+        // 与虚拟相册网格同源：保存值 ?: defaultSortConfigFor（MODIFY DESC），不再写死 NAME ASC。
+        val tagSortConfig = com.example.yumoflatimagemanager.data.effectiveSortConfigFor(
+            ConfigManager.readAlbumConfig().sortConfigs, tagAlbumKey
+        )
         val uri = withContext(Dispatchers.IO) {
             try {
                 viewModel.getFirstMediaUriForTag(tagId, tagSortConfig)

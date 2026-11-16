@@ -87,6 +87,7 @@ fun AlbumDetailLayout(
                     if (!viewModel.isSelectionMode) {
                         val allImages = displayImages
                         val position = allImages.indexOf(image)
+                        val sortType = viewModel.selectedAlbum?.sortConfig?.type
                         if (position >= 0) {
                             if (image.isCloudOnly && image.isVideo) {
                                 // 云视频：取直链在线边下边播
@@ -100,7 +101,7 @@ fun AlbumDetailLayout(
                                             }
                                         }
                                         PhotoViewerActivity.cloudOriginalResolver = null
-                                        PhotoViewerActivity.start(activity, uris, position)
+                                        PhotoViewerActivity.start(activity, uris, position, sortType)
                                     } else {
                                         AppMessageBus.show("云端视频加载失败（可能是网络或直链过期）")
                                     }
@@ -122,7 +123,7 @@ fun AlbumDetailLayout(
                                         // 放大超档时拉原图（两档）：注入原图解析器
                                         PhotoViewerActivity.cloudOriginalResolver =
                                             { uri -> viewModel.resolveCloudOriginal(uri) }
-                                        PhotoViewerActivity.start(activity, uris, position)
+                                        PhotoViewerActivity.start(activity, uris, position, sortType)
                                     }
                                 })
                             } else {
@@ -130,7 +131,7 @@ fun AlbumDetailLayout(
                                     if (item.isCloudOnly) viewModel.cachedCloudThumbUri(item) ?: item.uri
                                     else item.uri
                                 }
-                                PhotoViewerActivity.start(activity, uris, position)
+                                PhotoViewerActivity.start(activity, uris, position, sortType)
                             }
                         }
                     } else {

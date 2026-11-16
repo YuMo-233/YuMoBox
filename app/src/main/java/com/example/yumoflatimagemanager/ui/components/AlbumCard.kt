@@ -39,6 +39,13 @@ fun AlbumCard(
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
     allAlbumCoverImages: List<ImageItem>? = null,
+    /**
+     * 指定用哪张媒体作为封面（走 [MediaThumb] 三态：本地视频抽首帧 / 本地图直解 / 云图缩略图）。
+     * **"视频"等可能全视频的虚拟相册必须传它**——否则退回 `album.coverUri` 走只认图片的
+     * `PixelArtAsyncImage`，抽帧失败时那个 uri 是视频 `content://`，Coil 解不出 → 黑屏
+     * （真机反馈："视频"相册封面始终黑）。
+     */
+    coverImageItem: ImageItem? = null,
     /** 云状态角标（阶段二）。null = 不画（纯本地未接入相册）。 */
     cloudBadge: MediaCloudBadge? = null
 ) {
@@ -90,7 +97,15 @@ fun AlbumCard(
                     .fillMaxWidth()
                     .weight(0.65f)
             ) {
-                if (imageLoadError || (album.coverUri == null)) {
+                if (coverImageItem != null) {
+                    // 首选：调用方指定了封面项 → 走 MediaThumb 三态（视频抽帧/云图缩略图/本地图直解），
+                    // 底层铺占位，失败也不黑屏。
+                    MediaThumb(
+                        image = coverImageItem,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (imageLoadError || (album.coverUri == null)) {
                     Image(
                         painter = painterResource(id = album.coverImage),
                         contentDescription = album.name,

@@ -56,7 +56,14 @@ object MediaSyncPlanner {
          * 只为解决"MediaStore 快照看不到本地文件 → 误判仅云端有 → 重复下载覆盖本地"。
          * 仅用于**抑制下载**，不参与上传判定（否则会把同一张图重复上传）。
          */
-        localOnDiskNames: Set<String> = emptySet()
+        localOnDiskNames: Set<String> = emptySet(),
+        /**
+         * 本机**明确删除过**的文件名（删除墓碑，见
+         * [com.example.yumoflatimagemanager.sync.media.MediaDeletionTomb]）。
+         * "仅云端有"但命中墓碑 → **绝不下载**：这是用户删的，不是"云端独有该补回"
+         * （真机缺陷"删了又回来"的根治手段）。
+         */
+        tombstonedNames: Set<String> = emptySet()
     ): List<Plan> {
         val result = mutableListOf<Plan>()
         val allNames = (local.keys + remote.keys).toSortedSet()
@@ -83,8 +90,9 @@ object MediaSyncPlanner {
 
                 l == null && r != null -> {
                     // 仅云端有：**磁盘上其实也有 → 不下载**（MediaStore 没收录但文件在，绝不能覆盖）。
+                    // **命中删除墓碑 → 不下载**（这是用户删的，云端那份迟早也会没/已被删，绝不回拉）。
                     // 若相册被释放则视为"已释放"，不回拉；否则仅在"固定/自动下载"时下拉。
-                    if (!onDisk && !albumReleased && autoDownloadCloudOnly) {
+                    if (!onDisk && !albumReleased && autoDownloadCloudOnly && name !in tombstonedNames) {
                         result.add(Plan.Download(name, r.remoteId, r.captureMillis))
                     }
                 }

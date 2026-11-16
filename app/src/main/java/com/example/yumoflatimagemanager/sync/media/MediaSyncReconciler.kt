@@ -65,6 +65,15 @@ class MediaSyncReconciler(
             // "云端为准→删本地"（见 P0-5），避免一次失败/降级的 delta 误删本地照片。
             val remoteAuthoritative = MediaCloudInventory.refresh(context)
             val state = ConfigManager.readMediaSyncState()
+
+            // 墓碑过期清理（防无限增长）：每轮 reconcile 顺带 prune 一次。
+            runCatching {
+                val pruned = MediaDeletionTomb.pruned(state.deletedMedia, System.currentTimeMillis())
+                if (pruned.size != state.deletedMedia.size) {
+                    ConfigManager.updateMediaSyncState { st -> st.deletedMedia = pruned }
+                }
+            }
+
             val root = SyncRoot.ROOT_NAME
 
             var uploaded = 0
@@ -122,6 +131,8 @@ class MediaSyncReconciler(
                 }.toMap()
 
                 val diskNames = localFileNamesOnDisk(albumName)
+                // 删除墓碑：本相册下本机明确删过的文件名 → 绝不回拉（"删了又回来"的根治）。
+                val albTombKeys = MediaDeletionTomb.keysForAlbum(state.deletedMedia, albumName)
                 val plan = MediaSyncPlanner.plan(
                     local = localCapture,
                     remote = remoteByName,
@@ -130,7 +141,8 @@ class MediaSyncReconciler(
                     autoDownloadCloudOnly = pinned || config.autoDownloadCloudOnly,
                     localRemoteIds = localRemoteIds,
                     remoteAuthoritative = remoteAuthoritative,
-                    localOnDiskNames = diskNames
+                    localOnDiskNames = diskNames,
+                    tombstonedNames = albTombKeys
                 )
                 // 诊断日志：定位"立即/后台同步为何没上传/没下载"（pinned/released 意图、plan 各动作数、清单/本地规模）。
                 val planUpload = plan.count { it is MediaSyncPlanner.Plan.Upload }

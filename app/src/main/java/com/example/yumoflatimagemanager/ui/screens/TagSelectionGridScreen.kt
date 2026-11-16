@@ -255,8 +255,11 @@ private fun TagSelectionGridCard(
             persistedUri != null && viewModel.isTagCoverUriValid(persistedUri)
         }
         if (persistedValid) return@LaunchedEffect
-        val tagSortConfig = ConfigManager.readAlbumConfig().sortConfigs[tagAlbumKey]
-            ?: SortConfig(SortType.NAME, SortDirection.ASCENDING)
+        // 与虚拟相册网格同源：保存值 ?: defaultSortConfigFor（MODIFY DESC），不再写死 NAME ASC，
+        // 否则"按修改时间排序"时封面取的不是第一张（真机缺陷）。
+        val tagSortConfig = com.example.yumoflatimagemanager.data.effectiveSortConfigFor(
+            ConfigManager.readAlbumConfig().sortConfigs, tagAlbumKey
+        )
         val uri = withContext(Dispatchers.IO) {
             try {
                 viewModel.getFirstMediaUriForTag(tagId, tagSortConfig)

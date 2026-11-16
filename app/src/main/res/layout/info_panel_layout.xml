@@ -48,6 +48,7 @@
             android:visibility="gone">
 
             <TextView
+                android:id="@+id/label_time"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="0.32"

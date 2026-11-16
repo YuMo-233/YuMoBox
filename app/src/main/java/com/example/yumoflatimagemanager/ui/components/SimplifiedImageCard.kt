@@ -287,8 +287,10 @@ fun SimplifiedImageCard(
                 .background(MaterialTheme.colorScheme.primary.copy(alpha = animatedAlpha))
         )
         
-        // 选中状态指示器 - 保持原有UI
-        if (isSelected) {
+        // 选中状态指示器 - 保持原有UI。
+        // **必须同时要求 isSelectionMode**：非多选态一律不画勾，即便 selectedImages 有残留
+        // （退出/切后台时若清理有缝隙，也不会把"勾"带回界面——角标残留的兜底防线）。
+        if (isSelectionMode && isSelected) {
             Icon(
                 Icons.Filled.Check,
                 contentDescription = "已选择",

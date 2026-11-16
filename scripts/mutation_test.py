@@ -474,10 +474,14 @@ TARGETS = {
             ("        return sorted.firstOrNull()",
              "        return null",
              "全视频不退首张 → 应被『全是视频时退回第一张』抓住"),
-            # sortConfig 非空时也保持原序 → 排序失效
-            ("        val sorted = if (sortConfig != null) MediaManager.sortImages(mediaItems, sortConfig) else mediaItems",
-             "        val sorted = mediaItems",
+            # sortConfig 非空时也保持原序 → 排序失效（带下一行以区分 pickFirstItem 的同名行）
+            ("        val sorted = if (sortConfig != null) MediaManager.sortImages(mediaItems, sortConfig) else mediaItems\n        return pickFirstFromSorted(sorted)",
+             "        val sorted = mediaItems\n        return pickFirstFromSorted(sorted)",
              "忽略排序配置 → 应被『给定排序时先排序再取』抓住"),
+            # pickFirstItem 退化成返回首项（不排序）→ 视频卡封面不随排序
+            ("    fun pickFirstItem(mediaItems: List<ImageItem>, sortConfig: SortConfig?): ImageItem? {\n        val sorted = if (sortConfig != null) MediaManager.sortImages(mediaItems, sortConfig) else mediaItems\n        return pickFirstImage(sorted)",
+             "    fun pickFirstItem(mediaItems: List<ImageItem>, sortConfig: SortConfig?): ImageItem? {\n        return mediaItems.firstOrNull()",
+             "pickFirstItem 退化成首项不排序 → 应被『pickFirstItem 按排序返回条目』抓住"),
         ],
         "auto": False,
     },
@@ -868,6 +872,110 @@ TARGETS = {
             ("            if (CloudUri.isCloud(image.uri)) return AddressVerdict.CLOUD_CONFIRMED",
              "            if (false) return AddressVerdict.CLOUD_CONFIRMED",
              "云图不走直通 → 应被『云图地址命中即使大小不符也放行』抓住"),
+        ],
+        "auto": False,
+    },
+    "emoji_pinyin_multi": {
+        "source": f"{PKG}/utils/PinyinUtils.kt",
+        "test_class": "*PinyinUtilsPolyphoneTest*",
+        "description": "emoji 多音节（星星=xing xing star）撑起 xingxing/xx 搜索；按码点遍历防 4 字节 emoji 劈裂",
+        "mutations": [
+            # emoji 退回单格（整串压一格）→ 星星 emoji 只贡献单字母 x，xingxing/xx 都搜不到
+            ("        EMOJI_PINYIN[chStr]?.split(' ')?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }",
+             "        EMOJI_PINYIN[chStr]?.let { listOf(it.replace(\" \", \"\")) }?.takeIf { it.isNotEmpty() }",
+             "emoji 退回单格 → 应被『星星可按xingxing/xx命中』抓住"),
+            # 分隔符切错（仍单格）→ 同上，多音节查询搜不到
+            ("        EMOJI_PINYIN[chStr]?.split(' ')?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }",
+             "        EMOJI_PINYIN[chStr]?.split(',')?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }",
+             "emoji 音节分隔符切错 → 应被『星星可按xingxing/xx命中』抓住"),
+            # 退回按 char 前进（charCount 恒 1）→ 增补平面 emoji 被劈成两个孤立代理，两路都搜不到
+            ("            val cp = Character.codePointAt(text, i)\n            val charCount = Character.charCount(cp)",
+             "            val cp = Character.codePointAt(text, i)\n            val charCount = 1",
+             "退回按 char 遍历 → 应被『增补平面星星 emoji 按 xingxing/xx 命中』抓住"),
+        ],
+        "auto": False,
+    },
+    "effective_sort_config": {
+        "source": f"{PKG}/data/SortOrder.kt",
+        "test_class": "*EffectiveSortConfigTest*",
+        "description": "相册封面生效排序：保存值优先、否则按默认（相机拍摄/其余修改）——封面与网格同源",
+        "mutations": [
+            # 忽略保存值，永远走默认 → 用户设的排序不影响封面
+            ("): SortConfig = saved[albumIdOrPath] ?: defaultSortConfigFor(albumIdOrPath)",
+             "): SortConfig = defaultSortConfigFor(albumIdOrPath)",
+             "忽略保存值 → 应被『用户设过则用保存值』抓住"),
+            # 兜底退化成写死拍摄时间 → 非相机相册排序口径错
+            ("): SortConfig = saved[albumIdOrPath] ?: defaultSortConfigFor(albumIdOrPath)",
+             "): SortConfig = saved[albumIdOrPath] ?: SortConfig(SortType.CAPTURE_TIME, SortDirection.DESCENDING)",
+             "兜底退化拍摄时间 → 应被『未设过则按默认非相机为修改时间』抓住"),
+        ],
+        "auto": False,
+    },
+    "viewer_time": {
+        "source": f"{PKG}/feature/viewer/ViewerTimePolicy.kt",
+        "test_class": "*ViewerTimePolicyTest*",
+        "description": "详情页时间行跟随相册排序：修改→修改时间、创建→创建时间、其余→拍摄时间",
+        "mutations": [
+            # 写死拍摄时间（原真机缺陷）→ 排序与显示不一致
+            ("        SortType.MODIFY_TIME -> (modifyTime ?: captureTime ?: createTime) to TimeKind.MODIFY\n        SortType.CREATE_TIME -> (createTime ?: captureTime ?: modifyTime) to TimeKind.CREATE\n        else -> (captureTime ?: modifyTime ?: createTime) to TimeKind.CAPTURE",
+             "        else -> (captureTime ?: modifyTime ?: createTime) to TimeKind.CAPTURE",
+             "忽略排序写死拍摄时间 → 应被『修改/创建排序显示对应时间』抓住"),
+            # 修改/创建 分支写反
+            ("        SortType.MODIFY_TIME -> (modifyTime ?: captureTime ?: createTime) to TimeKind.MODIFY\n        SortType.CREATE_TIME -> (createTime ?: captureTime ?: modifyTime) to TimeKind.CREATE",
+             "        SortType.MODIFY_TIME -> (createTime ?: captureTime ?: modifyTime) to TimeKind.MODIFY\n        SortType.CREATE_TIME -> (modifyTime ?: captureTime ?: createTime) to TimeKind.CREATE",
+             "修改/创建取反 → 应被『修改时间排序显示修改时间』抓住"),
+        ],
+        "auto": False,
+    },
+    "deletion_tomb": {
+        "source": f"{PKG}/sync/media/MediaDeletionTomb.kt",
+        "test_class": "*MediaDeletionTombTest*",
+        "description": "媒体删除墓碑：key=相册名/文件名，extended 写点、pruned 清过期、keysForAlbum 按册取",
+        "mutations": [
+            # key 不含相册名 → 跨相册同名图互相误伤
+            ('        return "$albumName/$fileName"',
+             '        return fileName',
+             "key 丢了相册名 → 应被『key 由相册名与文件名拼成』抓住"),
+            # 空文件名也造 key → 全册共用一个空 key 误伤
+            ("        if (fileName.isNullOrBlank()) return null",
+             "        if (fileName == null) return null",
+             "空文件名也造 key → 应被『文件名为空不可作墓碑』抓住"),
+            # extended 不写时间戳（写 0）
+            ("            out[key] = now",
+             "            out[key] = 0L",
+             "墓碑时刻写 0 → 应被『extended 写入删除时刻』抓住"),
+            # pruned 永不清理 → 无限增长
+            ("            if (now - t <= ttlMillis) out[k] = t",
+             "            out[k] = t",
+             "永不清理过期墓碑 → 应被『pruned 清掉过期墓碑』抓住"),
+            # keysForAlbum 不过滤相册前缀 → 混入别的册
+            ('        val prefix = "$albumName/"',
+             '        val prefix = ""',
+             "keysForAlbum 不按册过滤 → 应被『只取该册的文件名』抓住"),
+        ],
+        "auto": False,
+    },
+    "media_planner_tomb": {
+        "source": f"{PKG}/sync/media/MediaSyncPlanner.kt",
+        "test_class": "*MediaSyncPlannerTest*",
+        "description": "reconcile 墓碑拦截：命中删除墓碑的仅云端图绝不回拉",
+        "mutations": [
+            # 去掉墓碑判定 → 删过的图被当云端独有又下载回来（原真机缺陷）
+            ("                    if (!onDisk && !albumReleased && autoDownloadCloudOnly && name !in tombstonedNames) {",
+             "                    if (!onDisk && !albumReleased && autoDownloadCloudOnly) {",
+             "去掉墓碑拦截 → 应被『命中墓碑的仅云端图绝不回拉』抓住"),
+        ],
+        "auto": False,
+    },
+    "refresh_selection_clear": {
+        "source": f"{PKG}/ui/RefreshManager.kt",
+        "test_class": "*RefreshManagerSelectionTest*",
+        "description": "离开相册无条件清空选中（角标残留兜底）：旧实现只在多选态才清",
+        "mutations": [
+            # 退回"只在多选态才清" → 选中残留但多选已关时擦不掉（原真机缺陷）
+            ("        selectionManager.exitSelectionMode()\n    }",
+             "        if (selectionManager.isSelectionMode) selectionManager.toggleSelectionMode()\n    }",
+             "只在多选态才清 → 应被『选中残留但多选态已关闭时仍被清空』抓住"),
         ],
         "auto": False,
     },

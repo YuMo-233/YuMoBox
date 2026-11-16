@@ -80,6 +80,10 @@ data class ImageDetailInfo(
     val fileSize: Long,
     val filePath: String,
     val captureTime: Long?,
+    /** 文件修改时间（毫秒）。排序口径为"修改时间"时信息面板展示它。 */
+    val modifyTime: Long? = null,
+    /** 创建时间（MediaStore DATE_ADDED，毫秒）。 */
+    val createTime: Long? = null,
     val width: Int,
     val height: Int,
     val cameraMake: String?,
@@ -162,6 +166,14 @@ class PhotoViewerActivity : AppCompatActivity() {
         private var pendingImageUris: List<Uri>? = null
 
         /**
+         * 打开查看器时所在相册的排序类型（进程内引用，随 [pendingImageUris] 同生命周期）。
+         * 信息面板"时间"行据此择一展示：按修改时间排序 → 显示修改时间，按创建 → 创建时间，
+         * 其余（拍摄/名称/大小/随机）→ 拍摄时间。null 时按拍摄时间（旧行为）。
+         */
+        @Volatile
+        private var pendingSortType: com.example.yumoflatimagemanager.data.SortType? = null
+
+        /**
          * 云图原图解析器（阶段二 P3）：当查看器里显示的是**云图缩略图**（1024 大档）时，
          * 用户放大进入超限区会触发 [requestDeepDecode]；此时若本解析器能给出该 uri 对应的
          * **原图本地文件**（阻塞下载/已缓存），就改用原图解码，实现"两档 → 放大超档拉原图"。
@@ -178,8 +190,14 @@ class PhotoViewerActivity : AppCompatActivity() {
          * @param uris 图片URI列表（进程内引用，不序列化进 Intent）
          * @param position 当前要显示的图片位置
          */
-        fun start(activity: Activity, uris: List<Uri>, position: Int) {
+        fun start(
+            activity: Activity,
+            uris: List<Uri>,
+            position: Int,
+            sortType: com.example.yumoflatimagemanager.data.SortType? = null
+        ) {
             pendingImageUris = uris
+            pendingSortType = sortType
             val intent = Intent(activity, PhotoViewerActivity::class.java)
             intent.putExtra(EXTRA_CURRENT_POSITION, position)
             activity.startActivity(intent)
@@ -191,6 +209,7 @@ class PhotoViewerActivity : AppCompatActivity() {
         /** 查看器真退出时清空引用 */
         private fun clearPendingImageUris() {
             pendingImageUris = null
+            pendingSortType = null
         }
     }
 
@@ -492,6 +511,8 @@ class PhotoViewerActivity : AppCompatActivity() {
         var fileSize = 0L
         var filePath = ""
         var captureTime: Long? = null
+        var modifyTime: Long? = null
+        var createTime: Long? = null
         var width = 0
         var height = 0
         var cameraMake: String? = null
@@ -511,7 +532,9 @@ class PhotoViewerActivity : AppCompatActivity() {
                 fileName = file.name
                 fileSize = file.length()
                 filePath = file.absolutePath
-                captureTime = file.lastModified()
+                // 私密文件不在 MediaStore，只有文件系统时间：lastModified 是**修改时间**（原来误当作拍摄时间）。
+                modifyTime = file.lastModified()
+                createTime = file.lastModified()
                 // 图片尺寸通过 BitmapFactory 读取
                 try {
                     val opts = android.graphics.BitmapFactory.Options()
@@ -566,7 +589,10 @@ class PhotoViewerActivity : AppCompatActivity() {
                         val dateTakenMs = cursor.getLong(dateTakenIdx)
                         val dateAddedMs = cursor.getLong(dateAddedIdx) * 1000L
                         val dateModifiedMs = if (dateModifiedIdx >= 0) cursor.getLong(dateModifiedIdx) * 1000L else 0L
-                        captureTime = if (dateTakenMs > 0) dateTakenMs else if (dateAddedMs > 0) dateAddedMs else dateModifiedMs
+                        // 三个时间各自独立，供信息面板按当前相册排序口径择一展示（原来只留了 captureTime）。
+                        captureTime = if (dateTakenMs > 0) dateTakenMs else null
+                        createTime = dateAddedMs.takeIf { it > 0 }
+                        modifyTime = dateModifiedMs.takeIf { it > 0 }
                         width = cursor.getInt(wIdx)
                         height = cursor.getInt(hIdx)
                         if (latIdx >= 0) latitude = cursor.getDouble(latIdx).takeIf { it != 0.0 }
@@ -680,6 +706,8 @@ class PhotoViewerActivity : AppCompatActivity() {
             fileSize = fileSize,
             filePath = filePath,
             captureTime = captureTime,
+            modifyTime = modifyTime,
+            createTime = createTime,
             width = width,
             height = height,
             cameraMake = cameraMake,
@@ -733,10 +761,19 @@ class PhotoViewerActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.value_name).text = nameWithoutExt
         rowName.isVisible = info.fileName.isNotEmpty()
 
-        // Time
+        // Time：按打开查看器时所在相册的排序口径择一展示（与网格排序一致）——
+        // 修改时间排序→修改时间；创建时间排序→创建时间；其余→拍摄时间。标签同步写明是哪种时间。
         val rowTime = findViewById<LinearLayout>(R.id.row_time)
-        val timeStr = info.captureTime?.let {
+        val (timeValue, timeKind) = com.example.yumoflatimagemanager.feature.viewer.ViewerTimePolicy.resolve(
+            pendingSortType, info.captureTime, info.modifyTime, info.createTime
+        )
+        val timeStr = timeValue?.let {
             SimpleDateFormat("yyyy/MM/dd HH:mm:ss", Locale.getDefault()).format(Date(it))
+        }
+        findViewById<TextView>(R.id.label_time).text = when (timeKind) {
+            com.example.yumoflatimagemanager.feature.viewer.ViewerTimePolicy.TimeKind.CAPTURE -> getString(R.string.label_time_capture)
+            com.example.yumoflatimagemanager.feature.viewer.ViewerTimePolicy.TimeKind.MODIFY -> getString(R.string.label_time_modify)
+            com.example.yumoflatimagemanager.feature.viewer.ViewerTimePolicy.TimeKind.CREATE -> getString(R.string.label_time_create)
         }
         findViewById<TextView>(R.id.value_time).text = timeStr ?: ""
         rowTime.isVisible = timeStr != null

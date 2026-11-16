@@ -66,4 +66,19 @@ class CoverPickerTest {
         val byName = SortConfig(SortType.NAME, SortDirection.ASCENDING)
         assertThat(CoverPicker.pickFirstCover(items, byName)?.toString()).isEqualTo("content://x/a")
     }
+
+    @Test
+    fun `pickFirstItem 按排序返回条目本身（视频卡借它抽帧）`() {
+        // 视频相册卡封面要给"条目"而非 uri，才能走 MediaThumb 抽帧（真机缺陷：给 uri 抽帧失败黑屏）
+        val items = listOf(item("v1", isVideo = true), item("v2", isVideo = true))
+        val byNameDesc = SortConfig(SortType.NAME, SortDirection.DESCENDING)
+        val picked = CoverPicker.pickFirstItem(items, byNameDesc)
+        assertThat(picked?.name).isEqualTo("v2")
+        assertThat(picked?.isVideo).isTrue()
+    }
+
+    @Test
+    fun `pickFirstItem 空列表返回 null`() {
+        assertThat(CoverPicker.pickFirstItem(emptyList(), null)).isNull()
+    }
 }

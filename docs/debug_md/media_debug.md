@@ -190,6 +190,46 @@
 
 ---
 
+### 3.8.2 缺陷验收：详情页时间跟随排序 / 虚拟相册封面 / 删除后重现 / 角标残留（2026-11-17 修）
+
+四个关联缺陷，判定锚点都是可 grep 的文本或节点，AI 可自动跑。
+
+**① 详情页时间行跟随相册排序**
+- 修复前：信息面板「时间」行写死显示拍摄时间，与相册排序口径不一致。
+- 锚点：进某相册 → 顶栏「排序」设为「按修改时间」→ 点任一图进大图 → 点右上「图片信息」圆钮 →
+  面板时间行的**标签**显示「修改时间」（值=该文件 mtime）。改成「按拍摄时间」后标签变「拍摄时间」。
+- `uiautomator dump` 检索 `text="修改时间"` / `text="拍摄时间"` 即可判定。
+- 注意：时间行三种标签文案在 `strings.xml`（`label_time_capture/modify/create`）。
+
+**② "视频"等虚拟相册封面**
+- 修复前：视频卡走只认图片的加载器，抽帧失败退回视频 uri → 解不出 → 黑屏。
+- 锚点：首页「视频」卡封面节点 `content-desc="testvid.mp4"`（= 走 MediaThumb，带 image.name），
+  截图为真实画面。修复前该卡走 PixelArtAsyncImage，无此 desc。
+
+**③ 删除后图片重现**
+- 修复前：删除倒计时结束后只重扫本地，云端清单未清，下轮同步把图拉回。
+- 锚点：进相册删一张 → 等倒计时结束（**debug 包 30 秒** / release 4 秒，见 `NoticeDurations`）→
+  `uiautomator dump` 中该文件名出现次数应为 **0**；`/sdcard/YuMoBox_Debug/config/media_sync_state.json`
+  的 `deletedMedia` 出现 `"相册名/文件名"` 墓碑；`adb logcat -s MediaCloudActions` 有「删除：云端 … 删了 N 个」。
+- 关键：墓碑是「绝不回拉」的证据（ADR 0045），删的是纯云图也适用（`_x.jpg` 云端删、本机无文件）。
+
+**④ 多选角标残留**
+- 修复前：选中集合存在顶层 ViewModel 单例，退后台/离开相册不清，回来角标还在。
+- 锚点：相册里长按选图（出现 `content-desc="已选择"`）→ 按 Home 回桌面（或返回首页）→ 再进该相册 →
+  `dump` 中 `content-desc="已选择"` 数量应为 **0**、`selected="true"` 节点数为 **0**。
+- 实现：`RefreshManager.refreshSelectionMode()` 改无条件清空；`MainActivity.onStop` 调
+  `clearTransientViewStateForLeave()`；网格勾渲染加 `isSelectionMode` 门（兜底）。
+
+**⑤ 编辑标签后保留多选**
+- 修复前：底栏「标签」加/改标签确认后退出多选、清选中。
+- 锚点：相册长按选 1 张 → 底栏「标签」→ 选标签 → 点「确定」→ `dump` 仍为 `已选择 1 项`、
+  `content-desc="已选择"` 仍在（多选与选中项都保留）。
+
+**实测（2026-11-17，emulator-5554，debug 包）**：①②③④⑤ 全 PASS，证据见 `docs/debug_shots/`（gitignore）。
+未见回归。
+
+---
+
 ### 3.9 给其他 agent 的启动真机调试提示词（可直接复制）
 
 ```
