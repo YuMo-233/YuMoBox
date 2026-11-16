@@ -1,40 +1,37 @@
 # CLAUDE.md（YuMoBox 项目级）
 
-## 调试 / 测试文档入口
+## 硬规则（错了会出事）
 
-- **无人调试手册索引：`docs/debug_md/INDEX.md`** —— 按业务模块拆分的界面锚点、测试入口与无人调试 SOP。
-  要做任何界面调试（AI 或人工），**先读这份索引**，再打开对应 `{模块}_debug.md`。
-  跨模块的通用方法在 `common_debug.md`，测试框架全景在 `test_framework_debug.md`。
-  清洗原则见 `INDEX.md` 顶部三条；全仓文档判定快照见 `docs/debug_md/LEDGER.md`。
+- **反馈与状态**：
+  - 全应用**只有一个提示条**：`ui/components/AppNoticeBar.kt` 的 `AppNoticeBarHost`，由 `AppMessageBus` 驱动，`MainActivity` 只渲染一次。
+  - **任何用户可点的操作按钮必须产生反馈**：即时提示（`AppMessageBus`）**或**可见状态切换（进行中/完成/失败/禁用），二者至少其一。不允许"点了没反应"。
+  - **提示一律走 `AppMessageBus`**：`show`（文字）/ `showProgress`（确定进度）/ `showIndeterminate`（不确定长任务）/ `showAction`（带动作，如撤回）/ `dismiss`。
+  - **禁止**：新建 `SnackbarHostState().showSnackbar(...)`、裸 `Toast.makeText`（新代码）、另造第二套提示条/吐司组件。
+  - **长任务**（接入/下载/删除/同步）必须：开始时立即 `showIndeterminate`/`showProgress`，结束时清掉进行中态并给结果提示；有按钮的页面同时把按钮切成"进行中…"并禁用。
+- **提交**：每轮任务完成提交 git；标题 ≤10 字，正文写详细。
+- **禁止流水账**：写文档/记忆/规则一律只写**结论、规则、指针**，不写"某轮干了啥"的过程叙事（见下方 §文档与记忆同步规则）。
 
-## 项目约定
+## 知识入口（查着用）
 
+- **调试与测试手册**：入口 `docs/debug_md/INDEX.md`（按业务模块拆的界面锚点、测试入口、无人调试 SOP）。
+  做任何界面调试（AI 或人工）**先读这份索引**，再打开对应 `{模块}_debug.md`；跨模块通用方法在 `common_debug.md`，
+  测试框架全景在 `test_framework_debug.md`。清洗原则见 `INDEX.md` 顶部三条，全仓文档快照见 `LEDGER.md`。
+- **测试与验证**：
+  - 三层（纯 JVM / Robolectric / Roborazzi），出口 `run-tests.bat`；AI/CI 用 `CI=1 ./run-tests.bat`。
+    跑测试**永远用 `testDebugUnitTest`**（`./gradlew test` 会因 schema 只在 debug assets 而挂）。需 JDK 21。
+  - **单测并行**：`testOptions` 里 `maxParallelForks` 默认按 CPU 自适应（`min(4, 核数/4)`）；
+    环境变量 `YUMO_TEST_FORKS` 覆盖（=1 纯串行回退）。不改断言/覆盖率。
+  - **有效性用变异测试验证，不只看 CI 绿**：日常跑 `python scripts/mutation_test.py --changed`
+    （只体检 git 改动沾边的目标，见 `scripts/README.md`）；发版前/改过 harness 时跑 `--target all`。
+    CI 通过只证明没编译错、没跑挂，不证明断言抓得住回归。给改动的业务逻辑加/改单测后应跑一次变异测试；
+    追加目标在脚本 `TARGETS` 里写 `(原文, 替换, 说明)`。注意：`rg` 数行数型 UI 验收无法用变异测试覆盖，
+    那类靠 Roborazzi 或渲染断言。
+  - **变异并行**：默认 `--workers auto`，用持久 git worktree（`.mutation_worktrees/`，已 git-ignore）隔离。
+    `--workers 1` 回退旧就地行为、`--clean` 清池。**首次运行建池较慢，之后复用热态**。
+    （并行度与提速实测数据、瓶颈分析见 `docs/test-speedup-report.md`。）
 - 根 `CONTEXT.md` 是**纯领域术语表**（只收领域语言）；架构决策进 `docs/adr/`，编号取目录现有最大号 +1。
-- 测试：三层（纯 JVM / Robolectric / Roborazzi），出口 `run-tests.bat`；AI/CI 用 `CI=1 ./run-tests.bat`。
-  跑测试**永远用 `testDebugUnitTest`**（`./gradlew test` 会因 schema 只在 debug assets 而挂）。需 JDK 21。
-  **单测并行**：`testOptions` 里 `maxParallelForks` 默认按 CPU 自适应（`min(4, 核数/4)`）。
-  环境变量 `YUMO_TEST_FORKS` 覆盖（=1 纯串行回退）。不改断言/覆盖率。
-- **测试有效性用变异测试验证，不只看 CI 绿**：日常跑 `python scripts/mutation_test.py --changed`
-  （只体检 git 改动沾边的目标，见 `scripts/README.md`）；发版前/改过 harness 时跑
-  `--target all`。CI 通过只证明没编译错、没跑挂，不证明断言抓得住回归。
-  给改动的业务逻辑加/改单测后，应跑一次变异测试；追加目标在脚本 `TARGETS` 里写 `(原文, 替换, 说明)`。
-  注意：`rg` 数行数型 UI 验收无法用变异测试覆盖，那类靠 Roborazzi 或渲染断言。
-  **变异并行**：默认 `--workers auto`，用持久 git worktree（`.mutation_worktrees/`，已 git-ignore）隔离。
-  `--workers 1` 回退旧就地行为、`--clean` 清池。**首次运行建池较慢，之后复用热态**。
-  （并行度与提速实测数据、瓶颈分析见 `docs/test-speedup-report.md`。）
-- 提交：每轮任务完成提交 git；标题 ≤10 字，正文写详细。
-- **手册维护**：改调试手册遵循 `docs/debug_md/INDEX.md` 顶部清洗三原则；新增/删除模块文档须同步更新 INDEX 索引。
 - 临时产物不入库，判据 = **能否从源码或构建重现**（能重现则不入库：构建日志、生成报告、截图等；不能且是人写的知识才入库）。具体忽略项见 `.gitignore`。
-- **模拟器/真机调试产生的所有截图一律放 `docs/debug_shots/`**（该目录已 `.gitignore`，不入库）。不要在仓库根或临时目录散落截图。
-
-## 反馈与状态（硬规则）
-
-- **全应用只有一个提示条**：`ui/components/AppNoticeBar.kt` 的 `AppNoticeBarHost`，由 `AppMessageBus` 驱动，`MainActivity` 只渲染一次。
-- **任何用户可点的操作按钮，必须产生反馈**：即时提示（`AppMessageBus`）**或**可见状态切换（进行中/完成/失败/禁用），二者至少其一。不允许"点了没反应"。
-- **提示一律走 `AppMessageBus`**：`show`（文字）/ `showProgress`（确定进度）/ `showIndeterminate`（不确定长任务）/ `showAction`（带动作，如撤回）/ `dismiss`。
-- **禁止**：新建 `SnackbarHostState().showSnackbar(...)`、裸 `Toast.makeText`（新代码）、另造第二套提示条/吐司组件。
-- **长任务**（接入/下载/删除/同步）必须：开始时立即 `showIndeterminate`/`showProgress`，结束时清掉进行中态并给结果提示；有按钮的页面同时把按钮切成"进行中…"并禁用。
-
+- **模拟器/真机调试产生的所有截图一律放 `docs/debug_shots/`**（该目录已 `.gitignore`，不入库）。
 
 # 用户追加规则（AI禁止动以下规则）
  - 禁止自行修改软件版本号
