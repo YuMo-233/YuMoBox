@@ -38,3 +38,7 @@ docs/architecture-review.html
 # Python 缓存（scripts/*.py 运行时产物，可从源码重现）
 __pycache__/
 *.pyc
+
+# 变异测试并行池（scripts/mutation_test.py --workers N 建的持久 git worktree；
+# 可从源码/HEAD 重建，属临时产物不入库。用 --clean 清理）
+/.mutation_worktrees/

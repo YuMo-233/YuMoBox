@@ -87,11 +87,23 @@ android {
     }
 
     // ===== 单元测试（ADR 0029）=====
+    // 【并行度】把测试类分摊到多个测试 JVM 并行跑，压掉单体 test task 的墙钟时间。
+    // 默认按 CPU 核数自动取 min(4, 核数/4)（16g/20 核机器 = 4，兼顾吞吐与内存：
+    // 每个 fork 峰值约 2g）。可用环境变量 YUMO_TEST_FORKS 覆盖（=1 恢复纯串行）。
+    // 之所以「随测试类数量增长仍能压在预算内」，是因为 fork 数不写死、按机器核数自适应，
+    // 加更多测试只是每个 fork 多跑几个类，墙钟近似线性于「类数 / fork 数」而非类数本身。
+    // 只影响 testDebugUnitTest 的 fork 数，不改编译产物、不改断言，覆盖率/通过率不变。
+    val cpu = Runtime.getRuntime().availableProcessors()
+    val autoForks = (cpu / 4).coerceIn(1, 4)
+    val testForks = (System.getenv("YUMO_TEST_FORKS") ?: autoForks.toString())
+        .toIntOrNull()?.coerceAtLeast(1) ?: autoForks
     testOptions {
         unitTests {
             // Robolectric 需要读取合并后的清单与资源，否则 @Config/资源查找失败
             isIncludeAndroidResources = true
             all {
+                // 并行 fork 数（见上方说明）。env 进配置缓存 key：设了值会重配置一次，之后命中。
+                it.maxParallelForks = testForks
                 // Robolectric 运行期按需下载 android-all 框架 jar，指向阿里云镜像（与项目仓库策略一致）
                 it.systemProperty("robolectric.dependency.repo.url", "https://maven.aliyun.com/repository/central")
                 it.systemProperty("robolectric.dependency.repo.id", "aliyun")

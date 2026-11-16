@@ -874,16 +874,20 @@ TARGETS = {
 }
 
 
-def gradle_cmd(*args):
+def gradle_cmd(*args, root=None):
     """Pick the right gradle launcher for the platform.
 
     Use the absolute wrapper path: on Windows `cmd /c gradlew.bat` without a
     path prefix fails to resolve, and the extension-less `gradlew` is a shell
     script, not a native exe.
+
+    `root` lets a parallel worker run the wrapper inside its own git worktree;
+    defaults to the main repo so every existing caller is unchanged.
     """
+    base = root or REPO_ROOT
     if os.name == "nt":
-        return ["cmd", "/c", os.path.join(REPO_ROOT, "gradlew.bat"), *args]
-    return [os.path.join(REPO_ROOT, "gradlew"), *args]
+        return ["cmd", "/c", os.path.join(base, "gradlew.bat"), *args]
+    return [os.path.join(base, "gradlew"), *args]
 
 
 def classify(returncode, out):
@@ -936,7 +940,7 @@ def run_tests(test_class, timeout=900):
     return classify(proc.returncode, out), out
 
 
-def gradle_cmd_tests(test_classes, timeout=900):
+def gradle_cmd_tests(test_classes, timeout=900, root=None, jvmargs=None):
     """Run several test classes in ONE Gradle invocation.
 
     This is the whole point of batching: the per-invocation fixed cost (JVM
@@ -944,6 +948,11 @@ def gradle_cmd_tests(test_classes, timeout=900):
     test-JVM boot, Robolectric framework load) dominates the few seconds a
     single test class takes. Passing N `--tests` patterns runs N classes for
     the price of one launch.
+
+    `root` runs in a worker's worktree; `jvmargs` pins a distinct daemon per
+    worker (Gradle reuses one daemon per JVM-args signature, so identical args
+    would serialize workers onto a single daemon — distinct args give each
+    worker its own, which is the whole point of parallelism).
 
     Returns (returncode, output). No verdict here: which mutant got killed is
     decided per test class from the JUnit XML (see read_suite_result), not
@@ -954,11 +963,13 @@ def gradle_cmd_tests(test_classes, timeout=900):
     for tc in test_classes:
         args += ["--tests", tc]
     args += ["--console=plain", "-q"]
+    if jvmargs:
+        args += ["-Dorg.gradle.jvmargs=" + jvmargs]
     try:
         proc = subprocess.run(
-            gradle_cmd(*args), cwd=REPO_ROOT, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, timeout=timeout, text=True,
-            encoding="utf-8", errors="replace", shell=False,
+            gradle_cmd(*args, root=root), cwd=root or REPO_ROOT,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout,
+            text=True, encoding="utf-8", errors="replace", shell=False,
         )
     except subprocess.TimeoutExpired:
         return 1, "timeout"
@@ -969,7 +980,14 @@ RESULTS_DIR = os.path.join(REPO_ROOT, "app", "build", "test-results",
                            "testDebugUnitTest")
 
 
-def suite_xml_path(test_class):
+def results_dir_for(root=None):
+    """The test-results dir for the main repo (default) or a worker worktree."""
+    if root is None:
+        return RESULTS_DIR
+    return os.path.join(root, "app", "build", "test-results", "testDebugUnitTest")
+
+
+def suite_xml_path(test_class, root=None):
     """JUnit XML for a Gradle `--tests` pattern or a bare class name.
 
     Accepts both the `*Pattern*` form used by TARGETS (matched against the
@@ -977,10 +995,13 @@ def suite_xml_path(test_class):
     the last path segment). Only exact `TEST-<fqcn>.xml` files are considered,
     so the match cannot pick up a different class that merely shares a suffix.
     Returns None when nothing is found.
+
+    `root` selects a worker worktree's results dir; defaults to the main repo.
     """
-    if not os.path.isdir(RESULTS_DIR):
+    results_dir = results_dir_for(root)
+    if not os.path.isdir(results_dir):
         return None
-    fqcns = [n[len("TEST-"):-len(".xml")] for n in os.listdir(RESULTS_DIR)
+    fqcns = [n[len("TEST-"):-len(".xml")] for n in os.listdir(results_dir)
              if n.startswith("TEST-") and n.endswith(".xml")]
     if "*" in test_class or "." in test_class:
         pat = re.compile(test_class.replace(".", r"\.").replace("*", ".*"))
@@ -989,7 +1010,7 @@ def suite_xml_path(test_class):
         cand = [f for f in fqcns if f.rsplit(".", 1)[-1] == test_class]
     if not cand:
         return None
-    return os.path.join(RESULTS_DIR, "TEST-" + cand[0] + ".xml")
+    return os.path.join(results_dir, "TEST-" + cand[0] + ".xml")
 
 
 def classify_suite(xml_text):
@@ -1026,9 +1047,9 @@ def classify_suite(xml_text):
     return "pass"
 
 
-def read_suite_result(test_class):
+def read_suite_result(test_class, root=None):
     """classify_suite() applied to the on-disk XML for a test class."""
-    p = suite_xml_path(test_class)
+    p = suite_xml_path(test_class, root=root)
     if p is None:
         return "missing"
     try:
@@ -1037,7 +1058,7 @@ def read_suite_result(test_class):
         return "missing"
 
 
-def clear_suite_xml(test_classes):
+def clear_suite_xml(test_classes, root=None):
     """Delete the JUnit XML for these classes before a run.
 
     So that a `missing` verdict afterwards really means "this class did not
@@ -1045,7 +1066,7 @@ def clear_suite_xml(test_classes):
     disk". Only exact TEST-<fqcn>.xml matches are removed.
     """
     for tc in test_classes:
-        p = suite_xml_path(tc)
+        p = suite_xml_path(tc, root=root)
         if p:
             try:
                 os.unlink(p)
@@ -1218,7 +1239,7 @@ def build_batches(mutants, dep):
     return batches
 
 
-def run_batch(batch):
+def run_batch(batch, root=None, jvmargs=None):
     """Inject a batch of mutants, run their classes in ONE Gradle call.
 
     Returns (verdicts, skipped, fallback) where:
@@ -1231,10 +1252,14 @@ def run_batch(batch):
     Rests on the batching invariant (distinct sources, distinct classes), so
     every injected source is written from its own pristine text. All touched
     files are restored in `finally`; a byte-compare asserts the restore.
+
+    `root`/`jvmargs` let a parallel worker inject and run inside its own git
+    worktree; defaults reproduce the original in-place behaviour exactly.
     """
+    base = root or REPO_ROOT
     valid, skipped = [], {}
     for m in batch:
-        p = os.path.join(REPO_ROOT, m["source"])
+        p = os.path.join(base, m["source"])
         _, n = apply_mutation(read(p), m["find"], m["replace"])
         if n == 0:
             skipped[id(m)] = "pattern-not-found"
@@ -1247,22 +1272,23 @@ def run_batch(batch):
     if not valid:
         return verdicts, skipped, []
 
-    pristine = {os.path.join(REPO_ROOT, m["source"]): read(os.path.join(REPO_ROOT, m["source"]))
+    pristine = {os.path.join(base, m["source"]): read(os.path.join(base, m["source"]))
                 for m in valid}
-    touched = {os.path.join(REPO_ROOT, m["source"]) for m in valid}
+    touched = {os.path.join(base, m["source"]) for m in valid}
     try:
         for m in valid:
-            p = os.path.join(REPO_ROOT, m["source"])
+            p = os.path.join(base, m["source"])
             write(p, apply_mutation(pristine[p], m["find"], m["replace"])[0])
-        clear_suite_xml([m["test_class"] for m in valid])
-        rc, out = gradle_cmd_tests([m["test_class"] for m in valid])
+        clear_suite_xml([m["test_class"] for m in valid], root=root)
+        rc, out = gradle_cmd_tests([m["test_class"] for m in valid],
+                                   root=root, jvmargs=jvmargs)
 
         if classify(rc, out) == "compile-error":
             return {}, skipped, valid  # whole batch unusable -> serial retry
 
         fallback, saw_fail, saw_pass = [], False, False
         for m in valid:
-            st = read_suite_result(m["test_class"])
+            st = read_suite_result(m["test_class"], root=root)
             if st == "fail":
                 verdicts[id(m)] = "KILLED"
                 saw_fail = True
@@ -1494,6 +1520,218 @@ def run_all_batched(mutants):
     return results
 
 
+# ---------------------------------------------------------------------------
+# Parallel pool: run independent batches concurrently in isolated git worktrees.
+#
+# Why a pool and not just more Gradle parallelism: the dominant cost per batch
+# is a fixed Gradle tax — KSP annotation processing + Kotlin increment compile +
+# a fresh test JVM loading the Robolectric framework — roughly 15s no matter how
+# few mutants a batch holds. Twelve *safe* batches (the colouring lower bound is
+# forced by same-source / same-class / cross-talk constraints) therefore cost
+# ~180s serially even on a warm daemon. The only way down is to overlap batches.
+#
+# Key design points:
+#  - Each worker gets its OWN git worktree, so two workers never mutate the same
+#    file at once (the whole reason batching is safe in-place cannot hold across
+#    concurrent runs of one tree).
+#  - Each worker gets a DISTINCT org.gradle.jvmargs marker. Gradle reuses a
+#    single daemon per JVM-args signature; identical args would funnel every
+#    worker onto one daemon and serialize them. Distinct markers → distinct
+#    daemons → real overlap.
+#  - Worktrees PERSIST across runs (under .mutation_worktrees/, git-ignored), so
+#    after the first cold run the daemons stay warm and the build/test caches are
+#    populated: steady-state full runs drop to well under two minutes.
+#  - Correctness is unchanged: every worker reuses run_batch(), so the same
+#    mutations, the same cross-talk-safe grouping, the same per-class XML
+#    verdicts and the same restore-and-verify finally block apply. Worker count
+#    only changes WHERE a batch runs, never HOW it is judged.
+# ---------------------------------------------------------------------------
+
+WORKTREES_DIR = os.path.join(REPO_ROOT, ".mutation_worktrees")
+
+
+def _run_git(args, cwd=None):
+    return subprocess.run(["git", "-C", cwd or REPO_ROOT, *args],
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          text=True, encoding="utf-8", errors="replace")
+
+
+def _sync_worktree_state(wt):
+    """Make a worktree's app/ source mirror the main repo's CURRENT working tree.
+
+    Worktrees are checked out from HEAD, so without this they would miss the
+    user's uncommitted edits — exactly the code `--changed` is meant to verify.
+    We restore the worktree to clean HEAD first (dropping any leftover mutation),
+    then copy over every tracked file that differs from HEAD plus every untracked
+    source file, byte-for-byte. Only app/ matters for build/test, so we scope the
+    copy there to keep it fast and avoid touching the worktree's own .git/metadata.
+
+    Fast path: when the main repo has NO uncommitted changes under app/, the only
+    thing that could differ in the worktree is a leftover mutation from an
+    interrupted run, so we just `git checkout -- .` (cheap, mtime-stable for
+    unchanged files) and skip the byte copies entirely. This keeps repeat runs
+    warm: resetting every file every run would otherwise bust the incremental
+    compile cache and add ~25s.
+    """
+    changed = _run_git(["diff", "--name-only", "HEAD", "--", "app"], cwd=REPO_ROOT).stdout or ""
+    untracked = _run_git(["ls-files", "--others", "--exclude-standard", "--", "app"],
+                         cwd=REPO_ROOT).stdout or ""
+    rel_paths = {p for p in (changed + "\n" + untracked).splitlines() if p.strip()}
+
+    if not rel_paths:
+        # Fast path: nothing uncommitted to mirror. Only touch the worktree if a
+        # previous run left a REAL change (interrupted mutation). The worktree is
+        # configured with core.autocrlf=false (see prepare_worktrees), so its LF
+        # files match the LF HEAD blobs exactly and `git diff` reports a genuine
+        # change — not the CRLF noise that autocrlf=true would produce. Skipping
+        # the reset keeps the incremental compile cache warm (~25s saved).
+        rc = _run_git(["diff", "--quiet", "--", "app"], cwd=wt).returncode
+        if rc != 0:
+            _run_git(["checkout", "--", "."], cwd=wt)
+            _run_git(["clean", "-fd", "--", "app/src"], cwd=wt)
+        return
+
+    # 1) Clean-restore the worktree so a stale mutation cannot leak in.
+    _run_git(["checkout", "--", "."], cwd=wt)
+
+    # 2) Mirror the main repo's diverged files into the worktree.
+    _run_git(["clean", "-fd", "--", "app/src"], cwd=wt)
+    for rel in rel_paths:
+        src = os.path.join(REPO_ROOT, rel)
+        dst = os.path.join(wt, rel)
+        if not os.path.isfile(src):
+            # Deleted in the main working tree → drop it in the worktree too.
+            if os.path.isfile(dst):
+                try:
+                    os.unlink(dst)
+                except OSError:
+                    pass
+            continue
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with io.open(src, "rb") as fsrc:
+            data = fsrc.read()
+        with io.open(dst, "wb") as fdst:
+            fdst.write(data)
+
+
+def prepare_worktrees(n):
+    """Ensure `n` persistent worker worktrees exist, clean, and synced to the
+    main repo's current source.
+
+    Returns a list of worktree paths. Reuses existing ones (keeping their warm
+    daemons and caches); creates missing ones from HEAD. Every worktree is then
+    synced to the main working tree (see _sync_worktree_state) so uncommitted
+    edits are honoured and no stale mutation survives. local.properties
+    (sdk.dir) is copied because it is git-ignored and machine-specific.
+    """
+    os.makedirs(WORKTREES_DIR, exist_ok=True)
+    paths = []
+    for i in range(n):
+        wt = os.path.join(WORKTREES_DIR, f"w{i}")
+        if not os.path.isdir(os.path.join(wt, "app")):
+            _run_git(["worktree", "add", "-f", wt, "HEAD"])
+        # Disable CRLF translation inside the worktree so its LF files match the
+        # LF HEAD blobs exactly. With the main repo's core.autocrlf=true, every
+        # checked-out file would otherwise look "modified" (LF vs expected CRLF),
+        # making `git diff` permanently dirty and forcing a cache-busting reset on
+        # every run.
+        _run_git(["config", "core.autocrlf", "false"], cwd=wt)
+        src = os.path.join(REPO_ROOT, "local.properties")
+        dst = os.path.join(wt, "local.properties")
+        if os.path.isfile(src) and not os.path.isfile(dst):
+            with io.open(src, encoding="utf-8") as f:
+                text = f.read()
+            with io.open(dst, "w", encoding="utf-8") as f:
+                f.write(text)
+        _sync_worktree_state(wt)
+        paths.append(wt)
+    return paths
+
+
+def remove_worktrees():
+    """Drop the pool (for --clean). Best-effort; git worktree prune after."""
+    if not os.path.isdir(WORKTREES_DIR):
+        return
+    for name in os.listdir(WORKTREES_DIR):
+        wt = os.path.join(WORKTREES_DIR, name)
+        _run_git(["worktree", "remove", "-f", wt])
+    _run_git(["worktree", "prune"])
+    try:
+        os.rmdir(WORKTREES_DIR)
+    except OSError:
+        pass
+
+
+def _worker_jvmargs(i):
+    """Distinct JVM-args signature per worker → distinct Gradle daemon."""
+    return (f"-Xmx3g -XX:MaxMetaspaceSize=768m "
+            f"-Dfile.encoding=UTF-8 -Dmut.worker={i}")
+
+
+def run_all_parallel(mutants, workers):
+    """Run no-conflict batches across `workers` persistent worktrees.
+
+    Load balance is by batch COUNT, not mutant count: each batch costs one
+    roughly-fixed Gradle tax regardless of how many mutants it carries, so the
+    worker wall time is driven by how many batches it gets. Largest batches go
+    first (round-robin) to even out the tail.
+
+    Returns the same per-mutant result list as run_all_batched.
+    """
+    import threading
+
+    dep = build_dep_map()
+    batches = build_batches(mutants, dep)
+    workers = max(1, min(workers, len(batches)))
+    # Round-robin largest-first so every worker gets a comparable NUMBER of batches.
+    ordered = sorted(batches, key=lambda b: -len(b))
+    buckets = [[] for _ in range(workers)]
+    for idx, b in enumerate(ordered):
+        buckets[idx % workers].append(b)
+
+    wts = prepare_worktrees(workers)
+    print(f"[batch] {len(mutants)} mutant(s) -> {len(batches)} gradle run(s) "
+          f"over {workers} worker(s)")
+
+    status, fallback = {}, []
+    lock = threading.Lock()
+
+    def work(i):
+        wt = wts[i]
+        jvm = _worker_jvmargs(i)
+        for b in buckets[i]:
+            try:
+                verdicts, skipped, fb = run_batch(b, root=wt, jvmargs=jvm)
+            except RuntimeError as e:
+                with lock:
+                    print(f"  [w{i}] ERROR {e}")
+                continue
+            with lock:
+                status.update(verdicts)
+                status.update(skipped)
+                fallback.extend(fb)
+                k = sum(1 for v in verdicts.values() if v == "KILLED")
+                s = sum(1 for v in verdicts.values() if v == "SURVIVED")
+                print(f"  [w{i}] batch {len(b)} mutant(s): killed={k} "
+                      f"survived={s} fallback={len(fb)} skipped={len(skipped)}")
+
+    threads = [threading.Thread(target=work, args=(i,)) for i in range(workers)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    for m in fallback:
+        print(f"  [fallback] {m['target']}#{m['idx']} -> serial retry")
+        status[id(m)] = run_one_serial(m)[0]
+    results = []
+    for m in mutants:
+        r = dict(m)
+        r["status"] = status.get(id(m), "INVALID(unknown)")
+        results.append(r)
+    return results
+
+
 def aggregate(results):
     """Group per-target, print the report, and return flags for the exit code."""
     order, per = [], {}
@@ -1567,7 +1805,25 @@ def main():
     ap.add_argument("--verify-batching", action="store_true",
                     help="run batched AND serial, assert equal verdicts, exit 2 "
                          "on mismatch")
+    ap.add_argument("--workers", type=int, default=0,
+                    help="run batches in N parallel git worktrees. Default 0 = "
+                         "auto: min(3, cpu//6), which is ~3 on a 16-20 core box "
+                         "and empirically the sweet spot for 16GB RAM. Pass 1 to "
+                         "disable parallelism (old in-place batching). Worktrees "
+                         "persist under .mutation_worktrees/ so repeat runs stay "
+                         "warm (cold first run ~130s, then ~90s).")
+    ap.add_argument("--clean", action="store_true",
+                    help="remove the persistent .mutation_worktrees/ pool and exit")
     args = ap.parse_args()
+
+    if args.workers <= 0:
+        cpu = os.cpu_count() or 4
+        args.workers = max(1, min(3, cpu // 6))
+
+    if args.clean:
+        remove_worktrees()
+        print("[clean] removed .mutation_worktrees/")
+        return 0
 
     if args.selfcheck:
         return run_selfcheck()
@@ -1611,6 +1867,9 @@ def main():
         return 0
 
     # ---- one baseline for the whole selection -------------------------------
+    # Validated against the main repo's pristine source; worktrees are checked
+    # out from HEAD, so a green baseline here proves the same classes pass in
+    # every worker before any mutation is injected.
     if not run_baseline(keys):
         return 2
 
@@ -1618,7 +1877,12 @@ def main():
     try:
         if args.verify_batching:
             return run_verify(mutants)
-        results = run_all_serial(mutants) if args.serial else run_all_batched(mutants)
+        if args.serial:
+            results = run_all_serial(mutants)
+        elif args.workers > 1:
+            results = run_all_parallel(mutants, args.workers)
+        else:
+            results = run_all_batched(mutants)
     except RuntimeError as e:
         # Idempotency failure: the harness did not restore a source file.
         print(f"[ERR] {e}")
