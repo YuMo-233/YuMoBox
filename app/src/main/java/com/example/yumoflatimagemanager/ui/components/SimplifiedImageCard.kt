@@ -72,11 +72,6 @@ import androidx.compose.ui.draw.clipToBounds
 import com.example.yumoflatimagemanager.utils.VibrationHelper
 import com.example.yumoflatimagemanager.ui.performance.ScrollLoadMode
 
-// 中速档(DEFERRED)：未加载过的图须驻留屏上这么久才真正发起加载（掠过的不发请求，稍作停留的缓缓出图）
-// 取很短值：方向预取已覆盖大多数滚入的图（命中即秒显、不走这里）；真正漏网的才需要这层兜底，
-// 越短越不容易让"慢速滚动底部那行"露出加载感。
-private const val DEFERRED_START_DELAY_MS = 16L
-
 // 从极快档(HOLD)恢复 LOAD 时的交错铺满参数：格子按(窗口内序号×步长)延迟启动，避免整屏同时弹出
 private const val HOLD_RELEASE_WINDOW = 32
 private const val HOLD_RELEASE_STEP_MS = 6L
@@ -276,10 +271,7 @@ fun SimplifiedImageCard(
             // 图片处理 - 使用简化的加载逻辑
             ImageContent(
                 image = image,
-                loadMode = loadMode,
-                columnCount = columnCount,
-                releaseStaggerMs = releaseStaggerMs,
-                onError = { imageLoadError = true }
+                columnCount = columnCount
             )
         }
         
@@ -486,18 +478,24 @@ fun SimplifiedImageCard(
 @Composable
 private fun ImageContent(
     image: ImageItem,
-    loadMode: ScrollLoadMode,
-    columnCount: Int,
-    releaseStaggerMs: Int,
-    onError: () -> Unit
+    columnCount: Int
 ) {
     val uriKey = image.uri.toString()
 
-    // 曾成功加载过的图：直接显示、滚回秒显，不再受滚动档位影响
-    if (isImageEverLoaded(uriKey)) {
-        val imageSize = remember(columnCount) {
-            SimpleImageEngine.getGridImageSize(columnCount)
-        }
+    // 图片格子：**始终立即加载**，不再按滚动速度闸门（HOLD/DEFERRED 不加载）。
+    // 为什么改：按速度闸门在快滚时会整屏都是占位图标，用户观感就是"卡顿/加载感"。
+    // 可见格子数量有界（一屏约 20 个），Coil 会在格子滑出时自动 cancel——不会像"滚动预取"那样堵队列。
+    // （视频格子仍走各自的 loadMode 闸门：抽帧重，见 VideoContent。）
+    val imageSize = remember(columnCount) {
+        SimpleImageEngine.getGridImageSize(columnCount)
+    }
+
+    // **单一调用点**：同一张图只有一个 PixelArtAsyncImage 实例。
+    // 关键修复（双加载闪白）：此前用「if(everLoaded){ 画图; return } + if(started||everLoaded){ 画图 }」
+    // 两处不同位置的调用点——图加载完 onLoaded 置 everLoaded=true 触发重组后，会切到**另一个**调用点，
+    // Compose 视为新实例 → 内部 bitmap remember 归零 → 又变占位（白）→ 重新加载一遍，观感"清晰→白→再清晰"。
+    // 现在只有一个调用点，状态不会被分支切换重置。
+    Box(modifier = Modifier.fillMaxSize()) {
         PixelArtAsyncImage(
             model = image.uri,
             contentDescription = image.name ?: "图片",
@@ -508,56 +506,6 @@ private fun ImageContent(
             diskCachePolicy = SimpleImageEngine.gridDiskCachePolicy(image.size),
             onLoaded = { markImageLoaded(uriKey) }
         )
-        return
-    }
-
-    // 未加载过：按档位决定何时真正发起首次加载（started 一旦置位即不再受档位影响，已在途的不中断）
-    var started by remember(uriKey) { mutableStateOf(false) }
-    var sawHold by remember(uriKey) { mutableStateOf(false) }
-
-    LaunchedEffect(uriKey, loadMode) {
-        if (started) return@LaunchedEffect
-        when (loadMode) {
-            ScrollLoadMode.HOLD -> {
-                // 极快滚动：常规不发起新解码。但若方向预取已把该图解进内存缓存（已在 everLoaded 集合），
-                // 直接出图——这正是"滚动时直接看到清晰图"的来源（内存直读，极快，不拖慢快滚）。
-                if (isImageEverLoaded(uriKey)) started = true else sawHold = true
-            }
-            ScrollLoadMode.DEFERRED -> {
-                // 中速：若方向预取已把该图解进内存缓存（已在 everLoaded 集合），立即出图（内存直读，无感）。
-                // 否则才做极短驻留（掠过的不加载），到点再加载。
-                if (isImageEverLoaded(uriKey)) {
-                    started = true
-                } else {
-                    delay(DEFERRED_START_DELAY_MS)
-                    started = true
-                }
-            }
-            ScrollLoadMode.LOAD -> {
-                // 停稳/慢速：立即加载；若刚从 HOLD 退出，先按交错延迟错开，铺满时渐次出现
-                if (sawHold && releaseStaggerMs > 0) delay(releaseStaggerMs.toLong())
-                started = true
-            }
-        }
-    }
-
-    if (started || isImageEverLoaded(uriKey)) {
-        val imageSize = remember(columnCount) {
-            SimpleImageEngine.getGridImageSize(columnCount)
-        }
-        PixelArtAsyncImage(
-            model = image.uri,
-            contentDescription = image.name ?: "图片",
-            modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop,
-            targetSize = imageSize,
-            // 小图只读不写磁盘（decode/本地IO本来就快，写盘只是放大I/O）；超大原图才写缓存
-            diskCachePolicy = SimpleImageEngine.gridDiskCachePolicy(image.size),
-            onLoaded = { markImageLoaded(uriKey) }
-        )
-    } else {
-        // 未到加载时机（HOLD 极快滚动 / DEFERRED 驻留中）：铺静态占位底，不发起请求也不留空白。
-        MediaPlaceholder(modifier = Modifier.fillMaxSize(), loading = false)
     }
 }
 
