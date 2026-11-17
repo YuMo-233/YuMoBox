@@ -100,7 +100,9 @@ fun AllMediaScreen(viewModel: MainViewModel, onImageClick: (ImageItem) -> Unit) 
 			// LazyColumn 的 contentPadding：顶部 8dp 决定胶囊起始对齐，底部 8dp 是可继续滚动的真实行程
 			topInsetDp = 8.dp,
 			bottomContentPadDp = 8.dp,
-			rowHeightPx = rowHeightPx
+			rowHeightPx = rowHeightPx,
+			// 用户设置「滚动条常驻」：打开后胶囊不淡出，随时可拖
+			persistent = viewModel.persistentScrollThumb
 			)
 		}
 	}

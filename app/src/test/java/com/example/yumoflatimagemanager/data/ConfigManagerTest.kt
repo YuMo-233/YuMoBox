@@ -64,6 +64,32 @@ class ConfigManagerTest {
     }
 
     @Test
+    fun `滚动条常驻开关随主题配置往返且默认关闭`() {
+        // 默认值：老用户的 theme.json 没有该键，反序列化必须补成 false（不能变成 null/崩溃）
+        assertThat(ThemeConfig().persistentScrollThumb).isFalse()
+
+        ConfigManager.writeThemeConfig(ThemeConfig(persistentScrollThumb = true))
+        ConfigManager.clearCache()
+        assertThat(ConfigManager.readThemeConfig().persistentScrollThumb).isTrue()
+
+        ConfigManager.clearCache()
+        ConfigManager.writeThemeConfig(ThemeConfig(persistentScrollThumb = false))
+        ConfigManager.clearCache()
+        assertThat(ConfigManager.readThemeConfig().persistentScrollThumb).isFalse()
+    }
+
+    @Test
+    fun `老版本主题配置缺少常驻键时按默认关闭读取`() {
+        val file = ConfigManager.getConfigFile("theme.json")
+        file.parentFile?.mkdirs()
+        file.writeText("{\"selectedPresetId\":\"mint_candy\"}")
+        ConfigManager.clearCache()
+        val cfg = ConfigManager.readThemeConfig()
+        assertThat(cfg.selectedPresetId).isEqualTo("mint_candy")
+        assertThat(cfg.persistentScrollThumb).isFalse()
+    }
+
+    @Test
     fun `写入后磁盘文件真实存在`() {
         ConfigManager.writeTagConfig(TagConfig(deletionRecordTtlDays = 7))
         val file = ConfigManager.getConfigFile("tag.json")

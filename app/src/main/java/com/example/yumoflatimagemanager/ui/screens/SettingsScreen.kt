@@ -545,6 +545,33 @@ private fun ThemeSection(viewModel: MainViewModel) {
                 }
             }
         }
+
+        Spacer(modifier = Modifier.height(16.dp))
+        HorizontalDivider()
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // 滚动条常驻：长列表右侧的拖拽快滚胶囊是否一直显示（默认关闭，保持原观感）
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "滚动条常驻",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "长列表右侧的快滚胶囊一直显示，不用等滚动才出现。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = viewModel.persistentScrollThumb,
+                onCheckedChange = { viewModel.changePersistentScrollThumb(it) }
+            )
+        }
     }
 }
 

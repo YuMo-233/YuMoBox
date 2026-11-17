@@ -99,6 +99,8 @@ private val CapsuleCorner = 13.dp
  * @param settleToFraction 松手时的"惯性收尾"命令（fraction∈[0,1]）。宿主应实现为 Lazy 的
  *                        animateScrollToItem —— 走 Compose 滚动协作区，用户一旦开始普通滚动会
  *                       自动打断该动画并接管，避免"胶囊补位动画与手指普通滚动抢 LazyState"造成闪烁。
+ * @param persistent 用户设置「滚动条常驻」：true 时胶囊进页面即显示、停止滚动不淡出。外观与尺寸
+ *                   仍保持正式版（不放大、不加调试用无障碍描述）。默认 false 保持原观感。
  */
 @Composable
 fun DragScrollThumb(
@@ -113,12 +115,15 @@ fun DragScrollThumb(
     rowHeightPx: Float = 200f,
     fadeDelayMs: Long = 2500L,
     scrollToFraction: ((Float) -> Unit)? = null,
-    settleToFraction: ((Float) -> Unit)? = null
+    settleToFraction: ((Float) -> Unit)? = null,
+    persistent: Boolean = false
 ) {
     if (totalRows <= 1 || rowHeightPx <= 0f) return
 
     // debug 构建下的 AI 调试优化：胶囊常驻不淡出且整体加大，提高 AI「截图→看坐标→点击/拖动」的命中容错
     val debugMode = DebugEnv.isDebug
+    // 常驻只影响"是否淡出"，不改变尺寸；debug 同时放大便于 AI 命中
+    val alwaysVisible = debugMode || persistent
     val capsuleWidth = if (debugMode) 36.dp else 26.dp
     val capsuleHeight = if (debugMode) 80.dp else 60.dp
     // 胶囊圆角 = 半宽（26/2）→ 真正的胶囊形；这是组件固有形状，不是布局圆角档位
@@ -135,8 +140,8 @@ fun DragScrollThumb(
     val scope = rememberCoroutineScope()
 
     var containerHeightPx by remember { mutableStateOf(0) }
-    // debug 下初始即可见（常驻）；release 保持旧行为：滚动才出现、静止后淡出
-    var thumbVisible by remember { mutableStateOf(debugMode) }
+    // 常驻（debug 或用户设置）下初始即可见；否则保持旧行为：滚动才出现、静止后淡出
+    var thumbVisible by remember { mutableStateOf(alwaysVisible) }
     var dragging by remember { mutableStateOf(false) }
     // 松手收尾动画进行中：期间拇指锁定在手指目标处，不被 snapshot 拉回（内容尚在追赶）
     var settling by remember { mutableStateOf(false) }
@@ -202,8 +207,8 @@ fun DragScrollThumb(
     }
 
     fun scheduleFadeOut() {
-        // debug 下常驻不淡出：AI 靠截图定位，会消失的控件每次截图状态都不同，无法可靠命中
-        if (debugMode) return
+        // 常驻不淡出（用户设置或 debug）：会消失的控件每次截图状态都不同，无法可靠命中
+        if (alwaysVisible) return
         hideJob?.cancel()
         if (!dragging) {
             hideJob = scope.launch {
@@ -230,6 +235,20 @@ fun DragScrollThumb(
                     }
                 }
             }
+        }
+    }
+
+    // 用户切换「滚动条常驻」开关即时生效（无需重启/重进页面）：
+    // 打开 → 立即显示并落位；关闭 → 立即淡出（若正在拖动则等松手后再由 dragging 分支收尾）。
+    LaunchedEffect(alwaysVisible) {
+        if (alwaysVisible) {
+            if (thumbPixel.isNaN()) {
+                val target = currentPixel()
+                if (!target.isNaN()) thumbPixel = target
+            }
+            thumbVisible = true
+        } else if (!dragging) {
+            thumbVisible = false
         }
     }
 

@@ -122,6 +122,20 @@ class MainViewModel private constructor(
         config.selectedPresetId = presetId
         ConfigManager.writeThemeConfig(config)
     }
+
+    // 滚动条常驻：长列表右侧的拖拽快滚胶囊是否一直显示（不淡出）。
+    // 存在 theme.json 里，随云同步跨设备一致；Compose 侧读它即时生效，无需重启。
+    var persistentScrollThumb by mutableStateOf(
+        ConfigManager.readThemeConfig().persistentScrollThumb
+    )
+        private set
+
+    fun changePersistentScrollThumb(enabled: Boolean) {
+        persistentScrollThumb = enabled
+        val config = ConfigManager.readThemeConfig()
+        config.persistentScrollThumb = enabled
+        ConfigManager.writeThemeConfig(config)
+    }
     
     // 媒体操作状态管理器（管理删除/移动/复制/水印的 UI 状态）
     val mediaOpState = com.example.yumoflatimagemanager.ui.MediaOperationStateManager()

@@ -320,7 +320,9 @@ fun AlbumDetailScreen(
                                 // 底部一行 rowH = 网格 contentPadding.bottom(extraBottomScroll) 的真实额外滚程
                                 topInsetDp = with(density) { topBarHeightPx.toDp() },
                                 bottomContentPadDp = with(density) { rowH.toDp() },
-                                rowHeightPx = rowH
+                                rowHeightPx = rowH,
+                                // 用户设置「滚动条常驻」：打开后胶囊不淡出，随时可拖
+                                persistent = viewModel.persistentScrollThumb
                             )
                         }
                     }

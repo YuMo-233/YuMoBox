@@ -28,6 +28,7 @@ screenshot*
 # 临时/产物（不入库，本地保留）
 build_error.txt
 err.log
+.tmp_scratch/
 docs/debug_shots/
 docs/architecture-review.html
 *.tmp

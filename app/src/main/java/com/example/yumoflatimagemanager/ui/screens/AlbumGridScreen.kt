@@ -329,7 +329,9 @@ fun AlbumGridScreen(
                     modifier = Modifier.fillMaxSize(),
                     rowHeightPx = rowH,
                     // 胶囊初始位置对齐网格首行（含顶部占位）
-                    topInsetDp = topContentPadding
+                    topInsetDp = topContentPadding,
+                    // 用户设置「滚动条常驻」：打开后胶囊不淡出，随时可拖
+                    persistent = viewModel.persistentScrollThumb
                 )
             }
         }
