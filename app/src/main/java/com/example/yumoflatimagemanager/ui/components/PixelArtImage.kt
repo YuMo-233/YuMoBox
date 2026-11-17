@@ -274,7 +274,17 @@ fun PixelArtAsyncImage(
     onLoaded: (() -> Unit)? = null,
     // 磁盘缓存策略：默认 ENABLED（保持全量读写，兼容老调用方）；
     // 网格小图可传 READ_ONLY（不写磁盘，只读已有缓存），避免本地小图重复写盘放大 I/O
-    diskCachePolicy: CachePolicy = CachePolicy.ENABLED
+    diskCachePolicy: CachePolicy = CachePolicy.ENABLED,
+    /**
+     * 是否允许**发起新的解码**（默认允许）。
+     *
+     * 极速滚动（HOLD 档）时网格传 false：已解码的图（同步缓存命中）照常首帧直出，
+     * 但**不再为没缓存的格子发起 Coil 解码 / 系统缩略图读取**。原因见 ADR 0047：
+     * 极速滚过时一帧要进出几十格，每格都排一次解码会让 UI 线程与解码线程互相抢，
+     * 帧时间被拉长 → 卡顿。滚动停稳（LOAD）后自动恢复 true，正常出图，不影响观感。
+     * 这不是"跳过加载"——只是把加载推迟到停稳后，画质与最终结果完全一致。
+     */
+    allowNewDecode: Boolean = true
 ) {
     val context = LocalContext.current
     // **同步首帧**：组合期先查已解码缓存（命中即首帧出图，不闪）；未命中才 null → 走异步+占位。
@@ -299,7 +309,7 @@ fun PixelArtAsyncImage(
         mutableStateOf(if (bitmap == null && placeholderBitmap != null) 0f else 1f)
     }
 
-    LaunchedEffect(model, targetSize) {
+    LaunchedEffect(model, targetSize, allowNewDecode) {
         // 同步缓存已命中（首帧已出图）：无需再解码，只补发一次 onLoaded 后返回。
         if (bitmap != null) {
             if (!loaded) {
@@ -308,6 +318,10 @@ fun PixelArtAsyncImage(
             }
             return@LaunchedEffect
         }
+
+        // 极速滚动档（allowNewDecode=false）：不发起新解码，留在低清/占位，等停稳后本 effect
+        // 因 allowNewDecode 变 true 而重启，届时再正常解码出清晰图。见 ADR 0047。
+        if (!allowNewDecode) return@LaunchedEffect
 
         // 先读源图真实短边：若 16×16 像素画被放大解码到格尺寸(338)，解码短边越过阈值会被
         // 误判成普通照片；以源图尺寸判定则无论解码目标多大都能正确识别像素画。
@@ -366,8 +380,10 @@ fun PixelArtAsyncImage(
     // 才用系统 ContentResolver.loadThumbnail 在 IO 线程取一张低清小图垫底，清晰图到位后淡入替换。
     // 刻意延迟 LOW_RES_PLACEHOLDER_DELAY_MS 再取：缓存命中的图清晰图会先到，直接跳过低清（不双份解码）。
     // 这是 ADR 0001 回退教训的反面：低清只在慢路径、且全程 IO 线程，绝不在主线程同步读盘。
-    LaunchedEffect(model, targetSize) {
+    LaunchedEffect(model, targetSize, allowNewDecode) {
         if (!canLoadSystemThumbnail(model, targetSize)) return@LaunchedEffect
+        // 极速滚动档：不读系统缩略图（同样是解压+取图，会与 UI 线程抢），停稳后再补。
+        if (!allowNewDecode) return@LaunchedEffect
         if (bitmap != null) return@LaunchedEffect       // 清晰图已在（同步缓存命中）→ 无需低清
         if (placeholderBitmap != null) return@LaunchedEffect // 低清已由缓存提供（预取/回看）→ 无需再取
         delay(LOW_RES_PLACEHOLDER_DELAY_MS)

@@ -54,6 +54,12 @@ object ScrollPerformanceManager {
     private const val ROWS_PER_SEC_LOAD_MAX = 3.5f   // 低于它视为慢速浏览 → LOAD
     private const val ROWS_PER_SEC_HOLD_MIN = 14f    // 高于它视为极快滚动 → HOLD
 
+    // **瞬时极速直入 HOLD**：单次位移折算速度超过它，不等 EMA 平滑就立即进 HOLD。
+    // 为什么需要：EMA 平滑系数 0.45，极速拖拽头几帧仍在 LOAD 档 → 那几帧照常发起大量解码，
+    // 造成"刚拖瞬间卡一下"（真机实测偶发 95th 97ms 尖刺、Slow UI thread 集中在前段）。
+    // 取 HOLD 阈值的 2 倍：只有真正极速位移才直入，正常慢滚不会误判。
+    private const val ROWS_PER_SEC_INSTANT_HOLD = ROWS_PER_SEC_HOLD_MIN * 2f
+
     // 减速预判：明显减速（加速度低于该值，单位 行/秒²）且速度已 <= 该值时，
     // 提前放行 LOAD，让将停区域先出图（错峰、更丝滑）
     private const val ROWS_PER_SEC_EARLY_RELEASE_MAX = 6f
@@ -122,13 +128,19 @@ object ScrollPerformanceManager {
                     lastEventMs = nowMs
                     lastMoveMs.longValue = nowMs
 
-                    val newMode = nextMode(
-                        velocity = emaRowsPerSec,
-                        accel = emaAccel,
-                        current = mode.value,
-                        settleCountRef = { settleCount = it },
-                        currentSettleCount = settleCount
-                    )
+                    // 瞬时极速：不等 EMA 平滑，直接进 HOLD（避免极速拖拽头几帧仍狂解码造成尖刺）。
+                    val newMode = if (instRowsPerSec > ROWS_PER_SEC_INSTANT_HOLD) {
+                        settleCount = 0
+                        ScrollLoadMode.HOLD
+                    } else {
+                        nextMode(
+                            velocity = emaRowsPerSec,
+                            accel = emaAccel,
+                            current = mode.value,
+                            settleCountRef = { settleCount = it },
+                            currentSettleCount = settleCount
+                        )
+                    }
                     if (newMode != mode.value) mode.value = newMode
                 }
                 // 无位移帧不处理（胶囊短促间隙等），交给看门狗按静止时长判定

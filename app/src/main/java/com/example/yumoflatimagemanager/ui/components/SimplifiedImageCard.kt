@@ -224,13 +224,25 @@ fun SimplifiedImageCard(
             }
         }
     
-    // 选中状态的动画效果 - 保持原有动画
+    // 选中状态的动画效果 - 保持原有动画。
+    // **极速滚动档(HOLD)改用 snap（瞬时）规格**：一屏几十格各自持有 animateFloatAsState，
+    // 滚动时每帧都要对所有格子求值动画，是 UI 线程主要开销之一（实测 Slow UI thread）。
+    // HOLD 期间格子高速掠过、不可能被选中/按下，瞬时取值观感无差别。
+    // 注意：不能在此分支式调用（会改变 Composable 调用结构、导致状态错乱），
+    // 只切换 animationSpec。
+    val selAnimSpec = if (interactive) {
+        androidx.compose.animation.core.spring<Float>()
+    } else {
+        androidx.compose.animation.core.snap<Float>()
+    }
     val animatedAlpha by animateFloatAsState(
-        targetValue = if (isSelected) 0.25f else 0f, 
+        targetValue = if (isSelected) 0.25f else 0f,
+        animationSpec = selAnimSpec,
         label = "selAlpha"
     )
     val animatedScale by animateFloatAsState(
-        targetValue = if (isSelected) 0.96f else 1f, 
+        targetValue = if (isSelected) 0.96f else 1f,
+        animationSpec = selAnimSpec,
         label = "selScale"
     )
 
@@ -271,7 +283,9 @@ fun SimplifiedImageCard(
             // 图片处理 - 使用简化的加载逻辑
             ImageContent(
                 image = image,
-                columnCount = columnCount
+                columnCount = columnCount,
+                // 极速滚动档不发起新解码（已缓存的图照常直出）；停稳后自动恢复。
+                allowNewDecode = interactive
             )
         }
         
@@ -478,7 +492,8 @@ fun SimplifiedImageCard(
 @Composable
 private fun ImageContent(
     image: ImageItem,
-    columnCount: Int
+    columnCount: Int,
+    allowNewDecode: Boolean = true
 ) {
     val uriKey = image.uri.toString()
 
@@ -504,7 +519,9 @@ private fun ImageContent(
             targetSize = imageSize,
             // 小图只读不写磁盘（decode/本地IO本来就快，写盘只是放大I/O）；超大原图才写缓存
             diskCachePolicy = SimpleImageEngine.gridDiskCachePolicy(image.size),
-            onLoaded = { markImageLoaded(uriKey) }
+            onLoaded = { markImageLoaded(uriKey) },
+            // 极速滚动档不发起新解码；已缓存(同步缓存命中)的图仍首帧直出。
+            allowNewDecode = allowNewDecode
         )
     }
 }
