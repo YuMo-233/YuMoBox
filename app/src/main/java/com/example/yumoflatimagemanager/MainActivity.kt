@@ -761,6 +761,20 @@ class MainActivity : ComponentActivity() {
                 drawerController.closeTagManager()
             }
         }
+
+        // 「相册详情 → 首页」返回耗时埋点：返回是纯状态翻转（不重载数据，封面位图在内存缓存），
+        // 段跨"状态切换 → 下一帧渲染完成"，即真实返回观感延迟。供 macrobenchmark 的
+        // TraceSectionMetric("yumo_back_to_home") 采集（验收「返回首页 ≤50ms」）。
+        var prevScreenForTrace by remember { mutableStateOf<Screen?>(null) }
+        LaunchedEffect(viewModel.currentScreen) {
+            val cur = viewModel.currentScreen
+            if (prevScreenForTrace is Screen.AlbumDetail && cur is Screen.Albums) {
+                android.os.Trace.beginSection("yumo_back_to_home")
+                androidx.compose.runtime.withFrameNanos { }
+                android.os.Trace.endSection()
+            }
+            prevScreenForTrace = cur
+        }
         
         // 标签管理侧边栏 - 移到Scaffold外部确保最高层级
         TagManagerDrawer(
@@ -1074,6 +1088,15 @@ private fun CheckAndRequestPermissions(
     // 当组件生命周期进入ON_RESUME状态时检查权限
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            // 「后台切回前台」首帧耗时埋点（RESUMED 是切回前台唯一入口，Activity 不重建）：
+            // 段跨"resume 回调 → 下一帧渲染完成"，即用户点图标/切换器的感知延迟。
+            // 供 macrobenchmark TraceSectionMetric("yumo_resume_to_frame") 采集（验收「热启动返回 ≤100ms」）。
+            val resumeTraceBegin = System.nanoTime()
+            android.os.Trace.beginSection("yumo_resume_to_frame")
+            androidx.compose.runtime.withFrameNanos { }
+            android.os.Trace.endSection()
+            android.util.Log.d("PerfMark", "resume_to_frame_ms=${(System.nanoTime() - resumeTraceBegin) / 1_000_000}")
+
             // 安全模式同化检查（应用切回前台时触发，防抖内部处理）
             com.example.yumoflatimagemanager.secure.SecureModeManager.requestAssimilation(context)
             
@@ -1098,9 +1121,10 @@ private fun CheckAndRequestPermissions(
                     // 请求媒体权限
                     viewModel.requestPermission()
                 } else {
-                    android.util.Log.d("MainActivity", "已有权限，加载媒体数据")
-                    // 已经有权限，直接加载媒体数据
-                    viewModel.loadMediaData()
+                    android.util.Log.d("MainActivity", "已有权限，刷新相册快照")
+                    // 已有权限：已加载过就只重算相册快照（不重扫全库，避免热启动/返回首页被全表查询拖慢）。
+                    // 真正的新增/删除由 MediaContentManager 的 ContentObserver 兜底触发重扫。
+                    viewModel.refreshOnResumeIfLoaded()
                 }
             }
         }

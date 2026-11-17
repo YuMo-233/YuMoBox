@@ -44,12 +44,12 @@ class MemoryBenchmark {
         device.waitForIdle()
 
         val cx = device.displayWidth / 2
-        val top = (device.displayHeight * 0.20f).toInt()
-        val bottom = (device.displayHeight * 0.80f).toInt()
-        // 来回滚 20 轮，尽量让大量不同图片进出内存缓存，逼近峰值
-        repeat(20) {
-            device.swipe(cx, bottom, cx, top, 6)
-            device.swipe(cx, top, cx, bottom, 6)
+        val bottom = (device.displayHeight * 0.92f).toInt()
+        val top = (device.displayHeight * 0.08f).toInt()
+        // 快速甩动：每次 swipe 时长压到很短（快 fling），从顶部一路甩到底部，
+        // 目标 ~3s 内滑完整个相册（1000+ 张）。反复 swipe 到末尾只是不再滚动，不报错。
+        repeat(150) {
+            device.swipe(cx, bottom, cx, top, 10)
         }
         device.waitForIdle()
     }

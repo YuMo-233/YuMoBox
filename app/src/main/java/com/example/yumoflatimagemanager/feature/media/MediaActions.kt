@@ -17,6 +17,12 @@ interface MediaActions {
     /** 权限变更后重新加载媒体（等价于 refreshMedia，语义更明确） */
     fun loadMediaData()
 
+    /**
+     * 回到前台（RESUMED）时的刷新：已加载过则只重算相册快照、不重扫全库。
+     * 避免"每次回前台都全量查 MediaStore"拖慢热启动/返回首页（MediaStore 变化有 Observer 兜底）。
+     */
+    fun refreshOnResumeIfLoaded()
+
     /** 手动刷新随机排序（同步全局随机配置到当前相册后重排） */
     fun triggerRandomRefresh()
 

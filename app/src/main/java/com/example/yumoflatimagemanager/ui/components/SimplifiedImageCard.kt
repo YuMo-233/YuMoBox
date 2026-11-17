@@ -73,8 +73,9 @@ import com.example.yumoflatimagemanager.utils.VibrationHelper
 import com.example.yumoflatimagemanager.ui.performance.ScrollLoadMode
 
 // 中速档(DEFERRED)：未加载过的图须驻留屏上这么久才真正发起加载（掠过的不发请求，稍作停留的缓缓出图）
-// 取较短值：既拦住掠过的格子，又让稍慢一点的滚动出图更及时，减少"大片空白"的观感
-private const val DEFERRED_START_DELAY_MS = 45L
+// 取很短值：方向预取已覆盖大多数滚入的图（命中即秒显、不走这里）；真正漏网的才需要这层兜底，
+// 越短越不容易让"慢速滚动底部那行"露出加载感。
+private const val DEFERRED_START_DELAY_MS = 16L
 
 // 从极快档(HOLD)恢复 LOAD 时的交错铺满参数：格子按(窗口内序号×步长)延迟启动，避免整屏同时弹出
 private const val HOLD_RELEASE_WINDOW = 32
@@ -523,9 +524,14 @@ private fun ImageContent(
                 if (isImageEverLoaded(uriKey)) started = true else sawHold = true
             }
             ScrollLoadMode.DEFERRED -> {
-                // 中速：先给极短驻留，让方向预取/已入缓存的图先命中；命中则立即出图，否则到点再加载。
-                delay(DEFERRED_START_DELAY_MS)
-                started = true
+                // 中速：若方向预取已把该图解进内存缓存（已在 everLoaded 集合），立即出图（内存直读，无感）。
+                // 否则才做极短驻留（掠过的不加载），到点再加载。
+                if (isImageEverLoaded(uriKey)) {
+                    started = true
+                } else {
+                    delay(DEFERRED_START_DELAY_MS)
+                    started = true
+                }
             }
             ScrollLoadMode.LOAD -> {
                 // 停稳/慢速：立即加载；若刚从 HOLD 退出，先按交错延迟错开，铺满时渐次出现

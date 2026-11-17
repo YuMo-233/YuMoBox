@@ -599,8 +599,8 @@ private const val PREFETCH_MIN_BYTES = 1L * 1024 * 1024
 
 // 滚动方向内存预取：每次滚动位移后，把"前进方向 1 屏 + 回看 0.5 屏"的缩略图预解进内存缓存。
 // 回合上限用于在极快甩动时保护解码队列——超了就不再追加，等下一次滚动事件重启。
-private const val DIR_PREFETCH_SCREENS_AHEAD = 1
-private const val DIR_PREFETCH_SCREENS_BEHIND = 1
+private const val DIR_PREFETCH_SCREENS_AHEAD = 2
+private const val DIR_PREFETCH_SCREENS_BEHIND = 2
 private const val DIR_PREFETCH_MAX_PER_TICK = 24
 
 /**
@@ -623,13 +623,16 @@ private fun AlbumGridDirectionalMemoryPreloader(
     columnCount: Int,
     context: Context
 ) {
-    // 在途预取请求：新方向/列表变化时取消旧的，避免堆积
+    // 在途预取请求：**滚动过程中不取消**（关键！每行都取消会让"即将看到的那几行"永远预取不完，
+    // 底部持续露占位）。改为按 uri 去重：本轮已请求/已加载过的跳过，避免重复。仅在离开页面时统一取消。
     val inflight = remember { mutableListOf<Disposable>() }
+    val requested = remember { mutableSetOf<String>() } // 本组合生命周期内已发起过预取的 uri
     val size = remember(columnCount) { SimpleImageEngine.getGridImageSize(columnCount) }
 
     LaunchedEffect(gridState, images, size) {
         if (images.isEmpty()) return@LaunchedEffect
-        val perScreen = columnCount.coerceAtLeast(1) * 4 // 一屏约 4 行
+        val perRow = columnCount.coerceAtLeast(1)
+        val perScreen = perRow * 4 // 一屏约 4 行
         var lastFirst = gridState.firstVisibleItemIndex
 
         snapshotFlow { gridState.firstVisibleItemIndex }
@@ -651,10 +654,8 @@ private fun AlbumGridDirectionalMemoryPreloader(
                     behindRange = (lastVis + 1)..(lastVis + perScreen * DIR_PREFETCH_SCREENS_BEHIND)
                 }
 
-                // 取消上一轮的旧请求（避免方向反转后还往反方向解）
-                inflight.forEach { it.dispose() }
-                inflight.clear()
-
+                // 不 dispose 旧请求（旧请求对应刚掠过/即将掠过的行，取消它们只会让底部更晚出图）。
+                // 已完成的 Disposable 留在列表无害；数量由 perScreen*2+behind 有界，且 requested 去重防重复。
                 var budget = DIR_PREFETCH_MAX_PER_TICK
                 // 先预取前进方向、再回看方向
                 for (i in (aheadRange + behindRange)) {
@@ -662,6 +663,7 @@ private fun AlbumGridDirectionalMemoryPreloader(
                     val image = images.getOrNull(i) ?: continue
                     if (image.isVideo) continue // 视频缩略图走抽帧，较重回内存缓存收益低，跳过
                     val uriKey = image.uri.toString()
+                    if (!requested.add(uriKey)) continue // 本组合内已请求过，跳过（含已加载）
                     val request = ImageRequest.Builder(context)
                         .data(image.uri)
                         .size(size)
@@ -681,7 +683,7 @@ private fun AlbumGridDirectionalMemoryPreloader(
     }
 
     DisposableEffect(Unit) {
-        onDispose { inflight.forEach { it.dispose() }; inflight.clear() }
+        onDispose { inflight.forEach { it.dispose() }; inflight.clear(); requested.clear() }
     }
 }
 

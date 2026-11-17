@@ -41,11 +41,11 @@ class ScrollBenchmark {
 
         // 快速上下滑动，制造连续出图压力
         val cx = device.displayWidth / 2
-        val top = (device.displayHeight * 0.20f).toInt()
-        val bottom = (device.displayHeight * 0.80f).toInt()
-        repeat(15) {
-            device.swipe(cx, bottom, cx, top, 6)
-            device.swipe(cx, top, cx, bottom, 6)
+        val bottom = (device.displayHeight * 0.92f).toInt()
+        val top = (device.displayHeight * 0.08f).toInt()
+        // 快速甩动从头滑到尾（~3s 走完整个网格），测快速滑动时新图进场的真实帧时长。
+        repeat(150) {
+            device.swipe(cx, bottom, cx, top, 10)
         }
         device.waitForIdle()
     }

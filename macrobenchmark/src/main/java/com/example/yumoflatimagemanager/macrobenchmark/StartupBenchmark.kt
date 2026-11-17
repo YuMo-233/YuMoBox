@@ -48,6 +48,26 @@ class StartupBenchmark {
         waitForFirstScreenCovers()
     }
 
+    /**
+     * 后台→前台（Activity 不重建的 resume）首帧耗时：验收「热启动返回首页 ≤100ms」的真实路径。
+     * 用 Trace 段 `yumo_resume_to_frame`（CheckAndRequestPermissions 的 RESUMED 入口埋点）。
+     */
+    @OptIn(ExperimentalMetricApi::class)
+    @Test
+    fun resumeFromBackground() = rule.measureRepeated(
+        packageName = Targets.PACKAGE,
+        metrics = listOf(TraceSectionMetric("yumo_resume_to_frame", TraceSectionMetric.Mode.First)),
+        iterations = 5,
+        startupMode = StartupMode.WARM,
+        compilationMode = androidx.benchmark.macro.CompilationMode.DEFAULT,
+        setupBlock = { primeHomeSnapshot() },
+    ) {
+        pressHome()
+        device.waitForIdle()
+        startActivityAndWait()
+        device.waitForIdle()
+    }
+
     /** 热启动 / 后台回前台（对应「从后台切回首页」）。 */
     @Test
     fun warmStartup() = rule.measureRepeated(

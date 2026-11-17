@@ -86,6 +86,27 @@ class MediaActionsImpl(
         refreshMedia()
     }
 
+    /**
+     * 回前台（RESUMED）时的轻量刷新：**已初始化过就只重算相册快照，不重扫全库**。
+     *
+     * 为什么：原先 RESUMED 每次都 `loadMediaData()` → `loadAllMedia()` 全量查 MediaStore，
+     * 热启动/从相册返回首页都被这次冗余全表扫描拖慢（实测热启动 700ms 级）。
+     * 而 MediaStore 的增删改本就有 [MediaContentManager] 内的 ContentObserver 兜底触发重扫，
+     * 权限授予/调试等确需全量的路径仍走 [loadMediaData]。这里只把内存里的现有媒体重排成相册（便宜）。
+     */
+    override fun refreshOnResumeIfLoaded() {
+        if (!media.isInitialized()) {
+            // 首次（还没扫过）→ 必须全量
+            refreshMedia()
+            return
+        }
+        scope.launch {
+            withContext(Dispatchers.Main) {
+                onLoadAlbumData()
+            }
+        }
+    }
+
     override fun triggerRandomRefresh() {
         com.example.yumoflatimagemanager.media.MediaManager.triggerManualRefresh()
         selectedAlbumProvider()?.let { album ->
