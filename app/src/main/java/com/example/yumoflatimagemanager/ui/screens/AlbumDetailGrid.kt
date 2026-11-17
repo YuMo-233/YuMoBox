@@ -25,7 +25,6 @@ import com.example.yumoflatimagemanager.ui.theme.StatusColors
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.ui.components.SimplifiedImageCard
 import com.example.yumoflatimagemanager.ui.components.gridReleaseStaggerMs
-import com.example.yumoflatimagemanager.ui.components.markImageLoaded
 import com.example.yumoflatimagemanager.ui.selection.*
 import com.example.yumoflatimagemanager.ui.selection.detectSlideSelection
 import kotlinx.coroutines.launch
@@ -49,7 +48,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import androidx.compose.runtime.snapshotFlow
 import com.example.yumoflatimagemanager.media.SimpleImageEngine
 import com.example.yumoflatimagemanager.ui.performance.ScrollLoadMode
 import com.example.yumoflatimagemanager.ui.performance.ScrollPerformanceManager
@@ -119,14 +117,10 @@ fun AlbumDetailGrid(
         spanCount = gridColumnCount
     )
 
-    // 滚动时按方向把前方 1 屏缩略图预解进**内存缓存**：滚入时直接命中出图，消除"滚动即占位再出图"的加载感。
-    // 与下面"停稳写磁盘"的预取器互补——这个是滚动过程中保流畅出图，那个是停稳后铺磁盘缓存。
-    AlbumGridDirectionalMemoryPreloader(
-        gridState = lazyGridState,
-        images = images,
-        columnCount = gridColumnCount,
-        context = context
-    )
+    // 【已移除方向预取器】曾在滚动时按方向 enqueue 预取进内存缓存，但 Coil 2.5 的 enqueue 没有请求
+    // 优先级：每滚一次发 24 个、快滑数千个，占满解码线程池把可见格子自己的加载饿死 → 永久占位。
+    // 结论：在 Coil 2.5 上无法安全做"低优先级预取"，已删除（详见 ADR 0046 的取舍）。
+    // 现在靠：格子自加载（DEFERRED 16ms）+ 下面"停稳写磁盘"预取 + 25% 内存缓存。
 
     // 静止/慢速时用闲置算力把可视区外上下各 1 屏预取进磁盘缓存：滚到/滚回时避免重新全量解码大原图。
     // 先让首屏、不占内存缓存、滚动即取消——详情见 AlbumGridClearImagePreloader 注释。
@@ -596,96 +590,6 @@ private const val PREFETCH_SETTLE_DELAY_MS = 600L // 停稳后先让首屏格子
 // 预取最低源文件大小：≥1MB 的照片才预解成磁盘缩略图（此前是 ≥5MB，只覆盖超大图）。
 // 普通小图 decode 本来就快，但停稳时预取成磁盘缓存对滚入仍有益；提升过多会放大磁盘 I/O。
 private const val PREFETCH_MIN_BYTES = 1L * 1024 * 1024
-
-// 滚动方向内存预取：每次滚动位移后，把"前进方向 1 屏 + 回看 0.5 屏"的缩略图预解进内存缓存。
-// 回合上限用于在极快甩动时保护解码队列——超了就不再追加，等下一次滚动事件重启。
-private const val DIR_PREFETCH_SCREENS_AHEAD = 2
-private const val DIR_PREFETCH_SCREENS_BEHIND = 2
-private const val DIR_PREFETCH_MAX_PER_TICK = 24
-
-/**
- * 滚动方向感知的**内存预取器**（区别于下面的写磁盘预取器）。
- *
- * 目的：解决"滚动时新出现的格子先占位、再出图"的加载感。做法是滚动过程中把前进方向约 1 屏、
- * 回看方向约 1 屏的缩略图**预解进 Coil 内存缓存**（请求参数与格子 PixelArtAsyncImage 完全一致：
- * uri + size + Precision.INEXACT + allowHardware + 同 diskCachePolicy），缓存 key 相同 → 格子滚入时
- * 直接命中，**立即出图、无占位闪烁**。
- *
- * 与写磁盘预取器的分工：本器在**滚动中**跑（保流畅出图，写内存）；另一个在**停稳后**跑（写磁盘保跨会话）。
- * 内存占用由 Coil MemoryCache（25% 堆，LRU 自动淘汰）兜底，不额外常驻。
- *
- * 只依赖滚动位置（用 firstVisibleItemIndex 变化推断方向），不订阅速度；滚动停下自然不再触发（省电）。
- */
-@Composable
-private fun AlbumGridDirectionalMemoryPreloader(
-    gridState: LazyGridState,
-    images: List<ImageItem>,
-    columnCount: Int,
-    context: Context
-) {
-    // 在途预取请求：**滚动过程中不取消**（关键！每行都取消会让"即将看到的那几行"永远预取不完，
-    // 底部持续露占位）。改为按 uri 去重：本轮已请求/已加载过的跳过，避免重复。仅在离开页面时统一取消。
-    val inflight = remember { mutableListOf<Disposable>() }
-    val requested = remember { mutableSetOf<String>() } // 本组合生命周期内已发起过预取的 uri
-    val size = remember(columnCount) { SimpleImageEngine.getGridImageSize(columnCount) }
-
-    LaunchedEffect(gridState, images, size) {
-        if (images.isEmpty()) return@LaunchedEffect
-        val perRow = columnCount.coerceAtLeast(1)
-        val perScreen = perRow * 4 // 一屏约 4 行
-        var lastFirst = gridState.firstVisibleItemIndex
-
-        snapshotFlow { gridState.firstVisibleItemIndex }
-            .collect { first ->
-                val delta = first - lastFirst
-                lastFirst = first
-                if (delta == 0) return@collect
-                val visible = gridState.layoutInfo.visibleItemsInfo
-                val firstVis = visible.firstOrNull()?.index ?: return@collect
-                val lastVis = visible.lastOrNull()?.index ?: return@collect
-
-                val aheadRange: IntRange
-                val behindRange: IntRange
-                if (delta > 0) { // 向下滚：重点预取下方
-                    aheadRange = (lastVis + 1)..(lastVis + perScreen * DIR_PREFETCH_SCREENS_AHEAD)
-                    behindRange = (firstVis - perScreen * DIR_PREFETCH_SCREENS_BEHIND)..(firstVis - 1)
-                } else { // 向上滚：重点预取上方
-                    aheadRange = (firstVis - perScreen * DIR_PREFETCH_SCREENS_AHEAD)..(firstVis - 1)
-                    behindRange = (lastVis + 1)..(lastVis + perScreen * DIR_PREFETCH_SCREENS_BEHIND)
-                }
-
-                // 不 dispose 旧请求（旧请求对应刚掠过/即将掠过的行，取消它们只会让底部更晚出图）。
-                // 已完成的 Disposable 留在列表无害；数量由 perScreen*2+behind 有界，且 requested 去重防重复。
-                var budget = DIR_PREFETCH_MAX_PER_TICK
-                // 先预取前进方向、再回看方向
-                for (i in (aheadRange + behindRange)) {
-                    if (budget <= 0) break
-                    val image = images.getOrNull(i) ?: continue
-                    if (image.isVideo) continue // 视频缩略图走抽帧，较重回内存缓存收益低，跳过
-                    val uriKey = image.uri.toString()
-                    if (!requested.add(uriKey)) continue // 本组合内已请求过，跳过（含已加载）
-                    val request = ImageRequest.Builder(context)
-                        .data(image.uri)
-                        .size(size)
-                        .precision(coil.size.Precision.INEXACT)
-                        .allowHardware(true)
-                        .diskCachePolicy(SimpleImageEngine.gridDiskCachePolicy(image.size))
-                        // 关键：预取结果写内存缓存（与格子同 key），滚入即命中；ENABLED 保证入内存
-                        .memoryCachePolicy(CachePolicy.ENABLED)
-                        // 预取成后标记"已加载"：格子进入 HOLD/DEFERRED 档时据此直接出图（内存直读），
-                        // 实现"滚动时直接看到清晰图"。回调可能在任意线程，SnapshotStateMap 写入线程安全。
-                        .listener(onSuccess = { _, _ -> markImageLoaded(uriKey) })
-                        .build()
-                    inflight += context.imageLoader.enqueue(request)
-                    budget--
-                }
-            }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose { inflight.forEach { it.dispose() }; inflight.clear(); requested.clear() }
-    }
-}
 
 /**
  * 网格顶部留白：**内容偏移，不是间距档位**。
