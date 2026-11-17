@@ -25,6 +25,8 @@ import com.example.yumoflatimagemanager.ui.theme.StatusColors
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.ui.components.SimplifiedImageCard
 import com.example.yumoflatimagemanager.ui.components.gridReleaseStaggerMs
+import com.example.yumoflatimagemanager.ui.components.preloadLowResThumbnail
+import kotlinx.coroutines.isActive
 import com.example.yumoflatimagemanager.ui.selection.*
 import com.example.yumoflatimagemanager.ui.selection.detectSlideSelection
 import kotlinx.coroutines.launch
@@ -129,6 +131,15 @@ fun AlbumDetailGrid(
         images = images,
         columnCount = gridColumnCount,
         loadMode = scrollLoadMode,
+        context = context
+    )
+
+    // 视口前方一屏的低清缩略图预取：慢速滚动时新行进视口首帧即可画出模糊真图，
+    // 不再闪浅色占位块。走系统 loadThumbnail，不占 Coil 解码线程池（与已删除的方向预取本质不同）。
+    AlbumGridLowResPreloader(
+        gridState = lazyGridState,
+        images = images,
+        columnCount = gridColumnCount,
         context = context
     )
     
@@ -651,6 +662,58 @@ private fun AlbumGridClearImagePreloader(
             prefetchJob?.cancel()
             activeDisposables.forEach { it.dispose() }
             activeDisposables.clear()
+        }
+    }
+}
+
+/**
+ * **低清缩略图预取器**——慢速滚动"滚入即出图"的关键一环。
+ *
+ * 解决什么问题：新一行滚进视口时，清晰图（Coil 解码）与低清图（loadThumbnail）都是异步的，
+ * 首帧两者皆空 → 画 [com.example.yumoflatimagemanager.ui.components.MediaPlaceholder] 浅色块，
+ * 即用户感受到的"白一下"。本预取器在可视区前方约 1 屏提前把低清缩略图读进同步缓存，
+ * 滚入瞬间首帧即可画出模糊真图，随后清晰图淡入（验收允许的"模糊→清晰"）。
+ *
+ * 为什么不会重演"方向预取堵队列"（见上方 AlbumGridClearImagePreloader 旁的历史注释）：
+ * 低清走系统 ContentResolver.loadThumbnail，**完全不占 Coil 的解码线程池**，
+ * 因此不会像 Coil.enqueue（无请求优先级）那样占满线程把可见格子的加载饿死。
+ *
+ * 用量控制：只预取可视区前后各约 1 屏、顺序执行、索引一变即取消（collectLatest），
+ * 因此在快速甩动时每个窗口只会做极少几次读取，不会堆积。
+ */
+@Composable
+private fun AlbumGridLowResPreloader(
+    gridState: LazyGridState,
+    images: List<ImageItem>,
+    columnCount: Int,
+    context: Context
+) {
+    // 与格子加载用同一目标尺寸，保证同步缓存 key 一致（key = "$model|$targetSize"）
+    val targetSize = remember(columnCount) { SimpleImageEngine.getGridImageSize(columnCount) }
+    // 引导索引 = 可视区首/末位置的组合，任一变化都触发重新评估预取窗口
+    val visibleRange by remember(gridState) {
+        derivedStateOf {
+            val info = gridState.layoutInfo.visibleItemsInfo
+            if (info.isEmpty()) null else (info.first().index to info.last().index)
+        }
+    }
+
+    LaunchedEffect(visibleRange, images, targetSize) {
+        val range = visibleRange ?: return@LaunchedEffect
+        val (firstIndex, lastIndex) = range
+        // 前后各扩 1 屏（约 2 行）；可视区自身由格子加载，不重复预取
+        val margin = columnCount * 2
+        val start = (firstIndex - margin).coerceAtLeast(0)
+        val end = (lastIndex + margin + 1).coerceAtMost(images.size)
+        if (start >= end) return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            for (idx in start until end) {
+                if (!isActive) return@withContext
+                if (idx in firstIndex..lastIndex) continue // 可视区交给格子自己
+                val image = images.getOrNull(idx) ?: continue
+                if (image.isVideo) continue // 视频缩略图解码较重，交给格子
+                preloadLowResThumbnail(context, image.uri, targetSize)
+            }
         }
     }
 }

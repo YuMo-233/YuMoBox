@@ -64,6 +64,62 @@ private val stripRegionCache = object : LruCache<String, Bitmap>(12 * 1024 * 102
 // 源图最短边缓存：避免每格/每次封面都重复读文件头。key = model.toString()
 private val sourceShortSideCache = LruCache<String, Int>(512)
 
+/**
+ * **已解码位图的同步缓存**——消除滚动闪白的关键。
+ *
+ * 为什么必须有它：本组件用 `LaunchedEffect` + `withContext(IO)` 异步取图，**首帧永远是占位**，
+ * 哪怕图早已解过、就在 Coil 内存缓存里。慢速滚动每滚出一行，新格子首帧必闪一下占位。
+ * Coil 官方 `AsyncImage` 无此问题，是因为它在**组合期同步**读内存缓存命中即画。
+ *
+ * 这里照同样思路：把解码好的 ImageBitmap 以 (model|targetSize) 为键存进一个按字节计的有界
+ * LRU（约 48 张网格图容量）。组合期 `remember` 初始化时**同步**查这张表，命中则首帧直接画图，
+ * 零闪。未命中才走异步解码（首次进入某区域，此时占位/低清垫底是合理的）。
+ *
+ * 容量取 32MB：网格格约 338px → 单张 RGBA ≈ 0.45MB，约容 70 张（覆盖当前视口 ±1 屏）。
+ */
+private val decodedBitmapCache = object : LruCache<String, ImageBitmap>(32 * 1024 * 1024) {
+    override fun sizeOf(key: String, value: ImageBitmap): Int =
+        value.width * value.height * 4
+}
+
+private fun decodedCacheKey(model: Any?, targetSize: Int?): String = "$model|$targetSize"
+
+/**
+ * **低清缩略图同步缓存**——慢速滚动零闪的第二块拼图。
+ *
+ * 上一块（[decodedBitmapCache]）只救"看过的图"。**首次进入视口的图**首帧仍两手空空：
+ * 清晰图靠 Coil 异步解码、低清图靠 loadThumbnail 异步读取，都要 1~2 帧才回来 → 那一两帧画的是
+ * [MediaPlaceholder] 浅色块，即用户感知的"白一下"。
+ *
+ * 解法：把低清缩略图也缓存起来，并支持**预取前方一屏**。滚入瞬间若该图的低清已就绪，
+ * 首帧直接画出模糊真图（观感：模糊→瞬间清晰，验收允许），彻底消除浅色块空窗。
+ *
+ * 容量 16MB：系统缩略图是小图（约 targetSize²，常 <200KB），可容上百张。
+ */
+private val thumbBitmapCache = object : LruCache<String, ImageBitmap>(16 * 1024 * 1024) {
+    override fun sizeOf(key: String, value: ImageBitmap): Int = value.width * value.height * 4
+}
+
+/**
+ * 预取一张低清缩略图进 [thumbBitmapCache]，供**即将滚入视口**的格子首帧直接命中。
+ *
+ * 与已删除的"方向预取"根本区别：这里走系统 [ContentResolver.loadThumbnail]，
+ * **完全不碰 Coil 解码线程池**，不会像 Coil.enqueue 那样（无优先级）占满线程饿死可见格子。
+ *
+ * 已缓存清晰图/低清图则直接跳过。必须在 IO 线程调用（内部做磁盘读取）。
+ */
+internal fun preloadLowResThumbnail(context: Context, model: Any?, targetSize: Int?) {
+    if (!canLoadSystemThumbnail(model, targetSize)) return
+    val key = decodedCacheKey(model, targetSize)
+    if (decodedBitmapCache.get(key) != null) return // 清晰图已在，无需低清
+    if (thumbBitmapCache.get(key) != null) return   // 低清已缓存
+    val uri = model as Uri
+    val low = runCatching {
+        context.contentResolver.loadThumbnail(uri, android.util.Size(targetSize!!, targetSize!!), null)
+    }.getOrNull() ?: return
+    if (!low.isRecycled) thumbBitmapCache.put(key, low.asImageBitmap())
+}
+
 // 渐进显示（路线 A）：滚入即取系统低清缩略图垫底（延迟 0）。
 // 用 0 而非延迟：快滚时格子只停留几十 ms，任何延迟都会让低清来不及出现、只剩偏白的静态底，
 // 观感就是"白→图"。立刻取系统缩略图（走系统缓存，通常十几 ms）→ 滚入即有真实缩略图，清晰图随后淡入。
@@ -221,17 +277,38 @@ fun PixelArtAsyncImage(
     diskCachePolicy: CachePolicy = CachePolicy.ENABLED
 ) {
     val context = LocalContext.current
-    var bitmap by remember(model, targetSize) { mutableStateOf<ImageBitmap?>(null) }
+    // **同步首帧**：组合期先查已解码缓存（命中即首帧出图，不闪）；未命中才 null → 走异步+占位。
+    // 这是消除"滚动出来先白一下"的关键：此前首帧恒为 null（异步取图），每滚出一行必闪一次。
+    var bitmap by remember(model, targetSize) {
+        mutableStateOf(decodedBitmapCache.get(decodedCacheKey(model, targetSize)))
+    }
     // 源图最短边：像素画判定基准。解码前后都可能触发重组，须作为 state 参与判定的正确性
     var sourceShortSide by remember(model, targetSize) { mutableStateOf<Int?>(null) }
     var loaded by remember(model, targetSize) { mutableStateOf(false) }
-    // 渐进显示：清晰图未到时先垫一张系统低清缩略图（仅慢路径才产生，见下方说明）
-    var placeholderBitmap by remember(model, targetSize) { mutableStateOf<ImageBitmap?>(null) }
+    // 渐进显示：清晰图未到时先垫一张系统低清缩略图（仅慢路径才产生，见下方说明）。
+    // **同步首帧命中**：组合期直接查低清缓存，命中即首帧画模糊真图，不再闪浅色占位。
+    var placeholderBitmap by remember(model, targetSize) {
+        mutableStateOf(
+            if (decodedBitmapCache.get(decodedCacheKey(model, targetSize)) == null)
+                thumbBitmapCache.get(decodedCacheKey(model, targetSize)) else null
+        )
+    }
     // 清晰图淡入透明度：默认 1（直接显示）；仅当此前垫过低清占位时从 0 淡入（crossfade）。
     // 用普通 state 而非 Animatable 的暂停/恢复，避免每格常驻一个可动画对象；见下方 LaunchedEffect。
-    var clearAlpha by remember(model, targetSize) { mutableStateOf(1f) }
+    var clearAlpha by remember(model, targetSize) {
+        mutableStateOf(if (bitmap == null && placeholderBitmap != null) 0f else 1f)
+    }
 
     LaunchedEffect(model, targetSize) {
+        // 同步缓存已命中（首帧已出图）：无需再解码，只补发一次 onLoaded 后返回。
+        if (bitmap != null) {
+            if (!loaded) {
+                loaded = true
+                onLoaded?.invoke()
+            }
+            return@LaunchedEffect
+        }
+
         // 先读源图真实短边：若 16×16 像素画被放大解码到格尺寸(338)，解码短边越过阈值会被
         // 误判成普通照片；以源图尺寸判定则无论解码目标多大都能正确识别像素画。
         val sourceShort = withContext(Dispatchers.IO) {
@@ -274,7 +351,10 @@ fun PixelArtAsyncImage(
 
         val bmp = (longStripBitmap ?: coilBitmap)
         if (bmp != null && !bmp.isRecycled) {
-            bitmap = bmp.asImageBitmap()
+            val imageBitmap = bmp.asImageBitmap()
+            // 存入同步缓存：下次滚回/慢滚出同行时首帧即可命中，不再闪占位。
+            decodedBitmapCache.put(decodedCacheKey(model, targetSize), imageBitmap)
+            bitmap = imageBitmap
             if (!loaded) {
                 loaded = true
                 onLoaded?.invoke()
@@ -288,6 +368,8 @@ fun PixelArtAsyncImage(
     // 这是 ADR 0001 回退教训的反面：低清只在慢路径、且全程 IO 线程，绝不在主线程同步读盘。
     LaunchedEffect(model, targetSize) {
         if (!canLoadSystemThumbnail(model, targetSize)) return@LaunchedEffect
+        if (bitmap != null) return@LaunchedEffect       // 清晰图已在（同步缓存命中）→ 无需低清
+        if (placeholderBitmap != null) return@LaunchedEffect // 低清已由缓存提供（预取/回看）→ 无需再取
         delay(LOW_RES_PLACEHOLDER_DELAY_MS)
         if (bitmap != null) return@LaunchedEffect // 清晰图先到了 → 不需要低清
         val uri = model as Uri
@@ -302,9 +384,14 @@ fun PixelArtAsyncImage(
             }.getOrNull()
         }
         // 只在清晰图仍未到、且 !recycled 时采用；一旦采用，清晰图将从 0 淡入（crossfade）
-        if (low != null && !low.isRecycled && bitmap == null) {
-            clearAlpha = 0f
-            placeholderBitmap = low.asImageBitmap()
+        if (low != null && !low.isRecycled) {
+            val lowImage = low.asImageBitmap()
+            // 回写低清缓存：下次滚回该图时首帧即可命中，不必再等异步
+            thumbBitmapCache.put(decodedCacheKey(model, targetSize), lowImage)
+            if (bitmap == null) {
+                clearAlpha = 0f
+                placeholderBitmap = lowImage
+            }
         }
     }
 
