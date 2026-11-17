@@ -67,9 +67,14 @@ for p in READ_MEDIA_IMAGES READ_MEDIA_VIDEO READ_MEDIA_VISUAL_USER_SELECTED; do 
 | 冷启动 timeToFullDisplayMs | 1264 | 1366 |
 | **开屏→首屏封面 `yumo_snapshot_to_covers`** | 57 | **110**（均 < 200，目标 ≤500 ✓） |
 | 热启动 timeToInitialDisplayMs | 576 | 704（抖动大，单次低至 178） |
+| **后台→前台 resume 首帧** `yumo_resume_to_frame` | 未测（旧逻辑每次全量重扫≈700ms） | **≈67 ms** |
+| **返回首页** `yumo_back_to_home` | 未测 | **≈24 ms** |
 | 内存 HeapSize 峰值 | 32.1 MB | **25.4 MB**（↓） |
 | 内存 RssAnon 峰值 | 118.3 MB | **78.5 MB**（↓，远低于 120% 红线） |
 | 内存 RssFile | 105.2 MB | 105.3 MB（持平） |
+
+> 注：上表的暖启动/内存为**小相册（184 图）**场景。1000+ 图（1084 张）遍历的专项数字见
+> `acceptance-report.md` §3（大相册内存会到 PSS 300MB+，属含位图缓存的正常占用）。
 
 **结论**：内存峰值**不升反降**（远低于"基线×1.2"红线）；「开屏→首屏封面」稳定在百毫秒级，满足 ≤500ms。
 冷启动总时长基本持平（主体是进程启动 + 启动缓存加载，非图片解码，见 §3 说明）。
