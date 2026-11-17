@@ -64,9 +64,11 @@ private val stripRegionCache = object : LruCache<String, Bitmap>(12 * 1024 * 102
 // 源图最短边缓存：避免每格/每次封面都重复读文件头。key = model.toString()
 private val sourceShortSideCache = LruCache<String, Int>(512)
 
-// 渐进显示（路线 A）：清晰图迟迟未到时，延迟这么久才去取系统低清缩略图垫底。
-// 缓存命中的图清晰图会先到（<此值），直接跳过低清，避免"每张图双份解码"（ADR 0001 教训）。
-private const val LOW_RES_PLACEHOLDER_DELAY_MS = 120L
+// 渐进显示（路线 A）：滚入即取系统低清缩略图垫底（延迟 0）。
+// 用 0 而非延迟：快滚时格子只停留几十 ms，任何延迟都会让低清来不及出现、只剩偏白的静态底，
+// 观感就是"白→图"。立刻取系统缩略图（走系统缓存，通常十几 ms）→ 滚入即有真实缩略图，清晰图随后淡入。
+// 代价：缓存命中的图会"低清一闪再清晰"；但低清也是真图（非白底），观感远好于空白。
+private const val LOW_RES_PLACEHOLDER_DELAY_MS = 0L
 // 低清占位 → 清晰图 的交叉淡入时长（验收要求"200ms 内换清晰图"）。
 private const val CLEAR_FADE_MS = 180
 
