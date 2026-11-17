@@ -82,11 +82,13 @@ private const val HOLD_RELEASE_STEP_MS = 6L
 
 // 全局记录"曾成功加载过的图片 URI"（跨格子生命周期，滚回秒显、不闪空白）。
 // 用 SnapshotStateMap：composition 按 key 读取只会订阅该 key，不会整表失效。
+// 方向预取器成功解进内存缓存后也会标记到这里——于是 HOLD/DEFERRED 档的格子若已被预取，
+// 也能立即出图（内存直读），这正是"滚动时直接看到图"的实现基础。
 private val everLoadedImageUris = mutableStateMapOf<String, Boolean>()
 
-private fun isImageEverLoaded(uriKey: String): Boolean = everLoadedImageUris.containsKey(uriKey)
+internal fun isImageEverLoaded(uriKey: String): Boolean = everLoadedImageUris.containsKey(uriKey)
 
-private fun markImageLoaded(uriKey: String) {
+internal fun markImageLoaded(uriKey: String) {
     if (!everLoadedImageUris.containsKey(uriKey)) everLoadedImageUris[uriKey] = true
 }
 
@@ -515,9 +517,13 @@ private fun ImageContent(
     LaunchedEffect(uriKey, loadMode) {
         if (started) return@LaunchedEffect
         when (loadMode) {
-            ScrollLoadMode.HOLD -> sawHold = true // 极快滚动：暂不加载，等档位降下来
+            ScrollLoadMode.HOLD -> {
+                // 极快滚动：常规不发起新解码。但若方向预取已把该图解进内存缓存（已在 everLoaded 集合），
+                // 直接出图——这正是"滚动时直接看到清晰图"的来源（内存直读，极快，不拖慢快滚）。
+                if (isImageEverLoaded(uriKey)) started = true else sawHold = true
+            }
             ScrollLoadMode.DEFERRED -> {
-                // 中速：驻留一小段才加载（掠过的不发请求，稍作停留的缓缓出图）
+                // 中速：先给极短驻留，让方向预取/已入缓存的图先命中；命中则立即出图，否则到点再加载。
                 delay(DEFERRED_START_DELAY_MS)
                 started = true
             }
