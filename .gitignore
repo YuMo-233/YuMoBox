@@ -43,6 +43,9 @@ __pycache__/
 # 可从源码/HEAD 重建，属临时产物不入库。用 --clean 清理）
 /.mutation_worktrees/
 
+# 性能基线对比 worktree（脚本/手工建的持久 git worktree，指到优化前提交）
+/.baseline_wt/
+
 # Claude Code 本地态：settings.json + hooks/ 入库共享；以下为本地/临时，不入库
 .claude/worktrees/
 .claude/settings.local.json
