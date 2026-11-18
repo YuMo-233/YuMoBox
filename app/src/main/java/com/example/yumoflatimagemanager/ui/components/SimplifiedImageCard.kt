@@ -301,7 +301,8 @@ fun SimplifiedImageCard(
                 image = image,
                 columnCount = columnCount,
                 // 极速滚动档不发起新解码（已缓存的图照常直出）；停稳后自动恢复。
-                allowNewDecode = interactive
+                allowNewDecode = interactive,
+                decodeMode = loadMode
             )
         }
         
@@ -544,7 +545,8 @@ private val HoldCellColor = Color(0xFFE7E0EC)
 private fun ImageContent(
     image: ImageItem,
     columnCount: Int,
-    allowNewDecode: Boolean = true
+    allowNewDecode: Boolean = true,
+    decodeMode: ScrollLoadMode = ScrollLoadMode.LOAD
 ) {
     val uriKey = image.uri.toString()
 
@@ -572,7 +574,9 @@ private fun ImageContent(
             diskCachePolicy = SimpleImageEngine.gridDiskCachePolicy(image.size),
             onLoaded = { markImageLoaded(uriKey) },
             // 极速滚动档不发起新解码；已缓存(同步缓存命中)的图仍首帧直出。
-            allowNewDecode = allowNewDecode
+            allowNewDecode = allowNewDecode,
+            // 解码并发配额：中/极速档只放 1 路，停稳回落时防止十几格同时解抢占帧时间。
+            decodeMode = decodeMode
         )
     }
 }

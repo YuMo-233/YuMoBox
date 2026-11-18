@@ -5,6 +5,7 @@ import android.util.Log
 import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
 import com.example.yumoflatimagemanager.media.MediaContentManager
+import com.example.yumoflatimagemanager.media.SizeTierTable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -48,6 +49,10 @@ class StartupCoordinator(
 
         // 初始化启动缓存管理器
         StartupCacheManager.initialize(context)
+
+        // 尺寸档位表（性能规范 §5.7）：必须早于任何解码调用，且只算一次。
+        // 放在同步段最前面——后续网格列数计算、封面加载、预取任务全都依赖它。
+        SizeTierTable.init(context)
 
         // 冷启动时清除滚动位置，热启动时保持
         if (isColdStart) {

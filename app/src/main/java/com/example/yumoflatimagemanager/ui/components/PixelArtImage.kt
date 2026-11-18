@@ -42,6 +42,8 @@ import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.example.yumoflatimagemanager.data.ConfigManager
+import com.example.yumoflatimagemanager.media.DecodeThrottle
+import com.example.yumoflatimagemanager.ui.performance.ScrollLoadMode
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -295,7 +297,15 @@ fun PixelArtAsyncImage(
      * 帧时间被拉长 → 卡顿。滚动停稳（LOAD）后自动恢复 true，正常出图，不影响观感。
      * 这不是"跳过加载"——只是把加载推迟到停稳后，画质与最终结果完全一致。
      */
-    allowNewDecode: Boolean = true
+    allowNewDecode: Boolean = true,
+    /**
+     * 当前滚动档位，仅用于**解码并发限流**（[com.example.yumoflatimagemanager.media.DecodeThrottle]）。
+     *
+     * 与 [allowNewDecode] 的区别：`allowNewDecode` 是"要不要解"的开关（HOLD 直接不解），
+     * 这个是"允许同时解几个"的配额。两者互补：停稳回落 LOAD 的那一瞬间十几格会同时想解，
+     * 光靠开关挡不住，需要配额把并发压住，否则帧时间会被解码线程抢占。
+     */
+    decodeMode: ScrollLoadMode = ScrollLoadMode.LOAD
 ) {
     val context = LocalContext.current
     // **同步首帧**：组合期先查已解码缓存（命中即首帧出图，不闪）；未命中才 null → 走异步+占位。
@@ -341,25 +351,29 @@ fun PixelArtAsyncImage(
         }
         sourceShortSide = sourceShort
 
-        // Coil execute 走其自身调度器，不占主线程；Compose 随格子销毁自动取消在途请求
-        val coilBitmap = withContext(Dispatchers.IO) {
-            val request = ImageRequest.Builder(context).apply {
-                data(model)
-                if (targetSize != null) {
-                    size(targetSize)
-                    // 关键：不允许 Coil 把"小于目标的源图"放大到目标尺寸。
-                    // 像素画源图(如16×16)若被放大解码到338，短边会越过阈值 256 被当普通照片平滑；
-                    // INEXACT 让解码保持源图原尺寸，普通大图仍正常缩放到 targetSize。
-                    precision(coil.size.Precision.INEXACT)
-                }
-                // 硬件位图：纹理由 GPU 常驻，Canvas 每帧 draw 不再逐帧上传软件位图（快滚卡顿的关键缓解）
-                allowHardware(true)
-                diskCachePolicy(diskCachePolicy)
-                crossfade(false)
-            }.build()
-            val d = runCatching { context.imageLoader.execute(request).drawable }
-                .getOrNull() as? BitmapDrawable
-            d?.bitmap?.takeIf { !it.isRecycled }
+        // Coil execute 走其自身调度器，不占主线程；Compose 随格子销毁自动取消在途请求。
+        // 外层再套一层自建限流器（性能规范 §7.6/§7.8）：按滚动档位限制同时在解的张数，
+        // 避免"停稳瞬间十几格同时想解"把解码线程池占满、反过来拉长 UI 帧时间。
+        val coilBitmap = DecodeThrottle.withDecodePermit(decodeMode) {
+            withContext(Dispatchers.IO) {
+                val request = ImageRequest.Builder(context).apply {
+                    data(model)
+                    if (targetSize != null) {
+                        size(targetSize)
+                        // 关键：不允许 Coil 把"小于目标的源图"放大到目标尺寸。
+                        // 像素画源图(如16×16)若被放大解码到338，短边会越过阈值 256 被当普通照片平滑；
+                        // INEXACT 让解码保持源图原尺寸，普通大图仍正常缩放到 targetSize。
+                        precision(coil.size.Precision.INEXACT)
+                    }
+                    // 硬件位图：纹理由 GPU 常驻，Canvas 每帧 draw 不再逐帧上传软件位图（快滚卡顿的关键缓解）
+                    allowHardware(true)
+                    diskCachePolicy(diskCachePolicy)
+                    crossfade(false)
+                }.build()
+                val d = runCatching { context.imageLoader.execute(request).drawable }
+                    .getOrNull() as? BitmapDrawable
+                d?.bitmap?.takeIf { !it.isRecycled }
+            }
         }
 
         // 网格/封面用 Crop 显示正方形区域时，Coil 的 `.size(正方形)` 默认按 FIT 采样：

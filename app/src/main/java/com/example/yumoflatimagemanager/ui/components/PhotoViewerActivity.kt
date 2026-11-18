@@ -26,6 +26,7 @@ import androidx.viewpager2.widget.ViewPager2
 import coil.load
 import com.example.yumoflatimagemanager.R
 import com.example.yumoflatimagemanager.BuildConfig
+import com.example.yumoflatimagemanager.media.LargeImageGate
 import com.example.yumoflatimagemanager.media.SimplifiedImageLoaderHelper
 import com.github.chrisbanes.photoview.PhotoView
 import com.github.chrisbanes.photoview.PhotoViewAttacher
@@ -1793,7 +1794,14 @@ class PhotoViewerActivity : AppCompatActivity() {
                         else -> 3072 // 普通图片也使用较高分辨率
                     }
                     
-                    inSampleSize = calculateOptimalSampleSize(imageInfo.width, imageInfo.height, targetSize)
+                    // 采样率 = max(按画质档算出的目标采样, 按内存预算算出的安全采样)。
+                    // 安全下限来自 LargeImageGate（性能规范 §5.8 大文件硬门槛）：宁可少解一点，
+                    // 也不能因为一张超大图被系统 OOM 杀掉。普通照片两者相同，不会降质。
+                    val qualitySample = calculateOptimalSampleSize(imageInfo.width, imageInfo.height, targetSize)
+                    val safeSample = LargeImageGate.sampleSizeFor(
+                        LargeImageGate.Size(imageInfo.width, imageInfo.height)
+                    )
+                    inSampleSize = maxOf(qualitySample, safeSample)
                     inJustDecodeBounds = false
                     
                     // 根据图片类型选择配置 - 优先使用高质量
@@ -1989,8 +1997,14 @@ class PhotoViewerActivity : AppCompatActivity() {
                         
                         // 重新打开输入流加载高分辨率图片
                         val highResInputStream = contentResolver.openInputStream(uri)
+                        // 同样叠加内存安全下限（性能规范 §5.8）：超高分辨率图即便画质档要求更大，
+                        // 也不能超过 LargeImageGate 给出的安全采样倍数。
+                        val zoomQualitySample = calculateOptimalSampleSize(options.outWidth, options.outHeight, targetSize)
+                        val zoomSafeSample = LargeImageGate.sampleSizeFor(
+                            LargeImageGate.Size(options.outWidth, options.outHeight)
+                        )
                         val highResOptions = BitmapFactory.Options().apply {
-                            inSampleSize = calculateOptimalSampleSize(options.outWidth, options.outHeight, targetSize)
+                            inSampleSize = maxOf(zoomQualitySample, zoomSafeSample)
                             inJustDecodeBounds = false
                             inPreferredConfig = Bitmap.Config.ARGB_8888 // 使用最高质量
                             inDither = true
