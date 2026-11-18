@@ -2877,6 +2877,10 @@ class PhotoViewerActivity : AppCompatActivity() {
         val generation = ++state.generation
 
         val sourceKey = meta.uri.toString()
+        android.util.Log.d(
+            "PhotoViewer",
+            "Tiles requested: level=$level count=${keys.size} ratio=$pixelRatio src=${meta.width}x${meta.height}"
+        )
         val store = tileBitmaps.getOrPut(photoView) { HashMap() }
         // 丢掉已不在窗口里的瓦片，避免长期放大后越攒越多
         store.keys.retainAll(keys.toSet())
