@@ -17,6 +17,7 @@ import android.graphics.BitmapRegionDecoder
 import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
+import android.os.SystemClock
 import androidx.collection.LruCache
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
@@ -33,6 +34,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -43,6 +45,7 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.media.DecodeThrottle
+import com.example.yumoflatimagemanager.ui.performance.PerfCellLog
 import com.example.yumoflatimagemanager.ui.performance.ScrollLoadMode
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -212,6 +215,15 @@ private fun canLoadSystemThumbnail(model: Any?, targetSize: Int?): Boolean {
     val uri = model as? Uri ?: return false
     return uri.scheme == ContentResolver.SCHEME_CONTENT
 }
+
+/** 一次解码流水线的产出。它在 IO 线程里被填好，整体搬回主线程一次，避免每项都回主线程一趟。 */
+private class DecodeOutcome(
+    val first: Bitmap?,
+    val strip: Bitmap?,
+    val sourceShort: Int?,
+    val permitMs: Long,
+    val decodeMs: Long,
+)
 
 /**
  * 读取源图最短边（像素画判定要用"源图真实尺寸"，不能用解码后尺寸：
@@ -406,9 +418,61 @@ fun PixelArtAsyncImage(
         mutableStateOf(if (bitmap == null && placeholderBitmap != null) 0f else 1f)
     }
 
+    // ---- 验收埋点（默认关闭，`adb shell setprop log.tag.PerfCell DEBUG` 打开）----
+    // enterAt 取"该格开始进入组合"的时刻。LazyGrid 会略微预组合视口外的行，所以这个起点
+    // 比"像素真正出现在屏幕上"稍早，量出来偏保守（偏大），不会美化结果。
+    val enterAt = remember(model, targetSize) { SystemClock.uptimeMillis() }
+    // 首次进入组合时是否处于"极速滚动不发起新解码"的档位。这一档的等待主要是等滚动停稳，
+    // 与"解码慢"是两回事，统计时必须分开，否则会把设计意图当成缺陷。
+    val enteredDeferred = remember(model, targetSize) { !allowNewDecode }
+    // 低清占位已在首帧就位（同步缓存命中）时，占位起点就等于进入组合的时刻。
+    var placeholderShownAt by remember(model, targetSize) {
+        mutableStateOf(if (placeholderBitmap != null) enterAt else 0L)
+    }
+    // 极速滚动档下"重新允许解码"的时刻。验收要求是'停稳后 300ms 内换清晰图'，
+    // 拿进入组合的时刻当起点会把剩余滚动时间算进去，量出来虚高，所以单独记这一条。
+    var decodeResumedAt by remember(model, targetSize) { mutableStateOf(0L) }
+    LaunchedEffect(allowNewDecode) {
+        if (allowNewDecode) decodeResumedAt = SystemClock.uptimeMillis()
+    }
+    // 每格只记一次：allowNewDecode 在 HOLD↔LOAD 之间来回切会让 LaunchedEffect 重启，
+    // 重启时若清晰图已在缓存就会走进"命中分支"再打一条，同一格被记很多次，
+    // 统计时把样本数放大成假的。首条即"用户第一次看到清晰图"，后续重复对验收无意义。
+    var sharpLogged by remember(model, targetSize) { mutableStateOf(false) }
+    // 排队等许可 vs 真正解码各花多久。两者混在一起看只能得出"慢"，分开才知道该动许可数
+    // 还是动解码本身。permit_ms = 拿到限流许可耗时，decode_ms = 拿到许可到出图的耗时。
+    var permitWaitMs by remember(model, targetSize) { mutableStateOf(-1L) }
+    var decodeCostMs by remember(model, targetSize) { mutableStateOf(-1L) }
+    // 「进入组合 → LaunchedEffect 协程真正开始执行」的延迟。滚动时主线程忙于组合/绘制，
+    // 协程要排队才被调度；这一段既不是排队等许可也不是解码，不单独量就会在 ph_ms 里留下
+    // 无法归因的空洞。多次重启时保留最后一次（即真正出图那次）的值。
+    var schedMs by remember(model, targetSize) { mutableStateOf(-1L) }
+    // 「该格真正被放置到屏幕上」的时刻。LazyGrid 会提前组合（预取）视口外的行，`enterAt`
+    // 因此可能比用户看见这一格早几百毫秒；不区分就会把"还没上屏"的时间算成"占位停留"。
+    // 放置只发生在真正参与布局时，故这个回调是可靠的"已上屏"信号。
+    var placedAt by remember(model, targetSize) { mutableStateOf(0L) }
+    fun logSharpArrival() {
+        if (sharpLogged) return
+        sharpLogged = true
+        PerfCellLog.log {
+            val now = SystemClock.uptimeMillis()
+            val ph = if (placeholderShownAt > 0L) now - placeholderShownAt else -1L
+            val settle = if (enteredDeferred && decodeResumedAt > 0L) now - decodeResumedAt else -1L
+            val vis = if (placedAt > 0L) placedAt - enterAt else -1L
+            val afterVis = if (placedAt > 0L) now - placedAt else -1L
+            "cell_sharp_ms=${now - enterAt} ph_ms=$ph settle_ms=$settle " +
+                "sched_ms=$schedMs permit_ms=$permitWaitMs decode_ms=$decodeCostMs " +
+                "vis_ms=$vis after_vis_ms=$afterVis " +
+                "deferred=$enteredDeferred size=$targetSize"
+        }
+    }
+
     LaunchedEffect(model, targetSize, allowNewDecode) {
+        // 协程真正开始执行（滚动时主线程忙，排队到这里才算调度完成）。
+        schedMs = SystemClock.uptimeMillis() - enterAt
         // 同步缓存已命中（首帧已出图）：无需再解码，只补发一次 onLoaded 后返回。
         if (bitmap != null) {
+            logSharpArrival()
             if (!loaded) {
                 loaded = true
                 onLoaded?.invoke()
@@ -424,66 +488,73 @@ fun PixelArtAsyncImage(
         // 因 allowNewDecode 变 true 而重启，届时再正常解码出清晰图。见 ADR 0047。
         if (!allowNewDecode) return@LaunchedEffect
 
-        // 先读源图真实短边：若 16×16 像素画被放大解码到格尺寸(338)，解码短边越过阈值会被
-        // 误判成普通照片；以源图尺寸判定则无论解码目标多大都能正确识别像素画。
-        // 直解路径会顺手带回这个值（它本来就要读尺寸算采样率），只有回落时才需要单独探测。
-        var fastSourceShort: Int? = null
-
-        // Coil execute 走其自身调度器，不占主线程；Compose 随格子销毁自动取消在途请求。
-        // 外层再套一层自建限流器（性能规范 §7.6/§7.8）：按滚动档位限制同时在解的张数，
-        // 避免"停稳瞬间十几张同时想解"把解码线程池占满、反过来拉长 UI 帧时间。
-        val coilBitmap = DecodeThrottle.withDecodePermit(decodeMode) {
-            withContext(Dispatchers.IO) {
+        // 整条解码流水线只做**一次** IO 派发，理由见下方注释。
+        val permitT0 = SystemClock.uptimeMillis()
+        val outcome = withContext(Dispatchers.IO) {
+            var waitMs = -1L
+            var costMs = -1L
+            var fastSourceShort: Int? = null
+            // 限流许可只圈住"解码"这一段：补探测源短边、补细长图区域解码都在许可外，
+            // 否则慢的那些会一直占着名额，把排队的其他格子饿死。
+            val first = DecodeThrottle.withDecodePermit(decodeMode) {
+                waitMs = SystemClock.uptimeMillis() - permitT0
+                val decodeT0 = SystemClock.uptimeMillis()
                 // 先走本地直解快路径：网格封面只要"格宽"级别的小图，通用加载库在这条链路上
                 // 要付请求构建/缓存键/拦截器/调度/变换的整套代价。实测同一张 1080×1440 的
                 // JPEG，直解 10~140ms、通用链路 0.5~3s。走不通（云图/超大图/格式不认）就回落。
                 val fast = FastLocalThumbDecoder.decode(context, model, targetSize)
-                if (fast != null) {
+                val decoded = if (fast != null) {
                     fastSourceShort = fast.sourceShortSide
-                    return@withContext fast.bitmap
+                    fast.bitmap
+                } else {
+                    val request = ImageRequest.Builder(context).apply {
+                        data(model)
+                        if (targetSize != null) {
+                            size(targetSize)
+                            // 关键：不允许 Coil 把"小于目标的源图"放大到目标尺寸。
+                            // 像素画源图(如16×16)若被放大解码到338，短边会越过阈值 256 被当普通照片平滑；
+                            // INEXACT 让解码保持源图原尺寸，普通大图仍正常缩放到 targetSize。
+                            precision(coil.size.Precision.INEXACT)
+                        }
+                        // 硬件位图：纹理由 GPU 常驻，Canvas 每帧 draw 不再逐帧上传软件位图（快滚卡顿的关键缓解）
+                        allowHardware(true)
+                        diskCachePolicy(diskCachePolicy)
+                        crossfade(false)
+                    }.build()
+                    val d = runCatching { context.imageLoader.execute(request).drawable }
+                        .getOrNull() as? BitmapDrawable
+                    d?.bitmap?.takeIf { !it.isRecycled }
                 }
-                val request = ImageRequest.Builder(context).apply {
-                    data(model)
-                    if (targetSize != null) {
-                        size(targetSize)
-                        // 关键：不允许 Coil 把"小于目标的源图"放大到目标尺寸。
-                        // 像素画源图(如16×16)若被放大解码到338，短边会越过阈值 256 被当普通照片平滑；
-                        // INEXACT 让解码保持源图原尺寸，普通大图仍正常缩放到 targetSize。
-                        precision(coil.size.Precision.INEXACT)
-                    }
-                    // 硬件位图：纹理由 GPU 常驻，Canvas 每帧 draw 不再逐帧上传软件位图（快滚卡顿的关键缓解）
-                    allowHardware(true)
-                    diskCachePolicy(diskCachePolicy)
-                    crossfade(false)
-                }.build()
-                val d = runCatching { context.imageLoader.execute(request).drawable }
-                    .getOrNull() as? BitmapDrawable
-                d?.bitmap?.takeIf { !it.isRecycled }
+                costMs = SystemClock.uptimeMillis() - decodeT0
+                decoded
             }
-        }
 
-        sourceShortSide = fastSourceShort ?: withContext(Dispatchers.IO) {
-            querySourceShortSide(context, model)
-        }
-
-        // 网格/封面用 Crop 显示正方形区域时，Coil 的 `.size(正方形)` 默认按 FIT 采样：
-        // 长条图被整体压缩进正方形框，短边只剩几像素，再放大铺满格 → 越长条越糊。
-        // 这里在解码结果确实极端细长时才补一次中心方形区域解码，短边分辨率≈目标格，
-        // 内存也不随条长增长（普通图仍走上方 Coil 快速路径，不受影响）。
-        val longStripBitmap = if (contentScale == ContentScale.Crop && targetSize != null &&
-            coilBitmap != null && isExtremeStrip(coilBitmap)
-        ) {
-            withContext(Dispatchers.IO) {
+            // 以下两项都在 IO 线程、许可外完成，仍在同一次派发里，不再回主线程。
+            val resolvedShort = fastSourceShort ?: querySourceShortSide(context, model)
+            // 网格/封面用 Crop 显示正方形区域时，Coil 的 `.size(正方形)` 默认按 FIT 采样：
+            // 长条图被整体压缩进正方形框，短边只剩几像素，再放大铺满格 → 越长条越糊。
+            // 这里在解码结果确实极端细长时才补一次中心方形区域解码，短边分辨率≈目标格，
+            // 内存也不随条长增长（普通图仍走上方快速路径，不受影响）。
+            val strip = if (contentScale == ContentScale.Crop && targetSize != null &&
+                first != null && isExtremeStrip(first)
+            ) {
                 decodeStripCenterSquare(context, model, targetSize)
-            }
-        } else null
+            } else null
 
-        val bmp = (longStripBitmap ?: coilBitmap)
+            DecodeOutcome(first, strip, resolvedShort, waitMs, costMs)
+        }
+
+        permitWaitMs = outcome.permitMs
+        decodeCostMs = outcome.decodeMs
+        sourceShortSide = outcome.sourceShort
+
+        val bmp = (outcome.strip ?: outcome.first)
         if (bmp != null && !bmp.isRecycled) {
             val imageBitmap = bmp.asImageBitmap()
             // 存入同步缓存：下次滚回/慢滚出同行时首帧即可命中，不再闪占位。
             decodedBitmapCache.put(decodedCacheKey(model, targetSize), imageBitmap)
             bitmap = imageBitmap
+            logSharpArrival()
             if (!loaded) {
                 loaded = true
                 onLoaded?.invoke()
@@ -528,6 +599,7 @@ fun PixelArtAsyncImage(
             if (bitmap == null) {
                 clearAlpha = 0f
                 placeholderBitmap = lowImage
+                placeholderShownAt = SystemClock.uptimeMillis()
             }
         }
     }
@@ -556,6 +628,8 @@ fun PixelArtAsyncImage(
     Canvas(
         modifier = modifier
             .fillMaxSize()
+            // 记录"本格真正被放置到屏幕上"的时刻（验收埋点用，见上方 placedAt 注释）。
+            .onGloballyPositioned { if (placedAt == 0L) placedAt = SystemClock.uptimeMillis() }
             // 裁剪到本组件边界：Crop 会把细长图放大到远超画布，不裁剪会“溢出”到相邻元素/封面上
             .clipToBounds()
             .then(

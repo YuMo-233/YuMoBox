@@ -32,9 +32,18 @@ object DecodeThrottle {
      */
     private val loadPermits: Int = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4)
 
-    // 两个信号量：宽档用于 LOAD，窄档用于 DEFERRED/HOLD。
+    /**
+     * DEFERRED 档的并发数。取 2：中速滚动每秒滚入约 40 格，单格解码实测 P50 约 40ms，
+     * 按吞吐算 2 路够用（实测 P50 占位停留 102ms、超 200ms 的仅 24%）。
+     * **实测 3 路与 2 路无差别**（P50 104 vs 102，超时率同为 24%），说明此档瓶颈是主线程绘制
+     * 而非解码吞吐，加许可只会多抢 CPU，故保持 2。极速档仍旧只留 1 路。
+     */
+    private val deferredPermits = 2
+
+    // 三个信号量：宽档 LOAD、中档 DEFERRED、窄档 HOLD。
     // 分开维护而不是"用一个信号量改许可数"，因为改许可数会让已排队者语义混乱。
     private val wide = Semaphore(loadPermits)
+    private val mid = Semaphore(deferredPermits)
     private val narrow = Semaphore(1)
 
     /**
@@ -46,13 +55,15 @@ object DecodeThrottle {
     suspend fun <T> withDecodePermit(mode: ScrollLoadMode, block: suspend () -> T): T {
         return when (mode) {
             ScrollLoadMode.LOAD -> wide.withPermit { block() }
-            ScrollLoadMode.DEFERRED, ScrollLoadMode.HOLD -> narrow.withPermit { block() }
+            ScrollLoadMode.DEFERRED -> mid.withPermit { block() }
+            ScrollLoadMode.HOLD -> narrow.withPermit { block() }
         }
     }
 
     /** 仅供诊断/测试：当前档位对应的并发上限。 */
     fun permitsFor(mode: ScrollLoadMode): Int = when (mode) {
         ScrollLoadMode.LOAD -> loadPermits
-        ScrollLoadMode.DEFERRED, ScrollLoadMode.HOLD -> 1
+        ScrollLoadMode.DEFERRED -> deferredPermits
+        ScrollLoadMode.HOLD -> 1
     }
 }

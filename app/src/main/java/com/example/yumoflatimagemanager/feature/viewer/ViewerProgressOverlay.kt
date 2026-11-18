@@ -39,14 +39,28 @@ object ViewerProgressOverlay {
             v.visibility = View.GONE
             return
         }
+        val startAt = android.os.SystemClock.uptimeMillis()
         val anim = ValueAnimator.ofFloat(1f, ViewerLevelPolicy.PROGRESS_FADE_END_ALPHA).apply {
             duration = ViewerLevelPolicy.PROGRESS_FADE_MS
             interpolator = LinearInterpolator()
             addUpdateListener { a -> v.alpha = a.animatedValue as Float }
+            // AnimatorListenerAdapter 的 onAnimationEnd 在**被取消**时也会调（翻页复用、
+            // hideNow/show 都会 cancel）。取消时记下的"时长"毫无意义，会把验收数据污染成
+            // 几毫秒的假值，所以用 cancelled 标记区分：只统计真正自然播完的那一次。
+            var cancelled = false
             addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationCancel(animation: android.animation.Animator) {
+                    cancelled = true
+                }
+
                 override fun onAnimationEnd(animation: android.animation.Animator) {
                     running.remove(v)
                     v.visibility = View.GONE
+                    // 验收埋点：设定 200ms 不等于实际 200ms——掉帧时动画会拖长，所以量真实经过时间。
+                    if (cancelled) return
+                    com.example.yumoflatimagemanager.ui.performance.PerfCellLog.log {
+                        "progress_fade_ms=${android.os.SystemClock.uptimeMillis() - startAt}"
+                    }
                 }
             })
         }

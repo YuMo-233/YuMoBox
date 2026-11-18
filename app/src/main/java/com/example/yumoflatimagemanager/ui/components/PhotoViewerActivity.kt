@@ -1742,10 +1742,9 @@ class PhotoViewerActivity : AppCompatActivity() {
                         // 占位已上屏 = 用户已经看到内容。进度层到此为止，后续换清晰图是静默的。
                         ViewerProgressOverlay.fadeOut(holder.progressView)
                         if (holder.bindStartUptimeMs > 0L) {
-                            android.util.Log.d(
-                                "PhotoViewer",
-                                "First frame: ${android.os.SystemClock.uptimeMillis() - holder.bindStartUptimeMs}ms from bind (placeholder)"
-                            )
+                            com.example.yumoflatimagemanager.ui.performance.PerfCellLog.log {
+                                "detail_first_frame_ms=${android.os.SystemClock.uptimeMillis() - holder.bindStartUptimeMs} path=placeholder"
+                            }
                         }
                     }
                     setupPhotoViewScaling(photoView)
@@ -1950,10 +1949,9 @@ class PhotoViewerActivity : AppCompatActivity() {
                         com.example.yumoflatimagemanager.feature.viewer.ViewerProgressOverlay
                             .fadeOut(holder.progressView)
                         if (holder.bindStartUptimeMs > 0L) {
-                            android.util.Log.d(
-                                "PhotoViewer",
-                                "First frame: ${android.os.SystemClock.uptimeMillis() - holder.bindStartUptimeMs}ms from bind (preview)"
-                            )
+                            com.example.yumoflatimagemanager.ui.performance.PerfCellLog.log {
+                                "detail_first_frame_ms=${android.os.SystemClock.uptimeMillis() - holder.bindStartUptimeMs} path=preview"
+                            }
                         }
                         photoView.postDelayed({
                             setupPhotoViewScaling(photoView)
@@ -2152,10 +2150,9 @@ class PhotoViewerActivity : AppCompatActivity() {
                         com.example.yumoflatimagemanager.feature.viewer.ViewerProgressOverlay
                             .fadeOut(progressView)
                         if (bindStartUptimeMs > 0L) {
-                            android.util.Log.d(
-                                "PhotoViewer",
-                                "First frame: ${android.os.SystemClock.uptimeMillis() - bindStartUptimeMs}ms from bind (standard)"
-                            )
+                            com.example.yumoflatimagemanager.ui.performance.PerfCellLog.log {
+                                "detail_first_frame_ms=${android.os.SystemClock.uptimeMillis() - bindStartUptimeMs} path=standard"
+                            }
                         }
                         photoView.postDelayed({
                             setupPhotoViewScaling(photoView)

@@ -87,7 +87,7 @@ class ScrollAwareGridPrefetchStrategy(
      * 排出前方若干行的预取。
      *
      * 行号换算：网格里一"行" = [slotsPerLine] 个 item。`scheduleLinePrefetch(index)` 的语义是
-     * "预取 index 所在那一行"，因此跨一行要按 item 索引加/减 [slotsPerLine]。
+     * "预取 index 所在那一行"，因此跨一行要按 item 索引加/减 [slotsPerLine]，落点落在目标行内即可。
      */
     private fun LazyGridPrefetchScope.scheduleNext(
         layoutInfo: LazyGridLayoutInfo,
@@ -96,7 +96,7 @@ class ScrollAwareGridPrefetchStrategy(
     ) {
         val last = layoutInfo.visibleItemsInfo.lastOrNull() ?: return
         val first = layoutInfo.visibleItemsInfo.firstOrNull() ?: return
-        val slots = layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
+        val slots = slotsPerLine(layoutInfo)
         // 向下滚（delta > 0）预取末尾之后；向上滚预取开头之前。
         val anchorIndex = if (delta >= 0f) last.index else first.index
         val forward = delta >= 0f
@@ -107,6 +107,17 @@ class ScrollAwareGridPrefetchStrategy(
             activeHandles += scheduleLinePrefetch(target)
         }
     }
+
+    /**
+     * 每行槽位数。
+     *
+     * 不能用 `visibleItemsInfo.size`——那是一屏可见的**总格子数**（4 列 × 6 行 = 24），
+     * 拿它当行步长会把"向前预取一行"排到 6 行之后，目标行反而没预取到，白付组合成本。
+     * 同一行的格子 y 偏移必然相同，故按 y 分组取最大组大小即列数；一屏只有一行时也成立。
+     * （本项目只有纵向网格；若将来出现横向网格需改成按 x 分组。）
+     */
+    private fun slotsPerLine(layoutInfo: LazyGridLayoutInfo): Int =
+        slotsPerVisibleLine(layoutInfo.visibleItemsInfo.map { it.offset.y })
 
     private fun cancelAll() {
         activeHandles.forEach { runCatching { it.cancel() } }
@@ -122,6 +133,23 @@ class ScrollAwareGridPrefetchStrategy(
          */
         private const val DEFAULT_PREFETCH_LINES = 2
     }
+}
+
+/**
+ * 一屏可见项里**每一行有几个格子**（即列数）。
+ *
+ * 抽成顶层纯函数是为了能脱离 Compose 布局信息单测——这里曾有过一个真实缺陷：
+ * 用 `visibleItemsInfo.size`（一屏总格子数，4 列 × 6 行 = 24）当行步长，
+ * 于是"向前预取一行"实际排到了 6 行之后，目标行反而没预取。纯数学错误，
+ * 只有直接对输入列表断言才测得出来。
+ *
+ * 同一行的格子 y 偏移必然相同，故按 y 分组取最大组大小即列数。
+ * 只有一行可见时返回该行格子数；空列表返回 1（调用方保证非空，此处仅兜底）。
+ * **仅适用于纵向网格**：横向网格的同行判定要看 x。
+ */
+internal fun slotsPerVisibleLine(offsetsY: List<Int>): Int {
+    if (offsetsY.isEmpty()) return 1
+    return offsetsY.groupingBy { it }.eachCount().values.max()
 }
 
 /**
