@@ -40,6 +40,7 @@ import com.example.yumoflatimagemanager.ui.selection.SelectionManagerFacade
 import com.example.yumoflatimagemanager.ui.selection.SlideSelectionHandler
 import com.example.yumoflatimagemanager.ui.selection.detectSlideSelection
 import com.example.yumoflatimagemanager.ui.performance.ScrollLoadMode
+import com.example.yumoflatimagemanager.ui.performance.rememberTruncatingFlingBehavior
 import com.example.yumoflatimagemanager.ui.performance.ScrollPerformanceManager
 import com.example.yumoflatimagemanager.ui.performance.rememberScrollAwarePrefetchStrategy
 import androidx.compose.ui.unit.Dp
@@ -224,6 +225,8 @@ fun AlbumGridScreen(
                                 horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
                                 verticalArrangement = Arrangement.spacedBy(Spacing.xs),
                                 state = lazyGridState,
+                                // 惯性收尾截断（性能规范 §7.3）：长尾低速爬行期仍在组合/解码，直接砍掉。
+                                flingBehavior = rememberTruncatingFlingBehavior(),
                                 contentPadding = PaddingValues(top = topContentPadding),
                                 modifier = Modifier
                                     .fillMaxSize()

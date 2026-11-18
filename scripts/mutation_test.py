@@ -1011,6 +1011,26 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "fling_truncation": {
+        "source": f"{PKG}/ui/performance/TruncatingFlingBehavior.kt",
+        "test_class": "*FlingTruncationPolicyTest*",
+        "description": "惯性收尾截断：保护窗、残余速度阈值、时长上限",
+        "mutations": [
+            # 去掉保护窗 → 每次短促轻甩都被硬切，手感断裂
+            ("        if (elapsedMs < minDurationMs) return false",
+             "        if (false) return false",
+             "去掉前段保护窗 → 应被『保护窗内即便速度很低也不截断』抓住"),
+            # 速度判定漏绝对值 → 向上甩永远截不掉，长尾只在向下甩消失
+            ("        return abs(velocity) <= residualVelocity",
+             "        return velocity <= residualVelocity",
+             "速度判定漏绝对值 → 应被『负速度也按绝对值判定』抓住"),
+            # 时长上限失效 → 极快甩仍会爬满整个衰减
+            ("        if (elapsedMs >= maxDurationMs) return true",
+             "        if (false) return true",
+             "去掉时长上限 → 应被『超过最大时长无条件截断』抓住"),
+        ],
+        "auto": False,
+    },
 }
 
 

@@ -52,6 +52,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import com.example.yumoflatimagemanager.media.SimpleImageEngine
 import com.example.yumoflatimagemanager.ui.performance.ScrollLoadMode
+import com.example.yumoflatimagemanager.ui.performance.rememberTruncatingFlingBehavior
 import com.example.yumoflatimagemanager.ui.performance.ScrollPerformanceManager
 import kotlinx.coroutines.delay
 
@@ -317,6 +318,9 @@ fun AlbumDetailGrid(
         contentPadding = PaddingValues(top = GridTopContentInset, bottom = extraBottomScroll),
         verticalArrangement = Arrangement.spacedBy(Spacing.xs),
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+        // 惯性收尾截断（性能规范 §7.3）：砍掉甩动后"低速爬行"的长尾，
+        // 长尾期间画面几乎不动却持续触发组合/解码，是快滑结束后仍掉帧的来源之一。
+        flingBehavior = rememberTruncatingFlingBehavior(),
         // 性能优化配置 - 参考 PictureSelector
         userScrollEnabled = true,
         // 减少预加载页数，提高滑动性能
