@@ -154,37 +154,46 @@ fun TagManagerDrawer(
             }
         )
     }
-    
+
     // 抽屉内容 - 使用offset实现显示/隐藏
-    Surface(
-        modifier = Modifier
-            .fillMaxHeight()
-            .width(320.dp)
-            .offset(x = offsetX.dp)
-            .zIndex(10f)
-            // 抽屉要有投影才像"浮在内容之上"（原先只有 tonalElevation，平面观感）。
-            // ambient/spot 用纯黑低透明度，与 TagGroupNavigationBar 的阴影处理一致；
-            // 这是**阴影环境色，不是遮罩（scrim）**——遮罩已统一由 AppScrim 负责。
-            .shadow(
-                elevation = 8.dp,
-                shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp),
-                ambientColor = Color.Black.copy(alpha = 0.2f),
-                spotColor = Color.Black.copy(alpha = 0.2f)
+    //
+    // 冷启动时这棵树不进组合：标签抽屉内含搜索框、标签列表等整套界面，即使被推到屏幕外，
+    // 首帧也要把它们全部组合一遍（实测启动窗口里主线程栈就停在 TagManagerContent 的
+    // OutlinedTextField 上）。改成"从没打开过就不组合"，打开过一次之后保持常驻，
+    // 与原设计"避免销毁 Composable 树"的意图一致（后续开合仍靠 offset 平移）。
+    var hasOpenedBefore by remember { mutableStateOf(false) }
+    if (isOpen) hasOpenedBefore = true
+    if (hasOpenedBefore) {
+        Surface(
+            modifier = Modifier
+                .fillMaxHeight()
+                .width(320.dp)
+                .offset(x = offsetX.dp)
+                .zIndex(10f)
+                // 抽屉要有投影才像"浮在内容之上"（原先只有 tonalElevation，平面观感）。
+                // ambient/spot 用纯黑低透明度，与 TagGroupNavigationBar 的阴影处理一致；
+                // 这是**阴影环境色，不是遮罩（scrim）**——遮罩已统一由 AppScrim 负责。
+                .shadow(
+                    elevation = 8.dp,
+                    shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp),
+                    ambientColor = Color.Black.copy(alpha = 0.2f),
+                    spotColor = Color.Black.copy(alpha = 0.2f)
+                )
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding(),
+            shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp), // 改为右边圆角
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 8.dp
+        ) {
+            TagManagerContent(
+                viewModel = viewModel,
+                drawerController = drawerController,
+                onClose = onClose,
+                dragChannel = dragChannel,
+                showSubTagAlbumButton = showSubTagAlbumButton
             )
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding(),
-        shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp), // 改为右边圆角
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 8.dp
-    ) {
-        TagManagerContent(
-            viewModel = viewModel,
-            drawerController = drawerController,
-            onClose = onClose,
-            dragChannel = dragChannel,
-            showSubTagAlbumButton = showSubTagAlbumButton
-        )
+        }
     }
 }
 

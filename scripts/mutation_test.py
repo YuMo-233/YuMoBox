@@ -40,6 +40,28 @@ HARNESS_REL = os.path.join("scripts", "mutation_test.py")
 # `auto` enables basic operator mutations generated from the source text.
 # ---------------------------------------------------------------------------
 TARGETS = {
+    "fastthumb": {
+        "source": f"{PKG}/ui/components/FastLocalThumbDecoder.kt",
+        "test_class": "*FastLocalThumbDecoderTest*",
+        "description": "本地直解快路径的采样率与准入判定",
+        "mutations": [
+            ("if (shortSide <= targetSize) return 1",
+             "if (shortSide <= targetSize) return 2",
+             "源图小于目标时不再返回 1 → 解出比源图更小的图，应被『源图短边不超过目标时采样率为 1』抓住"),
+            ("while (shortSide / (sample * 2) >= targetSize && sample < (1 shl 8))",
+             "while (shortSide / (sample * 2) > targetSize && sample < (1 shl 8))",
+             "边界从『不小于目标』收紧成『大于目标』→ 恰好等于目标时多降一档，应被『采样后短边仍不小于目标』抓住"),
+            ("internal fun isLocalScheme(scheme: String?): Boolean = scheme == \"content\" || scheme == \"file\"",
+             "internal fun isLocalScheme(scheme: String?): Boolean = true",
+             "不再拦非本地 scheme → 云图/网络图绕开自有链路，应被『非本地 scheme 一律不走快路径』抓住"),
+            # 已知盲区：Robolectric 的 BitmapFactory 不做真实重采样，也不解 PNG，
+            # 「收缩到 2 倍以内」这条断言在单测环境里无法构造出超限输入。
+            # 保留变异体作为盲区证据，真机由视觉验收覆盖。
+            ("if (shortSide <= targetSize * 2) return bitmap",
+             "if (shortSide <= targetSize * 8) return bitmap",
+             "[盲区] Robolectric 不做真实重采样，构造不出超限输入（真机视觉验收覆盖）"),
+        ],
+    },
     "imagecache": {
         "source": f"{PKG}/ui/components/PixelArtImage.kt",
         "test_class": "*ImageCacheInvalidationTest*",

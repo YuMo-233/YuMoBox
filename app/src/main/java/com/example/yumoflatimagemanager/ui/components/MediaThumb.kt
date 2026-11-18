@@ -42,6 +42,8 @@ fun MediaThumb(
     targetSize: Int? = null,
     /** 封面加载完成回调（首页封面耗时埋点用；本地视频抽帧成功/失败均回调一次，避免埋点永不完成）。 */
     onLoaded: (() -> Unit)? = null,
+    /** 加载**结束**回调（参数=是否成功），供"等全部封面落定"的埋点与失败兜底使用。 */
+    onSettled: ((success: Boolean) -> Unit)? = null,
     /**
      * 是否允许发起新解码。首页快速甩动时传 false：已解码的封面照常直出，
      * 没缓存的封面等停稳再解，避免一屏封面同时排队把 UI 线程拖住。
@@ -66,12 +68,18 @@ fun MediaThumb(
                     targetSize = targetSize,
                     diskCachePolicy = CachePolicy.READ_ONLY,
                     onLoaded = onLoaded,
+                    onSettled = onSettled,
                     allowNewDecode = allowNewDecode,
                     decodeMode = decodeMode,
                 )
             }
             ThumbSource.LOCAL_VIDEO_FRAME -> {
-                LocalVideoFrame(image = image, contentScale = contentScale, onLoaded = onLoaded)
+                LocalVideoFrame(
+                    image = image,
+                    contentScale = contentScale,
+                    onLoaded = onLoaded,
+                    onSettled = onSettled,
+                )
             }
         }
     }
@@ -84,7 +92,12 @@ fun MediaThumb(
  * 避免离开组合后仍往已失效的 state 写值。
  */
 @Composable
-private fun LocalVideoFrame(image: ImageItem, contentScale: ContentScale, onLoaded: (() -> Unit)? = null) {
+private fun LocalVideoFrame(
+    image: ImageItem,
+    contentScale: ContentScale,
+    onLoaded: (() -> Unit)? = null,
+    onSettled: ((Boolean) -> Unit)? = null,
+) {
     val context = LocalContext.current
     var bitmap by remember(image.uri) { mutableStateOf<Bitmap?>(null) }
 
@@ -94,7 +107,9 @@ private fun LocalVideoFrame(image: ImageItem, contentScale: ContentScale, onLoad
         }
         bitmap = bmp?.takeIf { !it.isRecycled }
         // 抽帧失败也回调：埋点等的是"不再变化"，不是"一定成功"，否则单个坏视频会让指标永不完成。
+        val ok = bitmap != null
         onLoaded?.invoke()
+        onSettled?.invoke(ok)
     }
 
     // 缓存淘汰会 recycle 旧 Bitmap：渲染前必须再判一次，失效则退回底层占位。

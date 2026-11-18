@@ -259,10 +259,16 @@ class MainActivity : ComponentActivity() {
         // 按开关落地/取消周期同步（ADR 0028）。放在这里而不是 Application：
         // Application.onCreate 在 WorkManager 冷启进程时也会执行，会去 UPDATE 正在跑的任务；
         // 用户真正打开 App 才是纠正开关状态（尤其是"已关闭"要取消任务）的确定时机。
-        com.example.yumoflatimagemanager.sync.OneDriveSyncWorker.apply(
-            this,
-            com.example.yumoflatimagemanager.data.PreferencesManager.getInstance(this).isAutoSyncEnabled()
-        )
+        // 放后台线程：首次读 SharedPreferences 要等整个 XML 反序列化完成（本机实测能卡住主线程
+        // 数百毫秒，栈停在 SharedPreferencesImpl.awaitLoadedLocked），而这件事对首帧没有任何影响。
+        Thread({
+            runCatching {
+                com.example.yumoflatimagemanager.sync.OneDriveSyncWorker.apply(
+                    this,
+                    com.example.yumoflatimagemanager.data.PreferencesManager.getInstance(this).isAutoSyncEnabled()
+                )
+            }
+        }, "sync-toggle-apply").apply { isDaemon = true }.start()
     }
     
     fun captureHomeScreenSnapshot() {

@@ -72,6 +72,13 @@ fun AlbumCard(
             onCoverLoaded?.invoke()
         }
     }
+    // 封面解码失败 → 退回相册自带的静态封面图。原来失败就一直显示灰底占位，
+    // 用户看到的是一块空卡；而"落定"又被算成已完成，指标好看画面却没东西。
+    var coverDecodeFailed by remember { mutableStateOf(false) }
+    val settleCover: (Boolean) -> Unit = { ok ->
+        if (!ok) coverDecodeFailed = true
+        reportCoverLoadedOnce()
+    }
 
     val baseStrokeColor = if (album.type == AlbumType.MAIN || album.type == AlbumType.GROUPED) {
         MaterialTheme.colorScheme.secondary
@@ -128,16 +135,18 @@ fun AlbumCard(
                 if (coverImageItem != null) {
                     // 首选：调用方指定了封面项 → 走 MediaThumb 三态（视频抽帧/云图缩略图/本地图直解），
                     // 底层铺占位，失败也不黑屏。
+                    // 埋点用 onSettled 而非 onLoaded：解码失败的封面不会调 onLoaded，用它会让
+                    // "等全部封面"永远等不到、只能靠超时兜底，指标就变成兜底时长。
                     MediaThumb(
                         image = coverImageItem,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                         targetSize = coverTargetPx,
-                        onLoaded = { reportCoverLoadedOnce() },
+                        onSettled = { settleCover(it) },
                         allowNewDecode = allowNewDecode,
                         decodeMode = decodeMode,
                     )
-                } else if (imageLoadError || (album.coverUri == null)) {
+                } else if (coverDecodeFailed || imageLoadError || (album.coverUri == null)) {
                     // 静态资源图：无异步加载，视为立即完成（LaunchedEffect 避免在组合期触发状态写入）
                     LaunchedEffect(album.id) { reportCoverLoadedOnce() }
                     Image(
@@ -148,15 +157,19 @@ fun AlbumCard(
                     )
                 } else if (album.id == "all") {
                     val images = allAlbumCoverImages
-                    // 拼图卡：四格全部就位才上报"封面完成"。计数器不随列表对象变化重置（单调累加），
-                    // 否则重组后计数归零、而 MediaThumb 的 onLoaded 不会二次触发 → 埋点永不完成。
+                    // 拼图卡：四格全部落定才上报"封面完成"。计数器不随列表对象变化重置（单调累加），
+                    // 否则重组后计数归零、而 MediaThumb 的回调不会二次触发 → 埋点永不完成。
                     // 提前多报无害：reportCoverLoadedOnce 本身只生效一次。
                     val tileCount = images?.size?.coerceAtMost(4) ?: 0
                     var loadedTiles by remember { mutableStateOf(0) }
-                    LaunchedEffect(loadedTiles, tileCount) {
-                        if (tileCount > 0 && loadedTiles >= tileCount) reportCoverLoadedOnce()
+                    var failedTiles by remember { mutableStateOf(0) }
+                    LaunchedEffect(loadedTiles, failedTiles, tileCount) {
+                        if (tileCount > 0 && loadedTiles + failedTiles >= tileCount) reportCoverLoadedOnce()
                     }
-                    val onTileLoaded = { loadedTiles += 1 }
+                    // 失败格也算"落定"（否则一张坏图会让整卡永远等不到）；有失败就让整卡退回静态封面图。
+                    val onTileSettled: (Boolean) -> Unit = { ok ->
+                        if (ok) loadedTiles += 1 else failedTiles += 1
+                    }
                     if (images != null && images.isNotEmpty()) {
                         Column(modifier = Modifier.fillMaxSize()) {
                             Row(modifier = Modifier.weight(1f)) {
@@ -167,7 +180,7 @@ fun AlbumCard(
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize(),
                                             targetSize = tileTargetPx,
-                                            onLoaded = onTileLoaded,
+                                            onSettled = onTileSettled,
                                             allowNewDecode = allowNewDecode,
                                             decodeMode = decodeMode,
                                         )
@@ -182,7 +195,7 @@ fun AlbumCard(
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize(),
                                             targetSize = tileTargetPx,
-                                            onLoaded = onTileLoaded,
+                                            onSettled = onTileSettled,
                                             allowNewDecode = allowNewDecode,
                                             decodeMode = decodeMode,
                                         )
@@ -199,7 +212,7 @@ fun AlbumCard(
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize(),
                                             targetSize = tileTargetPx,
-                                            onLoaded = onTileLoaded,
+                                            onSettled = onTileSettled,
                                             allowNewDecode = allowNewDecode,
                                             decodeMode = decodeMode,
                                         )
@@ -214,7 +227,7 @@ fun AlbumCard(
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize(),
                                             targetSize = tileTargetPx,
-                                            onLoaded = onTileLoaded,
+                                            onSettled = onTileSettled,
                                             allowNewDecode = allowNewDecode,
                                             decodeMode = decodeMode,
                                         )
@@ -240,7 +253,7 @@ fun AlbumCard(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                         targetSize = coverTargetPx,
-                        onLoaded = { reportCoverLoadedOnce() }
+                        onSettled = { settleCover(it) }
                     )
                 }
 

@@ -114,9 +114,16 @@ fun AlbumsScreen(
     }
     val coversLoadedIds = remember { mutableStateMapOf<String, Boolean>() }
     val onFirstScreenCoversLoadedState = rememberUpdatedState(onFirstScreenCoversLoaded)
-    LaunchedEffect(firstScreenIds.value, coversLoadedIds.size) {
+    // 仍在列表里的候选才算"该等的"：启动期列表会被整体替换（缓存→扫描→云相册），
+    // 冻结集合里已在列表消失的卡不再被组合，回调永远不会来——若仍把它算进 all()，
+    // 指标只能靠 3 秒兜底，等于在量兜底时长而不是封面就位时长。
+    // 这条过滤同时也是"封面解码失败不再空转"的兜底：失败卡会由 AlbumCard 退回静态封面图并上报完成。
+    val visibleAlbumIds = remember(mainAlbums, customAlbums) {
+        (mainAlbums + customAlbums).mapTo(HashSet()) { it.id }
+    }
+    LaunchedEffect(firstScreenIds.value, coversLoadedIds.size, visibleAlbumIds) {
         val ids = firstScreenIds.value
-        if (ids.isNotEmpty() && ids.all { coversLoadedIds[it] == true }) {
+        if (ids.isNotEmpty() && ids.all { coversLoadedIds[it] == true || it !in visibleAlbumIds }) {
             onFirstScreenCoversLoadedState.value()
         }
     }

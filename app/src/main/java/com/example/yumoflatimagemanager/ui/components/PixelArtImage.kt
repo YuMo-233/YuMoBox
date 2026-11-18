@@ -346,6 +346,20 @@ fun PixelArtAsyncImage(
     contentScale: ContentScale = ContentScale.Crop,
     targetSize: Int? = null,
     onLoaded: (() -> Unit)? = null,
+    /**
+     * 加载**结束**回调：无论解码成功还是最终失败都恰好触发一次（缓存命中即刻触发）。
+     *
+     * 与 [onLoaded] 的区别：[onLoaded] 只在**成功**时触发（预取器与 HOLD 档要把"已解码"当准入条件，
+     * 不能被失败污染）；而这个回调给"等这张图落定"的调用方用——封面完成度埋点、拼图四格计数。
+     * 没有它的话，一张解码失败的图会让"等全部封面"的一方永远等不到，只能靠超时兜底，
+     * 指标就变成兜底时长而不是真实就位时长。
+     *
+     * 参数是**是否成功**：调用方要据此把失败格换成兜底图，否则那块永远是灰的，
+     * 而"落定"又被算成已完成——指标好看、画面却没东西。
+     *
+     * HOLD 档（[allowNewDecode]=false）不发起解码，属"推迟"而非"结束"，不触发本回调。
+     */
+    onSettled: ((success: Boolean) -> Unit)? = null,
     // 磁盘缓存策略：默认 ENABLED（保持全量读写，兼容老调用方）；
     // 网格小图可传 READ_ONLY（不写磁盘，只读已有缓存），避免本地小图重复写盘放大 I/O
     diskCachePolicy: CachePolicy = CachePolicy.ENABLED,
@@ -377,6 +391,7 @@ fun PixelArtAsyncImage(
     // 源图最短边：像素画判定基准。解码前后都可能触发重组，须作为 state 参与判定的正确性
     var sourceShortSide by remember(model, targetSize) { mutableStateOf<Int?>(null) }
     var loaded by remember(model, targetSize) { mutableStateOf(false) }
+    var settled by remember(model, targetSize) { mutableStateOf(false) }
     // 渐进显示：清晰图未到时先垫一张系统低清缩略图（仅慢路径才产生，见下方说明）。
     // **同步首帧命中**：组合期直接查低清缓存，命中即首帧画模糊真图，不再闪浅色占位。
     var placeholderBitmap by remember(model, targetSize) {
@@ -398,6 +413,10 @@ fun PixelArtAsyncImage(
                 loaded = true
                 onLoaded?.invoke()
             }
+            if (!settled) {
+                settled = true
+                onSettled?.invoke(true)
+            }
             return@LaunchedEffect
         }
 
@@ -407,16 +426,22 @@ fun PixelArtAsyncImage(
 
         // 先读源图真实短边：若 16×16 像素画被放大解码到格尺寸(338)，解码短边越过阈值会被
         // 误判成普通照片；以源图尺寸判定则无论解码目标多大都能正确识别像素画。
-        val sourceShort = withContext(Dispatchers.IO) {
-            querySourceShortSide(context, model)
-        }
-        sourceShortSide = sourceShort
+        // 直解路径会顺手带回这个值（它本来就要读尺寸算采样率），只有回落时才需要单独探测。
+        var fastSourceShort: Int? = null
 
         // Coil execute 走其自身调度器，不占主线程；Compose 随格子销毁自动取消在途请求。
         // 外层再套一层自建限流器（性能规范 §7.6/§7.8）：按滚动档位限制同时在解的张数，
-        // 避免"停稳瞬间十几格同时想解"把解码线程池占满、反过来拉长 UI 帧时间。
+        // 避免"停稳瞬间十几张同时想解"把解码线程池占满、反过来拉长 UI 帧时间。
         val coilBitmap = DecodeThrottle.withDecodePermit(decodeMode) {
             withContext(Dispatchers.IO) {
+                // 先走本地直解快路径：网格封面只要"格宽"级别的小图，通用加载库在这条链路上
+                // 要付请求构建/缓存键/拦截器/调度/变换的整套代价。实测同一张 1080×1440 的
+                // JPEG，直解 10~140ms、通用链路 0.5~3s。走不通（云图/超大图/格式不认）就回落。
+                val fast = FastLocalThumbDecoder.decode(context, model, targetSize)
+                if (fast != null) {
+                    fastSourceShort = fast.sourceShortSide
+                    return@withContext fast.bitmap
+                }
                 val request = ImageRequest.Builder(context).apply {
                     data(model)
                     if (targetSize != null) {
@@ -435,6 +460,10 @@ fun PixelArtAsyncImage(
                     .getOrNull() as? BitmapDrawable
                 d?.bitmap?.takeIf { !it.isRecycled }
             }
+        }
+
+        sourceShortSide = fastSourceShort ?: withContext(Dispatchers.IO) {
+            querySourceShortSide(context, model)
         }
 
         // 网格/封面用 Crop 显示正方形区域时，Coil 的 `.size(正方形)` 默认按 FIT 采样：
@@ -459,6 +488,12 @@ fun PixelArtAsyncImage(
                 loaded = true
                 onLoaded?.invoke()
             }
+        }
+        // 两条分支（成功 / 失败）都在这里收口：失败时 bitmap 仍为 null，但"这张图已有定论"，
+        // 必须让等它的一方继续走，否则整批等待只能靠超时。
+        if (!settled) {
+            settled = true
+            onSettled?.invoke(bmp != null && !bmp.isRecycled)
         }
     }
 
