@@ -27,14 +27,22 @@ adb shell appops set com.example.yumoflatimagemanager MANAGE_EXTERNAL_STORAGE al
 for p in READ_MEDIA_IMAGES READ_MEDIA_VIDEO READ_MEDIA_VISUAL_USER_SELECTED; do \
   adb shell pm grant com.example.yumoflatimagemanager android.permission.$p; done
 
-# 三个基准（各 iterations=5）
+# 三个基准（各 iterations=5）。模拟器上必须加 suppressErrors=EMULATOR，否则直接失败：
 ./gradlew :macrobenchmark:connectedBenchmarkAndroidTest \
-  -Pandroid.testInstrumentationRunnerArguments.class=com.example.yumoflatimagemanager.macrobenchmark.StartupBenchmark
-# 同理 ScrollBenchmark / MemoryBenchmark
+  -Pandroid.testInstrumentationRunnerArguments.class=com.example.yumoflatimagemanager.macrobenchmark.StartupBenchmark \
+  -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR \
+  -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true
+# 同理 ScrollBenchmark / MemoryBenchmark / BackToHomeBenchmark
 # 结果 JSON：macrobenchmark/build/outputs/connected_android_test_additional_output/benchmark/connected/*/…benchmarkData.json
 ```
 
+`leaveApksInstalledAfterRun=true` 必须加：默认跑完会**卸载被测 app**，下次又得重新授权。
+
 无 macrobenchmark 时的兜底（仅冷启动可采，指标口径不同）：`adb shell am start -W -n <pkg>/<act>` 取 `TotalTime`，5 次均值。
+
+空白块量化：`python scripts/measure_blank_ratio.py <截图目录> --cols 4 --rows 6 --top 140 --bottom 150 --detail`，
+判据「块内亮度 `pstdev < 12` 且 `mean > 180`」。**注意它会把纯色渐变测试图误判为空白**
+（实测那些格子中心 RGB 如 `(189,230,102)`，是测试图本身的颜色），量化请在真实照片相册上做。
 
 ## 3. 基线（优化前，2026-11-17，YuMoBox AVD API34，benchmark 变体）
 
@@ -61,33 +69,31 @@ for p in READ_MEDIA_IMAGES READ_MEDIA_VIDEO READ_MEDIA_VISUAL_USER_SELECTED; do 
 > 模拟器（软渲染）只作**相对**参考，绝对值以真机 release 包为准。宏观基准数字受模拟器软渲染降频影响，
 > 同批 5 次内可能有数倍抖动（尤其热启动）；以量级与首轮迭代为判据。
 
-| 指标（macrobench 5 次均值） | 阶段1 基线 | 最终（阶段5，重启模拟器后） |
+| 指标（macrobench 5 次均值） | 阶段1 基线 | 性能规范改造后（2026-11-18） |
 |---|---|---|
-| 冷启动 timeToInitialDisplayMs | 1016 | 1011 |
-| 冷启动 timeToFullDisplayMs | 1264 | 1366 |
-| **开屏→首屏封面 `yumo_snapshot_to_covers`** | 57 | **110**（均 < 200，目标 ≤500 ✓） |
-| 热启动 timeToInitialDisplayMs | 576 | 704（抖动大，单次低至 178） |
-| **后台→前台 resume 首帧** `yumo_resume_to_frame` | 未测（旧逻辑每次全量重扫≈700ms） | **≈112 ms**（≥5 轮 P50，最好 89ms） |
-| **返回首页** `yumo_back_to_home` | 未测 | **≈24 ms** |
-| 内存 HeapSize 峰值 | 32.1 MB | **25.4 MB**（↓） |
-| 内存 RssAnon 峰值 | 118.3 MB | **78.5 MB**（↓，远低于 120% 红线） |
-| 内存 RssFile | 105.2 MB | 105.3 MB（持平） |
+| **开屏→首屏封面 `yumo_snapshot_to_covers`** | 57 | **96.55ms**（目标 ≤500 ✓） |
+| **后台→前台 resume 首帧** `yumo_resume_to_frame` | 未测（旧逻辑每次全量重扫≈700ms） | **中位 94.99ms**（85.31/94.99/218.48/2.25/156.39） |
+| **返回首页** `yumo_back_to_home` | 未测 | **中位 9.40ms**（47.18/9.15/10.54/5.99/9.40） |
+| 极速拖拽 frameDurationCpuMs | P50≈70 / P90≈164 / P95≈371 | **P50 54.68 / P90 67.69 / P95 82.61 / P99 152.24** |
+| 内存 RssAnon（1000 图遍历中） | 294 MB | **183~190 MB**（0.63×） |
+| 内存 VmHWM | 416 MB | **342 MB**（0.82×） |
 
-> 注：上表的暖启动/内存为**小相册（184 图）**场景。1000+ 图（1084 张）遍历的专项数字见
-> `acceptance-report.md` §3——该处已补测**同场景同脚本**基线：优化前 RssAnon 294MB → 优化后 256MB（0.87×），
-> 红线 120% 通过。
+> **resume 单轮波动大**（2.25~218ms，中位 95ms）：该 Trace 段只量「resume 回调 → 下一帧」，
+> 主要是软渲染模拟器单帧绘制成本 + `withFrameNanos` 等下一帧，非图片加载逻辑。用户已确认接受。
 >
-> **resume 112ms 高于 ≤100ms 目标**：该 Trace 段只量「resume 回调 → 下一帧」，112ms 主要是软渲染模拟器
-> 单帧绘制成本 + `withFrameNanos` 等下一帧，非图片加载逻辑。用户已确认接受（真机 GPU 更快，预计低于 100ms）。
+> **极速拖拽未达标**：模拟器 P50 54.68ms（≈18fps）。原因是 swiftshader 软渲染下**全缓存纯绘制**的
+> P50 就是 25~32ms（ADR 0047 实测），物理天花板约 31~40fps。该项只作相对回归基线，
+> 详见 `acceptance-report.md` §5。
 
-**结论**：内存峰值**不升反降**（远低于"基线×1.2"红线）；「开屏→首屏封面」稳定在百毫秒级，满足 ≤500ms。
-冷启动总时长基本持平（主体是进程启动 + 启动缓存加载，非图片解码，见 §3 说明）。
+**结论**：内存峰值**不升反降**（远低于"基线×1.2"红线）；「开屏→首屏封面」稳定在百毫秒级，满足 ≤500ms；
+极速拖拽帧率受模拟器软渲染限制无法达标，真机数据见 ADR 0047（稳态 100fps+，但 P95 仍有尖刺）。
 
 **功能性验收（AVD 目视，非数字）**：
 - 首页 184 张全部显示、封面正常；加载中为中性占位（无白块）。
-- 相册内快滚瞬间整屏中性占位、**零纯白空白**；停稳后清晰图补齐。
+- 相册内快滚瞬间整屏中性色占位（`0xFFE7E0EC`，实测 RGB (231,224,236)，**零纯白**）；停稳 300ms 后 0/24 空白块。
 - 像素画仍最近邻锯齿（`FilterQuality.None` 未退化）；长条图几何正常。
-- 方向预取让滚入的格子直接出图（已预取进内存的图不再"占位→出图"两段）。
+- 极速滚动 HOLD 档整格降级为"缓存图或灰块"，停稳回落 LOAD 后完整格子（角标/手势/动画）全部恢复。
+- 详情页进度圈 200ms 淡出，图片上屏不再硬切。
 
 <!-- 真机 release 包复测后可在本表追加真机列 -->
 
