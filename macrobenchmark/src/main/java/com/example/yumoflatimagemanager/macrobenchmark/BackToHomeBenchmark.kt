@@ -6,8 +6,6 @@ import androidx.benchmark.macro.StartupMode
 import androidx.benchmark.macro.TraceSectionMetric
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.uiautomator.By
-import androidx.test.uiautomator.Until
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,14 +30,17 @@ class BackToHomeBenchmark {
         iterations = 5,
         startupMode = StartupMode.WARM,
         compilationMode = CompilationMode.DEFAULT,
+        // 重装会清掉媒体权限。见 Permissions.kt。
+        setupBlock = {
+            grantMediaPermissions()
+            primeHomeSnapshot()
+        },
     ) {
         pressHome()
         startActivityAndWait()
         device.waitForIdle()
         // 进「所有」相册
-        device.findObject(By.text(Targets.ALL_ALBUM_LABEL))?.click()
-        device.wait(Until.hasObject(By.pkg(Targets.PACKAGE)), 5_000)
-        device.waitForIdle()
+        openAllAlbum()
         // 按返回键回首页（触发 yumo_back_to_home 段）
         device.pressBack()
         device.waitForIdle()

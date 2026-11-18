@@ -6,8 +6,6 @@ import androidx.benchmark.macro.MemoryUsageMetric
 import androidx.benchmark.macro.StartupMode
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.uiautomator.By
-import androidx.test.uiautomator.Until
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,14 +32,17 @@ class MemoryBenchmark {
         iterations = 5,
         startupMode = StartupMode.COLD,
         compilationMode = CompilationMode.DEFAULT,
+        // 重装会清掉媒体权限；不补测的就是空网格内存，会低估峰值。见 Permissions.kt。
+        setupBlock = {
+            grantMediaPermissions()
+            primeHomeSnapshot()
+        },
     ) {
         pressHome()
         startActivityAndWait()
         device.waitForIdle()
 
-        device.findObject(By.text(Targets.ALL_ALBUM_LABEL))?.click()
-        device.wait(Until.hasObject(By.pkg(Targets.PACKAGE)), 5_000)
-        device.waitForIdle()
+        openAllAlbum()
 
         val cx = device.displayWidth / 2
         val bottom = (device.displayHeight * 0.92f).toInt()

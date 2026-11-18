@@ -89,6 +89,9 @@ class StartupBenchmark {
  * 再退到后台触发截屏。没有快照时冷启动不会走开屏淡出，`yumo_snapshot_to_covers` 段就不成立。
  */
 internal fun MacrobenchmarkScope.primeHomeSnapshot() {
+    // 重装会清掉媒体权限。没有权限时首页 0 个相册，也就没有"首页封面"可测，
+    // 冷启动数字会低得毫无意义。见 Permissions.kt。
+    grantMediaPermissions()
     pressHome()
     startActivityAndWait()
     // 等首屏封面完成（reportFullyDrawn 已触发），确保相册数据已就绪
