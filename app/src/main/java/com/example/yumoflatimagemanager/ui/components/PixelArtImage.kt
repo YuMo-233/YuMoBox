@@ -85,6 +85,17 @@ private val decodedBitmapCache = object : LruCache<String, ImageBitmap>(32 * 102
 private fun decodedCacheKey(model: Any?, targetSize: Int?): String = "$model|$targetSize"
 
 /**
+ * 同步读取「该图已解码好的位图」：优先清晰图缓存，其次低清缩略图缓存；都没有返回 null。
+ *
+ * 供极速滚动档的降级格子用（[com.example.yumoflatimagemanager.ui.components.SimplifiedImageCard]）。
+ * 纯内存查表，不做 IO、不触发解码，因此可以在组合期安全调用。
+ */
+internal fun cachedImageFor(model: Any?, targetSize: Int?): ImageBitmap? {
+    val key = decodedCacheKey(model, targetSize)
+    return decodedBitmapCache.get(key) ?: thumbBitmapCache.get(key)
+}
+
+/**
  * **低清缩略图同步缓存**——慢速滚动零闪的第二块拼图。
  *
  * 上一块（[decodedBitmapCache]）只救"看过的图"。**首次进入视口的图**首帧仍两手空空：
