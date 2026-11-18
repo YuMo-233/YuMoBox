@@ -1312,6 +1312,7 @@ class PhotoViewerActivity : AppCompatActivity() {
             val uri = imageUris[adapterPosition]
             when (holder) {
                 is PhotoViewHolder -> {
+                    holder.bindStartUptimeMs = android.os.SystemClock.uptimeMillis()
                     setupPhotoView(holder.photoView)
                     holder.setCurrentUri(uri)
                     loadImageWithDynamicResolution(holder.photoView, uri, holder)
@@ -1669,7 +1670,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                     loadHighResolutionImage(photoView, uri, imageInfo, isUltraHighResolution, holder)
                 } else {
                     // 普通分辨率图片：直接加载
-                    loadStandardImage(photoView, uri, holder.progressView)
+                    loadStandardImage(photoView, uri, holder.progressView, holder.bindStartUptimeMs)
                 }
             }
         }
@@ -1738,6 +1739,12 @@ class PhotoViewerActivity : AppCompatActivity() {
                         // 预览图已上屏 = 用户已经看到内容，进度层即刻淡出；后续高清替换是静默的。
                         com.example.yumoflatimagemanager.feature.viewer.ViewerProgressOverlay
                             .fadeOut(holder.progressView)
+                        if (holder.bindStartUptimeMs > 0L) {
+                            android.util.Log.d(
+                                "PhotoViewer",
+                                "First frame: ${android.os.SystemClock.uptimeMillis() - holder.bindStartUptimeMs}ms from bind (preview)"
+                            )
+                        }
                         photoView.postDelayed({
                             setupPhotoViewScaling(photoView)
                         }, 100)
@@ -1901,7 +1908,12 @@ class PhotoViewerActivity : AppCompatActivity() {
         /**
          * 加载标准分辨率图片
          */
-        private fun loadStandardImage(photoView: PhotoView, uri: Uri, progressView: View? = null) {
+        private fun loadStandardImage(
+            photoView: PhotoView,
+            uri: Uri,
+            progressView: View? = null,
+            bindStartUptimeMs: Long = 0L,
+        ) {
                     photoView.load(uri) {
                         crossfade(true)
                         error(R.drawable.media_placeholder)
@@ -1915,6 +1927,12 @@ class PhotoViewerActivity : AppCompatActivity() {
                         // 标准图一条路到底：上屏即完成，进度层淡出
                         com.example.yumoflatimagemanager.feature.viewer.ViewerProgressOverlay
                             .fadeOut(progressView)
+                        if (bindStartUptimeMs > 0L) {
+                            android.util.Log.d(
+                                "PhotoViewer",
+                                "First frame: ${android.os.SystemClock.uptimeMillis() - bindStartUptimeMs}ms from bind (standard)"
+                            )
+                        }
                         photoView.postDelayed({
                             setupPhotoViewScaling(photoView)
                         }, 100)
@@ -1959,6 +1977,8 @@ class PhotoViewerActivity : AppCompatActivity() {
             private var lastLoadedScale = 0f
             internal var userHasZoomed = false
             internal var highResLoadStartTime = 0L
+            /** bind 开始时刻：用于量「进入详情页 → 首图上屏」到底多久。 */
+            internal var bindStartUptimeMs = 0L
             
             init {
                 // 确保PhotoView的基本功能正常
