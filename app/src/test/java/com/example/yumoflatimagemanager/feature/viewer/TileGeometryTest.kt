@@ -166,4 +166,38 @@ class TileGeometryTest {
         assertTrue(TileKey(2, 3, 4) != TileKey(2, 3, 5))
         assertTrue(TileKey(2, 3, 4) != TileKey(1, 3, 4))
     }
+
+    // ==================== coarseLevelOf ====================
+
+    @Test
+    fun `粗层是层级翻倍 保持 2 的幂`() {
+        assertEquals(2, TileGeometry.coarseLevelOf(1))
+        assertEquals(4, TileGeometry.coarseLevelOf(2))
+        assertEquals(8, TileGeometry.coarseLevelOf(4))
+    }
+
+    @Test
+    fun `最粗档没有更粗的层`() {
+        // MAX_LEVEL = 8，再往上就是整幅原图，没有"粗层"这回事
+        assertEquals(0, TileGeometry.coarseLevelOf(8))
+    }
+
+    @Test
+    fun `层级越界先夹再翻倍`() {
+        // 0 与负数夹到 1，翻倍得 2
+        assertEquals(2, TileGeometry.coarseLevelOf(0))
+        assertEquals(2, TileGeometry.coarseLevelOf(-5))
+        // 超过 MAX_LEVEL 夹到 8，结果为 0
+        assertEquals(0, TileGeometry.coarseLevelOf(99))
+    }
+
+    @Test
+    fun `粗层块数少于精层`() {
+        // 同一张图上，粗一层（采样翻倍）的块数必须严格少于精层
+        val fine = TileGeometry.tilesCovering(2, 4000, 3000, 0, 0, 4000, 3000, marginTiles = 0)
+        val coarse = TileGeometry.tilesCovering(
+            TileGeometry.coarseLevelOf(2), 4000, 3000, 0, 0, 4000, 3000, marginTiles = 0
+        )
+        assertTrue("粗层 ${coarse.size} 应少于精层 ${fine.size}", coarse.size < fine.size)
+    }
 }

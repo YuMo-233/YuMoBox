@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import android.view.GestureDetector
 import android.view.GestureDetector.SimpleOnGestureListener
 import android.view.Gravity
@@ -26,12 +27,17 @@ import androidx.viewpager2.widget.ViewPager2
 import coil.load
 import com.example.yumoflatimagemanager.R
 import com.example.yumoflatimagemanager.BuildConfig
+import com.example.yumoflatimagemanager.feature.viewer.BlurPolicy
+import com.example.yumoflatimagemanager.feature.viewer.PlaceholderBlur
 import com.example.yumoflatimagemanager.feature.viewer.RegionTileLoader
 import com.example.yumoflatimagemanager.feature.viewer.TileGeometry
 import com.example.yumoflatimagemanager.feature.viewer.TileKey
 import com.example.yumoflatimagemanager.feature.viewer.ViewerDecodeQueue
 import com.example.yumoflatimagemanager.feature.viewer.ViewerLevelPolicy
+import com.example.yumoflatimagemanager.feature.viewer.ViewerPlaceholderPolicy
 import com.example.yumoflatimagemanager.feature.viewer.ViewerProgressOverlay
+import com.example.yumoflatimagemanager.feature.viewer.ViewerTrimPolicy
+import com.example.yumoflatimagemanager.feature.viewer.WritingWindowPolicy
 import com.example.yumoflatimagemanager.media.LargeImageGate
 import com.example.yumoflatimagemanager.media.SimplifiedImageLoaderHelper
 import com.github.chrisbanes.photoview.PhotoView
@@ -129,6 +135,24 @@ class PhotoViewerActivity : AppCompatActivity() {
     private val pixelModeGuard = HashSet<PhotoView>()
 
     private data class SourceMeta(val uri: Uri, val width: Int, val height: Int)
+
+    /** 后台探测到的一张图的全部信息（尺寸/占位位图/写盘时间）。 */
+    private class ViewerProbe(
+        val width: Int,
+        val height: Int,
+        val mimeType: String,
+        /**
+         * 已按视口精确预演好的占位位图（必要时已"先缩后糊"过），取不到为 null。
+         *
+         * 之所以把模糊算在后台做完再交给主线程：盒式模糊是 O(像素数) 的纯 CPU 计算，
+         * 放在主线程会直接吃掉首帧预算，与"进入即刻有内容"背道而驰。
+         */
+        val placeholder: Bitmap?,
+        /** 占位位图应当锁定的 intrinsic 尺寸（与源图等比适配视口），null 表示不锁。 */
+        val placeholderSize: IntArray?,
+        /** 源文件最后修改时间（毫秒），用于"刚拍完正在写盘"判定。 */
+        val modifyTime: Long,
+    )
 
     // Info panel
     private var isInfoPanelVisible = false
@@ -1103,6 +1127,29 @@ class PhotoViewerActivity : AppCompatActivity() {
         releaseAllPlayers()
     }
 
+    /**
+     * 系统内存压力分级回收（性能规范 §5.13）。
+     *
+     * 只丢**重建代价低**的东西：区域解码器、瓦片缓存、图片库内存缓存。
+     * 当前正在显示的那张位图始终保留——那是用户正看着的画面，扔掉等于功能退化。
+     */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        when (ViewerTrimPolicy.releaseLevelFor(level)) {
+            ViewerTrimPolicy.LEVEL_RELEASE_ALL -> {
+                RegionTileLoader.releaseAll()
+                tileBitmaps.clear()
+                coil.Coil.imageLoader(this).memoryCache?.clear()
+            }
+            ViewerTrimPolicy.LEVEL_RELEASE_TILES -> {
+                // 解码器全关 + 瓦片全丢：重开一个解码器只要几毫秒，比长期占着 4 个句柄划算
+                RegionTileLoader.releaseAll()
+                tileBitmaps.clear()
+            }
+            else -> Unit
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         // 所有在途解码作废（翻页会作废各自的，这里收网 Activity 级）
@@ -1122,12 +1169,16 @@ class PhotoViewerActivity : AppCompatActivity() {
     }
     
     /**
-     * 清理高分辨率图片缓存
+     * 清理高分辨率图片缓存。
+     *
+     * 这里**不调 `System.gc()`**：显式 GC 会让正在等待回收的位图在同一帧内集中释放，
+     * 主线程被拖住、下一帧超时，退出详情页反而更卡；而且 ART 的 GC 策略本来就会按内存压力
+     * 自己决定何时回收，手动触发只是把成本提前。真正需要交还内存时应该走 [onTrimMemory]。
      */
     private fun clearHighResolutionCache() {
         try {
-            // 清理内存中的高分辨率图片缓存
-            System.gc()
+            RegionTileLoader.releaseAll()
+            tileBitmaps.clear()
             android.util.Log.d("PhotoViewer", "High resolution cache cleared")
         } catch (e: Exception) {
             android.util.Log.e("PhotoViewer", "Error clearing cache: ${e.message}")
@@ -1653,65 +1704,194 @@ class PhotoViewerActivity : AppCompatActivity() {
          * 高分辨率图片加载方法，支持渐进式加载和内存优化
          */
         private fun loadImageWithDynamicResolution(photoView: PhotoView, uri: Uri, holder: PhotoViewHolder) {
-            // 首先获取图片信息，判断是否为高分辨率图片
-            getImageInfo(uri) { imageInfo ->
+            // 探测一律在后台线程做：改造前它在主线程 openInputStream + decodeStream(inJustDecodeBounds)，
+            // 冷启动/首帧时这一步能把掉几毫秒到几十毫秒的主线程时间，直接表现为"点进去白一下"。
+            // 顺手把缩略图与 mtime 一起取回来，省一次跨线程往返。
+            val metrics = resources.displayMetrics
+            val viewWidth = photoView.width.takeIf { it > 0 } ?: metrics.widthPixels
+            val viewHeight = photoView.height.takeIf { it > 0 } ?: metrics.heightPixels
+            ViewerDecodeQueue.submit(holder.decodeToken, onResult = { probe: ViewerProbe? ->
+                if (probe == null) return@submit
+                val imageInfo = ImageInfo(probe.width, probe.height, probe.mimeType)
+
+                val hasPlaceholder = probe.placeholder != null
                 if (imageInfo.width > 0 && imageInfo.height > 0) {
                     // 超限顶点与深度解码都要用源图尺寸：解码位图尺寸随采样率变，不能当基准
                     sourceMeta[photoView] = SourceMeta(uri, imageInfo.width, imageInfo.height)
+                    // 占位精确预演（性能规范 §5.2）：位图与目标尺寸都已在后台算好，这里只贴上去
+                    probe.placeholder?.let { placeholder ->
+                        showPlaceholder(photoView, placeholder, probe.placeholderSize)
+                        // 占位已上屏 = 用户已经看到内容。进度层到此为止，后续换清晰图是静默的。
+                        ViewerProgressOverlay.fadeOut(holder.progressView)
+                        if (holder.bindStartUptimeMs > 0L) {
+                            android.util.Log.d(
+                                "PhotoViewer",
+                                "First frame: ${android.os.SystemClock.uptimeMillis() - holder.bindStartUptimeMs}ms from bind (placeholder)"
+                            )
+                        }
+                    }
                     setupPhotoViewScaling(photoView)
                 }
+
                 val isHighResolution = com.example.yumoflatimagemanager.feature.viewer.ViewerPolicy
                     .isHighResolution(imageInfo.width, imageInfo.height)
                 val isUltraHighResolution = com.example.yumoflatimagemanager.feature.viewer.ViewerPolicy
                     .isUltraHighResolution(imageInfo.width, imageInfo.height)
-                
+
                 if (isHighResolution) {
-                    // 高分辨率图片：使用渐进式加载
-                    loadHighResolutionImage(photoView, uri, imageInfo, isUltraHighResolution, holder)
+                    // 刚拍完/刚写入：文件可能还没写完，此刻解高清只会读到半张图。
+                    // 先让缩略图顶着，等过了写盘窗口再解（§5.3）。推迟量取剩余窗口时间。
+                    val delayMs = WritingWindowPolicy.delayBeforeShowMs(
+                        System.currentTimeMillis(), probe.modifyTime
+                    )
+                    if (delayMs > 0L) {
+                        android.util.Log.d(
+                            "PhotoViewer",
+                            "Source written ${System.currentTimeMillis() - probe.modifyTime}ms ago, delay hi-res by ${delayMs}ms"
+                        )
+                        photoView.postDelayed({
+                            if (holder.currentUriForCheck() == uri) {
+                                loadHighResolutionImage(
+                                    photoView, uri, imageInfo, isUltraHighResolution, holder, hasPlaceholder
+                                )
+                            }
+                        }, delayMs)
+                    } else {
+                        loadHighResolutionImage(
+                            photoView, uri, imageInfo, isUltraHighResolution, holder, hasPlaceholder
+                        )
+                    }
                 } else {
                     // 普通分辨率图片：直接加载
-                    loadStandardImage(photoView, uri, holder.progressView, holder.bindStartUptimeMs)
+                    loadStandardImage(
+                        photoView, uri, holder.progressView, holder.bindStartUptimeMs, hasPlaceholder
+                    )
                 }
+            }) {
+                probeBlocking(uri, maxOf(viewWidth, viewHeight))
             }
         }
-        
+
         /**
-         * 获取图片信息
+         * 后台探测：读尺寸 + 取系统缩略图 + 读 mtime。全部失败也只返回一个"未知尺寸"的探测结果，
+         * 让上层退回改造前的行为（照常加载），不会因为探测失败而白屏。
          */
-        private fun getImageInfo(uri: Uri, callback: (ImageInfo) -> Unit) {
+        private fun probeBlocking(uri: Uri, viewEdge: Int): ViewerProbe {
+            var width = 0
+            var height = 0
+            var mime = "image/jpeg"
             try {
-                val inputStream = contentResolver.openInputStream(uri)
-                val options = BitmapFactory.Options().apply {
-                    inJustDecodeBounds = true
+                contentResolver.openInputStream(uri)?.use { stream ->
+                    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeStream(stream, null, options)
+                    width = options.outWidth
+                    height = options.outHeight
+                    mime = options.outMimeType ?: "image/jpeg"
                 }
-                BitmapFactory.decodeStream(inputStream, null, options)
-                inputStream?.close()
-                
-                callback(ImageInfo(
-                    width = options.outWidth,
-                    height = options.outHeight,
-                    mimeType = options.outMimeType ?: "image/jpeg"
-                ))
             } catch (e: Exception) {
                 android.util.Log.e("PhotoViewer", "Failed to get image info: ${e.message}")
-                // 使用默认信息
-                callback(ImageInfo(0, 0, "image/jpeg"))
+            }
+
+            // 缩略图只用于首帧占位：按视口短边要，上限 1024（再大对占位没有意义，白占内存）
+            val thumbEdge = ViewerPlaceholderPolicy.thumbnailEdge(
+                viewEdge.coerceAtLeast(ViewerPlaceholderPolicy.MIN_THUMB_EDGE),
+                viewEdge.coerceAtLeast(ViewerPlaceholderPolicy.MIN_THUMB_EDGE),
+            )
+            val thumb = try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    contentResolver.loadThumbnail(uri, android.util.Size(thumbEdge, thumbEdge), null)
+                } else {
+                    null
+                }
+            } catch (e: Exception) {
+                // 云端未下载项、损坏文件等都可能抛；占位没有就算了，不影响后续加载
+                null
+            }
+
+            // 占位位图与目标尺寸在后台一次算完：模糊是纯 CPU 活，搬到主线程会直接吃掉首帧预算
+            var placeholder: Bitmap? = null
+            var placeholderSize: IntArray? = null
+            if (thumb != null && width > 0 && height > 0 && viewEdge > 0) {
+                val fitted = ViewerPlaceholderPolicy.fitSize(width, height, viewEdge, viewEdge)
+                if (fitted != null) {
+                    val displayEdge = maxOf(fitted[0], fitted[1])
+                    val thumbShort = minOf(thumb.width, thumb.height)
+                    placeholder = if (BlurPolicy.shouldBlur(thumbShort, displayEdge)) {
+                        // 模糊失败就用原缩略图：宁可略锐也不要没有占位
+                        PlaceholderBlur.blurForPlaceholder(thumb, displayEdge) ?: thumb
+                    } else {
+                        thumb
+                    }
+                    // 模糊产出的是新位图、模糊失败回退用的是 thumb 本体，两种情况都要能锁尺寸
+                    if (placeholder !== thumb) thumb.recycle()
+                    placeholderSize = fitted
+                }
+            }
+
+            return ViewerProbe(width, height, mime, placeholder, placeholderSize, queryModifyTime(uri))
+        }
+
+        /** 源文件 mtime；查不到返回 0（[WritingWindowPolicy] 会把 0 视为"未命中"）。 */
+        private fun queryModifyTime(uri: Uri): Long {
+            if (uri.scheme != "content") return 0L
+            return try {
+                contentResolver.query(
+                    uri, arrayOf(MediaStore.MediaColumns.DATE_MODIFIED), null, null, null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) * 1000L else 0L
+                } ?: 0L
+            } catch (e: Exception) {
+                0L
+            }
+        }
+
+        /**
+         * 用系统缩略图铺一张"精确预演"的占位：尺寸按源图等比适配视口并**锁成最终显示尺寸**。
+         *
+         * 锁尺寸的意义：高清图到位后 intrinsic 不变 → 不触发 requestLayout → PhotoView 不会
+         * 二次 update() 清掉缩放；用户也不会看到"先小后大"的跳变。
+         * 缩略图明显小于显示尺寸时先缩到约 300px 再糊（§6.2），否则整幅模糊的计算量会随
+         * 显示尺寸线性上涨，反而拖慢首帧。
+         */
+        private fun showPlaceholder(photoView: PhotoView, bitmap: Bitmap, lockSize: IntArray?) {
+            val placeholder = FilterCrossfadeBitmapDrawable(resources, bitmap).apply {
+                // 占位：双线性放大（最近邻会让低清图变成马赛克块，观感更像"坏了"）
+                forceNearest = false
+                lockSize?.let { lockIntrinsicSize(it[0], it[1]) }
+            }
+            withViewportPreserved(photoView) {
+                photoView.setImageDrawable(placeholder)
             }
         }
         
         /**
          * 加载高分辨率图片
          */
-        private fun loadHighResolutionImage(photoView: PhotoView, uri: Uri, imageInfo: ImageInfo, isUltraHigh: Boolean, holder: PhotoViewHolder) {
+        private fun loadHighResolutionImage(
+            photoView: PhotoView,
+            uri: Uri,
+            imageInfo: ImageInfo,
+            isUltraHigh: Boolean,
+            holder: PhotoViewHolder,
+            hasPlaceholder: Boolean = false,
+        ) {
             // 检查内存使用情况，决定加载策略
             val memoryUsage = getMemoryUsage()
             val shouldLoadHighRes = memoryUsage < 0.8f // 内存使用率低于80%时才加载高分辨率
 
             // 先加载低分辨率预览图
             photoView.load(uri) {
-                crossfade(true)
+                // 不设 placeholder：此刻屏幕上已经是我们贴好的模糊占位（§5.1 第 2 级），
+                // 若让 Coil 再塞一张灰色占位图，等于把刚铺好的内容擦掉重来一次，白闪。
+                // crossfade 也关掉——换图统一走 FilterCrossfadeBitmapDrawable 自带的淡入，
+                // 否则 Coil 的 setImageDrawable 会连带清掉 PhotoView 的缩放矩阵。
+                crossfade(false)
                 error(R.drawable.media_placeholder)
-                placeholder(R.drawable.media_placeholder)
+                // 已经有占位时不再设占位图：Coil 会在请求开始时把占位贴上去，
+                // 那会把刚铺好的模糊占位擦掉重来一次（白闪）。
+                if (!hasPlaceholder) {
+                    placeholder(R.drawable.media_placeholder)
+                }
                 // 根据内存情况调整初始分辨率
                 val initialSize = com.example.yumoflatimagemanager.feature.viewer.ViewerPolicy
                     .initialDecodeSize(memoryUsage)
@@ -1913,11 +2093,15 @@ class PhotoViewerActivity : AppCompatActivity() {
             uri: Uri,
             progressView: View? = null,
             bindStartUptimeMs: Long = 0L,
+            hasPlaceholder: Boolean = false,
         ) {
                     photoView.load(uri) {
-                        crossfade(true)
+                        // 占位已上屏时关掉 Coil 的交叉淡入与占位图，避免把它擦掉重贴（白闪）
+                        crossfade(!hasPlaceholder)
                         error(R.drawable.media_placeholder)
-                        placeholder(R.drawable.media_placeholder)
+                        if (!hasPlaceholder) {
+                            placeholder(R.drawable.media_placeholder)
+                        }
                 listener(
                     onSuccess = { _, _ ->
                         val d = photoView.drawable
@@ -1973,6 +2157,9 @@ class PhotoViewerActivity : AppCompatActivity() {
                 com.example.yumoflatimagemanager.feature.viewer.ViewerDecodeQueue.newToken(this)
                 private set
             private var currentUri: Uri? = null
+
+            /** 当前绑定的 uri；被复用成另一张图后返回 null，供延迟任务校验"这张图还是不是我"。 */
+            fun currentUriForCheck(): Uri? = currentUri
             private var isHighResolutionLoaded = false
             private var lastLoadedScale = 0f
             internal var userHasZoomed = false
@@ -2149,6 +2336,11 @@ class PhotoViewerActivity : AppCompatActivity() {
                 isHighResolutionLoaded = false
                 lastLoadedScale = 0f // 重置缩放级别记录
                 userHasZoomed = false // 重置用户缩放标记
+                // 复用 View 上可能还挂着上一张图：立刻换成中性占位，避免翻页时闪一下别人的照片。
+                // 真正的占位（系统缩略图 + 模糊）由后台探测返回后再贴，两者不会冲突。
+                photoView.setImageDrawable(
+                    itemView.context.getDrawable(R.drawable.media_placeholder)
+                )
                 // 新图开始加载：进度层立刻出现（淡出由图片上屏时触发）
                 com.example.yumoflatimagemanager.feature.viewer.ViewerProgressOverlay.show(progressView)
             }
@@ -2867,6 +3059,9 @@ class PhotoViewerActivity : AppCompatActivity() {
         }
 
         val level = TileGeometry.levelFor(1f / pixelRatio)
+        // 相邻粗层（§5.10「同时准备当前层 + 一层更粗」）。粗层块数只有精层的 1/4，
+        // 解出来快得多，先铺上去让"这一块"不至于和周围观感不一致；0 表示已到最粗档。
+        val coarseLevel = TileGeometry.coarseLevelOf(level)
 
         // 可见视口 → 源图坐标。displayRect 是图片在视图坐标系里的位置，
         // 所以 (视图坐标 − displayRect.left) / displayRect.width × 源宽 = 源坐标。
@@ -2877,17 +3072,38 @@ class PhotoViewerActivity : AppCompatActivity() {
         val srcRight = ((viewWidth - displayRect.left) * scaleX)
         val srcBottom = ((viewHeight - displayRect.top) * scaleY)
 
+        val srcLeftI = kotlin.math.floor(srcLeft).toInt()
+        val srcTopI = kotlin.math.floor(srcTop).toInt()
+        val srcRightI = kotlin.math.ceil(srcRight).toInt()
+        val srcBottomI = kotlin.math.ceil(srcBottom).toInt()
+
         val keys = TileGeometry.tilesCovering(
             level = level,
             sourceWidth = meta.width,
             sourceHeight = meta.height,
-            srcLeft = kotlin.math.floor(srcLeft).toInt(),
-            srcTop = kotlin.math.floor(srcTop).toInt(),
-            srcRight = kotlin.math.ceil(srcRight).toInt(),
-            srcBottom = kotlin.math.ceil(srcBottom).toInt(),
+            srcLeft = srcLeftI,
+            srcTop = srcTopI,
+            srcRight = srcRightI,
+            srcBottom = srcBottomI,
             marginTiles = 1,
         )
         if (keys.isEmpty()) return
+
+        // 粗层同样覆盖可见区（外扩同量）。粗层方块边长是精层的 2 倍，块数约为 1/4。
+        val coarseKeys = if (coarseLevel > 0) {
+            TileGeometry.tilesCovering(
+                level = coarseLevel,
+                sourceWidth = meta.width,
+                sourceHeight = meta.height,
+                srcLeft = srcLeftI,
+                srcTop = srcTopI,
+                srcRight = srcRightI,
+                srcBottom = srcBottomI,
+                marginTiles = 1,
+            )
+        } else {
+            emptyList()
+        }
 
         val state = tileStates.getOrPut(photoView) { TileRequestState() }
         if (state.lastLevel == level && state.lastKeys == keys.toSet()) return
@@ -2899,14 +3115,33 @@ class PhotoViewerActivity : AppCompatActivity() {
         val sourceKey = meta.uri.toString()
         android.util.Log.d(
             "PhotoViewer",
-            "Tiles requested: level=$level count=${keys.size} ratio=$pixelRatio src=${meta.width}x${meta.height}"
+            "Tiles requested: level=$level coarse=$coarseLevel fine=${keys.size} coarseCount=${coarseKeys.size} ratio=$pixelRatio src=${meta.width}x${meta.height}"
         )
         val store = tileBitmaps.getOrPut(photoView) { HashMap() }
-        // 丢掉已不在窗口里的瓦片，避免长期放大后越攒越多
-        store.keys.retainAll(keys.toSet())
+        // 丢掉已不在窗口里的瓦片，避免长期放大后越攒越多。
+        // 保留条件是"精层或粗层任一在窗口内"——粗层块覆盖面积更大，不能按精层键清。
+        val keep = (keys + coarseKeys).toSet()
+        store.keys.retainAll(keep)
         drawable.setTiles(buildTileList(meta, store))
 
-        keys.forEach { key ->
+        // 先投粗层：它的块数只有精层的 1/4，几乎总能更早回来，先铺上避免该区域观感断层。
+        submitTileRequests(photoView, drawable, meta, sourceKey, coarseKeys, store, generation)
+        submitTileRequests(photoView, drawable, meta, sourceKey, keys, store, generation)
+    }
+
+    /**
+     * 为一组瓦片键投递解码任务。已在 [store] 里的跳过；接回后按代际校验再刷 drawable。
+     */
+    private fun submitTileRequests(
+        photoView: PhotoView,
+        drawable: FilterCrossfadeBitmapDrawable,
+        meta: SourceMeta,
+        sourceKey: String,
+        tileKeys: List<TileKey>,
+        store: MutableMap<TileKey, Bitmap>,
+        generation: Int,
+    ) {
+        tileKeys.forEach { key ->
             if (store.containsKey(key)) return@forEach
             ViewerDecodeQueue.submit(tokenFor(photoView), onResult = { bitmap: Bitmap? ->
                 val current = tileStates[photoView]
@@ -2919,7 +3154,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                 }
             }) {
                 val srcRect = TileGeometry
-                    .tileSrcRect(level, key.row, key.col, meta.width, meta.height)
+                    .tileSrcRect(key.level, key.row, key.col, meta.width, meta.height)
                     ?: return@submit null
                 // 首次进入时打开解码器（内部幂等，已开过直接返回）。
                 // 云端缩略图要换原图才有全分辨率可解，这里沿用深解码的解析逻辑。
@@ -2947,19 +3182,28 @@ class PhotoViewerActivity : AppCompatActivity() {
     ): List<FilterCrossfadeBitmapDrawable.Tile> {
         if (store.isEmpty()) return emptyList()
         val out = ArrayList<FilterCrossfadeBitmapDrawable.Tile>(store.size)
-        store.forEach { (key, bitmap) ->
-            val rect = TileGeometry
-                .tileSrcRect(key.level, key.row, key.col, meta.width, meta.height)
-                ?: return@forEach
-            out.add(
-                FilterCrossfadeBitmapDrawable.Tile(
-                    bitmap = bitmap,
-                    srcRect = rect,
-                    sourceWidth = meta.width,
-                    sourceHeight = meta.height,
-                )
+        // **粗层先画、精层后画**：drawable 按列表顺序叠绘，后画的盖住先画的。
+        // 层级编号越大越粗，所以按 level 降序就是这个顺序。同一层内按行列稳定排序，
+        // 避免 HashMap 迭代顺序变化引起无意义的 invalidate。
+        store.entries
+            .sortedWith(
+                compareByDescending<Map.Entry<TileKey, Bitmap>> { it.key.level }
+                    .thenBy { it.key.row }
+                    .thenBy { it.key.col }
             )
-        }
+            .forEach { (key, bitmap) ->
+                val rect = TileGeometry
+                    .tileSrcRect(key.level, key.row, key.col, meta.width, meta.height)
+                    ?: return@forEach
+                out.add(
+                    FilterCrossfadeBitmapDrawable.Tile(
+                        bitmap = bitmap,
+                        srcRect = rect,
+                        sourceWidth = meta.width,
+                        sourceHeight = meta.height,
+                    )
+                )
+            }
         return out
     }
 

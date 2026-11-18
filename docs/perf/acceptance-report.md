@@ -172,6 +172,37 @@ ADR 0047 记录：真机稳态 P50 9~10ms（100fps+），但 5 次里有 2 次�
 
 单测：`TileGeometryTest` 19 例；变异测试 `tile_geometry` 目标 5/5 变异体 KILLED。
 
+## 5-B. 详情页首帧 / 占位 / 模糊（本轮新增）
+
+> 实测环境：AVD API 34 swiftshader，debug 包（`com.example.yumoflatimagemanager.debug`），
+> 1080×2340 @440dpi，从「所有」相册（1121 项）点首图进入，源图 2138×2138。
+> 日志打点 `First frame: Nms from bind (...)` 的计时起点是 `onBindViewHolder`。
+
+| 项 | 实测 |
+|---|---|
+| 占位路径首帧 | `First frame: 328ms from bind (placeholder)` |
+| 标准图首帧 | `First frame: 459ms` / `587ms`（同一进程内多页预绑定） |
+| Activity Displayed | `+586ms`（`ActivityTaskManager`，含转场动画） |
+| 瓦片粗层 | `Tiles requested: level=1 coarse=2 fine=1 coarseCount=1 ratio=2.109375 src=512x512` |
+| 同一张图重复进入 | 11 / 11 / 13 / 14ms（ADR 0049 时的实测，本轮逻辑未触及该路径） |
+
+新增的三处可见变化：
+
+1. **占位不再跳动**：`ViewerPlaceholderPolicy.fitSize` 按源图宽高比预演出与真图同尺寸的占位框，
+   真图到达时 `intrinsic` 尺寸一致 → 不触发 `requestLayout`。
+2. **模糊垫底**：128px 缩略图铺满 1080px 屏时先缩到 300 再盒式模糊（半径按放大倍数取，夹 [1,6]），
+   观感从"马赛克"变为"虚化但认得出是哪张"。放大倍数 ≤1.2 时不糊（此时缩略图本身就是清楚的预览）。
+3. **粗层先到**：放大时先投 `coarse=2` 的粗层瓦片覆盖全视口，再投 `fine=1` 精层，
+   绘制按层级号降序（粗先画、精后画盖住），任何时刻不出现空洞。
+
+**限制（如实标注）**：`input motionevent` 无法共享按下态，做不了双指捏合，
+所以本轮**没有新增放大后的视觉验证截图**；放大清晰度证据沿用 §5-A 的 3.8× / 8.2× 实测。
+
+单测：`ViewerPlaceholderPolicyTest` / `BlurPolicyTest` / `WritingWindowPolicyTest` / `ViewerTrimPolicyTest`
+共 4 个测试类；变异测试 `viewer_placeholder_policy`(4) / `blur_policy`(4) / `writing_window`(3) /
+`viewer_trim_policy`(3) 全部 KILLED，连同 `tile_geometry` 追加的 2 个粗层变异体（7/7）
+合计 **21 个变异体，100% KILLED**。
+
 ## 6. 限制与后续建议
 
 1. **真机复测缺失**：所有数字来自模拟器软渲染。用户已确认「模拟器优化到位即视为达标，真机只会更好」，

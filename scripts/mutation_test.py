@@ -1080,6 +1080,102 @@ TARGETS = {
             ("        val lastCol = ((clampRight - 1) / span + margin).coerceIn(0, maxCol)",
              "        val lastCol = ((clampRight - 1) / span + margin)",
              "外扩后列号不 clamp → 应被『外扩不会越出图片边界』抓住"),
+            # 粗层用 +1 而不是翻倍 → 采样倍数不再是 2 的幂，块边界与精层对不齐
+            ("        return safe * 2",
+             "        return safe + 1",
+             "粗层改成 +1（非 2 的幂）→ 应被『粗层是层级翻倍』抓住"),
+            # 最粗档仍返回粗层 → 请求超出 MAX_LEVEL 的层级
+            ("        if (safe >= MAX_LEVEL) return 0",
+             "        if (safe >= MAX_LEVEL) return MAX_LEVEL",
+             "最粗档仍给粗层 → 应被『最粗档没有更粗的层』抓住"),
+        ],
+        "auto": False,
+    },
+    "viewer_placeholder_policy": {
+        "source": f"{PKG}/feature/viewer/ViewerPlaceholderPolicy.kt",
+        "test_class": "*ViewerPlaceholderPolicyTest*",
+        "description": "详情页占位尺寸预演：等比适配取小者、结果夹在视图内、缩略图边长夹 [128,1024]",
+        "mutations": [
+            # 适配比例改成取大者 → 占位框会把图裁掉一块，与真图尺寸不一致（画面跳一下）
+            ("        val scale = min(",
+             "        val scale = maxOf(",
+             "适配比例取大者 → 应被『横图按宽度适配』与『竖图按高度适配』抓住"),
+            # 不做视图内夹取 → ceil 多出的 1px 触发一次多余布局
+            ("        val w = ceil(srcWidth * scale).toInt().coerceIn(1, viewWidth)",
+             "        val w = ceil(srcWidth * scale).toInt()",
+             "宽度不夹视图 → 应被『结果绝不超过视图尺寸』抓住"),
+            # 缩略图边长改用长边 → 长条图会要一张横跨全图的大缩略图，白占内存
+            ("        return min(fittedWidth, fittedHeight).coerceIn(MIN_THUMB_EDGE, MAX_THUMB_EDGE)",
+             "        return maxOf(fittedWidth, fittedHeight).coerceIn(MIN_THUMB_EDGE, MAX_THUMB_EDGE)",
+             "缩略图取长边而非短边 → 应被『缩略图边长取短边』抓住"),
+            # 上限放宽 → 超出低清垫底的定位
+            ("        return min(fittedWidth, fittedHeight).coerceIn(MIN_THUMB_EDGE, MAX_THUMB_EDGE)",
+             "        return min(fittedWidth, fittedHeight).coerceIn(MIN_THUMB_EDGE, 4096)",
+             "缩略图上限放宽到 4096 → 应被『缩略图边长上限 1024』抓住"),
+        ],
+        "auto": False,
+    },
+    "blur_policy": {
+        "source": f"{PKG}/feature/viewer/BlurPolicy.kt",
+        "test_class": "*BlurPolicyTest*",
+        "description": "模糊占位：放大超 1.2 倍才糊、模糊前先缩到 300 以内、半径夹 [1,6]",
+        "mutations": [
+            # 阈值降到 1.0 → 几乎每张缩略图都要糊一遍，白烧 CPU
+            ("        return displayEdge.toFloat() / thumbEdge > NO_BLUR_MAGNIFICATION",
+             "        return displayEdge.toFloat() / thumbEdge >= 1f",
+             "放大阈值降到 1.0 → 应被『恰好等于阈值不糊』与『缩略图比显示还大不糊』抓住"),
+            # 去掉只缩不放 → 小缩略图被放大到 300 再糊，白烧几倍 CPU
+            ("        return min(thumbEdge, BLUR_TARGET_EDGE)",
+             "        return BLUR_TARGET_EDGE",
+             "模糊前无条件放大到 300 → 应被『缩略图比 300 小时保持原尺寸』抓住"),
+            # 半径上限放开 → 糊成一团平均色，认不出是哪张照片
+            ("        return (displayEdge.toFloat() / target).roundToInt().coerceIn(1, MAX_BLUR_RADIUS)",
+             "        return (displayEdge.toFloat() / target).roundToInt()",
+             "模糊半径不设上限 → 应被『模糊半径不超过上限』抓住"),
+            # 半径下限抬到 2 → 本该只糊 1px 的轻度情况被过度模糊
+            ("        return (displayEdge.toFloat() / target).roundToInt().coerceIn(1, MAX_BLUR_RADIUS)",
+             "        return (displayEdge.toFloat() / target).roundToInt().coerceIn(2, MAX_BLUR_RADIUS)",
+             "模糊半径下限抬到 2 → 应被『模糊半径至少为 1』抓住"),
+        ],
+        "auto": False,
+    },
+    "writing_window": {
+        "source": f"{PKG}/feature/viewer/WritingWindowPolicy.kt",
+        "test_class": "*WritingWindowPolicyTest*",
+        "description": "刚写完判定：mtime 未知/未来不算命中，推迟量取剩余窗口并夹 [0,2000]",
+        "mutations": [
+            # 把未来时间当命中 → 时区错乱/桌面复制来的文件会被误判为正在写，白等 2 秒
+            ("        if (delta <= 0L) return 0L",
+             "        if (delta <= -86400000L) return 0L",
+             "未来 mtime 当成刚写入 → 应被『mtime 在未来不推迟』抓住"),
+            # 推迟量写死上限 → 已写 119 秒的文件还要等满 2 秒，纯属白等
+            ("        return (window - delta).coerceIn(0L, MAX_DELAY_MS)",
+             "        return MAX_DELAY_MS",
+             "推迟量写死 2000ms → 应被『临近窗口末尾时推迟量接近 0』抓住"),
+            # 窄窗口内也按宽窗口算剩余 → 已写 9.5 秒的文件被等满 2 秒上限
+            ("            delta <= NARROW_WINDOW_MS -> NARROW_WINDOW_MS",
+             "            delta <= NARROW_WINDOW_MS -> WIDE_WINDOW_MS",
+             "窄窗口按宽窗口算 → 应被『窄窗口内按窄窗口算剩余』抓住"),
+        ],
+        "auto": False,
+    },
+    "viewer_trim_policy": {
+        "source": f"{PKG}/feature/viewer/ViewerTrimPolicy.kt",
+        "test_class": "*ViewerTrimPolicyTest*",
+        "description": "内存压力分级：非零等级至少丢瓦片，RUNNING_CRITICAL 及以上连内存缓存一起丢",
+        "mutations": [
+            # 临界档降为普通档 → 系统快被杀时内存缓存还占着，直接换来一次 OOM
+            ("        trimLevel >= RUNNING_CRITICAL -> LEVEL_RELEASE_ALL",
+             "        trimLevel >= RUNNING_CRITICAL -> LEVEL_RELEASE_TILES",
+             "临界档只丢瓦片 → 应被『RUNNING_CRITICAL 连内存缓存一起丢』抓住"),
+            # 普通档抬成全丢 → 用户切出去再切回来，图全要重解，白卡一下
+            ("        else -> LEVEL_RELEASE_TILES",
+             "        else -> LEVEL_RELEASE_ALL",
+             "普通档丢得比临界档还狠 → 应被『RUNNING_MODERATE 只丢瓦片』抓住"),
+            # 无压力也回收 → 每收到一次空通知就清缓存
+            ("        trimLevel <= 0 -> 0",
+             "        trimLevel <= 0 -> LEVEL_RELEASE_TILES",
+             "零等级也回收 → 应被『无内存压力不回收』抓住"),
         ],
         "auto": False,
     },

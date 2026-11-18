@@ -37,6 +37,21 @@ object TileGeometry {
         return level
     }
 
+    /**
+     * 相邻的**更粗一层**的层级编号；已是最粗档时返回 0（表示没有粗层可用）。
+     *
+     * 用来实现规范 §5.10「每帧同时只准备当前层 + 一层更粗」：精瓦片还没解出来时，
+     * 先把粗层的对应区域放大铺上，视觉上是"略糊"而不是"这一块和周围不一样"。
+     * 粗层块数只有精层的 1/4，解出来快得多，几乎总能先到。
+     *
+     * 取 `level * 2` 而不是 `level + 1`：采样倍数必须是 2 的幂，见 [levelFor]。
+     */
+    fun coarseLevelOf(level: Int): Int {
+        val safe = level.coerceIn(1, MAX_LEVEL)
+        if (safe >= MAX_LEVEL) return 0
+        return safe * 2
+    }
+
     /** 该层级下横向分几列。 */
     fun columns(level: Int, sourceWidth: Int): Int {
         if (sourceWidth <= 0) return 0
