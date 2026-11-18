@@ -1095,7 +1095,9 @@ private fun CheckAndRequestPermissions(
             android.os.Trace.beginSection("yumo_resume_to_frame")
             androidx.compose.runtime.withFrameNanos { }
             android.os.Trace.endSection()
-            android.util.Log.d("PerfMark", "resume_to_frame_ms=${(System.nanoTime() - resumeTraceBegin) / 1_000_000}")
+            // 用 Log.w 而非 d：release 的 R8 规则删 v/i/d（app/proguard-rules.pro），
+            // 那样只能在 benchmark 变体上靠 macrobenchmark 量这条指标。w 每次 resume 一行。
+            android.util.Log.w("PerfMark", "resume_to_frame_ms=${(System.nanoTime() - resumeTraceBegin) / 1_000_000}")
 
             // 安全模式同化检查（应用切回前台时触发，防抖内部处理）
             com.example.yumoflatimagemanager.secure.SecureModeManager.requestAssimilation(context)

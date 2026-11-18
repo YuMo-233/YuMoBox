@@ -14,6 +14,10 @@ import androidx.annotation.VisibleForTesting
  * - logcat TAG `PerfMark` 的两条时间戳供无 macrobenchmark 时用 adb 手工算差值。
  *
  * 只做埋点，不改任何业务行为。Trace 段在同一线程（主线程）成对 begin/end，避免跨线程不平衡崩溃。
+ *
+ * 日志用 `Log.w` 而非 `i/d`：release 变体的 R8 规则会删掉 v/i/d（见 `app/proguard-rules.pro`），
+ * 那样这条指标只能在 benchmark 变体上靠 macrobenchmark 跑（一轮数分钟）。用 w 能在 release
+ * 包上直接读，两次启动各一行，代价可忽略。注意这条是**度量口径**的一部分，删掉会让验收无法复核。
  */
 object HomeCoverMilestone {
     const val TRACE_NAME = "yumo_snapshot_to_covers"
@@ -27,7 +31,7 @@ object HomeCoverMilestone {
         if (started) return
         started = true
         Trace.beginSection(TRACE_NAME)
-        Log.i(LOG_TAG, "snapshot_fade_start=${SystemClock.uptimeMillis()}")
+        Log.w(LOG_TAG, "snapshot_fade_start=${SystemClock.uptimeMillis()}")
     }
 
     /**
@@ -42,7 +46,7 @@ object HomeCoverMilestone {
         finished = true
         if (!started) onSnapshotFadeStart()
         Trace.endSection()
-        Log.i(LOG_TAG, "covers_loaded=${SystemClock.uptimeMillis()}")
+        Log.w(LOG_TAG, "covers_loaded=${SystemClock.uptimeMillis()}")
         reportFullyDrawn()
     }
 

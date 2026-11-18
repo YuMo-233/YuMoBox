@@ -21,6 +21,12 @@ class AppApplication : Application(), ImageLoaderFactory {
         // 首次调用要付外部存储目录解析 + Moshi 适配器反射构建，实测 371ms → 直接拖慢冷启动。
         // 这里先在后台读一遍，主线程那次就只剩内存读取（实测 1ms）。
         Thread({ ConfigManager.prewarmAll() }, "config-prewarm").apply { isDaemon = true }.start()
+        // 后台预热 Coil 单例：`Coil.imageLoader(context)` 是懒加载，首次访问才构造 ImageLoader
+        // （建内存缓存、打开磁盘缓存）。实测首次解码时这条构造链会占住调用线程 761ms
+        // （`Long monitor contention ... coil.Coil.newImageLoader`），而那时正是首屏封面在排队。
+        // 这里先把它建好，首批封面拿到的就是现成单例。
+        Thread({ runCatching { coil.Coil.imageLoader(this) } }, "coil-prewarm")
+            .apply { isDaemon = true }.start()
         BackgroundInitService.start(this)
         CloudSyncForegroundTrigger.register(this)
         // 自建的三张位图缓存（网格清晰图/低清/长条区域）不归 Coil 管，必须自己响应内存压力：

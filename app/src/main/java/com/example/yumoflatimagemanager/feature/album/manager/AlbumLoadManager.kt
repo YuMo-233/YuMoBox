@@ -55,10 +55,9 @@ class AlbumLoadManager(
     suspend fun saveCacheAndWarmup() {
         try {
             val allAlbums = mediaContentManager.albums
-            val allImages = mediaContentManager.allImages
-            val allVideos = mediaContentManager.allVideos
+            // 只存相册列表。原实现还顺带序列化全部图片与视频（上千条），但那份
+            // images_cache.dat 全仓没有任何读取方——纯写不读，每次启动白付一次序列化。
             StartupCacheManager.saveAlbumsCache(allAlbums)
-            StartupCacheManager.saveImagesCache(allImages + allVideos)
             onUpdateAllTagStatistics()
         } catch (e: Exception) {
             Log.e("MainViewModel", "保存缓存失败: ${e.message}")
@@ -120,7 +119,6 @@ class AlbumLoadManager(
 
             // 保存到缓存
             StartupCacheManager.saveAlbumsCache(sortedAlbums)
-            StartupCacheManager.saveImagesCache(allImages + allVideos)
 
             // 更新标签统计
             onUpdateAllTagStatistics()
@@ -166,7 +164,6 @@ class AlbumLoadManager(
 
             // 保存到缓存
             StartupCacheManager.saveAlbumsCache(sortedAlbums)
-            StartupCacheManager.saveImagesCache(allImages + allVideos)
 
             // 更新标签统计
             onUpdateAllTagStatistics()

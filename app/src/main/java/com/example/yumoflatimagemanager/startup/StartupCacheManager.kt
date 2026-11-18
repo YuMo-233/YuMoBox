@@ -3,7 +3,6 @@ package com.example.yumoflatimagemanager.startup
 import android.content.Context
 import android.util.Log
 import com.example.yumoflatimagemanager.data.Album
-import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.SortConfig
 import com.example.yumoflatimagemanager.data.SortType
 import com.example.yumoflatimagemanager.data.SortDirection
@@ -20,11 +19,21 @@ object StartupCacheManager {
     private const val TAG = "StartupCacheManager"
     private const val CACHE_DIR = "startup_cache"
     private const val ALBUMS_CACHE_FILE = "albums_cache.dat"
-    private const val IMAGES_CACHE_FILE = "images_cache.dat"
     // 2：ImageItem/Album 新增云同步字段（cloudState/remoteId/cloudDriveId），旧缓存反序列化会
     //    缺这些字段 → 升版让旧缓存作废重建，避免云图被当成地图片。
     private const val CACHE_VERSION = 2
-    private const val CACHE_EXPIRE_TIME = 5 * 60 * 1000L // 5分钟缓存过期
+    /**
+     * 缓存有效期。
+     *
+     * 原来是 5 分钟——这个值让缓存几乎永远用不上：用户关掉 App 超过五分钟再打开就是冷启动，
+     * 而冷启动恰恰是唯一需要它的场景。过期后 `loadAlbumsCache` 返回 null，首页只能等全库
+     * MediaStore 扫描（模拟器上约 10 秒）走完才出相册。
+     *
+     * 放宽到 7 天不引入正确性问题：这份缓存只用于"先把上次看到的相册列表画出来"，
+     * 随后 `loadAlbumData` 会用最新数据整体覆盖，新增/删除还有 ContentObserver 兜底。
+     * 过期判据保留，只防"把几个月前的列表当现状"。
+     */
+    private const val CACHE_EXPIRE_TIME = 7 * 24 * 60 * 60 * 1000L
     
     private var cacheDir: File? = null
     private var isInitialized = false
@@ -100,67 +109,6 @@ object StartupCacheManager {
             }
         } catch (e: Exception) {
             Log.e(TAG, "加载相册缓存失败: ${e.message}")
-            return null
-        }
-    }
-    
-    /**
-     * 保存图片数据到缓存
-     */
-    suspend fun saveImagesCache(images: List<ImageItem>) {
-        if (!isInitialized) return
-        
-        try {
-            val cacheFile = File(cacheDir, IMAGES_CACHE_FILE)
-            val cacheableImages = images.map { it.toCacheable() }
-            ObjectOutputStream(cacheFile.outputStream()).use { oos ->
-                oos.writeInt(CACHE_VERSION)
-                oos.writeLong(System.currentTimeMillis())
-                oos.writeObject(cacheableImages)
-            }
-            Log.d(TAG, "图片数据缓存保存成功，共${images.size}张图片")
-        } catch (e: Exception) {
-            Log.e(TAG, "保存图片缓存失败: ${e.message}")
-            // 清理损坏的缓存文件
-            try {
-                val cacheFile = File(cacheDir, IMAGES_CACHE_FILE)
-                if (cacheFile.exists()) {
-                    cacheFile.delete()
-                }
-            } catch (cleanupException: Exception) {
-                Log.e(TAG, "清理损坏的缓存文件失败: ${cleanupException.message}")
-            }
-        }
-    }
-    
-    /**
-     * 从缓存加载图片数据
-     */
-    suspend fun loadImagesCache(): List<ImageItem>? {
-        if (!isInitialized) return null
-        
-        try {
-            val cacheFile = File(cacheDir, IMAGES_CACHE_FILE)
-            if (!cacheFile.exists()) return null
-            
-            ObjectInputStream(cacheFile.inputStream()).use { ois ->
-                val version = ois.readInt()
-                val cacheTime = ois.readLong()
-                
-                // 检查缓存版本和过期时间
-                if (version != CACHE_VERSION || 
-                    (System.currentTimeMillis() - cacheTime) > CACHE_EXPIRE_TIME) {
-                    return null
-                }
-                
-                @Suppress("UNCHECKED_CAST")
-                val cacheableImages = ois.readObject() as List<com.example.yumoflatimagemanager.data.ImageItemCacheable>
-                val images = cacheableImages.map { com.example.yumoflatimagemanager.data.ImageItem.fromCacheable(it) }
-                Log.d(TAG, "从缓存加载图片数据成功，共${images.size}张图片")
-                return images
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "加载图片缓存失败: ${e.message}")
             return null
         }
     }
