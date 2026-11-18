@@ -1055,6 +1055,34 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "tile_geometry": {
+        "source": f"{PKG}/feature/viewer/TileGeometry.kt",
+        "test_class": "*TileGeometryTest*",
+        "description": "瓦片几何：层级取 2 的幂、跨度换算、行列裁剪、可见区域覆盖与外扩 clamp",
+        "mutations": [
+            # 跨度换算错 → 所有瓦片位置整体错位（画面出现接不上的梯形）
+            ("    fun tileSpanInSource(level: Int): Int = TILE_PX * level.coerceIn(1, MAX_LEVEL)",
+             "    fun tileSpanInSource(level: Int): Int = TILE_PX * 1",
+             "跨度忽略层级 → 应被『跨度等于边长乘以层级』抓住"),
+            # 层级不再向上取到 2 的幂 → 坐标换算出现余数误差
+            ("        while (level < requiredSample && level < MAX_LEVEL) level *= 2",
+             "        while (level < requiredSample && level < MAX_LEVEL) level += 1",
+             "层级改成逐级 +1（非 2 的幂）→ 应被『向上取到 2 的幂』抓住"),
+            # 未放大也解区域 → 白白多开一条链路
+            ("        if (!(requiredSample > 1f)) return 1",
+             "        if (!(requiredSample > 1f)) return 2",
+             "未放大时层级给 2 → 应被『未放大时层级为 1』抓住"),
+            # 末列不裁剪 → 解出越界区域，解码器抛异常或裁出错位块
+            ("        val right = minOf(left + span, sourceWidth)",
+             "        val right = left + span",
+             "末列不裁剪到图宽 → 应被『最后一行一列被裁剪』抓住"),
+            # 外扩不 clamp → 行列越界，向解码器请求不存在的区域
+            ("        val lastCol = ((clampRight - 1) / span + margin).coerceIn(0, maxCol)",
+             "        val lastCol = ((clampRight - 1) / span + margin)",
+             "外扩后列号不 clamp → 应被『外扩不会越出图片边界』抓住"),
+        ],
+        "auto": False,
+    },
 }
 
 

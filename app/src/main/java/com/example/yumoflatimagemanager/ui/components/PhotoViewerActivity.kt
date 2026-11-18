@@ -26,6 +26,9 @@ import androidx.viewpager2.widget.ViewPager2
 import coil.load
 import com.example.yumoflatimagemanager.R
 import com.example.yumoflatimagemanager.BuildConfig
+import com.example.yumoflatimagemanager.feature.viewer.RegionTileLoader
+import com.example.yumoflatimagemanager.feature.viewer.TileGeometry
+import com.example.yumoflatimagemanager.feature.viewer.TileKey
 import com.example.yumoflatimagemanager.feature.viewer.ViewerDecodeQueue
 import com.example.yumoflatimagemanager.feature.viewer.ViewerLevelPolicy
 import com.example.yumoflatimagemanager.feature.viewer.ViewerProgressOverlay
@@ -1104,6 +1107,10 @@ class PhotoViewerActivity : AppCompatActivity() {
         super.onDestroy()
         // 所有在途解码作废（翻页会作废各自的，这里收网 Activity 级）
         ViewerDecodeQueue.cancelAll()
+        // 区域解码器与瓦片缓存全部释放；不解则一张图的解码器会活到进程结束
+        RegionTileLoader.releaseAll()
+        tileStates.clear()
+        tileBitmaps.clear()
         // 确保在Activity销毁时完全释放所有资源
         releaseAllPlayers()
         // 清理高分辨率图片缓存
@@ -1352,6 +1359,9 @@ class PhotoViewerActivity : AppCompatActivity() {
                     ViewerDecodeQueue.cancel(holder)
                     ViewerProgressOverlay.hideNow(holder.progressView)
                     viewerTokens.remove(holder.photoView)
+                    // 该 View 会被复用给另一张图：瓦片状态与位图必须跟着作废
+                    tileStates.remove(holder.photoView)
+                    tileBitmaps.remove(holder.photoView)
                 }
                 is VideoViewHolder -> {
                     holder.player?.let { p ->
@@ -1390,6 +1400,9 @@ class PhotoViewerActivity : AppCompatActivity() {
             if (attacher is PhotoViewAttacher) {
                 attacher.setOnMatrixChangeListener {
                     evaluatePixelMode(photoView)
+                    // 放大到"一源像素铺开成多个屏幕像素"时补可见区域的清晰瓦片（§5.9）。
+                    // 内部按"跨块/换层"去重，拖动过程中不会每帧投递。
+                    maybeLoadTiles(photoView)
                     // 放大时让位给图片：缩放 > 1.02 视为"用户在看细节"，隐藏顶/底操作栏；
                     // 回到接近 1x（最小化态）再显示。阈值留 2% 余量避免手指微抖导致闪烁。
                     updateChromeVisibilityForZoom(photoView.scale)
@@ -2786,6 +2799,152 @@ class PhotoViewerActivity : AppCompatActivity() {
 
     private fun tokenFor(photoView: PhotoView): ViewerDecodeQueue.Token =
         viewerTokens[photoView] ?: ViewerDecodeQueue.newToken(photoView)
+
+    // ---------------------------------------------------------------------
+    // 区域解码（§5.9 / §5.10）
+    //
+    // 放大到"一个源像素铺开成多个屏幕像素"时，整幅打底已经糊了，但整幅解原图又要几十 MB。
+    // 这时只为**当前可见的那几块**按原分辨率解码，叠在打底之上。打底永远先画满，
+    // 所以瓦片没到时看到的是"略糊的整图"，而不是白块或空洞。
+    // ---------------------------------------------------------------------
+
+    /** 每张图（每个 PhotoView）的瓦片请求状态。 */
+    private class TileRequestState {
+        /** 代际号：每次换页/换层/换窗口自增，用来丢弃过期回调。 */
+        var generation: Int = 0
+        var lastLevel: Int = -1
+        var lastKeys: Set<TileKey> = emptySet()
+    }
+
+    private val tileStates = HashMap<PhotoView, TileRequestState>()
+
+    /** 已解出、正在显示的瓦片位图，按 PhotoView 分组。 */
+    private val tileBitmaps = HashMap<PhotoView, MutableMap<TileKey, Bitmap>>()
+
+    /**
+     * 按当前缩放/平移判定要不要上瓦片，以及上哪几块。
+     *
+     * 只在"跨块"或"换层"时真正投递解码：可见区域连续移动时不重算，
+     * 避免拖动时每帧塞几十个任务把解码线程占满（这正是 ADR 0046 里滚动预取被删的同一个坑）。
+     */
+    private fun maybeLoadTiles(photoView: PhotoView) {
+        val meta = sourceMeta[photoView] ?: return
+        if (meta.width <= 0 || meta.height <= 0) return
+        val drawable = photoView.drawable as? FilterCrossfadeBitmapDrawable ?: return
+        // 像素画本就是最近邻放大，不需要"更清晰的局部"
+        if (drawable.forceNearest) return
+
+        val displayRect = photoView.displayRect ?: return
+        if (displayRect.width() <= 0f || displayRect.height() <= 0f) return
+        val viewWidth = photoView.width.toFloat()
+        val viewHeight = photoView.height.toFloat()
+        if (viewWidth <= 0f || viewHeight <= 0f) return
+
+        val pixelRatio = displayRect.width() / meta.width
+        if (!ViewerLevelPolicy.shouldPreferRegion(pixelRatio)) {
+            dropTiles(photoView, drawable)
+            return
+        }
+
+        val level = TileGeometry.levelFor(1f / pixelRatio)
+
+        // 可见视口 → 源图坐标。displayRect 是图片在视图坐标系里的位置，
+        // 所以 (视图坐标 − displayRect.left) / displayRect.width × 源宽 = 源坐标。
+        val scaleX = meta.width / displayRect.width()
+        val scaleY = meta.height / displayRect.height()
+        val srcLeft = (-displayRect.left * scaleX)
+        val srcTop = (-displayRect.top * scaleY)
+        val srcRight = ((viewWidth - displayRect.left) * scaleX)
+        val srcBottom = ((viewHeight - displayRect.top) * scaleY)
+
+        val keys = TileGeometry.tilesCovering(
+            level = level,
+            sourceWidth = meta.width,
+            sourceHeight = meta.height,
+            srcLeft = kotlin.math.floor(srcLeft).toInt(),
+            srcTop = kotlin.math.floor(srcTop).toInt(),
+            srcRight = kotlin.math.ceil(srcRight).toInt(),
+            srcBottom = kotlin.math.ceil(srcBottom).toInt(),
+            marginTiles = 1,
+        )
+        if (keys.isEmpty()) return
+
+        val state = tileStates.getOrPut(photoView) { TileRequestState() }
+        if (state.lastLevel == level && state.lastKeys == keys.toSet()) return
+
+        state.lastLevel = level
+        state.lastKeys = keys.toSet()
+        val generation = ++state.generation
+
+        val sourceKey = meta.uri.toString()
+        val store = tileBitmaps.getOrPut(photoView) { HashMap() }
+        // 丢掉已不在窗口里的瓦片，避免长期放大后越攒越多
+        store.keys.retainAll(keys.toSet())
+        drawable.setTiles(buildTileList(meta, store))
+
+        keys.forEach { key ->
+            if (store.containsKey(key)) return@forEach
+            ViewerDecodeQueue.submit(tokenFor(photoView), onResult = { bitmap: Bitmap? ->
+                val current = tileStates[photoView]
+                // 代际已变（换页/换层/换窗口）或已离开：结果作废
+                if (current == null || current.generation != generation) return@submit
+                if (bitmap != null && photoView.drawable === drawable) {
+                    val target = tileBitmaps.getOrPut(photoView) { HashMap() }
+                    target[key] = bitmap
+                    drawable.setTiles(buildTileList(meta, target))
+                }
+            }) {
+                val srcRect = TileGeometry
+                    .tileSrcRect(level, key.row, key.col, meta.width, meta.height)
+                    ?: return@submit null
+                // 首次进入时打开解码器（内部幂等，已开过直接返回）。
+                // 云端缩略图要换原图才有全分辨率可解，这里沿用深解码的解析逻辑。
+                val opened = RegionTileLoader.openSource(sourceKey) {
+                    openRegionDecoder(meta)
+                }
+                if (!opened) return@submit null
+                RegionTileLoader.decodeTile(sourceKey, key, srcRect)
+            }
+        }
+    }
+
+    /** 打开一张源图的区域解码器。不支持区域解码的格式（HEIF 等）返回 null，调用方静默退回整幅。 */
+    private fun openRegionDecoder(meta: SourceMeta): android.graphics.BitmapRegionDecoder? {
+        val sourceFile = cloudOriginalResolver?.invoke(meta.uri)
+        val sourceUri: Uri = sourceFile?.let { Uri.fromFile(it) } ?: meta.uri
+        return contentResolver.openInputStream(sourceUri)?.use { stream ->
+            android.graphics.BitmapRegionDecoder.newInstance(stream, false)
+        }
+    }
+
+    private fun buildTileList(
+        meta: SourceMeta,
+        store: Map<TileKey, Bitmap>,
+    ): List<FilterCrossfadeBitmapDrawable.Tile> {
+        if (store.isEmpty()) return emptyList()
+        val out = ArrayList<FilterCrossfadeBitmapDrawable.Tile>(store.size)
+        store.forEach { (key, bitmap) ->
+            val rect = TileGeometry
+                .tileSrcRect(key.level, key.row, key.col, meta.width, meta.height)
+                ?: return@forEach
+            out.add(
+                FilterCrossfadeBitmapDrawable.Tile(
+                    bitmap = bitmap,
+                    srcRect = rect,
+                    sourceWidth = meta.width,
+                    sourceHeight = meta.height,
+                )
+            )
+        }
+        return out
+    }
+
+    private fun dropTiles(photoView: PhotoView, drawable: FilterCrossfadeBitmapDrawable) {
+        val state = tileStates.remove(photoView) ?: return
+        state.generation++
+        tileBitmaps.remove(photoView)
+        drawable.clearTiles()
+    }
 
     /**
      * 自定义页面变换器，实现挤压效果
