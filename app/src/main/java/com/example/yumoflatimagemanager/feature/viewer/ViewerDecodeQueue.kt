@@ -37,6 +37,21 @@ object ViewerDecodeQueue {
         Thread(r, "viewer-decode").apply { isDaemon = true }
     }
 
+    /**
+     * 交互优先的单线程执行器。
+     *
+     * 为什么需要第二条通道：瓦片与整幅解码共用一个 FIFO 时，"拖到一张新页面上放大"这件事
+     * 要排在**相邻页预取**和当前页整幅解码后面——那些任务少则几十毫秒、大则上百毫秒，
+     * 用户看到的是"手已经松开、画面还在糊着等"。瓦片是**用户正在盯着看的那块区域**，
+     * 优先级天然高于"也许一会儿会翻到的邻页"。
+     *
+     * 单线程而不是多线程：瓦片本来就是同一张图切出来的相邻块，多线程只是抢同一块内存带宽；
+     * 串行还能让先投递的粗层先出来。
+     */
+    private val interactiveExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "viewer-decode-interactive").apply { isDaemon = true }
+    }
+
     private val mainHandler = Handler(Looper.getMainLooper())
 
     /** 每个宿主（PhotoView）的取消令牌。 */
@@ -81,9 +96,23 @@ object ViewerDecodeQueue {
         token: Token,
         onResult: (T?) -> Unit,
         task: () -> T?,
+    ) = submit(token, interactive = false, onResult = onResult, task = task)
+
+    /**
+     * 同上，但可指定走**交互优先通道**（见 [interactiveExecutor]）。
+     *
+     * @param interactive true 用于"用户已经停在这张图上、正在盯着某块区域等它变清楚"的任务
+     *   （瓦片、深解码）。翻页预取、整幅补帧这类"猜用户想要"的任务应传 false。
+     */
+    fun <T> submit(
+        token: Token,
+        interactive: Boolean,
+        onResult: (T?) -> Unit,
+        task: () -> T?,
     ) {
         if (token.isCancelled()) return
-        executor.execute {
+        val target = if (interactive) interactiveExecutor else executor
+        target.execute {
             // 开工前查一次：排队期间被取消的，连解码都不做
             if (token.isCancelled()) return@execute
             val result = try {

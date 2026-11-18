@@ -48,6 +48,10 @@ object SizeTierTable {
     /** 详情页预览档（Coil 首图）。 */
     private var previewPx: Int = 0
 
+    /** 上次计算档位时的屏幕尺寸。用于 [refresh] 判断是否真的需要重算。 */
+    private var lastWidthPx: Int = 0
+    private var lastHeightPx: Int = 0
+
     /**
      * 启动期调用一次。重复调用是幂等的（后续调用直接返回）。
      *
@@ -56,12 +60,41 @@ object SizeTierTable {
      */
     fun init(context: Context) {
         if (initialized) return
+        if (!applyScreen(context)) return // 极端情况下不初始化，调用方走常数表兜底
+        initialized = true
+    }
+
+    /**
+     * 屏幕尺寸变化后重算档位（横竖屏切换、分屏、折叠屏展开）。
+     *
+     * **为什么必须有它**：档位是按 `widthPixels` 算出来的。只在启动时算一次，横屏后
+     * 网格从 4 列变成 7 列，用的还是竖屏那套宽度推导出的边长——横屏每格实际更宽，
+     * 档位偏小 → 放大后发糊；折叠屏展开同理。这类退化不会崩、不会报错，只会让人觉得"糊"，
+     * 是最难被发现的一类。
+     *
+     * 与 [init] 的区别：init 只跑一次且幂等；本方法每次屏幕变化都重算。
+     * 返回是否真的发生了重算（尺寸没变则不写，避免无谓的缓存失效）。
+     */
+    fun refresh(context: Context): Boolean {
+        if (!initialized) {
+            init(context)
+            return initialized
+        }
         val dm = context.resources.displayMetrics
-        val cfg = context.resources.configuration
+        if (dm.widthPixels == lastWidthPx && dm.heightPixels == lastHeightPx) return false
+        applyScreen(context)
+        return true
+    }
+
+    /** 按当前屏幕算一遍所有档位。返回 false 表示尺寸非法（不做任何写入）。 */
+    private fun applyScreen(context: Context): Boolean {
+        val dm = context.resources.displayMetrics
         val w = dm.widthPixels
         val h = dm.heightPixels
-        if (w <= 0 || h <= 0) return // 极端情况下不初始化，调用方走常数表兜底
+        if (w <= 0 || h <= 0) return false
         screenShortPx = minOf(w, h)
+        lastWidthPx = w
+        lastHeightPx = h
 
         // 网格格宽 = (屏宽 - 列间距总和) / 列数。间距与网格布局一致：4dp（Spacing.xs）。
         val spacingPx = (4 * dm.density).roundToInt()
@@ -77,8 +110,7 @@ object SizeTierTable {
         // 详情页预览：Coil 首图档。历史实现用 1024/512，这里按屏宽两倍取并夹在合理区间，
         // 保证"屏上一整屏 + 一点缩放余量"够用，不必整幅重解。
         previewPx = (max(w, h) / 2).coerceIn(512, 2048)
-
-        initialized = true
+        return true
     }
 
     /**
@@ -102,6 +134,23 @@ object SizeTierTable {
 
     /** 仅供测试/诊断：是否已完成启动期初始化。 */
     fun isInitialized(): Boolean = initialized
+
+    /**
+     * 仅供测试：把表清回未初始化态。
+     *
+     * 对象是进程级单例，同一个测试类里的多个用例会共享同一份已填充的档位；
+     * 要验证"不同屏幕尺寸算出不同档位"就必须能在用例之间重置。
+     */
+    @androidx.annotation.VisibleForTesting
+    internal fun resetForTest() {
+        initialized = false
+        lastWidthPx = 0
+        lastHeightPx = 0
+        screenShortPx = 0
+        gridTiers.clear()
+        albumCoverPx = 0
+        previewPx = 0
+    }
 
     private fun legacyGridPx(columnCount: Int): Int = when (columnCount) {
         2 -> 540

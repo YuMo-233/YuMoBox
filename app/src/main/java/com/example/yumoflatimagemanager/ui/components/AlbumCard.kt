@@ -54,7 +54,12 @@ fun AlbumCard(
      * 单封面卡在唯一封面加载完成时回调一次；「所有」2×2 拼图卡在**四格全部**就位时回调一次。
      * 走静态资源图（无 coverUri / 加载失败退回）的卡，视为立即完成。
      */
-    onCoverLoaded: (() -> Unit)? = null
+    onCoverLoaded: (() -> Unit)? = null,
+    /** 是否允许发起新解码（首页快速甩动时 false：已解码封面直出，未缓存的等停稳再解）。 */
+    allowNewDecode: Boolean = true,
+    /** 当前滚动档位，仅用于解码并发限流。 */
+    decodeMode: com.example.yumoflatimagemanager.ui.performance.ScrollLoadMode =
+        com.example.yumoflatimagemanager.ui.performance.ScrollLoadMode.LOAD,
 ) {
     var imageLoadError by remember { mutableStateOf(false) }
     val hapticFeedback = LocalHapticFeedback.current
@@ -128,7 +133,9 @@ fun AlbumCard(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                         targetSize = coverTargetPx,
-                        onLoaded = { reportCoverLoadedOnce() }
+                        onLoaded = { reportCoverLoadedOnce() },
+                        allowNewDecode = allowNewDecode,
+                        decodeMode = decodeMode,
                     )
                 } else if (imageLoadError || (album.coverUri == null)) {
                     // 静态资源图：无异步加载，视为立即完成（LaunchedEffect 避免在组合期触发状态写入）
@@ -160,7 +167,9 @@ fun AlbumCard(
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize(),
                                             targetSize = tileTargetPx,
-                                            onLoaded = onTileLoaded
+                                            onLoaded = onTileLoaded,
+                                            allowNewDecode = allowNewDecode,
+                                            decodeMode = decodeMode,
                                         )
                                     }
                                 } else {
@@ -173,7 +182,9 @@ fun AlbumCard(
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize(),
                                             targetSize = tileTargetPx,
-                                            onLoaded = onTileLoaded
+                                            onLoaded = onTileLoaded,
+                                            allowNewDecode = allowNewDecode,
+                                            decodeMode = decodeMode,
                                         )
                                     }
                                 } else {
@@ -188,7 +199,9 @@ fun AlbumCard(
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize(),
                                             targetSize = tileTargetPx,
-                                            onLoaded = onTileLoaded
+                                            onLoaded = onTileLoaded,
+                                            allowNewDecode = allowNewDecode,
+                                            decodeMode = decodeMode,
                                         )
                                     }
                                 } else {
@@ -201,7 +214,9 @@ fun AlbumCard(
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize(),
                                             targetSize = tileTargetPx,
-                                            onLoaded = onTileLoaded
+                                            onLoaded = onTileLoaded,
+                                            allowNewDecode = allowNewDecode,
+                                            decodeMode = decodeMode,
                                         )
                                     }
                                 } else {

@@ -1,10 +1,13 @@
 package com.example.yumoflatimagemanager
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.Context
+import android.content.res.Configuration
 import androidx.annotation.VisibleForTesting
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.startup.BackgroundInitService
 import com.example.yumoflatimagemanager.sync.CloudSyncForegroundTrigger
 import com.example.yumoflatimagemanager.sync.media.CloudImageFetcher
@@ -14,8 +17,28 @@ class AppApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         appContext = this
+        // 后台预热小型 JSON 配置：主线程（MainViewModel 构造期）要同步读 theme.json，
+        // 首次调用要付外部存储目录解析 + Moshi 适配器反射构建，实测 371ms → 直接拖慢冷启动。
+        // 这里先在后台读一遍，主线程那次就只剩内存读取（实测 1ms）。
+        Thread({ ConfigManager.prewarmAll() }, "config-prewarm").apply { isDaemon = true }.start()
         BackgroundInitService.start(this)
         CloudSyncForegroundTrigger.register(this)
+        // 自建的三张位图缓存（网格清晰图/低清/长条区域）不归 Coil 管，必须自己响应内存压力：
+        // 否则系统吃紧时只有 Coil 的 25% 堆被清，自建那几十 MB 一动不动，滚回时反而闪得更厉害。
+        registerComponentCallbacks(object : ComponentCallbacks2 {
+            override fun onTrimMemory(level: Int) {
+                // RUNNING_CRITICAL(15) 及其以上才动清晰图缓存，与详情页的分档判据保持一致
+                com.example.yumoflatimagemanager.ui.components
+                    .releaseImageCachesOnTrimMemory(runningCritical = level >= 15)
+            }
+
+            override fun onConfigurationChanged(newConfig: Configuration) = Unit
+
+            override fun onLowMemory() {
+                com.example.yumoflatimagemanager.ui.components
+                    .releaseImageCachesOnTrimMemory(runningCritical = true)
+            }
+        })
     }
 
     /**

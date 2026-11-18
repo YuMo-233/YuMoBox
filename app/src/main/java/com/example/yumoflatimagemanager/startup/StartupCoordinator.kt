@@ -128,22 +128,8 @@ class StartupCoordinator(
             // 第二步：保证初始化媒体管理器
             try {
                 mediaContentManager.initialize()
-                Log.d("MainViewModel", "媒体管理器初始化完成")
             } catch (e: Exception) {
                 Log.e("MainViewModel", "媒体管理器初始化失败: ${e.message}")
-            }
-
-            // 第二步补：刷新云相册（先出缓存，再后台拉云端）。失败不影响本地流程。
-            // **只刷清单 + 意图/未完成接入状态**：刻意**不触发接入上传、不跑 reconcile**——
-            // 传一半被杀等同取消，必须等用户点"继续接入"（用户决策）。后台 Worker 的 reconcile 已
-            // 按 pendingAttach 跳过未完成相册（MediaSyncReconciler），这里同样不擅自续传。
-            try {
-                com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(
-                    context, mediaContentManager
-                ).refresh()
-                host.refreshCloudState()
-            } catch (e: Exception) {
-                Log.e("MainViewModel", "刷新云相册失败: ${e.message}")
             }
 
             // 第三步：始终用最新数据更新UI（覆盖缓存，消除竞态）
@@ -155,6 +141,23 @@ class StartupCoordinator(
                 scope.launch(Dispatchers.IO) {
                     host.saveCacheAndWarmup()
                 }
+            }
+
+            // 第三步补：刷新云相册（先出缓存，再后台拉云端）。失败不影响本地流程。
+            // **只刷清单 + 意图/未完成接入状态**：刻意**不触发接入上传、不跑 reconcile**——
+            // 传一半被杀等同取消，必须等用户点"继续接入"（用户决策）。后台 Worker 的 reconcile 已
+            // 按 pendingAttach 跳过未完成相册（MediaSyncReconciler），这里同样不擅自续传。
+            //
+            // **必须排在 loadAlbumData 之后且不阻塞它**：云刷新是一次真实网络往返（弱网/断网下
+            // 数秒到超时），曾排在本地数据之前，导致"明明本地有数据，首页却要等云端回来才刷新"。
+            // 本地相册与封面是第一优先，云端清单到了再增量覆盖。
+            try {
+                com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(
+                    context, mediaContentManager
+                ).refresh()
+                withContext(Dispatchers.Main) { host.refreshCloudState() }
+            } catch (e: Exception) {
+                Log.e("MainViewModel", "刷新云相册失败: ${e.message}")
             }
         }
 

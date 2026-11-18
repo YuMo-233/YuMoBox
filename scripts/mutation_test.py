@@ -40,6 +40,44 @@ HARNESS_REL = os.path.join("scripts", "mutation_test.py")
 # `auto` enables basic operator mutations generated from the source text.
 # ---------------------------------------------------------------------------
 TARGETS = {
+    "imagecache": {
+        "source": f"{PKG}/ui/components/PixelArtImage.kt",
+        "test_class": "*ImageCacheInvalidationTest*",
+        "description": "删除图片后自建缓存的键归属判定（cacheKeyBelongsTo）",
+        "mutations": [
+            ("if (key == modelText) return true",
+             "if (key == modelText) return false",
+             "完全相等也不再算本图，应被『不带尺寸的源短边键属于该图』抓住"),
+            ("return sep == '|' || sep == '#'",
+             "return true",
+             "丢掉分隔符校验 → 前缀相同的别的图被连带清掉，应被『前缀相同的另一张图不被误清』抓住"),
+            ("return sep == '|' || sep == '#'",
+             "return sep == '|'",
+             "只认竖线不认井号 → 长条图区域缓存漏清，应被『带井号的长条区域键属于该图』抓住"),
+            ("return sep == '|' || sep == '#'",
+             "return sep == '#'",
+             "只认井号不认竖线 → 清晰图缓存漏清（删掉的图会重新出现），应被『带竖线尺寸的清晰图键属于该图』抓住"),
+        ],
+    },
+    "sizetier": {
+        "source": f"{PKG}/media/SizeTierTable.kt",
+        "test_class": "*SizeTierTableRefreshTest*",
+        "description": "屏幕尺寸变化后尺寸档位重算（refresh）",
+        "mutations": [
+            ("if (dm.widthPixels == lastWidthPx && dm.heightPixels == lastHeightPx) return false",
+             "if (dm.widthPixels == lastWidthPx && dm.heightPixels == lastHeightPx) return true",
+             "尺寸没变也报告已重算，应被『屏幕尺寸没变时不重算』抓住"),
+            ("if (!initialized) {\n            init(context)\n            return initialized\n        }",
+             "if (!initialized) return false",
+             "未初始化时 refresh 什么都不做，应被『未初始化时 refresh 等价于 init』抓住"),
+            ("gridTiers[cols] = Tier(max(1, (cellPx * CROP_HEADROOM).roundToInt()))",
+             "gridTiers[cols] = Tier(max(1, cellPx.roundToInt()))",
+             "丢掉 1.3 倍余量 → 格子放大后发糊，应被『档位等于格宽乘余量系数』抓住"),
+            ("        val w = dm.widthPixels\n        val h = dm.heightPixels",
+             "        val w = dm.heightPixels\n        val h = dm.widthPixels",
+             "把宽高读反 → 横屏档位反而变小，应被『切换屏幕宽度后档位跟着变大』抓住"),
+        ],
+    },
     "badge": {
         "source": f"{PKG}/ui/components/CloudStatusBadge.kt",
         "test_class": "*CloudStatusBadgeTest*",

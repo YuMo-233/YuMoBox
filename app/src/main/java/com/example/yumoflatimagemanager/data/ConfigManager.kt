@@ -72,11 +72,17 @@ object ConfigManager {
         // 上次读取结果，决定 write 时是否需要防覆盖保护
         private var loadState = LoadState.UNINITIALIZED
 
+        // 后台预热线程与主线程会并发进入 read/write：不加锁时两边可能各自从磁盘读一份、
+        // 后完成者覆盖先完成者，或 write 读到半更新的 loadState 误判"读失败"而放弃写入。
+        private val lock = Any()
+
         /**
          * 读取配置：首次调用从磁盘加载并缓存，之后直接返回内存副本。
          * 读取失败时返回默认值但不写盘——把"是否能覆盖磁盘"的决策留给 write。
          */
-        fun read(): T {
+        fun read(): T = synchronized(lock) { readLocked() }
+
+        private fun readLocked(): T {
             cache?.let { return it }
 
             val fromDisk = ConfigManager.readConfig(fileName, clazz)
@@ -102,7 +108,9 @@ object ConfigManager {
          * 读到就让调用方去拿最新数据、本次写入放弃（返回 false）；仍读不出且文件确实存在时
          * 才允许覆盖。目的是避免"读失败 → 拿默认值把磁盘上其实完好的用户配置覆盖掉"。
          */
-        fun write(config: T): Boolean {
+        fun write(config: T): Boolean = synchronized(lock) { writeLocked(config) }
+
+        private fun writeLocked(config: T): Boolean {
             if (loadState == LoadState.FALLBACK_DUE_TO_READ_ERROR) {
                 val diskConfig = ConfigManager.readConfig(fileName, clazz)
                 when {
@@ -136,8 +144,10 @@ object ConfigManager {
 
         /** 丢弃内存副本，下次 read 重新走磁盘（用于存储权限变更后重新加载） */
         fun reset() {
-            cache = null
-            loadState = LoadState.UNINITIALIZED
+            synchronized(lock) {
+                cache = null
+                loadState = LoadState.UNINITIALIZED
+            }
         }
     }
 
@@ -146,6 +156,27 @@ object ConfigManager {
     private val tagUnit = ConfigUnit(FILE_NAME_TAG, TagConfig::class.java) { TagConfig() }
     private val watermarkUnit = ConfigUnit(FILE_NAME_WATERMARK, WatermarkConfig::class.java) { WatermarkConfig() }
     private val themeUnit = ConfigUnit(FILE_NAME_THEME, ThemeConfig::class.java) { ThemeConfig() }
+
+    /**
+     * 预热全部小型 JSON 配置（后台线程调用）。
+     *
+     * 为什么需要：`MainViewModel` 构造期在主线程同步读 theme.json，首次调用要付
+     * 外部存储目录解析 + Moshi 适配器反射构建的成本，实测 371ms，直接表现为冷启动开屏多等一拍。
+     * 在 Application.onCreate 里丢到后台线程先读一遍，主线程后来那次就只剩内存读取（实测 1ms）。
+     *
+     * 只预热这五份"启动期必然要用"的小配置；迁移/同步状态等大文件不在此列。
+     *
+     * 逐项 `runCatching`：目录解析在无存储权限时可能抛异常，而本方法跑在独立后台线程上，
+     * 异常逃出去会杀掉整个进程。预热是纯优化，任何一项失败都应当什么都不发生。
+     * 未授权时读到的是默认值，但授权后 `onStoragePermissionGranted` 会 `clearCache()` 重读。
+     */
+    fun prewarmAll() {
+        runCatching { securityUnit.read() }
+        runCatching { albumUnit.read() }
+        runCatching { tagUnit.read() }
+        runCatching { watermarkUnit.read() }
+        runCatching { themeUnit.read() }
+    }
 
     /**
      * 获取配置存储根目录

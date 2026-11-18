@@ -99,27 +99,36 @@ fun AlbumsScreen(
     // ==== 首屏封面完成埋点（见 HomeCoverMilestone）====
     // 首屏候选 = 前 2 行的相册卡（列数 × 2）。等这些卡的封面全部显示后再报"封面完成"，
     // 与「开屏图消失后 500ms 内首页封面全部可见」的目标口径一致。
-    val firstScreenIds = remember(mainAlbums, customAlbums, viewModel.albumsGridColumnCount) {
+    val currentFirstScreenIds = remember(mainAlbums, customAlbums, viewModel.albumsGridColumnCount) {
         val perRow = viewModel.albumsGridColumnCount.coerceAtLeast(1)
         (mainAlbums + customAlbums).take(perRow * 2).map { it.id }
     }
+    // **冻结首次出现的首屏集合**：相册列表在启动过程中会被改写（缓存先行 → 媒体扫描 → 云相册到达），
+    // 若每变一次就重算候选集，指标会一直等"最后一批"卡片，而云端卡片可能长期不就位。
+    // 用户实际看到的是第一屏，所以量第一屏。集合一经确定不再跟随列表变化。
+    val firstScreenIds = remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(currentFirstScreenIds) {
+        if (firstScreenIds.value.isEmpty() && currentFirstScreenIds.isNotEmpty()) {
+            firstScreenIds.value = currentFirstScreenIds
+        }
+    }
     val coversLoadedIds = remember { mutableStateMapOf<String, Boolean>() }
     val onFirstScreenCoversLoadedState = rememberUpdatedState(onFirstScreenCoversLoaded)
-    LaunchedEffect(firstScreenIds, coversLoadedIds.size) {
-        if (firstScreenIds.isNotEmpty() &&
-            firstScreenIds.all { coversLoadedIds[it] == true }
-        ) {
+    LaunchedEffect(firstScreenIds.value, coversLoadedIds.size) {
+        val ids = firstScreenIds.value
+        if (ids.isNotEmpty() && ids.all { coversLoadedIds[it] == true }) {
             onFirstScreenCoversLoadedState.value()
         }
     }
-    // 兜底：个别封面失败/卡住时，最多 3s 也上报一次，避免指标永不完成。
-    LaunchedEffect(firstScreenIds) {
-        if (firstScreenIds.isEmpty()) return@LaunchedEffect
+    // 兜底：个别封面失败/卡住时最多 3s 也上报一次，避免指标永不完成。
+    // **计时起点绑冻结后的集合**：绑 currentFirstScreenIds 会被列表改动反复重置，兜底永不触发。
+    LaunchedEffect(firstScreenIds.value) {
+        if (firstScreenIds.value.isEmpty()) return@LaunchedEffect
         kotlinx.coroutines.delay(3000)
         onFirstScreenCoversLoadedState.value()
     }
     val onCoverLoaded: (Album) -> Unit = { album ->
-        if (album.id in firstScreenIds) coversLoadedIds[album.id] = true
+        if (album.id in firstScreenIds.value) coversLoadedIds[album.id] = true
     }
     // “更多”浮层展开状态
     val moreExpanded = remember { mutableStateOf(false) }
@@ -136,6 +145,19 @@ fun AlbumsScreen(
     // 顶部渐变遮罩显隐（与 onScrollPositionChange 同步）
     val nearTopForGradient = remember { mutableStateOf(true) }
     val configuration = LocalConfiguration.current
+    val screenContext = androidx.compose.ui.platform.LocalContext.current
+
+    // 滚动加载档位：与详情页同一套检测器。首页此前没有档位门控，封面卡不管滑多快都按
+    // LOAD 全速解码；相册多、封面是大图时，快速甩动会同时排进几十个解码把 UI 线程拖住。
+    // 这里只是让封面也跟着"极快时先不解、停稳再解"，画质与最终结果不变。
+    val albumScrollMode by
+        com.example.yumoflatimagemanager.ui.performance.ScrollPerformanceManager
+            .rememberScrollLoadMode(
+                lazyGridState = gridState,
+                spanCount = viewModel.albumsGridColumnCount,
+            )
+    val albumInteractive =
+        albumScrollMode != com.example.yumoflatimagemanager.ui.performance.ScrollLoadMode.HOLD
 
     // "所有"相册拼图封面：与相册网格**同源**——按「所有」相册的排序设置取前 4 张，
     // 响应式更新（媒体变化经 snapshot state 重算；排序变更靠返回首页重进 composition 重算）。
@@ -179,6 +201,9 @@ fun AlbumsScreen(
     }
 
     LaunchedEffect(configuration.orientation) {
+        // 档位表是按屏宽算的，必须跟着方向重算：只在启动算一次的话，
+        // 横屏后网格列数变了、每格实际更宽，却仍用竖屏推出来的解码边长 → 放大后发糊。
+        com.example.yumoflatimagemanager.media.SizeTierTable.refresh(screenContext)
         viewModel.updateAlbumsGridColumnCountForOrientation()
     }
 
@@ -293,6 +318,9 @@ fun AlbumsScreen(
         LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Fixed(viewModel.albumsGridColumnCount),
+            // 惯性收尾截断：与详情页同一个组件，砍掉甩动末尾那几个像素的蠕动
+            flingBehavior =
+                com.example.yumoflatimagemanager.ui.performance.rememberTruncatingFlingBehavior(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             // 顶部让出「状态栏 + 顶栏」高度（来自外层 Scaffold），底部让出导航栏；
@@ -340,7 +368,9 @@ fun AlbumsScreen(
                             // "视频"卡借 MediaThumb 抽首帧，消除黑屏（详见 videoCoverItem 注释）
                             coverImageItem = if (it.id == "video") videoCoverItem.value else null,
                             cloudBadge = badgeFor(it),
-                            onCoverLoaded = { onCoverLoaded(it) }
+                            onCoverLoaded = { onCoverLoaded(it) },
+                            allowNewDecode = albumInteractive,
+                            decodeMode = albumScrollMode,
                         )
                     }
                 }
@@ -376,7 +406,9 @@ fun AlbumsScreen(
                             isSelectionMode = isSelectionMode,
                             isSelected = isAlbumSelected(it),
                             cloudBadge = badgeFor(it),
-                            onCoverLoaded = { onCoverLoaded(it) }
+                            onCoverLoaded = { onCoverLoaded(it) },
+                            allowNewDecode = albumInteractive,
+                            decodeMode = albumScrollMode,
                         )
                     }
                 }

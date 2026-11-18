@@ -87,6 +87,45 @@ private val decodedBitmapCache = object : LruCache<String, ImageBitmap>(32 * 102
 private fun decodedCacheKey(model: Any?, targetSize: Int?): String = "$model|$targetSize"
 
 /**
+ * 把某个 model 在所有目标尺寸下的自建缓存条目全部作废。
+ *
+ * 删除/移动/重命名图片后必须调用：自建缓存是按 `model|targetSize` 存的，
+ * 光清 Coil 那两层不够——同步缓存命中时**首帧直接出图**，会让已经删掉的图片再出现一次。
+ * 只按 model 前缀扫，不依赖调用方知道当前格位用的哪个尺寸档。
+ */
+internal fun invalidateImageCachesFor(model: Any?) {
+    if (model == null) return
+    val text = model.toString()
+    fun <V : Any> evictMatching(cache: LruCache<String, V>) {
+        cache.snapshot().keys
+            .filter { cacheKeyBelongsTo(it, text) }
+            .forEach { cache.remove(it) }
+    }
+    evictMatching(decodedBitmapCache)
+    evictMatching(thumbBitmapCache)
+    evictMatching(stripRegionCache)
+    sourceShortSideCache.remove(text)
+}
+
+/**
+ * 某条缓存键是否属于 [modelText] 这张图（纯字符串判定，无缓存依赖，便于单测）。
+ *
+ * 三种键形态各有来历，改这里必须与写入侧同步：
+ * - `model|size`：清晰图 / 低清缩略图（[decodedCacheKey]）
+ * - `model#size`：长条图中心方形区域解码（历史写法，分隔符与上面不一致）
+ * - `model`：源图短边探测（只按 model 存，不带尺寸）
+ *
+ * 用"前缀 + 分隔符"而不是 `startsWith(model)` 裸匹配：URI 之间有前缀包含关系
+ * （`content://a/1` 与 `content://a/10`），裸匹配会把别的图的缓存一起清掉。
+ */
+internal fun cacheKeyBelongsTo(key: String, modelText: String): Boolean {
+    if (key == modelText) return true
+    if (!key.startsWith(modelText)) return false
+    val sep = key.getOrNull(modelText.length)
+    return sep == '|' || sep == '#'
+}
+
+/**
  * 同步读取「该图已解码好的位图」：优先清晰图缓存，其次低清缩略图缓存；都没有返回 null。
  *
  * 供极速滚动档的降级格子用（[com.example.yumoflatimagemanager.ui.components.SimplifiedImageCard]）。
@@ -111,6 +150,28 @@ internal fun cachedImageFor(model: Any?, targetSize: Int?): ImageBitmap? {
  */
 private val thumbBitmapCache = object : LruCache<String, ImageBitmap>(16 * 1024 * 1024) {
     override fun sizeOf(key: String, value: ImageBitmap): Int = value.width * value.height * 4
+}
+
+/**
+ * 按系统内存压力释放本文件的三张自建缓存。
+ *
+ * 之前这三张表只靠"满了自然淘汰"，系统内存吃紧时不交还一字节——进程内 Coil 的 25% 堆
+ * 会自己响应 `onTrimMemory`，而它们不会，于是压力全落在 Coil 那边被清空，滚回时反而更闪。
+ *
+ * 分级原则：**只丢重建便宜的**。低清缩略图、长条区域解码结果、源短边探测都重取一次就行；
+ * 清晰图缓存是"滚回闪白"的唯一防线，只在极低档才砍一半（不是清空），保住当前视口。
+ *
+ * @param runningCritical 系统是否已进入 RUNNING_CRITICAL 及以下（即更严重的档位）。
+ */
+internal fun releaseImageCachesOnTrimMemory(runningCritical: Boolean) {
+    // 低清层：重建代价 = 一次系统缩略图读取，先丢
+    thumbBitmapCache.evictAll()
+    stripRegionCache.evictAll()
+    sourceShortSideCache.evictAll()
+    if (runningCritical) {
+        // 清晰图：只砍一半。全清会让当前可见格立刻重解码，反而更费内存带宽
+        decodedBitmapCache.trimToSize(decodedBitmapCache.size() / 2)
+    }
 }
 
 /**

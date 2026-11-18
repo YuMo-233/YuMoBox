@@ -128,8 +128,15 @@ class DeleteOperations(
         // 清理 Coil 缓存，避免删除后显示错误的缓存图片（两类都有缩略图缓存）
         scope.launch(Dispatchers.Main) {
             try {
-                val imageLoader = coil.ImageLoader(context)
+                // 必须用应用的单例 loader。原来这里 `coil.ImageLoader(context)` 新建了一个
+                // 默认配置的实例（20% 内存、默认磁盘、无云图 Fetcher），清的是它自己的缓存，
+                // 而屏幕上的图来自单例（25% + 300MB 磁盘）——等于没清，删完仍可能看到旧图。
+                val imageLoader = coil.Coil.imageLoader(context)
                 selectedImages.forEach { image ->
+                    // 自建的三张同步缓存也要按 model 前缀作废：它们命中时首帧直接出图，
+                    // 不清的话已删除的图片会在滚回时再出现一次
+                    com.example.yumoflatimagemanager.ui.components
+                        .invalidateImageCachesFor(image.uri)
                     // 清理内存缓存
                     imageLoader.memoryCache?.remove(coil.memory.MemoryCache.Key(image.uri.toString()))
                     // 清理磁盘缓存（通过多种可能的缓存键）

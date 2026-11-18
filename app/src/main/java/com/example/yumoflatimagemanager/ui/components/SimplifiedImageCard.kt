@@ -33,12 +33,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.foundation.Canvas
-import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -131,20 +127,20 @@ fun SimplifiedImageCard(
     val context = LocalContext.current
 
     // 极快滚动(HOLD)期间格子在高速掠过，不需要点击/长按交互：
-    // 跳过 pointerInput 手势监听的注册与驻留协程，显著降低每帧进出几十格时的组合成本
-    //（大相册瞬间甩滚时主线程被每格完整组装吃满 → ANR 的主因之一）
+    // 跳过 pointerInput 手势监听的注册与驻留协程，显著降低每帧进出几十格时的组合成本。
     val interactive = loadMode != ScrollLoadMode.HOLD
 
-    // **HOLD 档整格降级**（ADR 0049）：极速掠过时整格只画「已缓存的图」或「一块中性色」，
-    // 不组装占位组件、角标、手势、动画、文字等任何叠加层。
-    // 依据：实测瓶颈是"每跨过一屏就要完整组装一屏格子"（全缓存仍 125ms/帧、普通甩动同样慢、
-    // Slow bitmap uploads=0）。降级后每格只剩一次颜色填充或一次 drawImage，组合与绘制成本都大幅下降。
-    // 滚停回落 LOAD 会重新组装完整格子，观感与画质不受影响（只是极速途中是"离散的色块/低清"，
-    // 与专业相册极速滚动时的离散观感一致）。
-    if (loadMode == ScrollLoadMode.HOLD) {
-        ReducedHoldCell(image = image, columnCount = columnCount, modifier = modifier)
-        return
-    }
+    // **不要再做「HOLD 档整格降级」**（原 ADR 0049 的做法，已废弃）。
+    // 曾经 HOLD 期间把整格换成 `ReducedHoldCell`（只画缓存图或中性色块），
+    // 以为能降低每格组装成本。但实测（vivo V2203A，一次极速甩动）：
+    //   有整格降级 → 帧序列 0..715ms 顺畅，随后 **1946ms 无任何帧**，再瞬间跳到终点；
+    //   强制关掉降级（恒 LOAD）→ 349ms 内 12 帧画完，最大帧间隔 100ms。
+    // 换成系统默认惯性后现象不变，证明**不是惯性代码的问题**。
+    // 根因：HOLD↔LOAD 切换时整棵子树类型不同（ReducedHoldCell vs 完整卡片），
+    // Compose 视为「旧组件全部销毁 + 新组件全部新建」，一屏几十格同一瞬间重建，
+    // 每格重新发起源尺寸查询/Coil 解码/系统缩略图，后台忙 1~2 秒而画面无帧。
+    // 惯性按真实时间推进 → 画面恢复时已跑过几屏 = 用户看到的「瞬移」。
+    // 现在的做法：**结构恒定**，只用参数（interactive / allowNewDecode / snap 动画）削减不可见开销。
 
     // 检测是否为临时展示图片：走进程级预查询索引(O(1))，避免每格入场时在主线程同步 query MediaStore
     val isTemporary = remember(image.uri) {
@@ -501,41 +497,6 @@ fun SimplifiedImageCard(
         }
     }
 }
-
-/**
- * 极速滚动档的**降级格子**（ADR 0049）：只画「缓存里已有的图」或「一块中性色」。
- *
- * 刻意做到的极简：
- * - 不注册手势、不建动画、不画角标/时长/占位图标/闪烁边框——HOLD 期间这些都不可能被看到或交互。
- * - 只做两件事：正方形尺寸约束（与正常格子一致，保证滚动量/点击热区不变）+ 一次绘制。
- * - 图来自 `decodedBitmapCache`/`thumbBitmapCache` 的同步查表（纯内存读，无 IO、无解码）；
- *   未命中就画中性色块。滚停回 LOAD 后由完整格子替换，无画质损失。
- */
-@Composable
-private fun ReducedHoldCell(image: ImageItem, columnCount: Int, modifier: Modifier) {
-    val targetSize = remember(columnCount) { SimpleImageEngine.getGridImageSize(columnCount) }
-    // 同步查两张缓存：优先清晰图，其次低清。都是纯内存操作，组合期直接取值，无副作用。
-    val cached = remember(image.uri, targetSize) {
-        cachedImageFor(image.uri, targetSize)
-    }
-    Box(modifier = modifier.fillMaxWidth().forceSquare()) {
-        if (cached != null) {
-            Canvas(Modifier.fillMaxSize()) {
-                drawImage(
-                    image = cached,
-                    dstOffset = IntOffset.Zero,
-                    dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
-                    filterQuality = FilterQuality.Low
-                )
-            }
-        } else {
-            Box(Modifier.fillMaxSize().background(HoldCellColor))
-        }
-    }
-}
-
-/** HOLD 档未命中缓存时的中性色块（与 MediaPlaceholder 底同色系，避免"白一下"观感）。 */
-private val HoldCellColor = Color(0xFFE7E0EC)
 
 /**
  * 图片内容组件

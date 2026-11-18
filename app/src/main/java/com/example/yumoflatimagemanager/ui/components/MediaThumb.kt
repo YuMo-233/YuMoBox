@@ -42,6 +42,14 @@ fun MediaThumb(
     targetSize: Int? = null,
     /** 封面加载完成回调（首页封面耗时埋点用；本地视频抽帧成功/失败均回调一次，避免埋点永不完成）。 */
     onLoaded: (() -> Unit)? = null,
+    /**
+     * 是否允许发起新解码。首页快速甩动时传 false：已解码的封面照常直出，
+     * 没缓存的封面等停稳再解，避免一屏封面同时排队把 UI 线程拖住。
+     */
+    allowNewDecode: Boolean = true,
+    /** 当前滚动档位，仅用于解码并发限流。 */
+    decodeMode: com.example.yumoflatimagemanager.ui.performance.ScrollLoadMode =
+        com.example.yumoflatimagemanager.ui.performance.ScrollLoadMode.LOAD,
 ) {
     Box(modifier = modifier) {
         // 底层：中性静态占位。加载成功后被上层图片盖住；失败/加载中即长期显示，避免透明空块。
@@ -58,6 +66,8 @@ fun MediaThumb(
                     targetSize = targetSize,
                     diskCachePolicy = CachePolicy.READ_ONLY,
                     onLoaded = onLoaded,
+                    allowNewDecode = allowNewDecode,
+                    decodeMode = decodeMode,
                 )
             }
             ThumbSource.LOCAL_VIDEO_FRAME -> {
