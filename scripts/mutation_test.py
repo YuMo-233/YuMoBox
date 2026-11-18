@@ -1027,7 +1027,31 @@ TARGETS = {
             # 时长上限失效 → 极快甩仍会爬满整个衰减
             ("        if (elapsedMs >= maxDurationMs) return true",
              "        if (false) return true",
-             "去掉时长上限 → 应被『超过最大时长无条件截断』抓住"),
+            "去掉时长上限 → 应被『超过最大时长无条件截断』抓住"),
+        ],
+        "auto": False,
+    },
+    "viewer_level_policy": {
+        "source": f"{PKG}/feature/viewer/ViewerLevelPolicy.kt",
+        "test_class": "*ViewerLevelPolicyTest*",
+        "description": "详情页档位与进度：打底长边分档、淡出终点不为零、区域解码判据",
+        "mutations": [
+            # 普通图打底档降一档 → 画质退化（验收红线：分辨率不得下降）
+            ("            else -> 3072",
+             "            else -> 2048",
+             "普通图打底从 3072 降到 2048 → 应被『普通图按 3072 打底』抓住"),
+            # 长条判据阈值放宽 → 长条图被当普通图，解出细长小图
+            ("    const val LONG_IMAGE_RATIO = 3.0f",
+             "    const val LONG_IMAGE_RATIO = 30.0f",
+             "长条阈值放宽到 30 → 应被『长条图按 4096 打底』抓住"),
+            # 淡出终点降到 0 → 末帧硬切，观感"啪"地消失
+            ("    const val PROGRESS_FADE_END_ALPHA = 0.1f",
+             "    const val PROGRESS_FADE_END_ALPHA = 0f",
+             "淡出终点降到 0 → 应被『进度层淡出终点不降到零』抓住"),
+            # 区域解码判据反向 → 没放大也去开区域解码，白耗资源
+            ("    fun shouldPreferRegion(pixelRatio: Float): Boolean = pixelRatio > 1f",
+             "    fun shouldPreferRegion(pixelRatio: Float): Boolean = pixelRatio < 1f",
+             "区域解码判据反向 → 应被『放大超过一屏一源像素才走区域解码』抓住"),
         ],
         "auto": False,
     },

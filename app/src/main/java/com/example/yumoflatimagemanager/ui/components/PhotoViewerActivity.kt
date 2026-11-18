@@ -26,6 +26,9 @@ import androidx.viewpager2.widget.ViewPager2
 import coil.load
 import com.example.yumoflatimagemanager.R
 import com.example.yumoflatimagemanager.BuildConfig
+import com.example.yumoflatimagemanager.feature.viewer.ViewerDecodeQueue
+import com.example.yumoflatimagemanager.feature.viewer.ViewerLevelPolicy
+import com.example.yumoflatimagemanager.feature.viewer.ViewerProgressOverlay
 import com.example.yumoflatimagemanager.media.LargeImageGate
 import com.example.yumoflatimagemanager.media.SimplifiedImageLoaderHelper
 import com.github.chrisbanes.photoview.PhotoView
@@ -1099,6 +1102,8 @@ class PhotoViewerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        // 所有在途解码作废（翻页会作废各自的，这里收网 Activity 级）
+        ViewerDecodeQueue.cancelAll()
         // 确保在Activity销毁时完全释放所有资源
         releaseAllPlayers()
         // 清理高分辨率图片缓存
@@ -1342,6 +1347,12 @@ class PhotoViewerActivity : AppCompatActivity() {
 
         override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
             when (holder) {
+                is PhotoViewHolder -> {
+                    // 回收：在途解码作废 + 进度层立刻隐藏（否则复用后会闪一下进度圈）
+                    ViewerDecodeQueue.cancel(holder)
+                    ViewerProgressOverlay.hideNow(holder.progressView)
+                    viewerTokens.remove(holder.photoView)
+                }
                 is VideoViewHolder -> {
                     holder.player?.let { p ->
                         val pos = p.currentPosition
@@ -1645,7 +1656,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                     loadHighResolutionImage(photoView, uri, imageInfo, isUltraHighResolution, holder)
                 } else {
                     // 普通分辨率图片：直接加载
-                    loadStandardImage(photoView, uri)
+                    loadStandardImage(photoView, uri, holder.progressView)
                 }
             }
         }
@@ -1711,10 +1722,13 @@ class PhotoViewerActivity : AppCompatActivity() {
                         if (d != null && d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
                             applyPixelArtFilter(d, minOf(d.intrinsicWidth, d.intrinsicHeight))
                         }
+                        // 预览图已上屏 = 用户已经看到内容，进度层即刻淡出；后续高清替换是静默的。
+                        com.example.yumoflatimagemanager.feature.viewer.ViewerProgressOverlay
+                            .fadeOut(holder.progressView)
                         photoView.postDelayed({
                             setupPhotoViewScaling(photoView)
                         }, 100)
-                        
+
                         if (shouldLoadHighRes) {
                             loadHighResolutionVersion(photoView, uri, imageInfo, holder)
                         } else {
@@ -1744,33 +1758,29 @@ class PhotoViewerActivity : AppCompatActivity() {
         private fun loadHighResolutionVersion(photoView: PhotoView, uri: Uri, imageInfo: ImageInfo, holder: PhotoViewHolder) {
             // 记录高分辨率加载开始时间
             holder.highResLoadStartTime = System.currentTimeMillis()
-            
-            // 在后台线程加载高分辨率图片
-            Thread {
-                val startTime = System.currentTimeMillis()
-                try {
-                    val highResBitmap = loadHighResolutionBitmap(uri, imageInfo)
-                    val loadTime = System.currentTimeMillis() - startTime
-                    
-                    runOnUiThread {
-                        if (photoView.isAttachedToWindowCompat()) {
-                            // 换图会让 PhotoView 把缩放重置为 1.0，这里按"画面中心对应的图片坐标"
-                            // 复位倍率与平移，避免正在看的像素跳走（ADR 0016）
-                            swapBitmapKeepViewport(photoView, highResBitmap)
-                            
-                            // 记录性能信息
-                            val memoryUsage = getMemoryUsage()
-                            android.util.Log.d("PhotoViewer", 
-                                "High resolution image loaded successfully in ${loadTime}ms, " +
-                                "Memory usage: ${(memoryUsage * 100).toInt()}%, " +
-                                "Image size: ${imageInfo.width}x${imageInfo.height}"
-                            )
-                        }
+
+            // 走统一的解码队列（可取消 + 并发上限 2 + OOM 兜底）。翻页离开后结果自动丢弃。
+            val startTime = System.currentTimeMillis()
+            ViewerDecodeQueue.submit(holder.decodeToken, onResult = { highResBitmap: Bitmap? ->
+                if (photoView.isAttachedToWindowCompat()) {
+                    // 换图会让 PhotoView 把缩放重置为 1.0，这里按"画面中心对应的图片坐标"
+                    // 复位倍率与平移，避免正在看的像素跳走（ADR 0016）
+                    swapBitmapKeepViewport(photoView, highResBitmap)
+                    if (highResBitmap != null) {
+                        // 清晰图已上屏，进度层 200ms 淡出（性能规范 §5.4）
+                        ViewerProgressOverlay.fadeOut(holder.progressView)
                     }
-                } catch (e: Exception) {
-                    android.util.Log.e("PhotoViewer", "Failed to load high resolution image: ${e.message}")
+                    val loadTime = System.currentTimeMillis() - startTime
+                    val memoryUsage = getMemoryUsage()
+                    android.util.Log.d("PhotoViewer",
+                        "High resolution image loaded successfully in ${loadTime}ms, " +
+                        "Memory usage: ${(memoryUsage * 100).toInt()}%, " +
+                        "Image size: ${imageInfo.width}x${imageInfo.height}"
+                    )
                 }
-            }.start()
+            }) {
+                loadHighResolutionBitmap(uri, imageInfo)
+            }
         }
         
         /**
@@ -1783,17 +1793,11 @@ class PhotoViewerActivity : AppCompatActivity() {
                     // 检测是否为长条图片
                     val aspectRatio = maxOf(imageInfo.width, imageInfo.height).toFloat() / minOf(imageInfo.width, imageInfo.height).toFloat()
                     val isLongImage = aspectRatio > 3.0f || aspectRatio < 1.0f / 3.0f
-                    
-                    // 根据图片类型和大小计算合适的采样率 - 使用更高质量
+
+                    // 目标长边由纯策略给出（ViewerLevelPolicy，数值等价原实现）
                     val maxDimension = maxOf(imageInfo.width, imageInfo.height)
-                    val targetSize = when {
-                        isLongImage && maxDimension > 12288 -> 8192 // 超长条图片使用更高分辨率
-                        isLongImage && maxDimension > 8192 -> 6144 // 长条图片使用更大的目标尺寸
-                        maxDimension > 8192 -> 6144 // 超高分辨率图片
-                        isLongImage -> 4096 // 长条图片使用更高分辨率
-                        else -> 3072 // 普通图片也使用较高分辨率
-                    }
-                    
+                    val targetSize = ViewerLevelPolicy.baseDecodeEdge(imageInfo.width, imageInfo.height)
+
                     // 采样率 = max(按画质档算出的目标采样, 按内存预算算出的安全采样)。
                     // 安全下限来自 LargeImageGate（性能规范 §5.8 大文件硬门槛）：宁可少解一点，
                     // 也不能因为一张超大图被系统 OOM 杀掉。普通照片两者相同，不会降质。
@@ -1884,7 +1888,7 @@ class PhotoViewerActivity : AppCompatActivity() {
         /**
          * 加载标准分辨率图片
          */
-        private fun loadStandardImage(photoView: PhotoView, uri: Uri) {
+        private fun loadStandardImage(photoView: PhotoView, uri: Uri, progressView: View? = null) {
                     photoView.load(uri) {
                         crossfade(true)
                         error(R.drawable.media_placeholder)
@@ -1895,6 +1899,9 @@ class PhotoViewerActivity : AppCompatActivity() {
                         if (d != null && d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
                             applyPixelArtFilter(d, minOf(d.intrinsicWidth, d.intrinsicHeight))
                         }
+                        // 标准图一条路到底：上屏即完成，进度层淡出
+                        com.example.yumoflatimagemanager.feature.viewer.ViewerProgressOverlay
+                            .fadeOut(progressView)
                         photoView.postDelayed({
                             setupPhotoViewScaling(photoView)
                         }, 100)
@@ -1925,6 +1932,15 @@ class PhotoViewerActivity : AppCompatActivity() {
          */
         inner class PhotoViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
             val photoView: PhotoView = itemView.findViewById(R.id.photo_view)
+            /** 内联加载态（性能规范 §5.4 进度层）。 */
+            val progressView: View? = itemView.findViewById(R.id.viewer_progress)
+            /**
+             * 本 holder 的解码令牌。**每次绑定新 uri 都换新令牌**，旧令牌随即失效：
+             * 翻页/复用后上一张的所有在途解码自动作废，不会解完再刷到这张图上。
+             */
+            var decodeToken: com.example.yumoflatimagemanager.feature.viewer.ViewerDecodeQueue.Token =
+                com.example.yumoflatimagemanager.feature.viewer.ViewerDecodeQueue.newToken(this)
+                private set
             private var currentUri: Uri? = null
             private var isHighResolutionLoaded = false
             private var lastLoadedScale = 0f
@@ -1974,62 +1990,55 @@ class PhotoViewerActivity : AppCompatActivity() {
             private fun loadUltraHighResolutionImage(uri: Uri, currentScale: Float) {
                 isHighResolutionLoaded = true
                 lastLoadedScale = currentScale
-                
-                // 在后台线程加载超高分辨率图片
-                Thread {
-                    try {
-                        val inputStream = contentResolver.openInputStream(uri)
-                        val options = BitmapFactory.Options().apply {
-                            inJustDecodeBounds = true
-                        }
-                        BitmapFactory.decodeStream(inputStream, null, options)
-                        inputStream?.close()
-                        
-                        // 根据当前缩放级别计算目标分辨率 - 降低原始分辨率触发阈值
-                        val targetSize = when {
-                            currentScale >= 10.0f -> 0 // 高缩放级别：使用原始分辨率
-                            currentScale >= 8.0f -> 12288 // 极高缩放级别
-                            currentScale >= 6.0f -> 10240 // 超高缩放级别
-                            currentScale >= 4.0f -> 8192 // 超高缩放级别
-                            currentScale >= 2.0f -> 6144 // 高缩放级别
-                            else -> 4096
-                        }
-                        
-                        // 重新打开输入流加载高分辨率图片
-                        val highResInputStream = contentResolver.openInputStream(uri)
-                        // 同样叠加内存安全下限（性能规范 §5.8）：超高分辨率图即便画质档要求更大，
-                        // 也不能超过 LargeImageGate 给出的安全采样倍数。
-                        val zoomQualitySample = calculateOptimalSampleSize(options.outWidth, options.outHeight, targetSize)
-                        val zoomSafeSample = LargeImageGate.sampleSizeFor(
-                            LargeImageGate.Size(options.outWidth, options.outHeight)
+
+                // 走统一解码队列：翻页离开后这次升级自动作废，不再抢 CPU
+                ViewerDecodeQueue.submit(decodeToken, onResult = { result: Bitmap? ->
+                    if (photoView.isAttachedToWindowCompat() && result != null) {
+                        // 视口保真替换：倍率与"画面中心对应的图片坐标"都不变
+                        swapBitmapKeepViewport(photoView, result)
+                        ViewerProgressOverlay.fadeOut(progressView)
+                        android.util.Log.d("PhotoViewer",
+                            "Dynamic resolution upgrade: ${result.width}x${result.height} for scale: $currentScale"
                         )
-                        val highResOptions = BitmapFactory.Options().apply {
-                            inSampleSize = maxOf(zoomQualitySample, zoomSafeSample)
-                            inJustDecodeBounds = false
-                            inPreferredConfig = Bitmap.Config.ARGB_8888 // 使用最高质量
-                            inDither = true
-                            inScaled = !isPixelArt(minOf(options.outWidth, options.outHeight))
-                        }
-                        
-                        val highResBitmap = BitmapFactory.decodeStream(highResInputStream, null, highResOptions)
-                        highResInputStream?.close()
-                        
-                        runOnUiThread {
-                            if (photoView.isAttachedToWindowCompat() && highResBitmap != null) {
-                                // 视口保真替换：倍率与"画面中心对应的图片坐标"都不变
-                                swapBitmapKeepViewport(photoView, highResBitmap)
-                                
-                                val resolutionType = if (targetSize <= 0) "ORIGINAL" else "UPSCALED"
-                                android.util.Log.d("PhotoViewer", 
-                                    "Dynamic resolution upgrade: ${highResBitmap.width}x${highResBitmap.height} " +
-                                    "for scale: $currentScale, targetSize: $targetSize, type: $resolutionType"
-                                )
-                            }
-                        }
-                    } catch (e: Exception) {
-                        android.util.Log.e("PhotoViewer", "Error loading ultra-high resolution image: ${e.message}")
                     }
-                }.start()
+                }) {
+                    val inputStream = contentResolver.openInputStream(uri)
+                    val options = BitmapFactory.Options().apply {
+                        inJustDecodeBounds = true
+                    }
+                    BitmapFactory.decodeStream(inputStream, null, options)
+                    inputStream?.close()
+
+                    // 根据当前缩放级别计算目标分辨率 - 降低原始分辨率触发阈值
+                    val targetSize = when {
+                        currentScale >= 10.0f -> 0 // 高缩放级别：使用原始分辨率
+                        currentScale >= 8.0f -> 12288 // 极高缩放级别
+                        currentScale >= 6.0f -> 10240 // 超高缩放级别
+                        currentScale >= 4.0f -> 8192 // 超高缩放级别
+                        currentScale >= 2.0f -> 6144 // 高缩放级别
+                        else -> 4096
+                    }
+
+                    // 重新打开输入流加载高分辨率图片
+                    val highResInputStream = contentResolver.openInputStream(uri)
+                    // 同样叠加内存安全下限（性能规范 §5.8）：超高分辨率图即便画质档要求更大，
+                    // 也不能超过 LargeImageGate 给出的安全采样倍数。
+                    val zoomQualitySample = calculateOptimalSampleSize(options.outWidth, options.outHeight, targetSize)
+                    val zoomSafeSample = LargeImageGate.sampleSizeFor(
+                        LargeImageGate.Size(options.outWidth, options.outHeight)
+                    )
+                    val highResOptions = BitmapFactory.Options().apply {
+                        inSampleSize = maxOf(zoomQualitySample, zoomSafeSample)
+                        inJustDecodeBounds = false
+                        inPreferredConfig = Bitmap.Config.ARGB_8888 // 使用最高质量
+                        inDither = true
+                        inScaled = !isPixelArt(minOf(options.outWidth, options.outHeight))
+                    }
+
+                    val highResBitmap = BitmapFactory.decodeStream(highResInputStream, null, highResOptions)
+                    highResInputStream?.close()
+                    highResBitmap
+                }
             }
             
             /**
@@ -2098,10 +2107,17 @@ class PhotoViewerActivity : AppCompatActivity() {
              * 设置当前URI
              */
             fun setCurrentUri(uri: Uri) {
+                // 换图 = 上一张的所有在途解码立即作废（翻页/复用最关键的一步）
+                decodeToken = com.example.yumoflatimagemanager.feature.viewer.ViewerDecodeQueue
+                    .newToken(this)
+                // 深解码按 PhotoView 找令牌，这里同步登记
+                viewerTokens[photoView] = decodeToken
                 currentUri = uri
                 isHighResolutionLoaded = false
                 lastLoadedScale = 0f // 重置缩放级别记录
                 userHasZoomed = false // 重置用户缩放标记
+                // 新图开始加载：进度层立刻出现（淡出由图片上屏时触发）
+                com.example.yumoflatimagemanager.feature.viewer.ViewerProgressOverlay.show(progressView)
             }
         }
 
@@ -2722,52 +2738,54 @@ class PhotoViewerActivity : AppCompatActivity() {
         if (!deepDecodeInFlight.add(photoView)) return
         android.util.Log.d("PhotoViewer", "Deep decode start: uri=${meta.uri} force=$force currentWidth=$currentWidth targetWidth=${meta.width}")
 
-        Thread {
-            try {
-                // 若是云图缩略图，尝试拿原图（放大超档 = 拉原图的时机）。拿不到就沿用缩略图。
-                val sourceFile = cloudOriginalResolver?.invoke(meta.uri)
-                val sourceUri: Uri = sourceFile?.let { Uri.fromFile(it) } ?: meta.uri
-                // 以原图的真实尺寸重建 SourceMeta（缩略图 meta 尺寸偏小，会误判 sampleSize）
-                val realW: Int
-                val realH: Int
-                if (sourceFile != null) {
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    contentResolver.openInputStream(sourceUri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-                    realW = if (bounds.outWidth > 0) bounds.outWidth else meta.width
-                    realH = if (bounds.outHeight > 0) bounds.outHeight else meta.height
-                } else {
-                    realW = meta.width; realH = meta.height
-                }
-                val sampleSize = com.example.yumoflatimagemanager.feature.viewer.ViewerPolicy
-                    .deepDecodeSampleSize(realW, realH)
-                val options = BitmapFactory.Options().apply {
-                    inJustDecodeBounds = false
-                    inSampleSize = sampleSize
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
-                    inDither = true
-                    inScaled = !isPixelArt(minOf(realW, realH))
-                }
-                val bitmap = contentResolver.openInputStream(sourceUri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream, null, options)
-                }
-                if (bitmap != null) {
-                    runOnUiThread {
-                        if (photoView.isAttachedToWindowCompat() && photoView.drawable != null) {
-                            swapBitmapKeepViewport(photoView, bitmap)
-                            android.util.Log.d(
-                                "PhotoViewer",
-                                "Deep decode: ${bitmap.width}x${bitmap.height} for ${meta.width}x${meta.height}"
-                            )
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                android.util.Log.e("PhotoViewer", "Deep decode failed: ${e.message}")
-            } finally {
-                runOnUiThread { deepDecodeInFlight.remove(photoView) }
+        ViewerDecodeQueue.submit(tokenFor(photoView), onResult = { bitmap: Bitmap? ->
+            deepDecodeInFlight.remove(photoView)
+            if (photoView.isAttachedToWindowCompat() && photoView.drawable != null && bitmap != null) {
+                swapBitmapKeepViewport(photoView, bitmap)
+                android.util.Log.d(
+                    "PhotoViewer",
+                    "Deep decode: ${bitmap.width}x${bitmap.height} for ${meta.width}x${meta.height}"
+                )
             }
-        }.start()
+        }) {
+            // 若是云图缩略图，尝试拿原图（放大超档 = 拉原图的时机）。拿不到就沿用缩略图。
+            val sourceFile = cloudOriginalResolver?.invoke(meta.uri)
+            val sourceUri: Uri = sourceFile?.let { Uri.fromFile(it) } ?: meta.uri
+            // 以原图的真实尺寸重建 SourceMeta（缩略图 meta 尺寸偏小，会误判 sampleSize）
+            val realW: Int
+            val realH: Int
+            if (sourceFile != null) {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                contentResolver.openInputStream(sourceUri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                realW = if (bounds.outWidth > 0) bounds.outWidth else meta.width
+                realH = if (bounds.outHeight > 0) bounds.outHeight else meta.height
+            } else {
+                realW = meta.width; realH = meta.height
+            }
+            val sampleSize = com.example.yumoflatimagemanager.feature.viewer.ViewerPolicy
+                .deepDecodeSampleSize(realW, realH)
+            val options = BitmapFactory.Options().apply {
+                inJustDecodeBounds = false
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+                inDither = true
+                inScaled = !isPixelArt(minOf(realW, realH))
+            }
+            contentResolver.openInputStream(sourceUri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, options)
+            }
+        }
     }
+
+    /**
+     * 深解码令牌 = 该 PhotoView 所属 holder 的当前令牌（由 `setCurrentUri` 写入）。
+     * 这样"翻页 → 新 bind 换令牌"会把深解码一起作废，不必维护第二套代际。
+     * 查不到（理论上不会）时退化为一次性令牌。
+     */
+    private val viewerTokens = java.util.WeakHashMap<PhotoView, ViewerDecodeQueue.Token>()
+
+    private fun tokenFor(photoView: PhotoView): ViewerDecodeQueue.Token =
+        viewerTokens[photoView] ?: ViewerDecodeQueue.newToken(photoView)
 
     /**
      * 自定义页面变换器，实现挤压效果

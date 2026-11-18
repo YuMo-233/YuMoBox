@@ -9,4 +9,19 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
+    <!--
+      内联加载态（性能规范 §5.4 进度层）。
+      深色背景下的居中指示，不遮挡画面主体；图片上屏后做 200ms 淡出（终点不降到全透明，避免硬切）。
+      刻意不接 AppMessageBus：这是"这一屏的加载态"，不是全局提示条。
+    -->
+    <ProgressBar
+        android:id="@+id/viewer_progress"
+        style="?android:attr/progressBarStyle"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:layout_gravity="center"
+        android:indeterminate="true"
+        android:indeterminateTint="#B3FFFFFF"
+        android:visibility="gone" />
+
 </FrameLayout>
