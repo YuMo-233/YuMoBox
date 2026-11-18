@@ -16,13 +16,11 @@ class FlingTruncationPolicyTest {
         elapsedMs: Long,
         velocity: Float,
         minMs: Long = 180L,
-        maxMs: Long = 900L,
         residual: Float = 60f
     ) = FlingTruncation.shouldStop(
         elapsedMs = elapsedMs,
         velocity = velocity,
         minDurationMs = minMs,
-        maxDurationMs = maxMs,
         residualVelocity = residual
     )
 
@@ -44,9 +42,13 @@ class FlingTruncationPolicyTest {
     }
 
     @Test
-    fun `超过最大时长无条件截断`() {
-        // 即便速度还很高，跑够 900ms 也收手（长尾上限）
-        assertThat(shouldStop(elapsedMs = 900, velocity = 3000f)).isTrue()
+    fun `时长再长、只要还在动就不截断`() {
+        // 回归防线：曾经有 900ms 硬上限，实测把 8000px/s 的甩动从 6501px 砍到 4959px，
+        // 用户直接感知为"没有惯性"。只要速度还高，跑多久都不能拦。
+        assertThat(shouldStop(elapsedMs = 900, velocity = 3000f)).isFalse()
+        assertThat(shouldStop(elapsedMs = 900, velocity = 2892f)).isFalse()
+        assertThat(shouldStop(elapsedMs = 5000, velocity = 500f)).isFalse()
+        assertThat(shouldStop(elapsedMs = 30_000, velocity = 61f)).isFalse()
     }
 
     @Test

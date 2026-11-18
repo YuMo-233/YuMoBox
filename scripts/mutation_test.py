@@ -1024,10 +1024,10 @@ TARGETS = {
             ("        return abs(velocity) <= residualVelocity",
              "        return velocity <= residualVelocity",
              "速度判定漏绝对值 → 应被『负速度也按绝对值判定』抓住"),
-            # 时长上限失效 → 极快甩仍会爬满整个衰减
-            ("        if (elapsedMs >= maxDurationMs) return true",
-             "        if (false) return true",
-            "去掉时长上限 → 应被『超过最大时长无条件截断』抓住"),
+            # 时长上限复活 → 把还在飞的运动硬切，用户感知"没惯性"
+            ("        return abs(velocity) <= residualVelocity",
+             "        return elapsedMs >= 900L || abs(velocity) <= residualVelocity",
+             "重新加回 900ms 硬上限 → 应被『时长再长、只要还在动就不截断』抓住"),
         ],
         "auto": False,
     },

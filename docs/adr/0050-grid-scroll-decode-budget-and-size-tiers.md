@@ -54,11 +54,13 @@
 
 ### 4. 惯性收尾截断（`ui/performance/TruncatingFlingBehavior.kt`，文档 §7.3）
 
-- 判据抽成纯函数 `FlingTruncation.shouldStop`：前 180ms 不干预 / 速度 < 60px/s 即停 / 跑满 900ms 无条件停 /
-  撞列表头尾立即停。
-- **只裁长尾不动前半程**：前 180ms 的自然减速保留，保住短促轻甩的手感。文档原判据是
-  "速度跌破残余值且已走距离 ≠ 滚动器给的最终距离"，这里改用"时长 + 残余速度"双闸，
-  因为 Compose 的 `ScrollScope` 拿不到"滚动器给的最终距离"这个量。
+- 判据抽成纯函数 `FlingTruncation.shouldStop`：前 180ms 不干预 / 速度 < 60px/s 即停 / 撞列表头尾立即停。
+- **只有残余速度一个闸，不设时长上限**：规范原判据是"速度跌破残余值且已走距离 ≠ 滚动器给的最终距离"，
+  Compose 的 `ScrollScope` 拿不到"最终距离"，所以只用残余速度。**曾经加过 900ms 硬上限，已删除**——
+  实测 8000px/s 的甩动自然应滑 6501px / 2322ms，900ms 处速度仍有 2892px/s，硬切会丢掉 1542px（5.7 行），
+  用户直接反馈"上下滑动没惯性"。速度跌到 60px/s 之后只剩 1~3px / 60~90ms，那才是可省略的尾巴。
+- **边界判据要带 delta 门槛**：`|delta| > 0.5f && |delta - consumed| > 0.5f`。首帧 delta 常是亚像素，
+  只比"没吃下的剩余量"会把正常起步误判为撞边界并立刻停住。
 - 不用在 `animateScrollToItem`（胶囊松手落位）上：那是定点动画，长度由距离决定而非速度，没有长尾。
 
 ### 5. HOLD 档整格降级（`ui/components/SimplifiedImageCard.kt`）

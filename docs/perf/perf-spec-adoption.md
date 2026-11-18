@@ -11,7 +11,7 @@
 | §5.7 尺寸档位体系 | 网格解码尺寸启动期按屏宽+密度算好，运行期只读 | `media/SizeTierTable.kt` | 档位 = 格宽 × 1.3（1.3 由历史常数反推的等价系数）；未初始化回退历史常数表 | 高密度屏不发糊、低密度屏不白解；单测/预览环境行为确定 |
 | §5.8 大文件硬门槛 | 解码前 `inJustDecodeBounds` 探像素量，超预算按 2 的幂降采样 | `media/LargeImageGate.kt` | 2 的幂可纯移位换算坐标，无余数误差；预算取堆上限 1/8 | 超大图从"OOM 崩"变"降采样显示"，可控降级 |
 | §5.9 统一解码出口 | 详情页四条裸线程合成一个 2 线程池 + 可取消令牌 | `feature/viewer/ViewerDecodeQueue.kt` | 协作式取消：解完检查令牌，已作废就不投递；OOM 单独 catch（Error 不是 Exception） | 翻页后旧解码不再抢 CPU；OOM 不再直接崩 |
-| §7.3 惯性收尾截断 | 甩动长尾截断，只裁后段不动前半程 | `ui/performance/TruncatingFlingBehavior.kt` | 前 180ms 不干预 / 速度 <60px/s 停 / 跑满 900ms 停 / 撞边界停 | 砍掉数百毫秒无信息量的低速爬行；短促轻甩手感不变 |
+| §7.3 惯性收尾截断 | 甩动长尾截断，只裁后段不动前半程 | `ui/performance/TruncatingFlingBehavior.kt` | 前 180ms 不干预 / 速度 <60px/s 停 / 撞边界停；**不设时长上限**（曾有 900ms 硬上限，实测砍掉一半滑行距离，已删） | 只砍尾部 1~3px 的蠕动，滑行里程与系统默认一致 |
 | §7.6 池内许可 | 解码前按滚动档位申请许可（广档 2~4 / 窄档 1） | `media/DecodeThrottle.kt` | 先占协程再申请"能否干活"；可取消挂起，滚走即退出不空转 | 停稳瞬间不会十几格同时解码，UI 帧时间不被抢 |
 | §7.8 滚动期任务抑制 | 框架预取按档收放（HOLD 0 行 / DEFERRED 1 行 / LOAD 2 行） | `ui/performance/ScrollAwareGridPrefetchStrategy.kt` | 被预取的格子要走完整组合，而组合正是瓶颈；只在跨行/换向时重排 | 极速滚动时不再组合无用的屏外格子 |
 | §7.0 纯色底纹兜底 | HOLD 档整格降级为"缓存图或中性色块" | `ui/components/SimplifiedImageCard.kt` `ReducedHoldCell` | 不组装占位/角标/手势/动画，只做正方形约束 + 一次绘制 | 极速掠过时组合成本骤降；无图时是灰不是白 |
