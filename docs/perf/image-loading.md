@@ -94,6 +94,8 @@ for p in READ_MEDIA_IMAGES READ_MEDIA_VIDEO READ_MEDIA_VISUAL_USER_SELECTED; do 
 - 像素画仍最近邻锯齿（`FilterQuality.None` 未退化）；长条图几何正常。
 - 极速滚动 HOLD 档整格降级为"缓存图或灰块"，停稳回落 LOAD 后完整格子（角标/手势/动画）全部恢复。
 - 详情页进度圈 200ms 淡出，图片上屏不再硬切。
+- 详情页放大到 3.8× / 8.2× 时，细网格线依旧锐利、无瓦片错位与空洞——区域解码按 `level=1`（原分辨率）
+  只解可见 20~30 块叠在整幅打底上（`docs/debug_shots/tile_verify/zoom38.png`、`zoom82.png`）。
 
 <!-- 真机 release 包复测后可在本表追加真机列 -->
 
