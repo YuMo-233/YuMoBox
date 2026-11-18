@@ -66,6 +66,11 @@ fun AlbumDetailGrid(
     selectionManager: SelectionManagerFacade,
     lazyGridState: LazyGridState,
     gridColumnCount: Int,
+    /**
+     * 外部持有的滚动档位状态（由宿主 Screen 创建，供预取策略与格子门控共用同一份）。
+     * 为空时本组件自建（保持其他调用方行为不变）。
+     */
+    externalScrollModeState: MutableState<ScrollLoadMode>? = null,
     spacingPx: Float,
     topBarHeightPx: Float,
     onImageClick: (ImageItem) -> Unit,
@@ -116,7 +121,8 @@ fun AlbumDetailGrid(
     // 滚动加载档位检测：停稳/慢速 LOAD 正常加载、稍快 DEFERRED 驻留后才加载、极快 HOLD 不加载
     val scrollLoadMode by ScrollPerformanceManager.rememberScrollLoadMode(
         lazyGridState = lazyGridState,
-        spanCount = gridColumnCount
+        spanCount = gridColumnCount,
+        modeState = externalScrollModeState
     )
 
     // 【已移除方向预取器】曾在滚动时按方向 enqueue 预取进内存缓存，但 Coil 2.5 的 enqueue 没有请求

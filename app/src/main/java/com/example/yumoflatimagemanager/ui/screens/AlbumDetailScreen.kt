@@ -44,12 +44,15 @@ import com.example.yumoflatimagemanager.ui.components.SelectionPageType
 import com.example.yumoflatimagemanager.ui.selection.SelectionManagerFacade
 import com.example.yumoflatimagemanager.ui.selection.createSelectionManagerFacade
 import com.example.yumoflatimagemanager.ui.drawer.DrawerController
+import com.example.yumoflatimagemanager.ui.performance.ScrollLoadMode
+import com.example.yumoflatimagemanager.ui.performance.rememberScrollAwarePrefetchStrategy
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
  * 相册详情屏幕组件
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun AlbumDetailScreen(
     viewModel: MainViewModel,
@@ -95,7 +98,12 @@ fun AlbumDetailScreen(
     
     // 滚动状态
     val scrollProgress = remember { mutableStateOf(0f) }
-    val lazyGridState = rememberLazyGridState()
+
+    // 滚动档位状态在这里先建：自定义预取策略在创建 LazyGridState 时就要读它，
+    // 而档位本身要靠 state 的滚动速度算——先建空状态、后面由检测器写入，打断这个先后依赖。
+    val scrollModeState = remember { mutableStateOf(ScrollLoadMode.LOAD) }
+    val gridPrefetchStrategy = rememberScrollAwarePrefetchStrategy { scrollModeState.value }
+    val lazyGridState = rememberLazyGridState(prefetchStrategy = gridPrefetchStrategy)
     val configuration = LocalConfiguration.current
     
     LaunchedEffect(Unit) {
@@ -248,6 +256,7 @@ fun AlbumDetailScreen(
                             selectionManager = selectionManager,
                             lazyGridState = lazyGridState,
                             gridColumnCount = viewModel.gridColumnCount,
+                            externalScrollModeState = scrollModeState,
                             spacingPx = spacingPx,
                             topBarHeightPx = topBarHeightPx,
                             onImageClick = onImageClick,

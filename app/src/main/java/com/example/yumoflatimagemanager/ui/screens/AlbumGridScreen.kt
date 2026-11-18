@@ -39,11 +39,14 @@ import com.example.yumoflatimagemanager.ui.components.PhotoViewerActivity
 import com.example.yumoflatimagemanager.ui.selection.SelectionManagerFacade
 import com.example.yumoflatimagemanager.ui.selection.SlideSelectionHandler
 import com.example.yumoflatimagemanager.ui.selection.detectSlideSelection
+import com.example.yumoflatimagemanager.ui.performance.ScrollLoadMode
 import com.example.yumoflatimagemanager.ui.performance.ScrollPerformanceManager
+import com.example.yumoflatimagemanager.ui.performance.rememberScrollAwarePrefetchStrategy
 import androidx.compose.ui.unit.Dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun AlbumGridScreen(
     viewModel: MainViewModel,
@@ -69,7 +72,10 @@ fun AlbumGridScreen(
     // 用下载器持有的权威目标集合（不再从当前选区推算——切相册/改选区时不会漂移）。
     val downloadingIds by viewModel.cloudDownloadingIds.collectAsState()
     val scrollProgress = remember { mutableFloatStateOf(0f) }
-    val lazyGridState = rememberLazyGridState()
+    // 档位状态先建：LazyGridState 创建时预取策略就要读它（见 ScrollAwareGridPrefetchStrategy）。
+    val scrollModeState = remember { mutableStateOf(ScrollLoadMode.LOAD) }
+    val gridPrefetchStrategy = rememberScrollAwarePrefetchStrategy { scrollModeState.value }
+    val lazyGridState = rememberLazyGridState(prefetchStrategy = gridPrefetchStrategy)
     val context = LocalContext.current
     val density = LocalDensity.current.density
     val spacingPx = with(LocalDensity.current) { 3.dp.toPx() }
@@ -84,7 +90,8 @@ fun AlbumGridScreen(
     // 滚动加载档位检测：停稳/慢速 LOAD 正常加载、稍快 DEFERRED 驻留后才加载、极快 HOLD 不加载
     val scrollLoadMode by ScrollPerformanceManager.rememberScrollLoadMode(
         lazyGridState = lazyGridState,
-        spanCount = gridColumnCount.coerceAtLeast(1)
+        spanCount = gridColumnCount.coerceAtLeast(1),
+        modeState = scrollModeState
     )
 
     // “更多”浮层展开状态

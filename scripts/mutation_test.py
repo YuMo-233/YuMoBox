@@ -975,7 +975,39 @@ TARGETS = {
             # 退回"只在多选态才清" → 选中残留但多选已关时擦不掉（原真机缺陷）
             ("        selectionManager.exitSelectionMode()\n    }",
              "        if (selectionManager.isSelectionMode) selectionManager.toggleSelectionMode()\n    }",
-             "只在多选态才清 → 应被『选中残留但多选态已关闭时仍被清空』抓住"),
+            "只在多选态才清 → 应被『选中残留但多选态已关闭时仍被清空』抓住"),
+        ],
+        "auto": False,
+    },
+    "size_tier_table": {
+        "source": f"{PKG}/media/SizeTierTable.kt",
+        "test_class": "*SizeTierTableTest*",
+        "description": "尺寸档位表：未初始化回退历史常数（不退化兜底）+ 单调性",
+        "mutations": [
+            # 回退值写错 → 改造前行为不再等价，未初始化路径会悄悄变糊
+            ("        4 -> 338",
+             "        4 -> 300",
+             "回退档位 4 列写错 → 应被『未初始化时回退历史常数表』抓住"),
+            # 单调性破坏：列越多档位反而越大，格窄却解更大，白费内存
+            ("        8 -> 203",
+             "        8 -> 999",
+             "回退档位 8 列反增 → 应被『列数越多档位越小』抓住"),
+        ],
+        "auto": False,
+    },
+    "large_image_gate": {
+        "source": f"{PKG}/media/LargeImageGate.kt",
+        "test_class": "*LargeImageGateTest*",
+        "description": "大图降采样基准：2 的整数次幂、最小满足倍数",
+        "mutations": [
+            # 不降采样 → 超大图直接 OOM（红线之一）
+            ("        if (size.pixels <= budget) return 1",
+             "        return 1",
+             "永不降采样 → 应被『超大图倍数总是2的整数次幂』抓住"),
+            # 倍数不取 2 的幂 → 坐标换算出现余数误差（文档明令禁止）
+            ("            sample *= 2",
+             "            sample += 1",
+             "倍数按 +1 递增 → 应被『倍数总是2的整数次幂』抓住"),
         ],
         "auto": False,
     },

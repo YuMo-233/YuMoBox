@@ -13,6 +13,7 @@ import android.os.SystemClock
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -87,10 +88,17 @@ object ScrollPerformanceManager {
     fun rememberScrollLoadMode(
         lazyGridState: LazyGridState,
         spanCount: Int,
-        enabled: Boolean = true
+        enabled: Boolean = true,
+        /**
+         * 外部持有的档位状态。传入时本函数写入它、不再自建，从而让**同一份档位**
+         * 既驱动格子加载门控，又被自定义预取策略读取（见 [ScrollAwareGridPrefetchStrategy]）。
+         * 预取策略必须在 `rememberLazyGridState` 时就绪，而档位又依赖该 state，
+         * 靠外部 state 打断这个顺序依赖。
+         */
+        modeState: MutableState<ScrollLoadMode>? = null
     ): State<ScrollLoadMode> {
         if (!enabled) return remember { mutableStateOf(ScrollLoadMode.LOAD) }
-        val mode = remember { mutableStateOf(ScrollLoadMode.LOAD) }
+        val mode = modeState ?: remember { mutableStateOf(ScrollLoadMode.LOAD) }
 
         // 上一次"发生位移"的时间，供两个协程共享：速度采集器更新它，静止看门狗读取它
         val lastMoveMs = remember { mutableLongStateOf(Long.MIN_VALUE) }
