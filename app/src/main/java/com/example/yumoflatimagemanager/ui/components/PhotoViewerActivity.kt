@@ -120,6 +120,9 @@ class PhotoViewerActivity : AppCompatActivity() {
     private lateinit var viewPager: ViewPager2
     private lateinit var imageUris: List<Uri>
     private var currentPosition: Int = 0
+
+    /** 本实例认领的列表版本（见 `PhotoViewerActivity.pendingToken` 的说明） */
+    private var myPendingToken: Int = 0
     private lateinit var adapter: PhotoPagerAdapter
     private val playbackPositions = hashMapOf<String, Long>()
 
@@ -170,6 +173,9 @@ class PhotoViewerActivity : AppCompatActivity() {
         // 大相册（数千张）会把 extras 撑到 215KB+ 并最终触发 TransactionTooLargeException 崩溃。
         // 改为进程内持有同一份列表引用（调用方本来就持有，不复制），Intent 只传起始位置。
         const val EXTRA_CURRENT_POSITION = "extra_current_position"
+
+        /** 本次启动认领的是 [pendingImageUris] 的哪一版（见 [pendingToken]） */
+        private const val EXTRA_PENDING_TOKEN = "extra_pending_token"
         const val SWIPE_THRESHOLD_PERCENTAGE = 0.3f // 切换阈值为30%
 
         // === 超限放大区（ADR 0016）===
@@ -190,11 +196,23 @@ class PhotoViewerActivity : AppCompatActivity() {
         const val DEEP_DECODE_MAX_BYTES = 128L * 1024 * 1024
 
         // 当前待展示的图片列表（静态引用）。生命周期：
-        // - start() 每次覆盖为最新列表
-        // - 查看器 onDestroy 且非配置变更（真退出）时置空，避免常驻泄漏
-        // - 旋转屏幕（isChangingConfigurations=true）不置空，recreate 后仍能取到
+        // - start() 每次覆盖为最新列表，并递增 [pendingToken] 认领这一份
+        // - 查看器 onDestroy 且非配置变更（真退出）时，**只有仍持有最新 token 的那个实例**才清空，
+        //   避免"后一次 start() 刚写进去的列表被前一个实例的退出抹掉"
+        // - 旋转屏幕（isChangingConfigurations=true）不清空，recreate 后仍能取到
         @Volatile
         private var pendingImageUris: List<Uri>? = null
+
+        /**
+         * 列表归属令牌：每次 [start] 自增，Activity 在 onCreate 记下自己那一份。
+         *
+         * 这不是过度设计。快速连点两个缩略图时，两个 Activity 的生命周期是交错的：
+         * 后者的 [start] 可能早于前者的 onDestroy，而前者的 onDestroy 会把后者刚写的列表抹成 null
+         * → 后者拿到空列表却带着旧的 currentPosition，界面显示成 "5/0" 这种自相矛盾的状态。
+         * 用令牌把"我写的那份"和"我要清的那份"绑在一起，这类交错就不可能表达出来。
+         */
+        @Volatile
+        private var pendingToken: Int = 0
 
         /**
          * 打开查看器时所在相册的排序类型（进程内引用，随 [pendingImageUris] 同生命周期）。
@@ -227,20 +245,30 @@ class PhotoViewerActivity : AppCompatActivity() {
             position: Int,
             sortType: com.example.yumoflatimagemanager.data.SortType? = null
         ) {
+            pendingToken += 1
             pendingImageUris = uris
             pendingSortType = sortType
             val intent = Intent(activity, PhotoViewerActivity::class.java)
             intent.putExtra(EXTRA_CURRENT_POSITION, position)
+            intent.putExtra(EXTRA_PENDING_TOKEN, pendingToken)
             activity.startActivity(intent)
         }
 
         /** 查看器 onCreate 取列表；取不到时回退空列表（进程被杀后冷恢复场景，与旧 Intent 时代行为等价） */
         private fun peekPendingImageUris(): List<Uri> = pendingImageUris ?: emptyList()
 
-        /** 查看器真退出时清空引用 */
-        private fun clearPendingImageUris() {
-            pendingImageUris = null
-            pendingSortType = null
+        /**
+         * 查看器真退出时清空引用。
+         *
+         * 只有"我拿的就是当前这一份"才清：若 [pendingToken] 已经不等于本实例记下的令牌，
+         * 说明期间又有人 [start] 了一份新列表，那份属于后来的实例，不能由我先抹掉。
+         */
+        private fun clearPendingImageUris(ownerToken: Int) {
+            synchronized(this) {
+                if (ownerToken != pendingToken) return
+                pendingImageUris = null
+                pendingSortType = null
+            }
         }
     }
 
@@ -258,6 +286,10 @@ class PhotoViewerActivity : AppCompatActivity() {
         // 获取传递的参数（列表走进程内引用，见 companion.pendingImageUris）
         imageUris = peekPendingImageUris()
         currentPosition = intent.getIntExtra(EXTRA_CURRENT_POSITION, 0)
+        myPendingToken = intent.getIntExtra(EXTRA_PENDING_TOKEN, 0)
+        // 列表为空时位置必须归零：进程被杀后冷恢复只带回 position，空列表 + 非零位置
+        // 会让计数器显示成 "5/0" 这种自相矛盾的状态，也让信息面板的裸下标越界。
+        if (imageUris.isEmpty()) currentPosition = 0
 
         // 初始化ViewPager2
         viewPager = findViewById(R.id.pager)
@@ -450,7 +482,8 @@ class PhotoViewerActivity : AppCompatActivity() {
     private fun loadInfoForCurrentImage() {
         infoPanelJob?.cancel()
         infoPanelJob = infoScope.launch {
-            val uri = imageUris[currentPosition]
+            // 空列表（进程被杀后冷恢复）时没有任何可显示的信息；裸下标会直接抛异常
+            val uri = imageUris.getOrNull(currentPosition) ?: return@launch
             val info = withContext(Dispatchers.IO) {
                 buildImageInfo(uri)
             }
@@ -1102,7 +1135,9 @@ class PhotoViewerActivity : AppCompatActivity() {
      */
     private fun updateImageCounter() {
         val imageCounter = findViewById<TextView>(R.id.image_counter)
-        imageCounter.text = "${currentPosition + 1}/${imageUris.size}"
+        // 空列表时显示 "0/0"：不能出现 "5/0" 这种位置大于总数的组合，
+        // 那意味着位置和列表不是同一次启动的，用户看到只会以为是应用坏了。
+        imageCounter.text = if (imageUris.isEmpty()) "0/0" else "${currentPosition + 1}/${imageUris.size}"
     }
 
     /**
@@ -1180,7 +1215,7 @@ class PhotoViewerActivity : AppCompatActivity() {
         clearHighResolutionCache()
         // 真退出（非旋转等配置变更）时清空进程内列表引用，避免常驻泄漏
         if (!isChangingConfigurations) {
-            clearPendingImageUris()
+            clearPendingImageUris(myPendingToken)
         }
     }
     

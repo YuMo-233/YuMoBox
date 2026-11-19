@@ -540,14 +540,14 @@ GPU 的常规负载，55~60fps 属预期范围，但**本项目没有真机数�
 
 | 项 | 结果 |
 |---|---|
-| 全量单测 `testDebugUnitTest` | **tests=812 / failures=0 / errors=0 / skipped=0**（102 个测试类） |
+| 全量单测 `testDebugUnitTest` | **tests=817 / failures=0 / errors=0 / skipped=0**（103 个测试类） |
 | 变异测试 `mutation_test.py --changed` | 五个目标 16 个变异体 **全部 KILLED**（score 100%）：`imagecache` 4/4、`sizetier` 4/4、`size_tier_table` 2/2、`cloud_delete_undo` 3/3、`media_thumb_policy` 3/3；另 `grid_prefetch_step` 4/4 **100%**（含历史缺陷本体 `.values.max()`→`offsetsY.size`）、`media_attach_tx` 2/2、`media_account_shard` 2/2 |
 | 变异测试 `cover_metrics` | 首屏封面预热的尺寸算式（错 1 px 缓存键就对不上、预热全部白做）：**4/4 KILLED**（漏乘 0.65 权重、列间距未按密度换算、左右内边距只算一边、漏掉封面区高度地板）。另有一个「列数兜底」变异体被工具判 REJECTED（源文本被格式化断成两行、匹配不到），已删除而不是留着凑数 |
 | 变异测试盲区 | `fastthumb` 目标 **killed=3 / survived=1（75%）**：存活变异体是 `shortSide <= targetSize * 2` 改 `* 8`。Robolectric 不做真实重采样，构造不出"落点比目标大两倍以上"的输入，属**断言盲区**，由真机视觉验收覆盖 |
 
 变异目标与本轮改动的对应：`imagecache`（缓存键归属判定）、`sizetier`（档位重算）、`size_tier_table`（档位表回退与单调性）、`cloud_delete_undo`、`media_thumb_policy`（后者两个为改动波及的既有目标）。
 
-CI 通过只证明没编译错、没跑挂；变异测试全杀掉才证明新加的断言真的能抓住回归。本轮新增的三个测试类（`ImageCacheInvalidationTest`、`SizeTierTableRefreshTest`、`AlbumCoverMetricsTest`）都在变异中被验证过——把实现改错，测试会红。
+CI 通过只证明没编译错、没跑挂；变异测试全杀掉才证明新加的断言真的能抓住回归。本轮新增的三个测试类（`ImageCacheInvalidationTest`、`SizeTierTableRefreshTest`、`AlbumCoverMetricsTest`，另有 `ViewerPendingTokenTest`）都在变异中被验证过——把实现改错，测试会红。
 
 **一处未采纳的优化**：`PixelArtImage` 的绘制循环里，清晰图完全不透明后那一层低清占位已被完全遮住，
 理论上可以跳过。做了 A/B（各 5 iterations，同一环境同一套 benchmark）：
@@ -631,6 +631,36 @@ P50 与 Janky 无差别，P90 差 29ms 但**落在组内波动里**（不改组�
 **干净环境复测**（20 次）：P50 **68 ms**、max 229 ms，20 次里 18 次低于 100ms。**满足"用户感知极短、无白屏闪烁"**。
 
 
+
+### 2.11 详情页一个真实缺陷：快速连开时列表被前一个实例抹掉
+
+**怎么发现的。** 50 轮稳定性压测跑完后，前台停在 `PhotoViewerActivity`，计数器显示 `5/0`——位置是 5，总数是 0。起初以为压测脚本点错了坐标，核查后确认是真缺陷。
+
+**根因。** 详情页的图片列表走进程内静态引用（`pendingImageUris`，避免大相册把 Intent extras 撑爆），`start()` 写、`onDestroy()` 清。这两个动作属于**不同 Activity 实例**，快速连点两个缩略图时它们的相对顺序是乱的：
+
+```
+点击① → start() 写 pending=A → 启动 Activity#1
+点击② → start() 写 pending=B        ← 覆盖
+        Activity#1.onCreate 读到 B（列表错，但非空，看不出问题）
+        Activity#1.onDestroy → 清空 pending → null
+        Activity#2.onCreate 读到 null → emptyList，而 position 来自它自己的 intent（=4）
+```
+
+结果就是空列表 + 非零位置：计数器 `5/0`；点「信息」时 `loadInfoForCurrentImage()` 里的 `imageUris[currentPosition]` 是裸下标，直接抛 `IndexOutOfBoundsException`。
+
+**修法。**
+1. **归属令牌**：`start()` 每次自增 `pendingToken` 并随 Intent 带出，Activity 记下自己那一版；`onDestroy` 只在"令牌仍是自己的"时才清。这样"后一次 start 刚写的列表"不可能被前一个实例抹掉。
+2. **空列表时位置归零**：进程被杀后冷恢复只带回 position，`imageUris.isEmpty()` 时 `currentPosition = 0`。
+3. **计数器兜底**：空列表显示 `0/0` 而不是 `5/0`。
+4. **信息面板取安全下标**：`imageUris[currentPosition]` → `getOrNull(currentPosition) ?: return@launch`。
+
+**验证。**
+- 复刻原序列（进相册 → 滑两屏 → 点 `(77,224)` → 循环 50 轮）：PID 前后一致（9818 → 9818），前台停在 `MainActivity` 首页，FATAL/OOM = 0，ANR = 0。修复前同一序列终点是 `PhotoViewerActivity` + `5/0`。
+- 连开连关 30 次（0.3 s 间隔）：0 崩溃，每次都正常回到相册。
+- 正常路径计数器仍为 `1/1076`。
+- 新增 `ViewerPendingTokenTest`（纯 JVM 5 用例：旧实例不得清新列表、三方交错、旧令牌二次清理是空操作等）。把 `clearPendingImageUris` 里的 synchronized 判定按同构逻辑搬出来测——这类交错在 UI 上很难稳定复现，但逻辑本身是纯的。
+
+**教训**：静态引用在两个实例之间传值，清理动作必须带"我是不是当前持有者"的判定，否则就是"谁最后退出谁赢"。此前 `peekPendingImageUris()` 那句注释已经写明"进程被杀后回退空列表"，但没人处理"列表还在、只是被抹了"这种情况——两者在界面上都是空白，成因完全不同。
 
 ## 3. 一条重要的反例：HOLD 档整格降级被移除
 
