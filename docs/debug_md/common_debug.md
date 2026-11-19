@@ -62,14 +62,22 @@ $ADB shell appops get $PKG MANAGE_EXTERNAL_STORAGE            # 校验期望 all
 $ADB shell settings put system accelerometer_rotation 0      # 锁竖屏
 $ADB shell settings put system user_rotation 0
 $ADB shell cmd uimode night no                               # 浅色
-$ADB shell settings put global window_animation_scale 0
-$ADB shell settings put global transition_animation_scale 0
-$ADB shell settings put global animator_duration_scale 0
+$ADB shell settings put global window_animation_scale 1
+$ADB shell settings put global transition_animation_scale 1
+$ADB shell settings put global animator_duration_scale 1
 $ADB shell am force-stop $PKG
 $ADB shell am start -W -n $PKG/$ACT
 ```
 
-- 模拟器**必须用 `-gpu swiftshader_indirect`**（快捷方式 `REDACTED_SHORTCUT`）。默认 GPU 模式会自行退出，连带丢 appops 与 `/sdcard` 数据。
+- **测性能必须用 GPU 加速，动画倍率必须为 1**，两条都是量具的一部分，不是可选优化：
+  - GPU：AVD 里 `hw.gpu.enabled=yes` + `hw.gpu.mode=host`，并在宿主注册表
+    `HKCU\Software\Microsoft\DirectX\UserGpuPreferences` 给 `emulator.exe`/`qemu*.exe` 设 `GpuPreference=2;`
+    （不加这条会出现"模拟器自行退出/黑屏"）。验证：`dumpsys SurfaceFlinger` 里出现 `GLES: Google (NVIDIA …)`。
+    **软件渲染（`-gpu swiftshader_indirect`，即旧快捷方式 `REDACTED_SHORTCUT`）下的帧时间读数会把
+    纯绘制开销算成 25~32ms/帧，比 GPU 加速高数倍，拿它当"应用能达到的帧率"会得出完全错误的结论。**
+    只有 GPU 起不来时才退回软渲染，且此时只能做功能验证，不能测帧率/启动耗时。
+  - 动画倍率设 0 会让 `ValueAnimator` 时长压成 0，进度层淡出、转场这类指标会记下几毫秒的假值。
+    Compose 的 `animate*` 由帧时钟驱动不受影响，所以"Compose 动画看着正常"不能证明倍率是对的。
 - 造数据（debug 内置）：首页 FAB desc「生成测试相册」→ 选 `50 张` → 等 8–12s。清理：`$ADB shell rm -rf /sdcard/Pictures/DebugAlbum_*` + 重启 app。
 - **模拟断网/恢复：只用 wifi 开关** `$ADB shell svc wifi disable` / `enable`，**不要用飞行模式命令**（会丢默认路由、wifi 显示已连接却上不了网）。
 - **连通性判据用 TCP 或 DNS，不要用 ping**：模拟器 slirp NAT 本就屏蔽 ICMP。`$ADB shell 'echo | nc -w 5 8.8.8.8 53'` 或 `$ADB shell ping -c1 graph.microsoft.com`（能解析出 IP 即 DNS 通）。
