@@ -121,14 +121,9 @@ class StartupCoordinator(
                     // 封面格自己的解码却要等组合完才开始——三段串行。这里把解码搬到主线程背后的
                     // IO 线程并行跑，网格组合时 PixelArtImage 的同步缓存已命中，封面与首帧同帧落地。
                     // 不等结果、失败静默：没抢到就退回原来的异步路径，行为与预热前一致。
-                    if (android.provider.Settings.Global.getInt(
-                            context.contentResolver, "yumo_cover_prewarm", 1
-                        ) != 0
-                    ) {
-                        scope.launch(Dispatchers.IO) {
-                            runCatching {
-                                prewarmFirstScreenCovers(context, cachedAlbums, host.albumsGridColumnCount())
-                            }
+                    scope.launch(Dispatchers.IO) {
+                        runCatching {
+                            prewarmFirstScreenCovers(context, cachedAlbums, host.albumsGridColumnCount())
                         }
                     }
                     withContext(Dispatchers.Main) {
