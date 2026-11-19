@@ -5,7 +5,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * 把一张缩略图处理成"模糊占位图"（性能规范 §5.1 第二级 + §6.2 先缩后糊）。
+ * 把一张缩略图处理成"模糊占位图"：先缩后糊。
  *
  * **顺序不可颠倒**：先按 [BlurPolicy.blurTargetEdge] 缩到约 300px，再在缩小的图上做模糊，
  * 最后交给 ImageView 去放大。反过来（先糊再缩，或对整幅图糊）开销按像素数平方级上涨，

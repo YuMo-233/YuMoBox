@@ -58,7 +58,7 @@ object SimpleImageEngine {
     // 因此整体上调 ~50%，让"短边采样"≈格宽再留余量，裁剪后仍清晰。代价是缓存略增，
     // 由 Coil 内存缓存 LRU 兜底，不改变滚动架构。
     //
-    // 现已改为委托 [SizeTierTable]（性能规范 §5.7「尺寸档位体系」）：启动期按屏幕真实像素
+    // 现已改为委托 [SizeTierTable]（尺寸档位体系）：启动期按屏幕真实像素
     // 一次性算好，运行期只读。未初始化时该表回退到下列历史常数，取值逐值等价，行为不变。
     fun getGridImageSize(columnCount: Int): Int = SizeTierTable.gridPx(columnCount)
     

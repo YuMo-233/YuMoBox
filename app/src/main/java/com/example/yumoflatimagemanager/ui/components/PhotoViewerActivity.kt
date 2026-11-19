@@ -1145,7 +1145,7 @@ class PhotoViewerActivity : AppCompatActivity() {
     }
 
     /**
-     * 系统内存压力分级回收（性能规范 §5.13）。
+     * 系统内存压力分级回收。
      *
      * 只丢**重建代价低**的东西：区域解码器、瓦片缓存、图片库内存缓存。
      * 当前正在显示的那张位图始终保留——那是用户正看着的画面，扔掉等于功能退化。
@@ -1487,7 +1487,7 @@ class PhotoViewerActivity : AppCompatActivity() {
             if (attacher is PhotoViewAttacher) {
                 attacher.setOnMatrixChangeListener {
                     evaluatePixelMode(photoView)
-                    // 放大到"一源像素铺开成多个屏幕像素"时补可见区域的清晰瓦片（§5.9）。
+                    // 放大到"一源像素铺开成多个屏幕像素"时补可见区域的清晰瓦片。
                     // 内部按"跨块/换层"去重，拖动过程中不会每帧投递。
                     maybeLoadTiles(photoView)
                     // 放大时让位给图片：缩放 > 1.02 视为"用户在看细节"，隐藏顶/底操作栏；
@@ -1753,7 +1753,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                 if (imageInfo.width > 0 && imageInfo.height > 0) {
                     // 超限顶点与深度解码都要用源图尺寸：解码位图尺寸随采样率变，不能当基准
                     sourceMeta[photoView] = SourceMeta(uri, imageInfo.width, imageInfo.height)
-                    // 占位精确预演（性能规范 §5.2）：位图与目标尺寸都已在后台算好，这里只贴上去
+                    // 占位精确预演：位图与目标尺寸都已在后台算好，这里只贴上去
                     probe.placeholder?.let { placeholder ->
                         showPlaceholder(photoView, placeholder, probe.placeholderSize)
                         // 占位已上屏 = 用户已经看到内容。进度层到此为止，后续换清晰图是静默的。
@@ -1774,7 +1774,7 @@ class PhotoViewerActivity : AppCompatActivity() {
 
                 if (isHighResolution) {
                     // 刚拍完/刚写入：文件可能还没写完，此刻解高清只会读到半张图。
-                    // 先让缩略图顶着，等过了写盘窗口再解（§5.3）。推迟量取剩余窗口时间。
+                    // 先让缩略图顶着，等过了写盘窗口再解。推迟量取剩余窗口时间。
                     val delayMs = WritingWindowPolicy.delayBeforeShowMs(
                         System.currentTimeMillis(), probe.modifyTime
                     )
@@ -1896,7 +1896,7 @@ class PhotoViewerActivity : AppCompatActivity() {
          *
          * 锁尺寸的意义：高清图到位后 intrinsic 不变 → 不触发 requestLayout → PhotoView 不会
          * 二次 update() 清掉缩放；用户也不会看到"先小后大"的跳变。
-         * 缩略图明显小于显示尺寸时先缩到约 300px 再糊（§6.2），否则整幅模糊的计算量会随
+         * 缩略图明显小于显示尺寸时先缩到约 300px 再糊，否则整幅模糊的计算量会随
          * 显示尺寸线性上涨，反而拖慢首帧。
          */
         private fun showPlaceholder(photoView: PhotoView, bitmap: Bitmap, lockSize: IntArray?) {
@@ -1927,7 +1927,7 @@ class PhotoViewerActivity : AppCompatActivity() {
 
             // 先加载低分辨率预览图
             photoView.load(uri) {
-                // 不设 placeholder：此刻屏幕上已经是我们贴好的模糊占位（§5.1 第 2 级），
+                // 不设 placeholder：此刻屏幕上已经是我们贴好的模糊占位，
                 // 若让 Coil 再塞一张灰色占位图，等于把刚铺好的内容擦掉重来一次，白闪。
                 // crossfade 也关掉——换图统一走 FilterCrossfadeBitmapDrawable 自带的淡入，
                 // 否则 Coil 的 setImageDrawable 会连带清掉 PhotoView 的缩放矩阵。
@@ -2012,7 +2012,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                     // 复位倍率与平移，避免正在看的像素跳走（ADR 0016）
                     swapBitmapKeepViewport(photoView, highResBitmap)
                     if (highResBitmap != null) {
-                        // 清晰图已上屏，进度层 200ms 淡出（性能规范 §5.4）
+                        // 清晰图已上屏，进度层 200ms 淡出
                         ViewerProgressOverlay.fadeOut(holder.progressView)
                     }
                     val loadTime = System.currentTimeMillis() - startTime
@@ -2044,7 +2044,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                     val targetSize = ViewerLevelPolicy.baseDecodeEdge(imageInfo.width, imageInfo.height)
 
                     // 采样率 = max(按画质档算出的目标采样, 按内存预算算出的安全采样)。
-                    // 安全下限来自 LargeImageGate（性能规范 §5.8 大文件硬门槛）：宁可少解一点，
+                    // 安全下限来自 LargeImageGate（大文件硬门槛）：宁可少解一点，
                     // 也不能因为一张超大图被系统 OOM 杀掉。普通照片两者相同，不会降质。
                     val qualitySample = calculateOptimalSampleSize(imageInfo.width, imageInfo.height, targetSize)
                     val safeSample = LargeImageGate.sampleSizeFor(
@@ -2201,7 +2201,7 @@ class PhotoViewerActivity : AppCompatActivity() {
          */
         inner class PhotoViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
             val photoView: PhotoView = itemView.findViewById(R.id.photo_view)
-            /** 内联加载态（性能规范 §5.4 进度层）。 */
+            /** 内联加载态（进度层）。 */
             val progressView: View? = itemView.findViewById(R.id.viewer_progress)
             /**
              * 本 holder 的解码令牌。**每次绑定新 uri 都换新令牌**，旧令牌随即失效：
@@ -3006,7 +3006,7 @@ class PhotoViewerActivity : AppCompatActivity() {
         viewerTokens[photoView] ?: ViewerDecodeQueue.newToken(photoView)
 
     // ---------------------------------------------------------------------
-    // 区域解码（§5.9 / §5.10）
+    // 区域解码
     //
     // 放大到"一个源像素铺开成多个屏幕像素"时，整幅打底已经糊了，但整幅解原图又要几十 MB。
     // 这时只为**当前可见的那几块**按原分辨率解码，叠在打底之上。打底永远先画满，
@@ -3052,7 +3052,7 @@ class PhotoViewerActivity : AppCompatActivity() {
         }
 
         val level = TileGeometry.levelFor(1f / pixelRatio)
-        // 相邻粗层（§5.10「同时准备当前层 + 一层更粗」）。粗层块数只有精层的 1/4，
+        // 相邻粗层（同时准备当前层 + 一层更粗）。粗层块数只有精层的 1/4，
         // 解出来快得多，先铺上去让"这一块"不至于和周围观感不一致；0 表示已到最粗档。
         val coarseLevel = TileGeometry.coarseLevelOf(level)
 

@@ -53,7 +53,7 @@ class StartupCoordinator(
         // 初始化启动缓存管理器
         StartupCacheManager.initialize(context)
 
-        // 尺寸档位表（性能规范 §5.7）：必须早于任何解码调用，且只算一次。
+        // 尺寸档位表：必须早于任何解码调用，且只算一次。
         // 放在同步段最前面——后续网格列数计算、封面加载、预取任务全都依赖它。
         SizeTierTable.init(context)
 
@@ -117,7 +117,7 @@ class StartupCoordinator(
             try {
                 val cachedAlbums = StartupCacheManager.loadAlbumsCache()
                 if (cachedAlbums != null && cachedAlbums.isNotEmpty()) {
-                    // 首屏封面预热（性能规范 §4.16 启动预热）：主线程此刻正被首帧组合独占约 0.4s，
+                    // 首屏封面预热：主线程此刻正被首帧组合独占约 0.4s，
                     // 封面格自己的解码却要等组合完才开始——三段串行。这里把解码搬到主线程背后的
                     // IO 线程并行跑，网格组合时 PixelArtImage 的同步缓存已命中，封面与首帧同帧落地。
                     // 不等结果、失败静默：没抢到就退回原来的异步路径，行为与预热前一致。

@@ -54,12 +54,18 @@ TARGETS = {
             ("internal fun isLocalScheme(scheme: String?): Boolean = scheme == \"content\" || scheme == \"file\"",
              "internal fun isLocalScheme(scheme: String?): Boolean = true",
              "不再拦非本地 scheme → 云图/网络图绕开自有链路，应被『非本地 scheme 一律不走快路径』抓住"),
-            # 已知盲区：Robolectric 的 BitmapFactory 不做真实重采样，也不解 PNG，
-            # 「收缩到 2 倍以内」这条断言在单测环境里无法构造出超限输入。
-            # 保留变异体作为盲区证据，真机由视觉验收覆盖。
-            ("if (shortSide <= targetSize * 2) return bitmap",
-             "if (shortSide <= targetSize * 8) return bitmap",
-             "[盲区] Robolectric 不做真实重采样，构造不出超限输入（真机视觉验收覆盖）"),
+            # 长条分支：极端长条按长边收缩，把总像素压回目标格量级；普通图一律不收缩。
+            # 去掉长条判定 → 675×900 的普通竖图（60.7 万像素 > 目标格 4 倍）也按长边收，
+            # 短边被压到 338 以下整幅发糊，应被『普通图的短边不受长边收缩影响』抓住。
+            ("if (!isExtremeStrip) return bitmap",
+             "if (false) return bitmap",
+             "取消长条判定 → 普通竖图也被按长边收缩、短边低于目标，应被『普通图的短边不受长边收缩影响』抓住"),
+            ("if (pixels <= targetSize.toLong() * targetSize * 4) return bitmap",
+             "if (pixels <= targetSize.toLong() * targetSize * 40) return bitmap",
+             "长条收缩门槛抬到 40 倍 → 2600×340 长条不再收缩、总像素爆到目标格 7.7 倍，应被『长条图的总像素』抓住"),
+            ("val isExtremeStrip = longSide >= shortSide * 2",
+             "val isExtremeStrip = longSide >= shortSide * 20",
+             "长条判定比例从 2 抬到 20 → 2600×340（7.6 倍）不再算长条，应被『长条图的总像素』抓住"),
         ],
     },
     "cover_metrics": {

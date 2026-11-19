@@ -14,11 +14,11 @@ ADR 0049 把详情页的解码收敛到一个可取消队列、进度层 200ms �
 | 刚写入的文件解码出半张图或纯色块 | 文件头已落、像素还没写完 |
 | 长时间翻页后内存持续上涨 | 无内存压力回调，缓存只在退出时清 |
 
-对应性能规范 §5.2（占位尺寸精确预演）、§5.1 第二级 + §6.2（先缩后糊）、§5.3（刚拍完仍在写盘）、§5.13（内存压力回收）。
+对应的四个措施：占位尺寸精确预演、先缩后糊的模糊垫底、刚拍完仍在写盘的宽限、内存压力分级回收。
 
 ## 决策
 
-### 1. 占位尺寸精确预演（`feature/viewer/ViewerPlaceholderPolicy.kt`，规范 §5.2）
+### 1. 占位尺寸精确预演（`feature/viewer/ViewerPlaceholderPolicy.kt`）
 
 - `fitSize(srcW, srcH, viewW, viewH)`：取两个方向缩放比的**较小者**（与 PhotoView 初始适配一致），
   结果 `ceil` 后**夹在视图内**。
@@ -28,7 +28,7 @@ ADR 0049 把详情页的解码收敛到一个可取消队列、进度层 200ms �
 - `thumbnailEdge(fittedW, fittedH)`：取**短边**夹 `[128, 1024]`。短边做基准是刻意的——
   长条图（短边远小于长边）因此只拿一张很小的缩略图，符合"它只是垫底"的定位。
 
-### 2. 模糊垫底：先缩后糊（`BlurPolicy.kt` + `PlaceholderBlur.kt`，规范 §6.2）
+### 2. 模糊垫底：先缩后糊（`BlurPolicy.kt` + `PlaceholderBlur.kt`）
 
 - `shouldBlur(thumbEdge, displayEdge)`：放大超过 **1.2 倍**才糊。比例接近 1 时缩略图本身已是清楚的预览，
   糊一遍只损失细节。
@@ -42,7 +42,7 @@ ADR 0049 把详情页的解码收敛到一个可取消队列、进度层 200ms �
 - 硬件位图（`Config.HARDWARE`）不能直接 `getPixels`，先 `copy(ARGB_8888, false)` 转软件位图，
   用完 recycle。产出的是**新位图**，调用方负责回收源缩略图（`if (placeholder !== thumb) thumb.recycle()`）。
 
-### 3. 写盘窗口（`WritingWindowPolicy.kt`，规范 §5.3）
+### 3. 写盘窗口（`WritingWindowPolicy.kt`）
 
 - 两级窗口：宽 120s（覆盖"拍完→系统扫描→入库"整段）、窄 10s（覆盖"句柄可能还没释放"最危险的一段）。
 - `delayBeforeShowMs` 返回**距离窗口结束的剩余时间**，夹 `[0, 2000]`。
@@ -51,9 +51,9 @@ ADR 0049 把详情页的解码收敛到一个可取消队列、进度层 200ms �
 - **本仓无相机入口**（`ACTION_IMAGE_CAPTURE` / `CameraX` 全无），这条路径靠单元测试与纯函数保证正确性，
   真机上由系统相机写盘后的文件触发。
 
-### 4. 内存分级回收（`ViewerTrimPolicy.kt`，规范 §5.13）
+### 4. 内存分级回收（`ViewerTrimPolicy.kt`）
 
-- 规范描述的是"回收屏幕毫影并置空"。本项目详情页没有独立毫影层（直接持有 Bitmap），
+- 常见的做法是"回收屏幕影像并置空"。本项目详情页没有独立影像层（直接持有 Bitmap），
   等价动作是**释放缓存与解码器**。
 - 两档：`LEVEL_RELEASE_TILES`（清区域解码器 + 瓦片缓存）/ `LEVEL_RELEASE_ALL`（再清图片库内存缓存）。
 - 分界在 `RUNNING_CRITICAL(15)`：≥15 视为"系统已在为存活发愁"，内存缓存留着没有即时收益。

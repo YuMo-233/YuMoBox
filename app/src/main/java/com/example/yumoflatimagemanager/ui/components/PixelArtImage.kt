@@ -252,6 +252,8 @@ private class DecodeOutcome(
     val sourceShort: Int?,
     val permitMs: Long,
     val decodeMs: Long,
+    /** [first] 是否由本组件自己解出（true）还是 Coil 缓存持有（false）——只有自己解出的才能回收。 */
+    val firstOwned: Boolean,
 )
 
 /**
@@ -570,12 +572,22 @@ fun PixelArtAsyncImage(
                 decodeStripCenterSquare(context, model, targetSize)
             } else null
 
-            DecodeOutcome(first, strip, resolvedShort, waitMs, costMs)
+            DecodeOutcome(first, strip, resolvedShort, waitMs, costMs, firstOwned = fastSourceShort != null)
         }
 
         permitWaitMs = outcome.permitMs
         decodeCostMs = outcome.decodeMs
         sourceShortSide = outcome.sourceShort
+
+        // 长条图改用中心区域解码结果时，整图位图就用不上了。只有直解快路径产出的那张
+        // 归本次调用所有，可以立刻回收（否则要等 GC，多占一份内存）；
+        // Coil 路径的位图归 Coil 内存缓存持有，别处可能正在用，绝不能在这里回收。
+        val discardable = outcome.first
+        if (outcome.strip != null && outcome.firstOwned && discardable != null &&
+            discardable !== outcome.strip && !discardable.isRecycled
+        ) {
+            discardable.recycle()
+        }
 
         val bmp = (outcome.strip ?: outcome.first)
         if (bmp != null && !bmp.isRecycled) {

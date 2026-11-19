@@ -225,7 +225,7 @@ fun AlbumGridScreen(
                                 horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
                                 verticalArrangement = Arrangement.spacedBy(Spacing.xs),
                                 state = lazyGridState,
-                                // 惯性收尾截断（性能规范 §7.3）：长尾低速爬行期仍在组合/解码，直接砍掉。
+                                // 惯性收尾截断：长尾低速爬行期仍在组合/解码，直接砍掉。
                                 flingBehavior = rememberTruncatingFlingBehavior(),
                                 contentPadding = PaddingValues(top = topContentPadding),
                                 modifier = Modifier

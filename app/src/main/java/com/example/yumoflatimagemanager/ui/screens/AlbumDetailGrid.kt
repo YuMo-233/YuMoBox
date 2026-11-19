@@ -318,7 +318,7 @@ fun AlbumDetailGrid(
         contentPadding = PaddingValues(top = GridTopContentInset, bottom = extraBottomScroll),
         verticalArrangement = Arrangement.spacedBy(Spacing.xs),
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
-        // 惯性收尾截断（性能规范 §7.3）：砍掉甩动后"低速爬行"的长尾，
+        // 惯性收尾截断：砍掉甩动后"低速爬行"的长尾，
         // 长尾期间画面几乎不动却持续触发组合/解码，是快滑结束后仍掉帧的来源之一。
         flingBehavior = rememberTruncatingFlingBehavior(),
         // 性能优化配置 - 参考 PictureSelector

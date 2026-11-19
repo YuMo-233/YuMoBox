@@ -109,17 +109,31 @@ internal object FastLocalThumbDecoder {
     }
 
     /**
-     * 采样率只能取 2 的整数幂，落点最多会比目标大一倍（短边 675、目标 338 时只能取 1）。
-     * 那意味着单张内存是目标的 4 倍，一屏十几格就是几十 MB 的额外常驻，会顶到内存红线。
-     * 所以在大出一倍以上时再补一次缩放，把短边收到刚好不小于目标——内存回到原水平，
-     * 清晰度仍高于"整图压进正方形"的老做法。
+     * 只处理**极端长条图**的内存超配，普通图不需要这一步。
+     *
+     * 为什么普通图不用管：[sampleSizeFor] 的循环条件是"再降一档就小于目标"，所以采样后的
+     * 短边落在 `[target, 2×target)`——最多是目标的 2 倍，本就在可接受范围。
+     * （旧实现在这里还留了一个"短边超过两倍就按短边收"的分支，那个条件在常规尺寸下数学上
+     * 永不成立，是死代码，已删除。）
+     *
+     * **长条图的问题不一样**：短边只比目标略大（2600×340、目标 338）时采样率只能取 1，
+     * 而长边 2600 是目标的 7.7 倍——位图总像素仍是目标格的 7.7 倍，一屏几格就顶到内存红线。
+     * 按短边缩放根本减不了长边，所以这里按**长边**收，把总像素压回目标格量级。
+     * 网格对这类图用 Crop 只显示中心正方形，长边大部分本来不可见；能显示的那块
+     * 清晰度由随后的中心区域解码（`PixelArtImage.decodeStripCenterSquare`）保证。
+     * 只在总像素确实超过目标格 4 倍时才动，短条图与普通图一律不受影响。
      */
     private fun shrinkTowardTarget(bitmap: Bitmap, targetSize: Int): Bitmap {
         val shortSide = minOf(bitmap.width, bitmap.height)
-        if (shortSide <= targetSize * 2) return bitmap
-        val scale = targetSize.toFloat() / shortSide
-        val width = (bitmap.width * scale).toInt().coerceAtLeast(targetSize)
-        val height = (bitmap.height * scale).toInt().coerceAtLeast(targetSize)
+        val longSide = maxOf(bitmap.width, bitmap.height)
+        val isExtremeStrip = longSide >= shortSide * 2
+        val pixels = bitmap.width.toLong() * bitmap.height
+        if (!isExtremeStrip) return bitmap
+        if (pixels <= targetSize.toLong() * targetSize * 4) return bitmap
+        val scale = targetSize.toFloat() / longSide
+        val width = (bitmap.width * scale).toInt().coerceAtLeast(1)
+        val height = (bitmap.height * scale).toInt().coerceAtLeast(1)
+        if (width >= bitmap.width && height >= bitmap.height) return bitmap
         return runCatching {
             Bitmap.createScaledBitmap(bitmap, width, height, true)
                 .also { if (it !== bitmap) bitmap.recycle() }

@@ -5,7 +5,7 @@ import android.view.View
 import android.view.animation.LinearInterpolator
 
 /**
- * 进度层的显示/淡出（性能规范 §5.4）。
+ * 进度层的显示/淡出。
  *
  * 为什么单独抽出来：详情页有"普通图 / 高分辨率图"两条入场路径，若各自写一份淡出动画，
  * 很容易一条写了 200ms、另一条忘了写，表现为"有的图进度圈是啪一下消失的"。

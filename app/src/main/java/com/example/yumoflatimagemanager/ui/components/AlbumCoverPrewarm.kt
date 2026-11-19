@@ -6,8 +6,9 @@ import com.example.yumoflatimagemanager.data.AlbumType
 import com.example.yumoflatimagemanager.media.DecodeThrottle
 import com.example.yumoflatimagemanager.ui.performance.PerfCellLog
 import com.example.yumoflatimagemanager.ui.performance.ScrollLoadMode
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
@@ -79,20 +80,21 @@ internal suspend fun prewarmFirstScreenCovers(
     if (covers.isEmpty()) return
 
     val startedAt = android.os.SystemClock.uptimeMillis()
-    var done = 0
-    coroutineScope {
-        covers.forEach { uri ->
-            launch {
+    // 计数走「每路返回自己的结果 + 汇总」，不用共享变量自增：这里跑在 `Dispatchers.IO`
+    // 上（调用方是 `launch(Dispatchers.IO)`），多个线程同时 `done += 1` 会丢计数，
+    // 日志里的 done 会低于真实预热张数——排查"预热是否生效"时那个数字就是唯一的凭据。
+    val done = coroutineScope {
+        covers.map { uri ->
+            async {
                 // 与网格共用同一套宽档许可：预热不额外放大并发，避免把 IO/解码线程占满后
                 // 反而拖慢马上要跑的首帧组合。
-                val ok = runCatching {
+                runCatching {
                     DecodeThrottle.withDecodePermit(ScrollLoadMode.LOAD) {
                         prewarmDecodedCover(context, uri, targetPx)
                     }
                 }.getOrDefault(false)
-                if (ok) done += 1
             }
-        }
+        }.awaitAll().count { it }
     }
     PerfCellLog.log {
         "cover_prewarm target=$targetPx albums=${albums.size} withCover=$withCover " +

@@ -91,7 +91,8 @@ class FastLocalThumbDecoderTest {
     @Test
     fun `解码结果短边不超过目标的 2 倍，避免单张内存超配`() {
         val context = RuntimeEnvironment.getApplication()
-        // 1080x1440、目标 338：采样率只能取 2，短边落在 540（目标 1.6 倍），必须再收一次
+        // 1080x1440、目标 338：采样率只能取 2，短边落在 540（目标 1.6 倍）。
+        // 采样率是 2 的幂，落点最多比目标大一倍是数学上限，不需要再补一次缩放。
         val file = File.createTempFile("fastthumbshrink", ".jpg")
         val source = Bitmap.createBitmap(1440, 1080, Bitmap.Config.ARGB_8888).apply {
             eraseColor(android.graphics.Color.BLUE)
@@ -120,11 +121,11 @@ class FastLocalThumbDecoderTest {
     }
 
     @Test
-    fun `短边超过目标两倍时收回到两倍以内`() {
+    fun `大图解码后短边仍落在目标与两倍目标之间`() {
         val context = RuntimeEnvironment.getApplication()
-        // 2000x1500、目标 338：采样率 2 → 短边 750，超过 2 倍目标（676），必须再收一次
-        // 用 PNG 而不是 JPEG：JPEG 是有损压缩，Robolectric 的编码器可能改变尺寸，
-        // 让「短边 750」这个前提不成立，断言就测不到收缩逻辑。
+        // 2000x1500、目标 338：采样率只能取 4（1500/8=187 已低于目标），落点短边 375。
+        // 断言的是端到端不变量：解码结果的短边必须落在 [338, 676]。
+        // 用 PNG 而不是 JPEG：JPEG 是有损压缩，Robolectric 的编码器可能改变尺寸。
         val file = File.createTempFile("fastthumbbig", ".png")
         val source = Bitmap.createBitmap(2000, 1500, Bitmap.Config.ARGB_8888).apply {
             eraseColor(android.graphics.Color.YELLOW)
@@ -144,10 +145,10 @@ class FastLocalThumbDecoderTest {
     }
 
     @Test
-    fun `短边恰好是目标两倍时不再额外缩放`() {
+    fun `短边恰好是目标两倍时不多降一档`() {
         val context = RuntimeEnvironment.getApplication()
         val file = File.createTempFile("fastthumbboundary", ".jpg")
-        // 676x900、目标 338：采样率 2 → 短边 450，已在 2 倍内，不应再缩
+        // 676x900、目标 338：采样率 2 → 短边正好 338，恰在目标线上，不得再降一档（再降只剩 169）
         val source = Bitmap.createBitmap(900, 676, Bitmap.Config.ARGB_8888).apply {
             eraseColor(android.graphics.Color.GREEN)
         }
@@ -173,6 +174,60 @@ class FastLocalThumbDecoderTest {
         // 断言的是"不抛"：真实设备上会解不出来返回 null，Robolectric 的影子实现可能给出空位图，
         // 两者都算合格——只要异常不外泄，调用方就能回落到原链路。
         FastLocalThumbDecoder.decode(context, Uri.fromFile(file), 200)
+        file.delete()
+    }
+
+    @Test
+    fun `普通图的短边不受长边收缩影响`() {
+        val context = RuntimeEnvironment.getApplication()
+        // 675x900（3:4 竖图，长短边比 1.33，不算长条）、目标 338：采样率只能取 1（675 的一半 337 < 338），
+        // 总像素 60.7 万已超目标格 4 倍（45.7 万）。普通图整幅可见，绝不能按长边收缩——
+        // 那会把短边压到 338 以下，整张照片发糊。长边收缩只该对极端长条生效。
+        val file = File.createTempFile("fastthumbnormal", ".png")
+        val source = Bitmap.createBitmap(675, 900, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.CYAN)
+        }
+        file.outputStream().use { source.compress(Bitmap.CompressFormat.PNG, 100, it) }
+
+        val decodedThumb = FastLocalThumbDecoder.decode(context, Uri.fromFile(file), 338)
+        // Robolectric 不解 PNG 时跳过；能解出来时必须合规。
+        if (decodedThumb != null) {
+            val bmp = decodedThumb.bitmap
+            val shortSide = minOf(bmp.width, bmp.height)
+            assertTrue(
+                "普通图 ${bmp.width}x${bmp.height} 短边 $shortSide 低于目标 338，说明被按长边误收缩",
+                shortSide >= 338
+            )
+        }
+        file.delete()
+    }
+
+    @Test
+    fun `长条图的总像素被压到目标格量级`() {
+        // 长条图的短边只比目标略大（340 vs 338），采样率只能取 1，按短边缩放也减小不了长边。
+        // 必须成立的是：解出来的位图**总像素**不能远超目标格，否则一屏长条图会顶到内存红线。
+        // 这条断言盯着 shrinkTowardTarget 的长条分支：去掉它，2600×340 会原样留下 884k 像素。
+        val context = RuntimeEnvironment.getApplication()
+        val file = File.createTempFile("fastthumbstrip", ".png")
+        val source = Bitmap.createBitmap(2600, 340, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.MAGENTA)
+        }
+        file.outputStream().use { source.compress(Bitmap.CompressFormat.PNG, 100, it) }
+
+        val decodedThumb = FastLocalThumbDecoder.decode(context, Uri.fromFile(file), 338)
+        // Robolectric 不解 PNG 时跳过（真机由系统解码器处理）；能解出来时必须合规。
+        if (decodedThumb != null) {
+            val bmp = decodedThumb.bitmap
+            // 长条图是 Crop 显示：只要求长边不小于目标（短边会被裁掉，不要求 ≥ 目标）。
+            assertTrue("长条图长边 ${maxOf(bmp.width, bmp.height)} 不得小于目标 338",
+                maxOf(bmp.width, bmp.height) >= 338)
+            // 目标格 338×338 ≈ 114k 像素；长条图总量不得超出其 4 倍（约 456k 像素）。
+            val pixels = bmp.width.toLong() * bmp.height
+            assertTrue(
+                "长条图 ${bmp.width}x${bmp.height}=$pixels 像素，超过目标格 4 倍，说明没有收缩",
+                pixels <= 338L * 338 * 4
+            )
+        }
         file.delete()
     }
 }

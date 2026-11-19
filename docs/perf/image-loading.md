@@ -69,7 +69,7 @@ for p in READ_MEDIA_IMAGES READ_MEDIA_VIDEO READ_MEDIA_VISUAL_USER_SELECTED; do 
 > 模拟器（软渲染）只作**相对**参考，绝对值以真机 release 包为准。宏观基准数字受模拟器软渲染降频影响，
 > 同批 5 次内可能有数倍抖动（尤其热启动）；以量级与首轮迭代为判据。
 
-| 指标（macrobench 5 次均值） | 阶段1 基线 | 性能规范改造后（2026-11-18） |
+| 指标（macrobench 5 次均值） | 阶段1 基线 | 本轮图片性能改造后（2026-11-18） |
 |---|---|---|
 | **开屏→首屏封面 `yumo_snapshot_to_covers`** | 57 | **96.55ms**（目标 ≤500 ✓） |
 | **后台→前台 resume 首帧** `yumo_resume_to_frame` | 未测（旧逻辑每次全量重扫≈700ms） | **中位 94.99ms**（85.31/94.99/218.48/2.25/156.39） |
@@ -81,9 +81,8 @@ for p in READ_MEDIA_IMAGES READ_MEDIA_VIDEO READ_MEDIA_VISUAL_USER_SELECTED; do 
 > **resume 单轮波动大**（2.25~218ms，中位 95ms）：该 Trace 段只量「resume 回调 → 下一帧」，
 > 主要是软渲染模拟器单帧绘制成本 + `withFrameNanos` 等下一帧，非图片加载逻辑。用户已确认接受。
 >
-> **极速拖拽未达标**：模拟器 P50 54.68ms（≈18fps）。原因是 swiftshader 软渲染下**全缓存纯绘制**的
-> P50 就是 25~32ms（ADR 0047 实测），物理天花板约 31~40fps。该项只作相对回归基线，
-> 详见 `acceptance-report.md` §5。
+> **极速拖拽未达标**：模拟器单帧渲染时长 P50 54.68ms。原因是 swiftshader 软渲染下**全缓存纯绘制**的
+> P50 就是 25~32ms（ADR 0047 实测）。该项只作相对回归基线，真实帧率另见 `perf-round-report.md` §2.6a。
 
 **结论**：内存峰值**不升反降**（远低于"基线×1.2"红线）；「开屏→首屏封面」稳定在百毫秒级，满足 ≤500ms；
 极速拖拽帧率受模拟器软渲染限制无法达标，真机数据见 ADR 0047（稳态 100fps+，但 P95 仍有尖刺）。

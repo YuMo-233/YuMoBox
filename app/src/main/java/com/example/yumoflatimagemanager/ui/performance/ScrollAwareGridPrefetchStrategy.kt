@@ -11,8 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 
 /**
- * **按滚动档位收放的自定义预取策略**（对应 性能规范 §7.8「滚动期任务抑制清单」的
- * 「只准备两级 / 多限流器小配额」在 Compose 侧的等价物）。
+ * **按滚动档位收放的自定义预取策略**（「只准备两级 / 多限流器小配额」在 Compose 侧的等价物）。
  *
  * 背景：Compose 1.7 的 `LazyVerticalGrid` 支持通过 `rememberLazyGridState(prefetchStrategy=...)`
  * 接管预取。默认策略（`DefaultLazyGridPrefetchStrategy`）在滚动时**连续预取前方多条线**，

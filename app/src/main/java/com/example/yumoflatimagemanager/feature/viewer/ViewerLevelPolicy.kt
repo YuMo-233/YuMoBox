@@ -15,7 +15,7 @@ object ViewerLevelPolicy {
     /** 超长条门槛：长边超过它才按超长条规则给更大目标。 */
     const val VERY_LONG_EDGE = 12288
 
-    /** 进度层淡出时长（文档 §5.4 的"约 0.2s"）。 */
+    /** 进度层淡出时长（约 0.2s）。 */
     const val PROGRESS_FADE_MS = 200L
 
     /** 进度层淡出的终点透明度：**不降到 0**，避免末帧从半透明硬切到不可见。 */
@@ -47,7 +47,7 @@ object ViewerLevelPolicy {
      * 进度层在淡出过程中的透明度。`fraction` 是 0→1 的动画进度。
      *
      * 线性从 1 降到 [PROGRESS_FADE_END_ALPHA]，**终点不是 0**：最后一帧仍是极淡的残影，
-     * 视觉上像"自然消散"而不是"啪地消失"。这是文档 §5.4 明确要求的效果。
+     * 视觉上像"自然消散"而不是"啪地消失"。
      */
     fun progressAlpha(fraction: Float): Float {
         val f = fraction.coerceIn(0f, 1f)

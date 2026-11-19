@@ -5,7 +5,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
 /**
- * **解码并发限流器**（对应 性能规范 §7.6「池内许可双档」与 §7.8「多限流器小配额」）。
+ * **解码并发限流器**（池内许可双档、多限流器小配额）。
  *
  * 为什么需要它：本项目的图片请求走 `imageLoader.execute()`，是从**我们自己的 IO 协程**发起的，
  * 而不是 Coil 的 `enqueue`。这带来一个隐患——Coil 内部有自己的调度器做串行化，但我们这层
