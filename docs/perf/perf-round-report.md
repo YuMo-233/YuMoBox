@@ -382,6 +382,24 @@ ADR 0047 记录的真机尖刺（5 次中 2 次 P95 97~121ms）**本轮未处理
 **耗时归属**：最大的一块是 **93→416 ms 的主线程首帧组合（约 323 ms）**，不是读盘（7~20 ms）、不是解码（§2.8c 已证最晚 +140~550 ms 且与此重叠）、也不是网络。剩下 416→687 ms 的 271 ms 是两个「状态变更 → 下一帧」的往返（约 2~4 帧，本机一帧 50~65 ms）。
 要进 500 ms，只能削首帧组合那 323 ms（首屏 8 张卡 + 顶栏 + 抽屉的首次组合），这属于结构调整，未在本轮做。
 
+**首帧 323 ms 里到底是什么**（`atrace -a <pkg> gfx view sched freq` 抓文本切片，按线程配对解析，一次冷启动）：
+
+```
+425.4ms Choreographer#doFrame            ← 首帧整体（含 Compose 组合、排版、绘制、GPU 上传）
+  424.9ms traversal
+    160.6ms draw
+       23.9ms postAndWait                ← 等 RenderThread（GPU 侧）
+    102.8ms measure
+      102.4ms AndroidOwner:onMeasure
+         15.6ms TextLayout:initLayout
+         15.3ms Loading font /system/fonts/NotoSansCJK-Regular.ttc
+     28.2ms layout
+（同一帧之前）109ms Creating EGLContext / load_system_driver / do_dlopen
+```
+
+**这张表的意义**：首帧的大头是 `draw`（含等 GPU 的 `postAndWait`）与首次 GPU 驱动/EGL 初始化，**业务组合代码不在最长路径上**——`Recomposer:recompose` 在后续帧里只有 8.5~59.5 ms。也就是说这 425 ms 主要是"这台机器画第一帧"的成本，不是"我们的 App 算得慢"。
+（同一份 trace 里最初出现过一个 618 ms 的 `decodeBitmap`，经按进程号复核是别的进程的行因进程名被截断误配，**本进程主线程没有任何 bitmap 解码**。）
+
 **必须记住的环境教训（同一天实测，同一份代码只差一行日志）**：
 
 | 环境 | 首帧 `am start -W` | 端到端（进程启动→封面） |
