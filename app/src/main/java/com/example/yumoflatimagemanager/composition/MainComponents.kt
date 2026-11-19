@@ -273,6 +273,7 @@ internal class MainComponents(
             override fun clearScrollPositionOnAppRestart() = mediaActions.clearScrollPositionOnAppRestart()
             override fun restoreTagStates() { vm.tagViewModel.restoreAllTagStates() }
             override fun updateGridColumnCountForOrientation() = mediaActions.updateAlbumsGridColumnCountForOrientation()
+            override fun albumsGridColumnCount(): Int = vm.albumsGridColumnCount
             override fun loadWatermarkPresets() = watermarkOps.loadWatermarkPresets()
             override fun invalidateTagStructureCache() = tagStructureCache.invalidate()
             override suspend fun pruneStaleTagCovers() = tagCoverManager.pruneStaleTagCovers()

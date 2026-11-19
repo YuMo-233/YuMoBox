@@ -6,6 +6,7 @@ import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
 import com.example.yumoflatimagemanager.media.MediaContentManager
 import com.example.yumoflatimagemanager.media.SizeTierTable
+import com.example.yumoflatimagemanager.ui.components.prewarmFirstScreenCovers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -34,6 +35,8 @@ class StartupCoordinator(
         fun clearScrollPositionOnAppRestart()
         fun restoreTagStates()
         fun updateGridColumnCountForOrientation()
+        /** 首页网格列数（预热封面要按列数反推格子宽度）。 */
+        fun albumsGridColumnCount(): Int
         fun loadWatermarkPresets()
         fun invalidateTagStructureCache()
         suspend fun pruneStaleTagCovers()
@@ -114,6 +117,20 @@ class StartupCoordinator(
             try {
                 val cachedAlbums = StartupCacheManager.loadAlbumsCache()
                 if (cachedAlbums != null && cachedAlbums.isNotEmpty()) {
+                    // 首屏封面预热（性能规范 §4.16 启动预热）：主线程此刻正被首帧组合独占约 0.4s，
+                    // 封面格自己的解码却要等组合完才开始——三段串行。这里把解码搬到主线程背后的
+                    // IO 线程并行跑，网格组合时 PixelArtImage 的同步缓存已命中，封面与首帧同帧落地。
+                    // 不等结果、失败静默：没抢到就退回原来的异步路径，行为与预热前一致。
+                    if (android.provider.Settings.Global.getInt(
+                            context.contentResolver, "yumo_cover_prewarm", 1
+                        ) != 0
+                    ) {
+                        scope.launch(Dispatchers.IO) {
+                            runCatching {
+                                prewarmFirstScreenCovers(context, cachedAlbums, host.albumsGridColumnCount())
+                            }
+                        }
+                    }
                     withContext(Dispatchers.Main) {
                         host.updateAlbumsFromCache(cachedAlbums)
                     }

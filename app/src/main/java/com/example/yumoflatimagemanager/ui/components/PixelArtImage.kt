@@ -197,6 +197,35 @@ internal fun preloadLowResThumbnail(context: Context, model: Any?, targetSize: I
     if (!low.isRecycled) thumbBitmapCache.put(key, low.asImageBitmap())
 }
 
+/**
+ * 把一个 model 在 [targetSize] 下的清晰图解好写进 [decodedBitmapCache]，供**组合期同步命中**。
+ *
+ * 唯一用途是冷启动首屏封面预热（见 [prewarmFirstScreenCovers]）：网格组合时缓存已在，
+ * 封面与首帧同帧落地，省掉"组合完才开始解码、解完再等一帧"的尾巴。
+ *
+ * 与 [PixelArtAsyncImage] 内解码路径刻意保持的三点一致：
+ * - 同样走 [FastLocalThumbDecoder]（本地 scheme、采样率、EXIF 旋转都相同，缓存内容等价）；
+ * - 极端长条图**不入缓存**：组合期会为它补一次中心方形区域解码，预热版是整体压缩的
+ *   低分辨率结果，写进去会让长条封面变糊——留给正常路径处理；
+ * - 源短边一并预热，省掉组合期那次跨进程探测。
+ *
+ * @return 是否真的写入（已缓存、非本地 scheme、解不出来、极端长条都返回 false）
+ */
+internal fun prewarmDecodedCover(context: Context, model: Any?, targetSize: Int): Boolean {
+    if (model == null || targetSize <= 0) return false
+    val key = decodedCacheKey(model, targetSize)
+    if (decodedBitmapCache.get(key) != null) return false
+    val fast = FastLocalThumbDecoder.decode(context, model, targetSize) ?: return false
+    val bitmap = fast.bitmap
+    if (bitmap.isRecycled || isExtremeStrip(bitmap)) {
+        if (!bitmap.isRecycled) bitmap.recycle()
+        return false
+    }
+    if (fast.sourceShortSide > 0) sourceShortSideCache.put(model.toString(), fast.sourceShortSide)
+    decodedBitmapCache.put(key, bitmap.asImageBitmap())
+    return true
+}
+
 // 渐进显示（路线 A）：滚入即取系统低清缩略图垫底（延迟 0）。
 // 用 0 而非延迟：快滚时格子只停留几十 ms，任何延迟都会让低清来不及出现、只剩偏白的静态底，
 // 观感就是"白→图"。立刻取系统缩略图（走系统缓存，通常十几 ms）→ 滚入即有真实缩略图，清晰图随后淡入。
