@@ -125,18 +125,19 @@ class FastLocalThumbDecoderTest {
         val context = RuntimeEnvironment.getApplication()
         // 2000x1500、目标 338：采样率只能取 4（1500/8=187 已低于目标），落点短边 375。
         // 断言的是端到端不变量：解码结果的短边必须落在 [338, 676]。
-        // 用 PNG 而不是 JPEG：JPEG 是有损压缩，Robolectric 的编码器可能改变尺寸。
-        val file = File.createTempFile("fastthumbbig", ".png")
+        // 必须用 JPEG：同尺寸 PNG 在 Robolectric 下写出约 12MB，超过 decode() 的 8MB 整读上限，
+        // 会返回 null 让本用例变成空转（曾因此长期没跑断言）。
+        val file = File.createTempFile("fastthumbbig", ".jpg")
         val source = Bitmap.createBitmap(2000, 1500, Bitmap.Config.ARGB_8888).apply {
             eraseColor(android.graphics.Color.YELLOW)
         }
-        file.outputStream().use { source.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        file.outputStream().use { source.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        assertTrue("测试源文件 ${file.length()} 字节，超过了 8MB 整读上限，用例会空转", file.length() < 8L * 1024 * 1024)
 
         val decodedThumb = FastLocalThumbDecoder.decode(context, Uri.fromFile(file), 338)
-        // Robolectric 对 PNG 的解码支持有限，解不出就跳过（真机由 GPU/系统解码器处理 PNG）；
-        // 真正必须成立的是「解出来时尺寸合规」，这里的断言在能解时生效。
-        if (decodedThumb == null) return
-        val decoded = decodedThumb.bitmap
+        // 不许静默跳过：源文件在上限内，解不出来就是回归。
+        val decoded = decodedThumb?.bitmap
+            ?: throw AssertionError("decode() 返回 null：源 ${file.length()} 字节应在 8MB 上限内可解")
 
         val shortSide = minOf(decoded.width, decoded.height)
         assertTrue("短边 $shortSide 不得小于目标 338", shortSide >= 338)
@@ -155,10 +156,9 @@ class FastLocalThumbDecoderTest {
         file.outputStream().use { source.compress(Bitmap.CompressFormat.JPEG, 90, it) }
 
         val decodedThumb = FastLocalThumbDecoder.decode(context, Uri.fromFile(file), 338)
-        // Robolectric 对 PNG 的解码支持有限，解不出就跳过（真机由 GPU/系统解码器处理 PNG）；
-        // 真正必须成立的是「解出来时尺寸合规」，这里的断言在能解时生效。
-        if (decodedThumb == null) return
-        val decoded = decodedThumb.bitmap
+        // 不许静默跳过：解不出来就是回归（本用例源文件很小，不可能撞 8MB 上限）。
+        val decoded = decodedThumb?.bitmap
+            ?: throw AssertionError("decode() 返回 null：676x900 JPEG 应可解")
 
         val shortSide = minOf(decoded.width, decoded.height)
         assertTrue("短边 $shortSide 不应被过度收缩（应 >= 338）", shortSide >= 338)
@@ -183,22 +183,21 @@ class FastLocalThumbDecoderTest {
         // 675x900（3:4 竖图，长短边比 1.33，不算长条）、目标 338：采样率只能取 1（675 的一半 337 < 338），
         // 总像素 60.7 万已超目标格 4 倍（45.7 万）。普通图整幅可见，绝不能按长边收缩——
         // 那会把短边压到 338 以下，整张照片发糊。长边收缩只该对极端长条生效。
-        val file = File.createTempFile("fastthumbnormal", ".png")
+        val file = File.createTempFile("fastthumbnormal", ".jpg")
         val source = Bitmap.createBitmap(675, 900, Bitmap.Config.ARGB_8888).apply {
             eraseColor(android.graphics.Color.CYAN)
         }
-        file.outputStream().use { source.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        file.outputStream().use { source.compress(Bitmap.CompressFormat.JPEG, 90, it) }
 
         val decodedThumb = FastLocalThumbDecoder.decode(context, Uri.fromFile(file), 338)
-        // Robolectric 不解 PNG 时跳过；能解出来时必须合规。
-        if (decodedThumb != null) {
-            val bmp = decodedThumb.bitmap
-            val shortSide = minOf(bmp.width, bmp.height)
-            assertTrue(
-                "普通图 ${bmp.width}x${bmp.height} 短边 $shortSide 低于目标 338，说明被按长边误收缩",
-                shortSide >= 338
-            )
-        }
+        // 不许静默跳过：解不出来就是回归。
+        val bmp = decodedThumb?.bitmap
+            ?: throw AssertionError("decode() 返回 null：675x900 JPEG 应可解")
+        val shortSide = minOf(bmp.width, bmp.height)
+        assertTrue(
+            "普通图 ${bmp.width}x${bmp.height} 短边 $shortSide 低于目标 338，说明被按长边误收缩",
+            shortSide >= 338
+        )
         file.delete()
     }
 
@@ -214,20 +213,20 @@ class FastLocalThumbDecoderTest {
         }
         file.outputStream().use { source.compress(Bitmap.CompressFormat.PNG, 100, it) }
 
+        assertTrue("测试源文件 ${file.length()} 字节超 8MB 上限，用例会空转", file.length() < 8L * 1024 * 1024)
         val decodedThumb = FastLocalThumbDecoder.decode(context, Uri.fromFile(file), 338)
-        // Robolectric 不解 PNG 时跳过（真机由系统解码器处理）；能解出来时必须合规。
-        if (decodedThumb != null) {
-            val bmp = decodedThumb.bitmap
-            // 长条图是 Crop 显示：只要求长边不小于目标（短边会被裁掉，不要求 ≥ 目标）。
-            assertTrue("长条图长边 ${maxOf(bmp.width, bmp.height)} 不得小于目标 338",
-                maxOf(bmp.width, bmp.height) >= 338)
-            // 目标格 338×338 ≈ 114k 像素；长条图总量不得超出其 4 倍（约 456k 像素）。
-            val pixels = bmp.width.toLong() * bmp.height
-            assertTrue(
-                "长条图 ${bmp.width}x${bmp.height}=$pixels 像素，超过目标格 4 倍，说明没有收缩",
-                pixels <= 338L * 338 * 4
-            )
-        }
+        // 不许静默跳过：源文件在上限内，解不出来就是回归。
+        val bmp = decodedThumb?.bitmap
+            ?: throw AssertionError("decode() 返回 null：源 ${file.length()} 字节应在 8MB 上限内可解")
+        // 长条图是 Crop 显示：只要求长边不小于目标（短边会被裁掉，不要求 ≥ 目标）。
+        assertTrue("长条图长边 ${maxOf(bmp.width, bmp.height)} 不得小于目标 338",
+            maxOf(bmp.width, bmp.height) >= 338)
+        // 目标格 338×338 ≈ 114k 像素；长条图总量不得超出其 4 倍（约 456k 像素）。
+        val pixels = bmp.width.toLong() * bmp.height
+        assertTrue(
+            "长条图 ${bmp.width}x${bmp.height}=$pixels 像素，超过目标格 4 倍，说明没有收缩",
+            pixels <= 338L * 338 * 4
+        )
         file.delete()
     }
 }

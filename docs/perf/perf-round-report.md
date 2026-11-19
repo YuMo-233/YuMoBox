@@ -39,7 +39,7 @@
 | 启动初始化顺序 | 顺序敏感、单点失败不阻断 | `ConfigManager.prewarmAll` + `StartupCoordinator` 重排 | 总启动 1202→782ms ✅ |
 | 首屏封面预热 | 预热要赶在消费之前 | `prewarmFirstScreenCovers` | 「淡出→封面」304→63ms ✅（§2.8e） |
 | 图片缓存服务 | 共享缓存 + 失效 + 压力分级释放 | `invalidateImageCachesFor` + `releaseImageCachesOnTrimMemory` | 删除后不再显示旧图 ✅ |
-| 内存分级释放 | 按重建代价分级释放 | 同上（缩略图缓存全清、解码缓存半清） | 内存 0.92× 基线 ✅ |
+| 内存分级释放 | 按重建代价分级释放 | 同上（缩略图缓存全清、解码缓存半清） | 内存 0.88× 基线 ✅ |
 
 下面 §1.1~§1.14 是逐项细节。
 
@@ -143,7 +143,7 @@
 - 只接受 `content`/`file` scheme（纯函数 `isLocalScheme` 单独可测）；云图仍由云缩略图缓存自管，避免绕过它的失效逻辑。
 - 整读字节数组（上限 8MB）后一次解码。**曾试"流式版"（读尺寸/解码/读 EXIF 各开一次流）反而更慢**（2361/1905/2878/2712ms）——每次 `openInputStream` 都是一次 ContentProvider 跨进程往返。
 - `sampleSizeFor`：短边 ≤ 目标返回 1（绝不放大），否则按 2 的幂降档。
-- 采样率只能取 2 的幂，落点最多比目标大一倍，故 `shrinkTowardTarget` 再做一次精确缩放并回收原图（不收会多占 4 倍内存）。
+- 采样率只能取 2 的幂，普通图落点最多比目标大一倍，已在目标量级，不再二次缩放；`shrinkTowardTarget` 只处理**极端长条图**（长边 ≥ 短边 2 倍且总像素超目标格 4 倍）：按长边收到目标尺寸并回收原图。可见区清晰度由 `decodeStripCenterSquare` 补解（Crop 显示时）。
 - EXIF 的 8 种 orientation 必须处理，否则竖拍照片横躺，属显示质量退化。
 - 解码结果顺带带回源图短边（`FastThumb.sourceShortSide`），省掉原本独立的一次跨进程查询——这一步把冷启动封面从 984ms 再压到 221ms。
 - 未命中时回落 Coil（`allowHardware(true)`、`precision(INEXACT)`、`crossfade(false)`）。
@@ -638,7 +638,7 @@ VmRSS 含共享库与文件映射，**不是**内存红线指标；红线用 §2
 | 变异测试 `mutation_test.py --changed` | 五个目标 16 个变异体 **全部 KILLED**（score 100%）：`imagecache` 4/4、`sizetier` 4/4、`size_tier_table` 2/2、`cloud_delete_undo` 3/3、`media_thumb_policy` 3/3；另 `grid_prefetch_step` 4/4 **100%**（含历史缺陷本体 `.values.max()`→`offsetsY.size`）、`media_attach_tx` 2/2、`media_account_shard` 2/2 |
 | 变异测试 `pending_list` | 详情页列表归属令牌：**4/4 KILLED**（不校验归属 → 出现 5/0、令牌不自增、release 不真清空 → 静态引用泄漏整个相册列表、冷恢复时抛异常而不是回退空列表） |
 | 变异测试 `cover_metrics` | 首屏封面预热的尺寸算式（错 1 px 缓存键就对不上、预热全部白做）：**4/4 KILLED**（漏乘 0.65 权重、列间距未按密度换算、左右内边距只算一边、漏掉封面区高度地板）。另有一个「列数兜底」变异体被工具判 REJECTED（源文本被格式化断成两行、匹配不到），已删除而不是留着凑数 |
-| 变异测试 `fastthumb` | 本地直解快路径：采样率算式（两处）、scheme 准入、长条图按长边收缩（两处）、普通图不受长边收缩影响——**6/6 KILLED**（100%）。此前一条「`shortSide <= targetSize * 2` 改 `* 8` 存活」的旧记录已作废：那个分支的条件在常规尺寸下数学上永不成立（`sampleSizeFor` 保证短边落在 `[target, 2×target)`），是死代码而非断言盲区，已删除，改用真正能触发行为差异的变异体 |
+| 变异测试 `fastthumb` | 本地直解快路径：采样率算式（两处）、scheme 准入、长条图按长边收缩（两处）、普通图不受长边收缩影响——**6/6 KILLED**（100%）。此前一条「`shortSide <= targetSize * 2` 改 `* 8` 存活」的旧记录已作废：那个分支在常规尺寸下永不成立（采样率未触顶时 `sampleSizeFor` 保证短边落在 `[target, 2×target)`；能触发的区间要源短边 ≥512×目标，那样的源图必超 8MB 读入门），是死代码而非断言盲区，已删除，改用真正能触发行为差异的变异体。**另修一处测试空转**：`大图解码后短边仍落在目标与两倍目标之间` 原先用 2000×1500 PNG（Robolectric 下约 12MB）超 8MB 上限，`decode()` 返回 null 后提前 return，断言从未执行；改 JPEG 并去掉静默跳过（源文件超限或解不出都直接失败），同一修法也应用到另两个用 PNG 的用例 |
 
 变异目标与本轮改动的对应：`imagecache`（缓存键归属判定）、`sizetier`（档位重算）、`size_tier_table`（档位表回退与单调性）、`cloud_delete_undo`、`media_thumb_policy`（后者两个为改动波及的既有目标）。
 

@@ -22,3 +22,5 @@
 - 详情网格"滚动静止预取上下 2 屏清晰图"（AlbumDetailGrid.AlbumGridPreloader，Coil WRITE_ONLY 写缓存，与格子加载同 key）。
 
 网格/封面现回到纯高清直载：PixelArtAsyncImage = Coil execute 解码到格尺寸 + Canvas 自绘（像素画 FilterQuality.None），不再有中间低基层。
+
+> **后续变化（ADR 0052 决策 7）**：网格/封面这一档缩略图改为直读字节 + 系统 `BitmapFactory`（`FastLocalThumbDecoder`），不再走 Coil execute。仍无中间低基层，故本条「不做低清层」的结论不变，仅解码入口已换。
