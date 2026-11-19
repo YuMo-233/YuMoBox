@@ -195,24 +195,9 @@ class PhotoViewerActivity : AppCompatActivity() {
         // 深度解码护栏：解码大小超过它就不再追求原图（沿用 ADR 0010 的保真档阈值）
         const val DEEP_DECODE_MAX_BYTES = 128L * 1024 * 1024
 
-        // 当前待展示的图片列表（静态引用）。生命周期：
-        // - start() 每次覆盖为最新列表，并递增 [pendingToken] 认领这一份
-        // - 查看器 onDestroy 且非配置变更（真退出）时，**只有仍持有最新 token 的那个实例**才清空，
-        //   避免"后一次 start() 刚写进去的列表被前一个实例的退出抹掉"
-        // - 旋转屏幕（isChangingConfigurations=true）不清空，recreate 后仍能取到
-        @Volatile
-        private var pendingImageUris: List<Uri>? = null
-
-        /**
-         * 列表归属令牌：每次 [start] 自增，Activity 在 onCreate 记下自己那一份。
-         *
-         * 这不是过度设计。快速连点两个缩略图时，两个 Activity 的生命周期是交错的：
-         * 后者的 [start] 可能早于前者的 onDestroy，而前者的 onDestroy 会把后者刚写的列表抹成 null
-         * → 后者拿到空列表却带着旧的 currentPosition，界面显示成 "5/0" 这种自相矛盾的状态。
-         * 用令牌把"我写的那份"和"我要清的那份"绑在一起，这类交错就不可能表达出来。
-         */
-        @Volatile
-        private var pendingToken: Int = 0
+        // 当前待展示的图片列表（进程内静态引用，避免大相册把 Intent extras 撑爆）。
+        // 归属判定与交错防护见 [PendingListHolder]：start() 写、onDestroy() 清，两者分属不同实例。
+        private val pendingImages = PendingListHolder<Uri>()
 
         /**
          * 打开查看器时所在相册的排序类型（进程内引用，随 [pendingImageUris] 同生命周期）。
@@ -245,28 +230,25 @@ class PhotoViewerActivity : AppCompatActivity() {
             position: Int,
             sortType: com.example.yumoflatimagemanager.data.SortType? = null
         ) {
-            pendingToken += 1
-            pendingImageUris = uris
+            val token = pendingImages.publish(uris)
             pendingSortType = sortType
             val intent = Intent(activity, PhotoViewerActivity::class.java)
             intent.putExtra(EXTRA_CURRENT_POSITION, position)
-            intent.putExtra(EXTRA_PENDING_TOKEN, pendingToken)
+            intent.putExtra(EXTRA_PENDING_TOKEN, token)
             activity.startActivity(intent)
         }
 
         /** 查看器 onCreate 取列表；取不到时回退空列表（进程被杀后冷恢复场景，与旧 Intent 时代行为等价） */
-        private fun peekPendingImageUris(): List<Uri> = pendingImageUris ?: emptyList()
+        private fun peekPendingImageUris(): List<Uri> = pendingImages.peek()
 
         /**
          * 查看器真退出时清空引用。
          *
-         * 只有"我拿的就是当前这一份"才清：若 [pendingToken] 已经不等于本实例记下的令牌，
-         * 说明期间又有人 [start] 了一份新列表，那份属于后来的实例，不能由我先抹掉。
+         * 只有"我拿的就是当前这一份"才清（判定在 [PendingListHolder.release]）：
+         * 若期间又有人 [start] 了一份新列表，那份属于后来的实例，不能由我先抹掉。
          */
         private fun clearPendingImageUris(ownerToken: Int) {
-            synchronized(this) {
-                if (ownerToken != pendingToken) return
-                pendingImageUris = null
+            if (pendingImages.release(ownerToken)) {
                 pendingSortType = null
             }
         }
