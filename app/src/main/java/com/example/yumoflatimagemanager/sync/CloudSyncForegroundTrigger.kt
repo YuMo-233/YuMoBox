@@ -29,13 +29,16 @@ object CloudSyncForegroundTrigger {
     fun register(app: Application) {
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
-                val prefs = PreferencesManager.getInstance(app)
-                if (!prefs.isAutoSyncEnabled()) return
-
-                val now = System.currentTimeMillis()
-                if (now - prefs.getLastAutoRunAt() < THROTTLE_MS) return
-
+                // 整块判定+执行放后台线程：这里要读 SharedPreferences，首次访问会等整个 XML 反序列化
+                // 完成（栈停在 SharedPreferencesImpl.awaitLoadedLocked），在主线程上就是切回前台时
+                // 一段无谓的阻塞。判定与执行都不产生用户可见结果，晚几毫秒启动毫无影响。
                 scope.launch {
+                    val prefs = PreferencesManager.getInstance(app)
+                    if (!prefs.isAutoSyncEnabled()) return@launch
+
+                    val now = System.currentTimeMillis()
+                    if (now - prefs.getLastAutoRunAt() < THROTTLE_MS) return@launch
+
                     // 未登录静默跳过，不把 Failed 写进全局状态（否则设置页会弹红字）
                     if (MsalAuthManager.acquireTokenSilentSuspend() == null) {
                         Log.d(TAG, "前台补跑跳过：未登录")
