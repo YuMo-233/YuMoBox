@@ -46,7 +46,13 @@ object HomeCoverMilestone {
         finished = true
         if (!started) onSnapshotFadeStart()
         Trace.endSection()
-        Log.w(LOG_TAG, "covers_loaded=${SystemClock.uptimeMillis()}")
+        // 验收原文的口径是「点击图标 → 封面全部显示」，而上面对比的两条时间戳只覆盖
+        // 「快照淡出 → 封面就位」这一段，把启动本身排除在外。补一条以进程启动为起点的总时长，
+        // 否则这个指标会被读成"从点图标起"，比真实体验快一截。
+        val sinceProcessStart = runCatching {
+            SystemClock.uptimeMillis() - android.os.Process.getStartUptimeMillis()
+        }.getOrNull()
+        Log.w(LOG_TAG, "covers_loaded=${SystemClock.uptimeMillis()} since_process_start_ms=$sinceProcessStart")
         reportFullyDrawn()
     }
 
