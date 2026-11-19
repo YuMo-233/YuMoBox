@@ -81,8 +81,9 @@ for p in READ_MEDIA_IMAGES READ_MEDIA_VIDEO READ_MEDIA_VISUAL_USER_SELECTED; do 
 > **resume 单轮波动大**（2.25~218ms，中位 95ms）：该 Trace 段只量「resume 回调 → 下一帧」，
 > 主要是软渲染模拟器单帧绘制成本 + `withFrameNanos` 等下一帧，非图片加载逻辑。用户已确认接受。
 >
-> **极速拖拽未达标**：模拟器单帧渲染时长 P50 54.68ms。原因是 swiftshader 软渲染下**全缓存纯绘制**的
-> P50 就是 25~32ms（ADR 0047 实测）。该项只作相对回归基线，真实帧率另见 `perf-round-report.md` §2.6a。
+> **极速拖拽未达标**：帧间隔口径整段 47.6fps / 滚动中 52.6fps（GPU host 模拟器，同机纯文本列表 57.8fps）。
+> 缺口 2.4~7.4fps，同机纯文本列表证明该线可达。上表 54.68ms 是单帧渲染时长（swiftshader），
+> 属另一个量，只作相对回归基线。详见 `perf-round-report.md` §2.6a。
 
 **结论**：内存峰值**不升反降**（远低于"基线×1.2"红线）；「开屏→首屏封面」稳定在百毫秒级，满足 ≤500ms；
 极速拖拽帧率受模拟器软渲染限制无法达标，真机数据见 ADR 0047（稳态 100fps+，但 P95 仍有尖刺）。
