@@ -82,6 +82,7 @@ $ADB shell am start -W -n $PKG/$ACT
   首帧 `am start -W` 从 503~802ms 变成 1756~2547ms。**代码没变，是模拟器变慢**——不要据此怀疑代码退化，也不要在老模拟器上测绝对数字。
   重启：`adb emu kill` → 等 8s → `rm -rf ~/.android/avd/YuMoBox.avd/multiinstance.lock ~/.android/avd/YuMoBox.avd/hardware-qemu.ini.lock`（后者是目录，必须 `-rf`）→ 再启动，约 30s 可用。
   跨批次、跨小时的绝对值不可比，只有同批次内交替 A/B 有意义（实测数据见 `docs/perf/perf-round-report.md` §2.8d）。
+- **宿主负载是同等级变量**：模拟器刚重启也一样，宿主 `/proc/loadavg` 1 分钟值 5.11 时冷启动端到端中位 1173ms，降到 0.00 后同批立刻变 871ms。做启动/帧率对比前先看这个值，不为 0 就别下结论。
 - 造数据（debug 内置）：首页 FAB desc「生成测试相册」→ 选 `50 张` → 等 8–12s。清理：`$ADB shell rm -rf /sdcard/Pictures/DebugAlbum_*` + 重启 app。
 - **模拟断网/恢复：只用 wifi 开关** `$ADB shell svc wifi disable` / `enable`，**不要用飞行模式命令**（会丢默认路由、wifi 显示已连接却上不了网）。
 - **连通性判据用 TCP 或 DNS，不要用 ping**：模拟器 slirp NAT 本就屏蔽 ICMP。`$ADB shell 'echo | nc -w 5 8.8.8.8 53'` 或 `$ADB shell ping -c1 graph.microsoft.com`（能解析出 IP 即 DNS 通）。
