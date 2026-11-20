@@ -58,10 +58,13 @@ android {
         release {
             resValue("string", "app_name", "YuMoBox")
             // R8 仅收缩、不混淆：删除未用代码/资源，保留类名（-dontobfuscate）保证崩溃堆栈可读
+            // 默认规则用非 optimize 版：R8 单任务耗时 46% 在 "Run center tasks → Create IR"
+            //（为每个存活方法建中间表示），关优化阶段可整段省掉；shrink（死代码/资源删除）不受影响。
+            // 实测单任务 96s→48s，代价是 dex 体积约 +18%（优化阶段的内联/合并等不再做）。
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
+                getDefaultProguardFile("proguard-android.txt"),
                 "proguard-rules.pro"
             )
             signingConfig = signingConfigs.getByName("release")
@@ -77,7 +80,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
+                getDefaultProguardFile("proguard-android.txt"),
                 "proguard-rules.pro"
             )
             signingConfig = signingConfigs.getByName("release")

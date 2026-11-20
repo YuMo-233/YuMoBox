@@ -25,12 +25,12 @@
 -keep @androidx.room.Entity class *
 -keep @androidx.room.Dao class *
 
-# Keep Coil image loading classes
+# Keep Coil image loading classes（coil 无自带 consumer 规则，须显式 keep）
 -keep class coil.** { *; }
--keep class kotlinx.coroutines.** { *; }
 
-# Keep ExoPlayer classes
--keep class com.google.android.exoplayer2.** { *; }
+# ExoPlayer / coroutines / Moshi 均自带官方 consumer 规则，不要再写整库 keep：
+# 整库 keep 会把本可裁掉的类锁成存活（seeds 88065→41440 条），直接拖慢 R8 的 graph/Create IR。
+# （2026-11-20 R8 单任务 96s→48s 的两处改动之一）
 
 # Keep PhotoView classes
 -keep class com.github.chrisbanes.photoview.** { *; }
@@ -39,7 +39,7 @@
 -keep class ando.file.** { *; }
 
 # Keep Moshi classes（Retrofit 已移除，仅保留 Moshi 反射序列化所需）
--keep class com.squareup.moshi.** { *; }
+# Moshi 自带 consumer 规则（保 @JsonQualifier/@JsonClass enum 成员等），不再整库 keep
 
 # Moshi codegen 生成的适配器由 Moshi 按类名查找，禁止裁剪（见 ADR 0009）
 -keep class **JsonAdapter { <init>(...); }
@@ -107,8 +107,10 @@
 # Keep TagViewModelNew
 -keep class com.example.yumoflatimagemanager.feature.tag.TagViewModelNew { *; }
 
-# Keep HanLP 拼音引擎（词典经由类加载反射初始化，禁止裁剪其类）
--keep class com.hankcs.hanlp.** { *; }
+# HanLP 拼音引擎：不再整库 keep。已核实词典加载走直接引用（HanLP→PinyinDictionary→
+# ResourceIOAdapter→IOUtil.getResourceAsStream），仅 IIOAdapter 按类名反射，默认实现类
+# 已由可达性自然保留；保留过宽反而锁死 586 个无用类。
+# 回归验证：拼音搜索（PinyinUtils.initHanLpEngine）+ 标签选择页拼音首字母，见 ADR 0036。
 # HanLP 内部 CLI（Args）引用 android 不存在的 java.beans.*，且本项目只用 convertToPinyinList，忽略即可
 -dontwarn java.beans.**
 
