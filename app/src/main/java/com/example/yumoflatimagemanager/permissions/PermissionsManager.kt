@@ -1,218 +1,114 @@
 package com.example.yumoflatimagemanager.permissions
 
-import android.Manifest
-import androidx.activity.ComponentActivity
 import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
-import android.provider.Settings
-import androidx.activity.result.ActivityResultLauncher
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
-import android.os.Environment
-import android.util.Log
+import androidx.fragment.app.FragmentActivity
+import com.example.yumoflatimagemanager.AppApplication
+import com.hjq.permissions.OnPermissionCallback
+import com.hjq.permissions.XXPermissions
+import com.hjq.permissions.permission.PermissionLists
+import com.hjq.permissions.permission.base.IPermission
 
 /**
- * 权限管理器，负责处理应用所需的权限
- * 包含对Android 10以下设备的特殊适配
+ * 权限管理器：底层改为 XXPermissions 28.3。
+ *
+ * - 媒体读取权限（READ_MEDIA_IMAGES/VIDEO，框架按 SDK 自动降级为 READ_EXTERNAL_STORAGE、
+ *   或 Android 10 以下的 READ+WRITE）。
+ * - 特殊权限 MANAGE_EXTERNAL_STORAGE（框架内部处理 Android 11+ → Environment.isExternalStorageManager，
+ *   Android 10 → legacy storage，Android 10 以下自动换 READ+WRITE）。
+ *
+ * 框架硬约束：MANAGE_EXTERNAL_STORAGE 不能与媒体类权限（READ_MEDIA_*、READ_EXTERNAL_STORAGE、
+ * WRITE_EXTERNAL_STORAGE）同批请求（checkSelfByRequestPermissions 会抛 IllegalArgumentException），故分两批。
+ *
+ * 宿主 Activity 必须是 FragmentActivity（AppCompatActivity 即其子类），否则框架会走系统
+ * app.Fragment 分支（有 AbstractMethodError 历史问题）。
  */
 object PermissionsManager {
-    private const val TAG = "PermissionsManager"
-    private const val STORAGE_PERMISSION = Manifest.permission.READ_EXTERNAL_STORAGE
-    private const val WRITE_PERMISSION = Manifest.permission.WRITE_EXTERNAL_STORAGE
-    private const val PREFS_NAME = "permission_prefs"
-    private const val KEY_MANAGE_ALL_FILES_GRANTED = "manage_all_files_granted"
-    
-    // 定义所需的权限
-    private val REQUIRED_PERMISSIONS = when {
-        // Android 13+ (TIRAMISU)
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
-            arrayOf(
-                Manifest.permission.READ_MEDIA_IMAGES,
-                Manifest.permission.READ_MEDIA_VIDEO
-            )
-        }
-        // Android 10 (Q) - Android 12 (S)
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
-            arrayOf(
-                Manifest.permission.READ_EXTERNAL_STORAGE
-            )
-        }
-        // Android 10以下设备
-        else -> {
-            // 对于Android 10以下设备，同时请求读写权限
-            arrayOf(
-                STORAGE_PERMISSION,
-                WRITE_PERMISSION
-            )
-        }
-    }
-    
-    /**
-     * 检查是否拥有所有必要的权限
-     * Android 13+ 优化：不再强制要求 MANAGE_EXTERNAL_STORAGE
-     */
+
+    /** 媒体读取权限。 */
+    private fun mediaPermissions(): List<IPermission> = listOf(
+        PermissionLists.getReadMediaImagesPermission(),
+        PermissionLists.getReadMediaVideoPermission()
+    )
+
+    /** MANAGE_EXTERNAL_STORAGE 特殊权限。 */
+    private fun manageAllFilesPermissions(): List<IPermission> = listOf(
+        PermissionLists.getManageExternalStoragePermission()
+    )
+
     fun hasRequiredPermissions(context: Context): Boolean {
-        // Android 13+ (TIRAMISU): 使用细粒度媒体权限，无需 MANAGE_EXTERNAL_STORAGE
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Log.d(TAG, "Android 13+设备，检查细粒度媒体权限")
-            // 只需要检查 READ_MEDIA_IMAGES 和 READ_MEDIA_VIDEO
-            return REQUIRED_PERMISSIONS.all { 
-                ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
-            }
-        }
-        // Android 11-12 (R-S): 优先使用细粒度权限，MANAGE_EXTERNAL_STORAGE 可选
-        else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Log.d(TAG, "Android 11-12设备，检查READ_EXTERNAL_STORAGE权限")
-            if (Environment.isExternalStorageManager()) {
-                markManageAllFilesGranted(context)
-                return true
-            }
-            // 对于图片管理器，READ_EXTERNAL_STORAGE 仍然允许基本读取
-            val hasReadPermission = REQUIRED_PERMISSIONS.all {
-                ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
-            }
-            return hasReadPermission
-        } 
-        // Android 10 (Q): 直接检查 READ_EXTERNAL_STORAGE
-        else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            Log.d(TAG, "Android 10设备，检查READ_EXTERNAL_STORAGE权限")
-            return REQUIRED_PERMISSIONS.all { 
-                ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
-            }
-        } 
-        // Android 10 以下：需要额外检查文件系统访问能力
-        else {
-            Log.d(TAG, "Android 10以下设备，检查存储权限")
-            // 尝试访问公共目录，确保权限实际可用
-            val canAccessStorage = canAccessPublicStorage(context)
-            if (!canAccessStorage) {
-                Log.d(TAG, "Android 10以下设备，无法访问存储空间")
-                return false
-            }
-            
-            return REQUIRED_PERMISSIONS.all { 
-                ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
-            }
-        }
+        return XXPermissions.isGrantedPermissions(context, mediaPermissions())
     }
-    
-    /**
-     * 获取需要请求的权限列表
-     */
-    fun getPermissionsToRequest(context: Context): Array<String> {
-        return REQUIRED_PERMISSIONS.filter {
-            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
-        }.toTypedArray()
-    }
-    
-    /**
-     * 获取所需的权限列表
-     * 针对不同Android版本返回不同的权限列表
-     */
-    fun getRequiredPermissions(): Array<String> {
-        Log.d(TAG, "获取所需权限列表，当前Android版本: ${Build.VERSION.SDK_INT}")
-        return REQUIRED_PERMISSIONS
-    }
-    
-    /**
-     * 检查是否需要请求管理所有文件权限
-     */
+
     fun needsManageAllFilesPermission(context: Context): Boolean {
+        // R+ 才有 MANAGE_EXTERNAL_STORAGE 语义；低版本框架自身会降级为普通存储权限，不需要走设置页
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
-        val granted = Environment.isExternalStorageManager()
-        if (granted) {
-            markManageAllFilesGranted(context)
-            return false
-        }
-        return true
+        return !XXPermissions.isGrantedPermissions(context, manageAllFilesPermissions())
     }
-    
-    /**
-     * 是否已授予管理所有文件权限（便于业务层复用）
-     */
+
     fun isManageAllFilesGranted(): Boolean {
-        return Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+        return XXPermissions.isGrantedPermissions(
+            AppApplication.appContext,
+            manageAllFilesPermissions()
+        )
     }
-    
-    private fun markManageAllFilesGranted(context: Context) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_MANAGE_ALL_FILES_GRANTED, true)
-            .apply()
-    }
-    
-    /**
-     * 检查Android 10以下设备是否能够访问公共存储空间
-     */
-    private fun canAccessPublicStorage(context: Context): Boolean {
-        return try {
-            // 尝试访问DCIM目录
-            val dcimDir = com.example.yumoflatimagemanager.utils.StoragePathCompat.getPublicDirectory(context, android.os.Environment.DIRECTORY_DCIM)
-            // 检查目录是否存在且可读写
-            dcimDir.exists() || dcimDir.mkdirs()
-        } catch (e: Exception) {
-            Log.e(TAG, "检查存储访问权限时出错: ${e.message}")
-            false
-        }
-    }
-    
-    /**
-     * 打开管理所有文件权限的系统设置页面
-     * 针对不同Android版本有不同的实现
-     */
+
+    /** 跳转系统「管理所有文件」设置页（框架按机型选择 intent）。 */
     fun openManageAllFilesPermissionSettings(context: Context) {
-        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-                data = android.net.Uri.parse("package:${context.packageName}")
-            }
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                data = android.net.Uri.parse("package:${context.packageName}")
-            }
-        } else {
-            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                data = android.net.Uri.parse("package:${context.packageName}")
-            }
-        }
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
+        XXPermissions.startPermissionActivity(context, manageAllFilesPermissions())
     }
-    
+
+    /** 跳转媒体权限设置页（框架按机型组装权限页 intent）。 */
+    fun openMediaPermissionSettings(activity: FragmentActivity) {
+        XXPermissions.startPermissionActivity(activity, mediaPermissions())
+    }
+
     /**
-     * 跳转到“管理所有文件”设置页（使用 ActivityResultLauncher 便于回调）
+     * 用框架发起媒体读取权限请求。
+     *
+     * never（永久拒绝）判定必须由框架发起请求后再判：框架内部有
+     * AlreadyRequestPermissionsManager 记录本次运行已申请过该权限，
+     * 否则 shouldShowRequestPermissionRationale 恒 false 会导致误判。
+     */
+    fun requestMediaPermissions(
+        activity: FragmentActivity,
+        onResult: (granted: Boolean, never: Boolean) -> Unit
+    ) {
+        XXPermissions.with(activity)
+            .permissions(mediaPermissions())
+            .request(object : OnPermissionCallback {
+                override fun onPermissionResult(
+                    grantedList: MutableList<IPermission>,
+                    deniedList: MutableList<out IPermission>
+                ) {
+                    if (deniedList.isEmpty()) {
+                        onResult(true, false)
+                    } else {
+                        val never = XXPermissions.isDoNotAskAgainPermissions(activity, deniedList)
+                        onResult(false, never)
+                    }
+                }
+            })
+    }
+
+    /**
+     * 用框架发起 MANAGE_EXTERNAL_STORAGE 请求：框架会跳到系统设置页，用户返回后回调结果。
+     * 注意：不可与媒体权限同批请求。
      */
     fun requestManageAllFilesPermission(
-        activity: ComponentActivity,
-        launcher: ActivityResultLauncher<Intent>
+        activity: FragmentActivity,
+        onResult: (granted: Boolean, never: Boolean) -> Unit
     ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        val packageUri = android.net.Uri.parse("package:${activity.packageName}")
-        val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-            data = packageUri
-        }
-        val fallback = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
-        val canHandleAppIntent = intent.resolveActivity(activity.packageManager) != null
-        launcher.launch(if (canHandleAppIntent) intent else fallback)
+        XXPermissions.with(activity)
+            .permissions(manageAllFilesPermissions())
+            .request(object : OnPermissionCallback {
+                override fun onPermissionResult(
+                    grantedList: MutableList<IPermission>,
+                    deniedList: MutableList<out IPermission>
+                ) {
+                    onResult(deniedList.isEmpty(), false)
+                }
+            })
     }
-    
-    /**
-     * 注册媒体权限启动器
-     */
-    fun registerMediaPermissionLauncher(
-        activity: ComponentActivity,
-        onPermissionGranted: () -> Unit
-    ): androidx.activity.result.ActivityResultLauncher<Array<String>> {
-        return activity.registerForActivityResult(
-            ActivityResultContracts.RequestMultiplePermissions()
-        ) { permissions: Map<String, Boolean> ->
-            val allGranted = permissions.all { entry -> entry.value }
-            if (allGranted) {
-                onPermissionGranted()
-            } else {
-                // 权限被拒绝，可以显示说明或引导用户手动授予权限
-            }
-        }
-    }
+
 }

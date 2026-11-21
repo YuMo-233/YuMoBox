@@ -241,6 +241,8 @@ dependencies {
     }
 
     implementation(libs.androidx.appcompat)
+    // 权限框架（XXPermissions，jitpack）：自带窄混淆规则，不锁 R8 seeds
+    implementation("com.github.getActivity:XXPermissions:28.3")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

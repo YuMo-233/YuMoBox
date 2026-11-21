@@ -59,9 +59,6 @@ class MainViewModel private constructor(
      * ─────────────────────────────────────────────────────────────────────
      */
 
-    // 权限启动器
-    lateinit var permissionLauncher: ActivityResultLauncher<Array<String>>
-    
     // 媒体内容管理器
     val mediaContentManager = MediaContentManager(context)
     
@@ -719,7 +716,6 @@ class MainViewModel private constructor(
                 onLoadAlbumData = { ref.vm.loadAlbumData() },
                 onUpdateAllTagStatistics = { ref.vm.updateAllTagStatistics() },
                 onUpdateAlbumSortConfig = { album, cfg -> ref.vm.updateAlbumSortConfig(album, cfg) },
-                onLaunchPermissions = { perms -> ref.vm.permissionLauncher.launch(perms) },
                 onRestoreTagStates = { ref.vm.tagViewModel.restoreAllTagStates() }
             )
             val selectionActions = com.example.yumoflatimagemanager.feature.selection.manager.SelectionActionsImpl(

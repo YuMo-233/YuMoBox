@@ -45,7 +45,6 @@ class MediaActionsImpl(
     private val onLoadAlbumData: () -> Unit,
     private val onUpdateAllTagStatistics: () -> Unit,
     private val onUpdateAlbumSortConfig: (Album, SortConfig) -> Unit,
-    private val onLaunchPermissions: (Array<String>) -> Unit,
     private val onRestoreTagStates: () -> Unit
 ) : MediaActions {
 
@@ -135,11 +134,6 @@ class MediaActionsImpl(
 
     override fun hasRequiredPermissions(): Boolean {
         return PermissionsManager.hasRequiredPermissions(context)
-    }
-
-    override fun requestPermission() {
-        val permissions = PermissionsManager.getPermissionsToRequest(context)
-        onLaunchPermissions(permissions)
     }
 
     override fun onStoragePermissionGranted() {

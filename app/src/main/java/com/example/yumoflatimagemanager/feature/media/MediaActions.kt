@@ -28,7 +28,6 @@ interface MediaActions {
 
     // ── 存储权限 ────────────────────────────────────────────────────
     fun hasRequiredPermissions(): Boolean
-    fun requestPermission()
 
     /** 用户授予存储权限后的收尾：清配置缓存、恢复标签状态、重算网格列数 */
     fun onStoragePermissionGranted()

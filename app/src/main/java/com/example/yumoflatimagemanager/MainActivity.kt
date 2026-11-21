@@ -11,6 +11,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -130,44 +131,14 @@ import com.example.yumoflatimagemanager.startup.HomeScreenSnapshotManager
 /**
  * 应用的主Activity，使用模块化组件实现图片管理器功能
  */
-class MainActivity : ComponentActivity() {
+// AppCompatActivity：XXPermissions 弹权限窗走 androidx fragment 分支，要求宿主是 FragmentActivity 子类
+class MainActivity : AppCompatActivity() {
     // ViewModel实例 - 使用Compose状态变量
     private var viewModel by mutableStateOf<MainViewModel?>(null)
     
     // 侧边栏控制器
     private val drawerController = DrawerController()
-    
-    // 权限启动器 - 必须在onCreate中直接注册
-    private val permissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissions ->
-        val isGranted = permissions.entries.all { it.value }
-        if (isGranted) {
-            // 权限被授予，先重新加载配置再加载媒体数据
-            lifecycleScope.launch {
-                viewModel?.onStoragePermissionGranted()
-                viewModel?.loadMediaData()
-            }
-        } else {
-            // 权限被拒绝，显示提示
-            AppMessageBus.show("需要存储权限来显示图片")
-        }
-    }
-    
-    // 管理所有文件权限启动器
-    private val manageAllFilesLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) {
-        if (PermissionsManager.isManageAllFilesGranted()) {
-            lifecycleScope.launch {
-                viewModel?.onStoragePermissionGranted()
-                viewModel?.loadMediaData()
-            }
-        } else {
-            AppMessageBus.show("需要“管理所有文件”权限以使用完整功能，请在设置中授权")
-        }
-    }
-    
+
     // 水印预览启动器 - 必须作为成员变量注册
     private val watermarkPreviewLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -236,7 +207,6 @@ class MainActivity : ComponentActivity() {
         com.example.yumoflatimagemanager.startup.StartupPerformanceMonitor.startStage("ViewModel初始化")
         
         val newViewModel = MainViewModel(this@MainActivity.application, savedInstanceState == null)
-        newViewModel.permissionLauncher = permissionLauncher
         // 启动初始化从 ViewModel 的 init 块移到构造之后（见 ADR 0023）：
         // initialize() 会同步回调委托方法，构造期间实例引用尚未就绪
         newViewModel.start()
@@ -251,7 +221,7 @@ class MainActivity : ComponentActivity() {
             val activity = this@MainActivity
             YuMoFlatImageManagerTheme(selectedPresetId = viewModel!!.selectedThemePresetId) {
                 Box {
-                    App(viewModel, drawerController, watermarkPreviewLauncher, manageAllFilesLauncher, activity::captureHomeScreenSnapshot, snapshotBitmapState)
+                    App(viewModel, drawerController, watermarkPreviewLauncher, activity::captureHomeScreenSnapshot, snapshotBitmapState)
                     if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
                         // 色度验收专用：胶囊路径程序化调试浮层（置顶，避开手势区）
                         androidx.compose.foundation.layout.Column(
@@ -394,7 +364,7 @@ class MainActivity : ComponentActivity() {
      * 应用的主Compose组件
      */
     @Composable
-    fun App(viewModel: MainViewModel?, drawerController: DrawerController, watermarkPreviewLauncher: ActivityResultLauncher<Intent>, manageAllFilesLauncher: ActivityResultLauncher<Intent>, onSnapshotCapture: () -> Unit, snapshotBitmapState: androidx.compose.runtime.State<Bitmap?>) {
+    fun App(viewModel: MainViewModel?, drawerController: DrawerController, watermarkPreviewLauncher: ActivityResultLauncher<Intent>, onSnapshotCapture: () -> Unit, snapshotBitmapState: androidx.compose.runtime.State<Bitmap?>) {
         val snapshotBitmap = snapshotBitmapState.value
         // 如果ViewModel还未初始化，显示加载界面
         if (viewModel == null) {
@@ -439,7 +409,7 @@ class MainActivity : ComponentActivity() {
     val undoHideCallback = remember { mutableStateOf<(() -> Unit)?>(null) }
     
         // 检查并请求权限
-        CheckAndRequestPermissions(viewModel, manageAllFilesLauncher)
+        CheckAndRequestPermissions(viewModel)
     
     // 主页首次加载完成时触发快照截屏
     val hasAlbums = viewModel.mainAlbums.isNotEmpty() || viewModel.customAlbums.isNotEmpty()
@@ -1101,11 +1071,11 @@ private fun DebugAlbumGeneratorUi(viewModel: MainViewModel) {
  */
 @Composable
 private fun CheckAndRequestPermissions(
-    viewModel: MainViewModel,
-    manageAllFilesLauncher: ActivityResultLauncher<Intent>
+    viewModel: MainViewModel
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
 
     // 当组件生命周期进入ON_RESUME状态时检查权限
     LaunchedEffect(lifecycleOwner) {
@@ -1128,12 +1098,24 @@ private fun CheckAndRequestPermissions(
             val needsManageAllFilesPermission = PermissionsManager.needsManageAllFilesPermission(context)
             
             if (needsManageAllFilesPermission) {
-                // 需要管理所有文件权限，引导用户到设置页面
+                // 需要管理所有文件权限，引导用户到设置页面（框架内部跳系统设置页，返回后回调结果）
                 AppMessageBus.show("请授予管理所有文件权限以获得完整功能")
-                // 打开系统设置页面
-                val activity = context as? ComponentActivity
+                val activity = context as? androidx.fragment.app.FragmentActivity
                 if (activity != null) {
-                    PermissionsManager.requestManageAllFilesPermission(activity, manageAllFilesLauncher)
+                    PermissionsManager.requestManageAllFilesPermission(activity) { granted, never ->
+                        scope.launch {
+                            if (granted) {
+                                viewModel.onStoragePermissionGranted()
+                                viewModel.loadMediaData()
+                            } else if (never) {
+                                AppMessageBus.showAction("需要“管理所有文件”权限以使用完整功能", "去设置") {
+                                    PermissionsManager.openManageAllFilesPermissionSettings(context)
+                                }
+                            } else {
+                                AppMessageBus.show("需要“管理所有文件”权限以使用完整功能，请在设置中授权")
+                            }
+                        }
+                    }
                 } else {
                     PermissionsManager.openManageAllFilesPermissionSettings(context)
                 }
@@ -1142,8 +1124,27 @@ private fun CheckAndRequestPermissions(
                 android.util.Log.d("MainActivity", "检查权限状态...")
                 if (!viewModel.hasRequiredPermissions()) {
                     android.util.Log.d("MainActivity", "缺少权限，请求权限")
-                    // 请求媒体权限
-                    viewModel.requestPermission()
+                    // 媒体权限走框架请求：框架内部记录本次运行已申请状态，
+                    // 永久拒绝（不再询问）才能被正确判定（见 PermissionsManager.requestMediaPermissions）。
+                    val activity = context as? androidx.fragment.app.FragmentActivity
+                    if (activity != null) {
+                        PermissionsManager.requestMediaPermissions(activity) { granted, never ->
+                            scope.launch {
+                                when {
+                                    granted -> {
+                                        viewModel.onStoragePermissionGranted()
+                                        viewModel.loadMediaData()
+                                    }
+                                    never -> AppMessageBus.showAction("需要存储权限来显示图片", "去设置") {
+                                        PermissionsManager.openMediaPermissionSettings(activity)
+                                    }
+                                    else -> AppMessageBus.show("需要存储权限来显示图片")
+                                }
+                            }
+                        }
+                    } else {
+                        AppMessageBus.show("需要存储权限来显示图片")
+                    }
                 } else {
                     android.util.Log.d("MainActivity", "已有权限，刷新相册快照")
                     // 已有权限：已加载过就只重算相册快照（不重扫全库，避免热启动/返回首页被全表查询拖慢）。
