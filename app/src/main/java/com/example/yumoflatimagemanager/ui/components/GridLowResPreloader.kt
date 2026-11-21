@@ -1,0 +1,173 @@
+package com.example.yumoflatimagemanager.ui.components
+
+import android.content.Context
+import android.os.SystemClock
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import com.example.yumoflatimagemanager.data.ImageItem
+import com.example.yumoflatimagemanager.media.SimpleImageEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * **低清缩略图预取器（网格通用）**——"滚入即出图"的关键一环。
+ *
+ * 解决什么问题：新一格滚进视口时，清晰图（Coil 解码）与低清图（loadThumbnail）都是异步的，
+ * 首帧两者皆空 → 画 MediaPlaceholder 浅色块（色度验收变体下即洋红）。本预取器在可视区
+ * **前方按滚动速度自适应**提前把低清读进同步缓存，滚入那一帧即可画模糊真图。
+ *
+ * 为什么不会重演"方向预取堵队列"（ADR 0046）：低清走系统 ContentResolver.loadThumbnail，
+ * **完全不占 Coil 的解码线程池**，因此不会像 Coil.enqueue（无请求优先级）那样饿死可见格子。
+ *
+ * 三处关键设计（都是实测倒逼出来的）：
+ * 1. **常驻单采样协程 + 并发派发**。旧实现是"单协程逐个 await"，10 路许可实际只用到 1 路，
+ *    吞吐约每帧 1 格；胶囊拖动每帧换半屏（约 20 格），永远追不上。现在采样循环只负责
+ *    算窗口，取图用 [rememberCoroutineScope] 并发派发（并发度由 lowResThrottle 统一限流），
+ *    用 [inFlight] 去重避免同一格重复入队。
+ * 2. **窗口按速度自适应**：窗口 ≈ 0.35 秒行程，下限 6 行、上限 32 行。
+ * 3. **消费 [GridPrefetchHint]**：胶囊跟手期宿主写入落点分数，预取器每 tick 先把落点行
+ *    前方若干行推进队列（优先级最高），让瞬跳落地时那一屏已在缓存里。
+ *
+ * 用量控制：每 tick 最多派发 [MAX_IN_FLIGHT] 个在途任务；可视区内的格子交给格子自己取
+ * （它们自己会走低清通路，且必须优先）。
+ */
+@Composable
+fun GridLowResPreloader(
+    gridState: LazyGridState,
+    images: List<ImageItem>,
+    columnCount: Int
+) {
+    val context = LocalContext.current
+    val appContext = remember(context) { context.applicationContext ?: context }
+    val scope = rememberCoroutineScope()
+    // 与格子加载用同一目标尺寸，保证同步缓存 key 一致（key = "$model|$targetSize"）
+    val targetSize = remember(columnCount) { SimpleImageEngine.getGridImageSize(columnCount) }
+
+    LaunchedEffect(gridState, images, targetSize) {
+        val inFlight = ConcurrentHashMap.newKeySet<String>()
+        var prevFirst = -1
+        var prevSampleMs = 0L
+        var speedRowsPerSec = 0f
+        var lastSpdLogMs = 0L
+        while (isActive) {
+            val info = gridState.layoutInfo.visibleItemsInfo
+            if (info.isNotEmpty()) {
+                val first = info.first().index
+                val last = info.last().index
+                val down = prevFirst < 0 || first >= prevFirst
+                val nowMs = SystemClock.uptimeMillis()
+                if (prevFirst >= 0 && prevSampleMs > 0) {
+                    val dtMs = (nowMs - prevSampleMs).coerceAtLeast(1L)
+                    val rowsMoved = kotlin.math.abs(first - prevFirst).toFloat() / columnCount
+                    val inst = rowsMoved * 1000f / dtMs.toFloat()
+                    // EMA 平滑：单帧抖动（瞬跳/组合卡顿）不直接放大窗口
+                    speedRowsPerSec = speedRowsPerSec * 0.6f + inst * 0.4f
+                }
+                prevSampleMs = nowMs
+                prevFirst = first
+
+                // 诊断（仅 CHROMA 构建）：每 250ms 报一次实测行速与窗口，用来区分
+                // 「胶囊跟手（有 0.2 屏/帧上限）」与「内容惯性 fling（无上限）」。
+                if (com.example.yumoflatimagemanager.BuildConfig.CHROMA &&
+                    nowMs - lastSpdLogMs >= 250L
+                ) {
+                    lastSpdLogMs = nowMs
+                    com.example.yumoflatimagemanager.ui.performance.ChromaProbe.log(
+                        "ev=spd rps=${speedRowsPerSec.toInt()} first=$first vis=${info.size}"
+                    )
+                }
+
+                val totalRows = (images.size + columnCount - 1) / columnCount
+                val aheadRows = (speedRowsPerSec * 0.35f).toInt().coerceIn(6, 32)
+                val behindRows = 2
+
+                // 候选按优先级入有序集合：宿主进屏提示 > 前方窗口 > 后方窗口
+                val candidates = LinkedHashSet<Int>()
+                // **进屏提示优先**：胶囊跟手是离散大跳（每次 scrollByPx 换掉约半屏），
+                // 只能靠 layoutInfo 事后发现的话，那半屏 20 格的首帧必然落空。
+                // 宿主在调用 scrollByPx 前已确切知道哪段索引要进屏，写进 hint；
+                // 这里当帧就把它排在最前。不带提示时（普通慢滚）自然退化到速度窗口。
+                if (GridPrefetchHint.fresh(300L)) {
+                    val hFrom = GridPrefetchHint.targetFrom.coerceIn(0, images.size - 1)
+                    val hTo = GridPrefetchHint.targetTo.coerceIn(0, images.size - 1)
+                    // 最多取两屏，防止异常大区间把许可全吃掉
+                    val cap = columnCount * 24
+                    var n = 0
+                    for (idx in hFrom..hTo) {
+                        if (n++ >= cap) break
+                        candidates += idx
+                    }
+                }
+                val aheadStartRow = if (down) last / columnCount + 1 else first / columnCount - aheadRows
+                val aheadEndRow = if (down) last / columnCount + aheadRows else first / columnCount - 1
+                // **按「距视口由近及远」入队**，与方向无关。窗口在高速下可达 32 行，
+                // 而入队循环受 MAX_IN_FLIGHT 上限截断：固定升序时向下滚的近端在队首
+                //（恰好正确），向上滚的队首却是窗口最远端，真正下一帧就要进屏的行排在
+                // 截断线之外（实测上甩洋红峰值 18 > 下甩 11 的来源）。
+                if (down) {
+                    for (row in aheadStartRow..aheadEndRow) {
+                        val base = row * columnCount
+                        for (c in 0 until columnCount) candidates += base + c
+                    }
+                } else {
+                    for (row in aheadEndRow downTo aheadStartRow) {
+                        val base = row * columnCount
+                        for (c in 0 until columnCount) candidates += base + c
+                    }
+                }
+                val behindStartRow = if (down) first / columnCount - behindRows else last / columnCount + 1
+                val behindEndRow = if (down) first / columnCount - 1 else last / columnCount + behindRows
+                if (down) {
+                    for (row in behindEndRow downTo behindStartRow) {
+                        val base = row * columnCount
+                        for (c in 0 until columnCount) candidates += base + c
+                    }
+                } else {
+                    for (row in behindStartRow..behindEndRow) {
+                        val base = row * columnCount
+                        for (c in 0 until columnCount) candidates += base + c
+                    }
+                }
+
+                for (idx in candidates) {
+                    if (!isActive) break
+                    if (inFlight.size >= MAX_IN_FLIGHT) break
+                    if (idx < 0 || idx >= images.size) continue
+                    if (idx in first..last) continue // 可视区交给格子自己
+                    val image = images[idx]
+                    val key = image.uri.toString()
+                    if (!inFlight.add(key)) continue
+                    scope.launch(Dispatchers.IO) {
+                        try {
+                            // **必须带节流**：不节流时一 tick 就派 24 路并发 loadThumbnail，
+                            // MediaStore 被打爆，单张耗时从十几 ms 涨到上百 ms，可视格子反而更晚
+                            // 拿到低清（实测峰值不降反升、fmin 掉到 20）。许可池与格子共用，
+                            // 并发度由 lowResThrottle 统一控制。
+                            preloadLowResThumbnailThrottled(appContext, image.uri, targetSize)
+                        } finally {
+                            inFlight.remove(key)
+                        }
+                    }
+                }
+            }
+            // 16ms ≈ 一帧：甩动时能在每帧移动后立刻把窗口推到新位置。
+            // 静止时该循环只读 layoutInfo + 查缓存，命中即返回，开销可忽略。
+            delay(16)
+        }
+    }
+}
+
+/**
+ * 同时在途的低清预取上限。
+ *
+ * 实际并发由 [lowResThrottle] 的许可数统一限流；这里只防止"窗口很大 + 取图很慢"时
+ * 一下子堆出几百个协程对象。24 ≈ 两屏多的储备，足够覆盖一次瞬跳落点。
+ */
+private const val MAX_IN_FLIGHT = 24

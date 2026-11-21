@@ -25,6 +25,9 @@ import com.example.yumoflatimagemanager.ui.theme.Spacing
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.ui.components.DragScrollThumb
+import com.example.yumoflatimagemanager.ui.components.prewarmRowsBlocking
+import com.example.yumoflatimagemanager.ui.components.GridLowResPreloader
+import com.example.yumoflatimagemanager.ui.components.GridPrefetchHint
 import com.example.yumoflatimagemanager.ui.components.ScrollProgressBar
 import com.example.yumoflatimagemanager.ui.components.SelectionBottomBar
 import com.example.yumoflatimagemanager.ui.components.SelectionMoreOverlay
@@ -45,7 +48,10 @@ import com.example.yumoflatimagemanager.ui.performance.ScrollPerformanceManager
 import com.example.yumoflatimagemanager.ui.performance.rememberScrollAwarePrefetchStrategy
 import androidx.compose.ui.unit.Dp
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -96,6 +102,7 @@ fun AlbumGridScreen(
     )
 
     if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+        com.example.yumoflatimagemanager.ui.performance.ChromaProbe.log("ev=page grid n=${images.size} ld=$isLoading")
         // 色度验收：注册相册详情网格（后注册者覆盖，与前台页面一致）。
         com.example.yumoflatimagemanager.ui.performance.ChromaProbe.registerGrid(
             lazyGridState,
@@ -105,6 +112,17 @@ fun AlbumGridScreen(
 
     // “更多”浮层展开状态
     var moreExpanded by remember { mutableStateOf(false) }
+
+    // 低清缩略图预取器：本网格（「所有」/虚拟相册）此前没有任何预取，滚入的新格
+    // 只能等格子自己取低清 → 首帧恒为洋红。共享 GridLowResPreloader 消费 GridPrefetchHint
+    // 落点提示，把可视区前方按速度自适应 + 胶囊落点行一起提前入队。
+    if (!isLoading && images.isNotEmpty()) {
+        GridLowResPreloader(
+            gridState = lazyGridState,
+            images = images,
+            columnCount = gridColumnCount.coerceAtLeast(1)
+        )
+    }
 
     LaunchedEffect(lazyGridState.firstVisibleItemIndex, lazyGridState.firstVisibleItemScrollOffset) {
         val newIsNearTop = lazyGridState.firstVisibleItemIndex == 0 &&
@@ -318,6 +336,52 @@ fun AlbumGridScreen(
                     LocalConfiguration.current.screenWidthDp.toFloat().dp.toPx()
                 }
                 val rowH = (usableWidth - (cols - 1) * spacingPx) / cols + spacingPx
+                // **仅 CHROMA 验收构建**：程序化触发胶囊各滚动路径（adb 手势接不住
+                // detectDragGestures，无法把「预热是否生效」与「手势丢失」隔离排查）。
+                if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+                    com.example.yumoflatimagemanager.ui.performance.ChromaProbe.log("ev=regblock n=${images.size}")
+                    com.example.yumoflatimagemanager.ui.performance.CapsuleDebugBus.followToEnd = {
+                        capsuleScrollJob.value?.cancel()
+                        capsuleScrollJob.value = coroutineScope.launch {
+                            // 跟手式逐帧推进到底：与 requestFollow 同节奏（16ms 一拍），
+                            // 每帧先 prewarm 再 scrollBy，复用宿主同一路径。
+                            while (isActive) {
+                                val info = lazyGridState.layoutInfo
+                                val rowHeight = info.visibleItemsInfo.firstOrNull()?.size?.height ?: 1
+                                if (rowHeight <= 1) break
+                                val firstIdx = info.visibleItemsInfo.minOfOrNull { it.index } ?: 0
+                                val firstRow = firstIdx / cols
+                                if (firstRow >= totalRows - 1) break
+                                val deltaRows = 4
+                                val targetRow = (firstRow + deltaRows).coerceAtMost(totalRows - 1)
+                                val rowRange: IntRange =
+                                    (firstIdx + 1)..(targetRow * cols + cols - 1).coerceAtMost(images.size - 1)
+                                prewarmRowsBlocking(context, images, cols, targetRow, rowRange = rowRange)
+                                lazyGridState.scrollBy(deltaRows * rowH.toFloat())
+                                kotlinx.coroutines.delay(16L)
+                            }
+                            // 末拍收尾：贴底
+                            if (isActive) lazyGridState.scrollToItem((totalRows - 1) * cols)
+                        }
+                    }
+                    com.example.yumoflatimagemanager.ui.performance.CapsuleDebugBus.jumpWithPrewarm = {
+                        capsuleScrollJob.value?.cancel()
+                        capsuleScrollJob.value = coroutineScope.launch {
+                            val r = totalRows - 1
+                            prewarmRowsBlocking(context, images, cols, r)
+                            lazyGridState.scrollToItem(r * cols)
+                        }
+                    }
+                    com.example.yumoflatimagemanager.ui.performance.CapsuleDebugBus.jumpNoPrewarm = {
+                        capsuleScrollJob.value?.cancel()
+                        capsuleScrollJob.value = coroutineScope.launch {
+                            lazyGridState.scrollToItem((totalRows - 1) * cols)
+                        }
+                    }
+                    com.example.yumoflatimagemanager.ui.performance.CapsuleDebugBus.clearLowResCache = {
+                        com.example.yumoflatimagemanager.ui.components.clearLowResThumbnailCache()
+                    }
+                }
                 DragScrollThumb(
                     scrollOffsetPxProvider = {
                          lazyGridState.firstVisibleItemScrollOffset.toFloat() +
@@ -327,20 +391,63 @@ fun AlbumGridScreen(
                     scrollByPx = { delta ->
                         coroutineScope.launch { lazyGridState.scrollBy(delta) }
                     },
+                    // **先备后滚**：拖动跟手协程每帧滚之前，先把本步即将进屏的索引段
+                    // 的低清备齐（挂起，到超时即放行）。顺序保证落地帧画的是真图。
+                    preparePx = { step ->
+                        val info = lazyGridState.layoutInfo
+                        val vis = info.visibleItemsInfo
+                        if (vis.isNotEmpty() && rowH > 0f && abs(step) > 0.5f) {
+                            val firstIdx = vis.first().index
+                            val lastIdx = vis.last().index
+                            val rowDelta = (step / rowH).toInt().coerceIn(-12, 12)
+                            val rangeFrom: Int
+                            val rangeTo: Int
+                            if (rowDelta > 0) {
+                                rangeFrom = lastIdx + 1
+                                rangeTo = lastIdx + rowDelta * cols
+                            } else {
+                                rangeFrom = firstIdx + rowDelta * cols
+                                rangeTo = firstIdx - 1
+                            }
+                            if (rangeFrom <= rangeTo) {
+                                prewarmRowsBlocking(
+                                    context, images, cols,
+                                    targetRow = 0,
+                                    rowRange = rangeFrom.coerceAtLeast(0)..rangeTo.coerceAtMost(images.size - 1)
+                                )
+                            }
+                        }
+                    },
                     // 拖动直跳：scrollToItem 按行 O(1) 落位，大相册远距拖动不再逐帧大位移 scrollBy
                     scrollToFraction = { frac ->
                         capsuleScrollJob.value?.cancel()
                         capsuleScrollJob.value = coroutineScope.launch {
                             val r = (frac * (totalRows - 1)).toInt().coerceIn(0, totalRows - 1)
+                            // 落点先知（阻塞版）：瞬跳是"落地即整屏替换"，一屏 40 格在同一帧全部
+                            // 进入未加载态——洋红峰值恒为一屏满格就是这么来的。跳之前先把落点屏
+                            // 的低清备齐（挂起、到超时上限即放行），落地首帧即真图。
+                            prewarmRowsBlocking(context, images, cols, r)
                             lazyGridState.scrollToItem(r * cols)
                         }
                     },
-                    // 松手惯性落位：animateScrollToItem 走 Compose 协作区，新触摸会打断它接管（不抢滚动）
+                    // 松手惯性落位：animateScrollToItem 走 Compose 协作区，新触摸会打断它接管（不抢滚动）。
+                    // 但远距落位（跨多行）的 animateScrollToItem 会逐帧组合沿途新 item，
+                    // 实测 10409 张图的大相册拖到尾部再松手，单帧被占满 548~831ms。
+                    // 因此按距离分档：≤6 行保留平滑动画；更远直接 O(1) 瞬跳（视觉上是
+                    // 胶囊松手回吸一小段，长距离瞬跳不突兀），主线程不再被沿途组合卡死。
                     settleToFraction = { frac ->
                         capsuleScrollJob.value?.cancel()
                         capsuleScrollJob.value = coroutineScope.launch {
                             val r = (frac * (totalRows - 1)).toInt().coerceIn(0, totalRows - 1)
-                            lazyGridState.animateScrollToItem(r * cols)
+                            val target = r * cols
+                            val currentRow = lazyGridState.firstVisibleItemIndex / cols
+                            if (kotlin.math.abs(r - currentRow) <= 6) {
+                                lazyGridState.animateScrollToItem(target)
+                            } else {
+                                // 同 scrollToFraction：瞬跳前备齐落点屏低清，避免整屏洋红峰值。
+                                prewarmRowsBlocking(context, images, cols, r)
+                                lazyGridState.scrollToItem(target)
+                            }
                         }
                     },
                     labelForRow = dragThumbLabel,

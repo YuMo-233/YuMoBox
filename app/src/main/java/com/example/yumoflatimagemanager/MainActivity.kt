@@ -250,7 +250,19 @@ class MainActivity : ComponentActivity() {
         setContent {
             val activity = this@MainActivity
             YuMoFlatImageManagerTheme(selectedPresetId = viewModel!!.selectedThemePresetId) {
-                App(viewModel, drawerController, watermarkPreviewLauncher, manageAllFilesLauncher, activity::captureHomeScreenSnapshot, snapshotBitmapState)
+                Box {
+                    App(viewModel, drawerController, watermarkPreviewLauncher, manageAllFilesLauncher, activity::captureHomeScreenSnapshot, snapshotBitmapState)
+                    if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+                        // 色度验收专用：胶囊路径程序化调试浮层（置顶，避开手势区）
+                        androidx.compose.foundation.layout.Column(
+                            modifier = androidx.compose.ui.Modifier
+                                .align(androidx.compose.ui.Alignment.TopStart)
+                                .padding(top = 48.dp)
+                        ) {
+                            com.example.yumoflatimagemanager.ui.performance.CapsuleDebugOverlay()
+                        }
+                    }
+                }
             }
         }
         

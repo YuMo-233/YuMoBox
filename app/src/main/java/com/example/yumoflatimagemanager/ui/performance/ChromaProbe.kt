@@ -60,6 +60,9 @@ object ChromaProbe {
     /** 场景五：格子首帧为洋红的时刻，用于统计洋红停留时长。 */
     private val magentaSinceMs = HashMap<String, Long>()
 
+    /** 洋红格数时间序列的去重游标（见 onCellDraw 的 magenta_t 事件）。 */
+    private var lastMagentaCount = -1
+
     /** 本轮计时臂。清零判定只对当前臂生效。 */
     private class Arm(val name: String, val startMs: Long)
 
@@ -75,6 +78,9 @@ object ChromaProbe {
     private var gridSpanCount: Int = 1
     private var scrollJob: Job? = null
     private var idleWatcher: Job? = null
+
+    /** 位置口径停稳静置阈值：滚了才算数，静置这么久没动 = 停稳。 */
+    private val IDLE_SETTLE_MS = 120L
 
     private var frameSampling = false
     private var frameCallback: Choreographer.FrameCallback? = null
@@ -161,12 +167,32 @@ object ChromaProbe {
             prev.magenta = magenta
         }
         if (changed) {
+            // 取证：内容态翻回洋红（非首次出现的格子）——瞬跳/收尾后残帧的典型形态。
+            if (prev != null && !prev.magenta && magenta) {
+                log("ev=regress key=${k.takeLast(24)}")
+            }
             // 洋红 → 有内容 的停留时长（首帧就出内容的格子不产生样本）。
             if (prev != null && prev.magenta && !magenta) {
                 val t0 = magentaSinceMs.remove(k)
                 if (t0 != null) {
                     log("ev=magenta_gone ms=${now() - t0} key=${k.takeLast(24)}")
                 }
+            }
+            // 洋红格数**变化**时记一条时间序列：脚本侧"瞬间快照"会错过峰值
+            //（content call 本身几百毫秒，采样时洋红早已翻掉），用户肉眼看到
+            // 半屏洋红而脚本报 1~2 个就是这个错位。逐次变化记录才能还原峰值。
+            // 口径 = **屏内可见**：liveCells 里滚出屏的格子靠 onCellGone 剔除，
+            // 拖动中组合销毁滞后，会把早已出屏的洋红格一直数进去（实测峰值
+            // 96 格 > 屏容 40 格的假象就是这么来的）。只数有 bounds 且 bounds
+            // 与窗口相交的格子，与肉眼一致。
+            val n = visibleMagentaCount()
+            if (n != lastMagentaCount) {
+                lastMagentaCount = n
+                val sample = if (n in 1..4) visibleMagentaKeys().joinToString(",") { it.takeLast(10) } else ""
+                val visSpan = gridState?.layoutInfo?.visibleItemsInfo?.let { vi ->
+                    if (vi.isEmpty()) "" else "${vi.first().index}-${vi.last().index}"
+                } ?: ""
+                log("ev=magenta_t n=$n t=${now()} k=$sample vis=$visSpan")
             }
             evaluateClear()
         }
@@ -460,12 +486,44 @@ object ChromaProbe {
     private fun watchIdle(state: LazyGridState) {
         idleWatcher?.cancel()
         idleWatcher = scope.launch {
-            var wasScrolling = state.isScrollInProgress
-            snapshotFlow { state.isScrollInProgress }.collect { scrolling ->
-                if (wasScrolling && !scrolling) {
-                    armStart("scroll_idle", now())
+            // 观察**滚动位置**而非 isScrollInProgress：scrollToItem 瞬跳一帧内完成，
+            // true→false 合并在同一帧，snapshotFlow 观察不到跳变（实测踩过，
+            // 表现为 ev=arm scroll_idle 永不发出）。位置口径对匀速 profile、
+            // 惯性甩动、真人手指、瞬跳全部一致；连续 120ms 位置没动 = 停稳。
+            // 静置判定必须用**独立轮询**：snapshotFlow 只在值变化时发射，滚动一旦
+            // 停住就永远不再回调，"now()-lastMoveMs>=阈值"放 collect 里永远跑不到
+            // （与场景四"6 帧一致判定永不触发"同款坑）。60ms 轮询一次位置签名，
+            // 签名与上次一致且距上次移动 >= 120ms → 停稳，开 scroll_idle 臂。
+            // collect 是永不返回的挂起点，"collect 之后再来一个 while(true)"
+            // 永远执行不到（上一版就栽在这）。轮询与订阅各自独立协程：
+            // 订阅只负责刷新 lastSig/lastMoveMs，轮询负责静置判定。
+            var lastSig = -1L to -1
+            var lastMoveMs = now()
+            // armed 初始为 true：注册时页面多半是静止的，若不挡住，首帧 120ms 后
+            // 就会开一条 scroll_idle 臂，把脚本要等的 cold_start clear 顶掉
+            // （实测冷启动洋红清零"无样本"就是它）。只有真滚动过才解锁开臂权。
+            var armed = true
+            launch {
+                snapshotFlow {
+                    state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset
+                }.collect { (idx, off) ->
+                    lastSig = idx.toLong() to off
+                    lastMoveMs = now()
                 }
-                wasScrolling = scrolling
+            }
+            launch {
+                while (true) {
+                    delay(60)
+                    val cur = state.firstVisibleItemIndex.toLong() to state.firstVisibleItemScrollOffset
+                    if (cur != lastSig) {
+                        lastSig = cur
+                        lastMoveMs = now()
+                        armed = false
+                    } else if (!armed && lastSig != -1L to -1 && now() - lastMoveMs >= IDLE_SETTLE_MS) {
+                        armed = true   // 开一次臂后置位；要等位置再动过才允许开新臂
+                        armStart("scroll_idle", now())
+                    }
+                }
             }
         }
     }
@@ -552,7 +610,10 @@ object ChromaProbe {
         scope.launch(Dispatchers.Main) {
             frameCallback?.let { runCatching { Choreographer.getInstance().removeFrameCallback(it) } }
             frameCallback = null
-            val samples = frameIntervalsMs.filter { it > 0L }.sorted()
+            // 时间序与排序序都要：百分位/极值要排序后的，连续卡死必须按**真实先后**看
+            //（排序后相邻两个慢帧可能在实际时间里隔了好几秒，会把卡死统计放大）。
+            val inOrder = frameIntervalsMs.filter { it > 0L }
+            val samples = inOrder.sorted()
             if (samples.isEmpty()) {
                 log("ev=frames n=0")
                 return@launch
@@ -561,12 +622,37 @@ object ChromaProbe {
                 samples[((samples.size - 1) * p).toInt().coerceIn(0, samples.size - 1)]
             val p50 = pct(0.50)
             val p90 = pct(0.90)
-            val minInterval = samples.first()
+            // 帧间隔百分位与帧率是**倒数关系**：间隔的 P90 对应帧率的 P10，反之亦然。
+            // "最低帧率"取 P95 间隔换算，**不用最大间隔**：画面静止时系统不产生新帧，
+            // Choreographer 也不回调，静止空档会以几百毫秒的"间隔"混进来，
+            // 直接换算成 1~2fps 的假极值（实测踩过）。P95 天然剔除这类离群空档，
+            // 又仍能反映真实掉到 40fps 以下的持续慢帧。
+            val p95Interval = samples[((samples.size - 1) * 0.95).toInt().coerceIn(0, samples.size - 1)]
             fun fps(intervalMs: Long): String =
                 if (intervalMs <= 0L) "inf" else String.format("%.1f", 1000.0 / intervalMs)
+            // 连续卡死 = 相邻两帧间隔都超过 50ms（单次慢帧以下一个快帧收尾不算卡死）。
+            // 滑动窗口跑一遍即可，扫描量级 = 帧数（几百），主线程里可忽略。
+            // 连续卡死 = 连续出现"慢帧"（间隔 > 50ms），且这些慢帧之间没有静止空档。
+            // 间隔 > 200ms 视为"画面静止期"（无新帧可掉），既不算卡死、也把连续计数打断。
+            val IDLE_GAP_MS = 200L
+            var maxStall = 0
+            var run = 0
+            for (i in 1 until inOrder.size) {
+                val v = inOrder[i]
+                if (v > IDLE_GAP_MS) { run = 0; continue }   // 静止空档：断开连续
+                if (v > 50L) run++ else run = 0
+                if (run > maxStall) maxStall = run
+            }
+            // 慢帧明细（按真实先后，最多 8 条）：定位"掉帧发生在哪一段"用。
+            // 只有值和时间点，不带任何业务信息，正式包不编译。
+            val slow = inOrder.withIndex()
+                .filter { it.value > 50L }
+                .take(8)
+                .joinToString(",") { "${it.index}:${it.value}" }
             log(
-                "ev=frames n=${samples.size} p50_ms=$p50 p90_ms=$p90 min_ms=$minInterval " +
-                    "fps_p50=${fps(p50)} fps_min=${fps(minInterval)}"
+                "ev=frames n=${samples.size} p50_ms=$p50 p90_ms=$p90 min_ms=${samples.first()} " +
+                    "fps_p50=${fps(p50)} fps_min=${fps(p95Interval)} max_ms=${samples.last()} " +
+                    "stall=$maxStall slow=[$slow]"
             )
         }
     }
@@ -624,6 +710,9 @@ object ChromaProbe {
             "clear_cache" -> clearCaches()
             "arm" -> armStart(tag.ifEmpty { "manual" }, now())
             "tap" -> reportTapTarget()
+            // 当前洋红格数快照（进入某相册后"封面是否还有未加载占位"的直接取证）：
+            // 只读内存态，不触碰任何图片文件。
+            "magenta" -> log("ev=magenta n=${magentaCellCount()} cells=${liveCells.size}")
             "generate" -> {
                 scope.launch(Dispatchers.IO) {
                     val n = if (count > 0) count else 500
@@ -632,6 +721,7 @@ object ChromaProbe {
                 }
             }
             "reset" -> {
+                lastMagentaCount = -1
                 liveCells.clear()
                 cellBounds.clear()
                 blurAtMs.clear()
@@ -669,6 +759,36 @@ object ChromaProbe {
 
     /** 进程内查询：当前是否处于洋红未加载态（供脚本二次校验）。 */
     fun magentaCellCount(): Int = liveCells.values.count { it.magenta }
+
+    /**
+     * 屏内可见的洋红格数：以 LazyGrid **布局层的可见列表**为准。
+     *
+     * liveCells 里混着滚出屏但组合尚未销毁的格子（onCellGone 滞后）；曾经想靠
+     * bBounds 与窗口相交过滤，但瞬跳后离屏格子的 last bounds 停在滚动前的位置，
+     * 依旧被判成"屏内"，实测峰值 96 > 屏容 40 的假象。layoutInfo.visibleItemsInfo
+     * 是布局阶段给出的权威可见集合，且其 item key 与探针 key 同为 uri 字符串。
+     */
+    private fun visibleMagentaCount(): Int {
+        val state = gridState
+        val keys: Set<String>? = state?.layoutInfo?.visibleItemsInfo
+            ?.mapNotNull { keyText(it.key) }?.toSet()
+        if (keys.isNullOrEmpty()) {
+            // 没有注册网格（如大图页）时退回全表计数。
+            return magentaCellCount()
+        }
+        var n = 0
+        for (k in keys) {
+            if (liveCells[k]?.magenta == true) n++
+        }
+        return n
+    }
+
+    /** 屏内可见的洋红格 key 列表（取证用，仅小 n 时调用）。 */
+    private fun visibleMagentaKeys(): List<String> {
+        val keys = gridState?.layoutInfo?.visibleItemsInfo
+            ?.mapNotNull { keyText(it.key) }?.toSet() ?: return emptyList()
+        return keys.filter { liveCells[it]?.magenta == true }
+    }
 
     private fun keyText(key: Any?): String? = key?.toString()
 

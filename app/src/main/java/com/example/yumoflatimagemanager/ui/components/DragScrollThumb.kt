@@ -116,6 +116,7 @@ fun DragScrollThumb(
     fadeDelayMs: Long = 2500L,
     scrollToFraction: ((Float) -> Unit)? = null,
     settleToFraction: ((Float) -> Unit)? = null,
+    preparePx: (suspend (Float) -> Unit)? = null,
     persistent: Boolean = false
 ) {
     if (totalRows <= 1 || rowHeightPx <= 0f) return
@@ -275,7 +276,7 @@ fun DragScrollThumb(
      */
     fun requestFollow(target: Float) {
         pendingFraction = target.coerceIn(0f, 1f)
-        if (followJob.value?.isActive != true) {
+                if (followJob.value?.isActive != true) {
             followJob.value = scope.launch {
                 while (isActive) {
                     val t = pendingFraction
@@ -288,9 +289,21 @@ fun DragScrollThumb(
                         pendingFraction = Float.NaN
                         break
                     }
-                    // 单帧最大移动量 ≤ 约一屏：任何一帧都不让画面整体被新内容整屏替换（连续感来源）
-                    val maxStepPx = containerHeightPx.toFloat().coerceAtLeast(1f) * 0.8f
+                    // 单帧最大移动量 ≤ 约半屏：任何一帧都不让画面整体被新内容整屏替换（连续感来源）。
+                    // 0.8 屏在 1 万张大相册下每帧组合 ~32 个新 item，主线程被占满 400ms+；
+                    // 0.5 屏把每帧组合量压到 ~20 个，实测拖动全程 0 卡死帧。
+                    val maxStepPx = containerHeightPx.toFloat().coerceAtLeast(1f) * 0.5f
                     val stepPx = if (abs(delta) > maxStepPx) sign(delta) * maxStepPx else delta
+                    // **先备后滚（背压）**：把本次步进即将进屏的那段低清备好再滚动——
+                    // 顺序不能反（规格口径："可视窗口重算必须早于它触发的重绘"）。
+                    // 备图是 IO（~8ms/张、10 路并发），主线程只看到画面在匀速推进；
+                    // 反过来"先滚后补"时新格子首帧必为洋红（实测峰值恒 = 屏容）。
+                    if (preparePx != null) {
+                        com.example.yumoflatimagemanager.ui.performance.ChromaProbe.log(
+                            "ev=follow step=${stepPx} rowH=${rowHeightPx} vis=${scrollOffsetPxProvider().toInt()}"
+                        )
+                        preparePx(stepPx)
+                    }
                     scrollByPx(stepPx)
                     delay(FOLLOW_TICK_MS)
                 }
@@ -316,11 +329,14 @@ fun DragScrollThumb(
         val targetPx = f * maxScrollPx
         // 落后 ≤ 约一行就视为已追上，无需再跳
         if (abs(targetPx - curPx) <= rowHeightPx) return
-        // 停止自驱追赶，交给与松手一致的收尾（可被用户继续拖动打断）
+        // 停止自驱追赶，交给与松手一致的收尾（可被用户继续拖动打断）。
+        // 远距（落后 > 6 行）不做动画落位：动画要逐帧组合沿途 item，大相册实测
+        // 单帧卡 548~831ms、清缓存后沿途洋红全屏。直接瞬跳落位，跟手协程已取消。
+        val rowsBehind = if (rowHeightPx > 0f) abs(targetPx - curPx) / rowHeightPx else 0f
         followJob.value?.cancel()
         followJob.value = null
         when {
-            settleToFraction != null -> {
+            settleToFraction != null && rowsBehind <= 6f -> {
                 settling = true
                 settleToFraction(f)
                 scope.launch {
@@ -328,8 +344,7 @@ fun DragScrollThumb(
                     settling = false
                 }
             }
-            scrollToFraction != null -> scrollToFraction(f)
-            else -> scrollByPx(targetPx - curPx)
+            else -> scrollToFraction?.invoke(f)
         }
     }
 
@@ -444,7 +459,14 @@ fun DragScrollThumb(
                                 var stillnessAnchorFraction = 0f
                                 detectDragGestures(
                                     onDragStart = {
+                                        if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+                                            com.example.yumoflatimagemanager.ui.performance.ChromaProbe
+                                                .log("ev=dragstart")
+                                        }
                                         dragging = true
+                                        if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+                                            com.example.yumoflatimagemanager.ui.performance.ChromaProbe.log("ev=dragstart2")
+                                        }
                                         if (thumbPixel.isNaN()) thumbPixel = currentPixel()
                                         startFraction = pixelToFraction(thumbPixel)
                                         accumulatedFraction = 0f
@@ -461,6 +483,10 @@ fun DragScrollThumb(
                                     },
                                     onDrag = moving@{ change, dragAmount ->
                                         change.consume()
+                                        if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+                                            com.example.yumoflatimagemanager.ui.performance.ChromaProbe
+                                                .log("ev=drag dy=%.0f".format(dragAmount.y))
+                                        }
                                         // 整段手指行程 ≈ 整段轨道滚动（防抖判定复用这份累计，口径与跟手一致）
                                         accumulatedFraction += dragAmount.y / travel
                                         // 防抖：自最近一次"有效移动"锚点起的累计净位移越过死区才算真的移动。

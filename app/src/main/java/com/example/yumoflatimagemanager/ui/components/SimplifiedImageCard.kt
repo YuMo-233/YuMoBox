@@ -31,13 +31,18 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -49,6 +54,8 @@ import com.example.yumoflatimagemanager.data.ImageItem
 import android.net.Uri
 import com.example.yumoflatimagemanager.media.SimpleImageEngine
 import com.example.yumoflatimagemanager.media.TemporaryUriIndex
+import com.example.yumoflatimagemanager.media.VideoDurationIndex
+import com.example.yumoflatimagemanager.media.VideoThumbnailCache
 import com.example.yumoflatimagemanager.media.VideoThumbnailHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -142,6 +149,12 @@ fun SimplifiedImageCard(
     // 惯性按真实时间推进 → 画面恢复时已跑过几屏 = 用户看到的「瞬移」。
     // 现在的做法：**结构恒定**，只用参数（interactive / allowNewDecode / snap 动画）削减不可见开销。
 
+    if (image.isVideo && !image.isCloudOnly) {
+        // 索引未命中时补一次（后台，不阻塞组合）；同时确保批量预热只跑一次。
+        // 云视频没有本地文件，取不到时长，直接跳过。
+        VideoDurationIndex.request(context, image.uri)
+    }
+
     // 检测是否为临时展示图片：走进程级预查询索引(O(1))，避免每格入场时在主线程同步 query MediaStore
     val isTemporary = remember(image.uri) {
         TemporaryUriIndex.isTemporaryUri(image.uri)
@@ -155,7 +168,15 @@ fun SimplifiedImageCard(
     
     // 简化的状态管理 - 只保留必要的状态
     var imageLoadError by remember { mutableStateOf(false) }
-    var videoDuration by remember { mutableStateOf("0:00") }
+    // 时长：组合期先从索引同步命中（批量预热/已读过的都在），没有就显示"--:--"
+    // 并挂一次后台读取——绝不再把"还不知道"画成 0:00（那是合法时长，会误导）。
+    var videoDuration by remember(image.uri) {
+        mutableStateOf(
+            if (image.isVideo) {
+                VideoDurationIndex.get(image.uri)?.let { VideoDurationIndex.format(it) } ?: "--:--"
+            } else "--:--"
+        )
+    }
     
     // 预览按钮点击标志，用于防止事件冒泡到父级
     var isPreviewButtonClicked by remember { mutableStateOf(false) }
@@ -286,9 +307,13 @@ fun SimplifiedImageCard(
             // 视频处理 - 保持原有功能
             VideoContent(
                 image = image,
+                columnCount = columnCount,
                 loadMode = loadMode,
                 videoDuration = videoDuration,
-                onDurationUpdate = { videoDuration = it },
+                onDurationUpdate = { real ->
+                    // 抽帧读到的时长也回填索引（下次滚回该格首帧即真实时长）
+                    if (real.isNotBlank() && real != "--:--") videoDuration = real
+                },
                 onError = { imageLoadError = true }
             )
         } else {
@@ -325,27 +350,42 @@ fun SimplifiedImageCard(
             )
         }
         
-        // 视频时长显示 - 保持原有功能
-        // 云端视频不取时长（走 Graph 缩略图，MediaMetadataRetriever 解不了合成 uri），
-        // 否则徽标恒显示 "0:00"。故 cloudOnly 不画时长。
+        // 视频时长 - 不再用黑色底块托时间，改为"底部黑→透明渐变 + 白字贴左下角"。
+        //
+        // 为什么改：黑底块在缩略图上是一块突兀的矩形，且四条边都硬，和方形裁切的封面
+        // 叠在一起很像"贴纸"。改成一整条自下而上的渐变，渐变顶端恰好越过文字上沿，
+        // 既保证白字在浅色画面上仍然可辨，又不会在封面上留下可见的块边界。
+        //
+        // 渐变高度按文字行高推算（不写死像素），字号/行高变化时自动跟随；
+        // 时间未知时显示 "--:--"，绝不显示 0:00（那会被当成真实时长）。
         if (image.isVideo && !imageLoadError && !image.isCloudOnly) {
+            val labelStyle = TextStyle(
+                color = Color.White,
+                fontSize = MaterialTheme.typography.labelSmall.fontSize,
+                fontWeight = FontWeight.Bold
+            )
+            // 渐变覆盖范围 = 文字高度 + 上下留白，略高于数字本身即可，不做整屏压暗。
+            val gradientHeight = with(LocalDensity.current) {
+                (labelStyle.fontSize.toDp() * 2.2f).coerceAtLeast(28.dp)
+            }
             Box(
                 modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(gradientHeight)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))
+                        )
+                    )
+            )
+            Text(
+                text = videoDuration,
+                style = labelStyle,
+                modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(4.dp)
-                    .background(Color.Black.copy(alpha = 0.7f))
-                    .padding(Spacing.xs)
-            ) {
-                Text(
-                    text = videoDuration,
-                    style = TextStyle(
-                        color = Color.White,
-                        fontSize = MaterialTheme.typography.labelSmall.fontSize,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    modifier = Modifier.padding(Spacing.xs)
-                )
-            }
+                    .padding(start = 6.dp, bottom = 4.dp)
+            )
         }
         
         // 视频图标 - 保持原有UI
@@ -549,6 +589,7 @@ private fun ImageContent(
 @Composable
 private fun VideoContent(
     image: ImageItem,
+    columnCount: Int,
     loadMode: ScrollLoadMode,
     videoDuration: String,
     onDurationUpdate: (String) -> Unit,
@@ -580,6 +621,39 @@ private fun VideoContent(
 
     var fallbackThumbnail by remember { mutableStateOf<Bitmap?>(null) }
     var isLoading by remember(image.uri) { mutableStateOf(decodeAllowed) }
+
+    // ---------------- 视频的低清一级（五级视觉降级管线） ----------------
+    // 抽帧（MediaMetadataRetriever）单次几十到上百毫秒，且只在停稳档发起；此前滚动中
+    // 一格视频既不抽帧也不取低清，整格就一直是「未加载占位」（色度模式下即洋红），
+    // 慢速滚动也会整屏洋红。
+    //
+    // 现在把视频接进和图片同一条低清通路：系统 MediaStore 已经为视频生成过缩略图，
+    // loadThumbnail 只需一次跨进程读（十几毫秒），代价远低于抽帧，因此**任何滚动档都取**。
+    // 取到的低清按 (uri, 格宽) 存进与图片共用的低清缓存，网格预取器也会预先填好这一层。
+    val videoTargetSize = remember(columnCount) { SimpleImageEngine.getGridImageSize(columnCount) }
+    // 组合期同步命中：滚回/重进同一格时首帧直接是模糊真图，不再先闪一帧占位。
+    var lowResThumb by remember(image.uri, videoTargetSize) {
+        mutableStateOf(cachedImageFor(image.uri, videoTargetSize))
+    }
+    LaunchedEffect(image.uri, videoTargetSize) {
+        if (lowResThumb != null) return@LaunchedEffect
+        val got = withContext(Dispatchers.IO) {
+            // 先查抽帧产出的磁盘缩略图：一次 PNG 解码（几毫秒），不跨进程、不抽帧。
+            // 相册浏览过一次后这张表就填满了，重进/滚回都能秒出，这是首帧不再是整屏占位的关键。
+            val disk = VideoThumbnailCache.getInstance(context).getThumbnail(image.uri)
+            if (disk != null && !disk.isRecycled) {
+                putLowResThumbnailCache(image.uri, videoTargetSize, disk)
+                true
+            } else {
+                // 没有现成缩略图才走系统缩略图（MediaStore 要为视频现场抽帧，较重），
+                // 且必须限流：整屏几十格同时抽帧会把单次耗时从十毫秒级推到上百毫秒。
+                preloadLowResThumbnailThrottled(context, image.uri, videoTargetSize)
+                false
+            }
+        }
+        lowResThumb = cachedImageFor(image.uri, videoTargetSize)
+        if (lowResThumb != null && got) isLoading = false
+    }
 
     // 视频缩略图加载
     LaunchedEffect(image.uri, decodeAllowed) {
@@ -618,20 +692,60 @@ private fun VideoContent(
         }
     }
 
-    when {
-        fallbackThumbnail != null && !fallbackThumbnail!!.isRecycled -> {
-            Image(
-                bitmap = fallbackThumbnail!!.asImageBitmap(),
-                contentDescription = image.name ?: "视频",
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
+    // 色度验收：视频格与图片格用同一套口径（洋红=未加载占位，内容=缩略图已上屏）。
+    // 视频走 MediaMetadataRetriever 独立路径、不经过 PixelArtAsyncImage，不在这里补点
+    // 就完全不在探针统计里（整页视频相册会报"没有格子"）。
+    if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+        // 有清晰帧或低清帧都算"已有内容"：低清是真实画面（模糊），不是未加载占位。
+        val hasContent = (fallbackThumbnail != null && !fallbackThumbnail!!.isRecycled) ||
+            lowResThumb != null
+        com.example.yumoflatimagemanager.ui.performance.ChromaProbe
+            .onCellDraw(image.uri, "video", !hasContent)
+        DisposableEffect(image.uri) {
+            onDispose {
+                com.example.yumoflatimagemanager.ui.performance.ChromaProbe.onCellGone(image.uri)
+            }
+        }
+    }
+
+    val chromaBounds = if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+        Modifier.onGloballyPositioned {
+            val b = it.boundsInWindow()
+            com.example.yumoflatimagemanager.ui.performance.ChromaProbe.onCellBounds(
+                image.uri, b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt()
             )
         }
-        decodeAllowed && isLoading -> {
-            LoadingPlaceholder()
-        }
-        else -> {
-            PlaceholderContent()
+    } else {
+        Modifier
+    }
+
+    Box(modifier = Modifier.fillMaxSize().then(chromaBounds)) {
+        when {
+            fallbackThumbnail != null && !fallbackThumbnail!!.isRecycled -> {
+                Image(
+                    bitmap = fallbackThumbnail!!.asImageBitmap(),
+                    contentDescription = image.name ?: "视频",
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop
+                )
+            }
+            // 低清帧：已能从系统缩略图拿到真图，就不再算"未加载"。
+            lowResThumb != null -> {
+                Image(
+                    bitmap = lowResThumb!!,
+                    contentDescription = image.name ?: "视频",
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                    // 低清放大到格宽，用平滑过滤，避免像素块边界
+                    filterQuality = FilterQuality.Low
+                )
+            }
+            decodeAllowed && isLoading -> {
+                LoadingPlaceholder()
+            }
+            else -> {
+                PlaceholderContent()
+            }
         }
     }
 }

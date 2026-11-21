@@ -19,8 +19,10 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-LOCK_SIG = "another process"  # 只看英文片段，中文系统文案编码不稳
-LOCK_SIG_CN = "另一个程序正在使用此文件"
+# 只认英文稳定特征：Windows 中文系统的"另一个程序正在使用此文件"是 GBK 字节，
+# 经 UTF-8 解码后变乱码，字符串匹配永远不中（实测踩过）。FileSystemException
+# + classes.dex / minify 是 dex 被占用的可靠指纹。
+LOCK_SIGS = ("another process", "FileSystemException", "minifyChromaWithR8")
 
 
 def run(cmd):
@@ -41,9 +43,19 @@ def main():
         if rc == 0:
             print(f"[build] {args.task} OK（第 {attempt} 次）")
             return 0
-        locked = LOCK_SIG in out or LOCK_SIG_CN in out
+        locked = "FileSystemException" in out and any(s in out for s in LOCK_SIGS)
         if not locked:
-            print("\n".join(out.splitlines()[-40:]))
+            # 只打"真正的错误"：Kotlin 编译错误(e:)、Gradle 的 What went wrong 段，
+            # 或最后的若干行。整屏日志刷过来只会把错误行埋掉。
+            lines = out.splitlines()
+            picked = [ln for ln in lines if ln.startswith("e: ")]
+            if not picked:
+                try:
+                    i = lines.index("FAILURE: Build failed with an exception.")
+                    picked = lines[i:i + 12]
+                except ValueError:
+                    picked = lines[-25:]
+            sys.stdout.write("\n".join(picked) + "\n")
             print(f"[build] {args.task} 失败（非 dex 锁），不重试")
             return rc
         print(f"[build] dex 文件锁（第 {attempt}/{args.retries} 次）→ 停 daemon 后重试")

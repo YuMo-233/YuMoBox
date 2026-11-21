@@ -132,7 +132,10 @@ object MediaManager {
             MediaStore.Video.Media.DATE_ADDED,        // 创建时间
             MediaStore.Video.Media.DATE_MODIFIED,     // 修改时间
             MediaStore.Video.Media.DATE_TAKEN,        // 拍摄时间
-            MediaStore.Video.Media.SIZE               // 文件大小
+            MediaStore.Video.Media.SIZE,              // 文件大小
+            // 时长：顺手填进 VideoDurationIndex。用同一次游标多读一列，**
+            // 不额外多一次查询**——时长的其它来源（抽帧）要等解码器，首帧必是 0:00。
+            MediaStore.Video.Media.DURATION
         )
         val selection = null
         val selectionArgs = null
@@ -154,6 +157,7 @@ object MediaManager {
                 val dateModifiedColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_MODIFIED)
                 val dateTakenColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_TAKEN)
                 val sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
+                val durationColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
 
                 while (cursor.moveToNext()) {
                     // 铁律：单条坏数据绝不中断整批加载（与图片加载器同规）
@@ -176,6 +180,10 @@ object MediaManager {
                             MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
                             id.toString()
                         )
+                        // 顺手把时长写进索引：扫描是全量的，一次填满；格子挂载即命中，
+                        // 首帧就显示真实时长（不依赖抽帧何时完成）。
+                        val durationMs = cursor.getLong(durationColumn)
+                        if (durationMs > 0L) VideoDurationIndex.put(uri, durationMs)
 
                         // 使用BUCKET_DISPLAY_NAME作为albumId，这样我们就能获取实际的文件夹名称
                         videos.add(

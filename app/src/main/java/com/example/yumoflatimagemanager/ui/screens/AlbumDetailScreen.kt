@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
@@ -35,6 +36,8 @@ import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.SortType
 import com.example.yumoflatimagemanager.ui.components.DragScrollThumb
+import com.example.yumoflatimagemanager.ui.components.prewarmRowsBlocking
+import kotlinx.coroutines.isActive
 import com.example.yumoflatimagemanager.ui.components.ScrollProgressBar
 import com.example.yumoflatimagemanager.ui.components.SelectionBottomBar
 import com.example.yumoflatimagemanager.ui.components.SelectionMoreOverlay
@@ -80,6 +83,8 @@ fun AlbumDetailScreen(
     
     // 内部状态管理
     val coroutineScope = rememberCoroutineScope()
+    // 落点先知预取需要 ContentResolver（读系统缩略图），组合期取一次
+    val context = LocalContext.current
     val density = LocalDensity.current
     val spacingPx = with(density) { 2.dp.toPx() }
     val topBarHeightPx = with(density) { 120.dp.toPx() }
@@ -298,6 +303,49 @@ fun AlbumDetailScreen(
                                 LocalConfiguration.current.screenWidthDp.toFloat().dp.toPx()
                             }
                             val rowH = (usableWidth - (cols - 1) * spacingPx) / cols + spacingPx
+                            // **仅 CHROMA 验收构建**：程序化触发胶囊滚动路径（场景十实测的
+                            // 「所有」页就是本页——普通相册详情，不是 TagVirtualAlbumScreen）。
+                            if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+                                com.example.yumoflatimagemanager.ui.performance.ChromaProbe.log("ev=regblock detail n=${images.size}")
+                                com.example.yumoflatimagemanager.ui.performance.CapsuleDebugBus.followToEnd = {
+                                    capsuleScrollJob.value?.cancel()
+                                    capsuleScrollJob.value = coroutineScope.launch {
+                                        while (isActive) {
+                                            val info = lazyGridState.layoutInfo
+                                            val rowHeight = info.visibleItemsInfo.firstOrNull()?.size?.height ?: 1
+                                            if (rowHeight <= 1) break
+                                            val firstIdx = info.visibleItemsInfo.minOfOrNull { it.index } ?: 0
+                                            val firstRow = firstIdx / cols
+                                            if (firstRow >= totalRows - 1) break
+                                            val deltaRows = 4
+                                            val targetRow = (firstRow + deltaRows).coerceAtMost(totalRows - 1)
+                                            val rowRange: IntRange =
+                                                (firstIdx + 1)..((targetRow * cols + cols - 1).coerceAtMost(images.size - 1))
+                                            prewarmRowsBlocking(context, images, cols, targetRow, rowRange = rowRange)
+                                            lazyGridState.scrollBy(deltaRows * rowH)
+                                            kotlinx.coroutines.delay(16L)
+                                        }
+                                        if (isActive) lazyGridState.scrollToItem((totalRows - 1) * cols)
+                                    }
+                                }
+                                com.example.yumoflatimagemanager.ui.performance.CapsuleDebugBus.jumpWithPrewarm = {
+                                    capsuleScrollJob.value?.cancel()
+                                    capsuleScrollJob.value = coroutineScope.launch {
+                                        val r = totalRows - 1
+                                        prewarmRowsBlocking(context, images, cols, r)
+                                        lazyGridState.scrollToItem(r * cols)
+                                    }
+                                }
+                                com.example.yumoflatimagemanager.ui.performance.CapsuleDebugBus.jumpNoPrewarm = {
+                                    capsuleScrollJob.value?.cancel()
+                                    capsuleScrollJob.value = coroutineScope.launch {
+                                        lazyGridState.scrollToItem((totalRows - 1) * cols)
+                                    }
+                                }
+                                com.example.yumoflatimagemanager.ui.performance.CapsuleDebugBus.clearLowResCache = {
+                                    com.example.yumoflatimagemanager.ui.components.clearLowResThumbnailCache()
+                                }
+                            }
                             DragScrollThumb(
                                 scrollOffsetPxProvider = {
                                     lazyGridState.firstVisibleItemScrollOffset.toFloat() +
@@ -307,20 +355,65 @@ fun AlbumDetailScreen(
                                 scrollByPx = { delta ->
                                     coroutineScope.launch { lazyGridState.scrollBy(delta) }
                                 },
+                                // **先备后滚**：拖动跟手协程每帧滚之前，先把本步即将进屏的索引段
+                                // 的低清备齐（挂起，到超时即放行）。顺序保证落地帧画的是真图。
+                                preparePx = { step ->
+                                    val info = lazyGridState.layoutInfo
+                                    val vis = info.visibleItemsInfo
+                                    if (vis.isNotEmpty() && rowH > 0f && kotlin.math.abs(step) > 0.5f) {
+                                        val firstIdx = vis.first().index
+                                        val lastIdx = vis.last().index
+                                        // 行数**背离零取整**：-4.4 行的步长若截断成 -4 行，每步欠
+                                        // 0.4 行没备到，最后一步的缺口无人补，落地帧露洋红
+                                        //（实测恒 3 格 = 恰好一行）。向上取整把小数行盖住。
+                                        val rawRows = step / rowH
+                                        val rowDelta = (if (rawRows > 0) kotlin.math.ceil(rawRows) else kotlin.math.floor(rawRows))
+                                            .toInt().coerceIn(-12, 12)
+                                        val rangeFrom: Int
+                                        val rangeTo: Int
+                                        if (rowDelta > 0) {
+                                            rangeFrom = lastIdx + 1
+                                            rangeTo = lastIdx + rowDelta * cols
+                                        } else {
+                                            rangeFrom = firstIdx + rowDelta * cols
+                                            rangeTo = firstIdx - 1
+                                        }
+                                        if (rangeFrom <= rangeTo) {
+                                            prewarmRowsBlocking(
+                                                context, images, cols,
+                                                targetRow = 0,
+                                                rowRange = rangeFrom.coerceAtLeast(0)..rangeTo.coerceAtMost(images.size - 1)
+                                            )
+                                        }
+                                    }
+                                },
                                 // 拖动直跳：scrollToItem 按行 O(1) 落位，大相册远距拖动不再逐帧大位移 scrollBy
                                 scrollToFraction = { frac ->
                                     capsuleScrollJob.value?.cancel()
                                     capsuleScrollJob.value = coroutineScope.launch {
                                         val r = (frac * (totalRows - 1)).toInt().coerceIn(0, totalRows - 1)
+                                        // 落点先知（阻塞版）：瞬跳落地即整屏替换，先备齐落点屏低清
+                                        // 再跳，落地首帧即真图（同 AlbumGridScreen 口径）。
+                                        prewarmRowsBlocking(context, images, cols, r)
                                         lazyGridState.scrollToItem(r * cols)
                                     }
                                 },
-                                // 松手惯性落位：animateScrollToItem 走 Compose 协作区，新触摸会打断它接管（不抢滚动）
+                                // 松手惯性落位：animateScrollToItem 走 Compose 协作区，新触摸会打断它接管（不抢滚动）。
+                                // 远距落位会逐帧组合沿途 item，大相册实测单帧 548~831ms；
+                                // 同首页口径：≤6 行平滑动画，更远 O(1) 瞬跳。
                                 settleToFraction = { frac ->
                                     capsuleScrollJob.value?.cancel()
                                     capsuleScrollJob.value = coroutineScope.launch {
                                         val r = (frac * (totalRows - 1)).toInt().coerceIn(0, totalRows - 1)
-                                        lazyGridState.animateScrollToItem(r * cols)
+                                        val target = r * cols
+                                        val currentRow = lazyGridState.firstVisibleItemIndex / cols
+                                        if (kotlin.math.abs(r - currentRow) <= 6) {
+                                            lazyGridState.animateScrollToItem(target)
+                                        } else {
+                                            // 同 scrollToFraction：瞬跳前备齐落点屏低清，避免整屏洋红峰值。
+                                            prewarmRowsBlocking(context, images, cols, r)
+                                            lazyGridState.scrollToItem(target)
+                                        }
                                     }
                                 },
                                 labelForRow = thumbTimeLabel,

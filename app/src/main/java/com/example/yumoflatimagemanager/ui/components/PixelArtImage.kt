@@ -45,16 +45,20 @@ import androidx.compose.ui.unit.IntSize
 import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import com.example.yumoflatimagemanager.data.CloudUri
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.media.DecodeThrottle
+import com.example.yumoflatimagemanager.media.SimpleImageEngine
 import com.example.yumoflatimagemanager.ui.performance.PerfCellLog
 import com.example.yumoflatimagemanager.ui.performance.ScrollLoadMode
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -154,7 +158,10 @@ internal fun cachedImageFor(model: Any?, targetSize: Int?): ImageBitmap? {
  *
  * 容量 16MB：系统缩略图是小图（约 targetSize²，常 <200KB），可容上百张。
  */
-private val thumbBitmapCache = object : LruCache<String, ImageBitmap>(16 * 1024 * 1024) {
+// 56MB：3 列 405px 档单张 656KB → 约 87 张 ≈ 两屏。此前 16MB 只装得下 ~25 张，
+// 而一屏 40 格——落点屏预热塞到最后会把自己先备好的挤掉（LRU 自驱逐），
+// 跳过去首帧照样满屏洋红（实测洋红峰值恒 = 屏容 的根因之一）。
+private val thumbBitmapCache = object : LruCache<String, ImageBitmap>(56 * 1024 * 1024) {
     override fun sizeOf(key: String, value: ImageBitmap): Int = value.width * value.height * 4
 }
 
@@ -171,7 +178,10 @@ private val thumbBitmapCache = object : LruCache<String, ImageBitmap>(16 * 1024 
  * 实测 6 路下甩动帧率仍为 62.5fps（见 docs/perf/acceptance-report.md）。许可可取消，
  * 滚走的格子直接退队，不浪费。
  */
-private val lowResThrottle = kotlinx.coroutines.sync.Semaphore(6)
+// 10 路：低清缩略图单张读盘/读 MediaStore 仅几 ms，10 路不会压垮 MediaStore
+//（实测 30+ 路无节流才致清零 2.9s→5.7s）。6 路在胶囊瞬跳 40 格同时进屏时
+// 排队尾格要等 3~4 轮，洋红峰值 ~12 格；10 路把排队压到 1~2 轮。
+internal val lowResThrottle = kotlinx.coroutines.sync.Semaphore(10)
 
 /**
  * 按系统内存压力释放本文件的三张自建缓存。
@@ -193,6 +203,11 @@ internal fun releaseImageCachesOnTrimMemory(runningCritical: Boolean) {
         // 清晰图：只砍一半。全清会让当前可见格立刻重解码，反而更费内存带宽
         decodedBitmapCache.trimToSize(decodedBitmapCache.size() / 2)
     }
+}
+
+/** **仅 CHROMA 验收构建**：手动清低清缓存（调试按钮用），排除缓存残留干扰。 */
+internal fun clearLowResThumbnailCache() {
+    thumbBitmapCache.evictAll()
 }
 
 /**
@@ -217,6 +232,10 @@ internal fun clearChromaImageCaches() {
  * 已缓存清晰图/低清图则直接跳过。必须在 IO 线程调用（内部做磁盘读取）。
  */
 internal fun preloadLowResThumbnail(context: Context, model: Any?, targetSize: Int?) {
+    // 云端图（yumocloud://）没有 system thumbnail 可用，但它自己有一层 300x300 的磁盘
+    // 缩略图缓存（云端已生成好的小图）：命中时只需一次解码，和本地 loadThumbnail 同级代价。
+    // 不接这一层，云图在重新进屏时只能等网络，回摇/重进必现长占位（实测 180-270ms）。
+    if (preloadCloudLowRes(context, model, targetSize)) return
     if (!canLoadSystemThumbnail(model, targetSize)) return
     val key = decodedCacheKey(model, targetSize)
     if (decodedBitmapCache.get(key) != null) return // 清晰图已在，无需低清
@@ -228,14 +247,67 @@ internal fun preloadLowResThumbnail(context: Context, model: Any?, targetSize: I
     val lastFail = lowResFailAt[failKey]
     if (lastFail != null && now - lastFail < LOW_RES_RETRY_BACKOFF_MS) return
     val uri = model as Uri
+    val t0 = SystemClock.uptimeMillis()
     val low = runCatching {
         context.contentResolver.loadThumbnail(uri, android.util.Size(targetSize!!, targetSize!!), null)
     }.getOrNull()
+    if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+        // 色度验收埋点：低清取图**实测耗时**。此前"单张十几毫秒"是假设值，
+        // 拖动中洋红恒满屏说明真实耗时可能高一个数量级（新图要现场生成缩略图）。
+        com.example.yumoflatimagemanager.ui.performance.ChromaProbe
+            .log("ev=low_ms ms=${SystemClock.uptimeMillis() - t0} ok=${low != null} size=$targetSize")
+    }
     if (low == null || low.isRecycled) {
         lowResFailAt.put(failKey, now)
         return
     }
     thumbBitmapCache.put(key, low.asImageBitmap())
+}
+
+/**
+ * 云端图的低清层：直接用 [CloudThumbCache] 里已下载的网格档缩略图解码。
+ *
+ * 只读磁盘缓存、**不发起网络请求**——预取循环是按帧跑的，任何网络动作都会把队列堵死。
+ * 磁盘未命中就当作本轮没有低清，交给格子自己的正常云图路径（Coil + Graph）。
+ *
+ * @return true 表示已处理（命中并写入低清缓存，或该 model 不是云图之外的失败态）。
+ */
+/**
+ * 从磁盘取云图的低清位图（只读缓存、不联网）。非云图 / 未缓存 / 解码失败返回 null。
+ *
+ * 与 [preloadCloudLowRes] 使用同一份 [CloudThumbCache.SIZE_GRID] 文件，保证预取与格内取到同一张图。
+ */
+private fun loadCloudLowResFromDisk(
+    context: Context,
+    model: Any?,
+    targetSize: Int?
+): android.graphics.Bitmap? {
+    if (targetSize == null || targetSize <= 0) return null
+    val uri = model as? Uri ?: return null
+    val remoteId = CloudUri.remoteIdOf(uri) ?: return null
+    val eTag = com.example.yumoflatimagemanager.sync.media.CloudThumbIndex.eTagOf(remoteId)
+    val file = com.example.yumoflatimagemanager.sync.media.CloudThumbCache
+        .cached(context, remoteId, eTag, com.example.yumoflatimagemanager.sync.media.CloudThumbCache.SIZE_GRID)
+        ?: return null
+    return runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
+}
+
+private fun preloadCloudLowRes(context: Context, model: Any?, targetSize: Int?): Boolean {
+    if (targetSize == null || targetSize <= 0) return false
+    val uri = model as? Uri ?: return false
+    val remoteId = com.example.yumoflatimagemanager.data.CloudUri.remoteIdOf(uri) ?: return false
+    val key = decodedCacheKey(model, targetSize)
+    if (decodedBitmapCache.get(key) != null) return true
+    if (thumbBitmapCache.get(key) != null) return true
+    val eTag = com.example.yumoflatimagemanager.sync.media.CloudThumbIndex.eTagOf(remoteId)
+    val file = com.example.yumoflatimagemanager.sync.media.CloudThumbCache
+        .cached(context, remoteId, eTag, com.example.yumoflatimagemanager.sync.media.CloudThumbCache.SIZE_GRID)
+        ?: return true   // 是云图但本地没有小图：交给格子走网络，本轮不预取
+    val bmp = runCatching {
+        BitmapFactory.decodeFile(file.absolutePath)
+    }.getOrNull() ?: return true
+    if (!bmp.isRecycled) thumbBitmapCache.put(key, bmp.asImageBitmap())
+    return true
 }
 
 /**
@@ -246,6 +318,155 @@ internal fun preloadLowResThumbnail(context: Context, model: Any?, targetSize: I
  */
 private const val LOW_RES_RETRY_BACKOFF_MS = 30_000L
 private val lowResFailAt = object : LruCache<String, Long>(512) {}
+
+/**
+ * 带并发限流的低清预取（供图片格之外的调用方使用：视频格、预取器）。
+ *
+ * 为什么必须限流：进入相册的瞬间整屏 30+ 格同时发起 `loadThumbnail`，每次都走一次
+ * MediaStore 跨进程往返。不限流时对方被压垮，单次耗时从十几毫秒涨到上百毫秒，
+ * 首屏反而更晚填满（实测进入视频相册的清零耗时从 2.9s 涨到 5.7s）。
+ * 限流后并发数与图片格一致，先到的先出图。
+ *
+ * 必须在 IO 线程调用（内部直接读盘）。
+ */
+/**
+ * 把一张已经拿到的低清位图写入低清缓存（供视频格等自带取图渠道的调用方复用同一张表）。
+ *
+ * 与 [preloadLowResThumbnail] 共用 key（`model|targetSize`），所以图片格与视频格
+ * 能互相命中；已存在清晰图的键不再覆盖，避免把清晰图挤掉。
+ */
+internal fun putLowResThumbnailCache(model: Any?, targetSize: Int?, bitmap: android.graphics.Bitmap) {
+    if (bitmap.isRecycled) return
+    val key = decodedCacheKey(model, targetSize)
+    if (decodedBitmapCache.get(key) != null) return
+    thumbBitmapCache.put(key, bitmap.asImageBitmap())
+}
+
+internal suspend fun preloadLowResThumbnailThrottled(
+    context: Context,
+    model: Any?,
+    targetSize: Int?
+) {
+    lowResThrottle.withPermit {
+        preloadLowResThumbnail(context, model, targetSize)
+    }
+}
+
+/**
+ * **落点屏预热（阻塞版）**：把落点那一屏（[rowsBefore] .. [rowsAfter] 行）的低清**取完再返回**。
+ *
+ * 胶囊瞬跳（scrollToItem）是"落地即整屏替换"：一屏 40 格在**同一帧**全部进入未加载态，
+ * 洋红峰值恒为一屏满格就是这么来的。而落点行号在跳转**之前**就已确定（fraction → 行号），
+ * 不必等落地后 onGloballyPositioned 才发现——跳之前先把落点屏的低清备齐（挂起、到超时
+ * 上限即放行），落地首帧即真图。低清缓存命中时格子组合期同步取到（placeholderBitmap），
+ * 不进异步队列。
+ *
+ * 超时兜底：某张图取失败/极慢时不能让跳转无限等，到点照样跳（那几格会是占位，但不会卡死手感）。
+ *
+ * 必须在协程内调用（内部 withContext(Dispatchers.IO)）。
+ */
+internal suspend fun prewarmRowsBlocking(
+    context: Context,
+    images: List<Any>,
+    columnCount: Int,
+    targetRow: Int,
+    rowsBefore: Int = 1,
+    rowsAfter: Int = 10,
+    timeoutMs: Long = 260L,
+    rowRange: IntRange? = null
+) {
+    if (columnCount <= 0 || images.isEmpty()) return
+    val targetSize = SimpleImageEngine.getGridImageSize(columnCount)
+    val totalRows = (images.size + columnCount - 1) / columnCount
+    if (rowRange != null) {
+        // **精确区间模式**：调用方（拖动跟手 preparePx）直接给出"本步即将进屏"的
+        // 索引区间，不再按行窗口推算——拖动每步只进几行，按大窗口推算会把
+        // 远处的格子也备一遍，浪费许可拖慢本步。
+        val t0 = android.os.SystemClock.uptimeMillis()
+        val prepared = java.util.concurrent.atomic.AtomicInteger(0)
+        val dup = java.util.concurrent.atomic.AtomicInteger(0)
+        withContext(Dispatchers.IO) {
+            kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+                coroutineScope {
+                    val jobs = ArrayList<Job>(64)
+                    for (idx in rowRange) {
+                        val item = images.getOrNull(idx) ?: continue
+                        val uri = (item as? com.example.yumoflatimagemanager.data.ImageItem)?.uri ?: item
+                        jobs += launch {
+                            val k = decodedCacheKey(uri, targetSize)
+                            val fresh = thumbBitmapCache.get(k) == null && decodedBitmapCache.get(k) == null
+                            preloadLowResThumbnailThrottled(context, uri, targetSize)
+                            if (thumbBitmapCache.get(k) != null || decodedBitmapCache.get(k) != null) {
+                                if (fresh) prepared.incrementAndGet() else dup.incrementAndGet()
+                            }
+                        }
+                    }
+                    jobs.forEach { it.join() }
+                }
+            }
+        }
+        if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+            com.example.yumoflatimagemanager.ui.performance.ChromaProbe.log(
+                "ev=prep rows=${rowRange.last - rowRange.first + 1} prepared=${prepared.get()} dup=${dup.get()} ms=${android.os.SystemClock.uptimeMillis() - t0} idx=${rowRange.first}-${rowRange.last}"
+            )
+        }
+        return
+    }
+    // **落点被列表尾部夹住时要往前补**：scrollToItem 落到末尾时 Lazy 无法把目标行顶到
+    // 屏幕最上，实际可见的是「末尾往上 N 行」。若仍按 targetRow..targetRow+N 预热，
+    // 末尾几轮只备到 1~2 行，落地照样满屏洋红（实测峰值恒 40 就是这个原因）。
+    val clampedRow = targetRow.coerceIn(0, totalRows - 1)
+    val wantRows = rowsBefore + rowsAfter + 1
+    var fromRow = (clampedRow - rowsBefore).coerceAtLeast(0)
+    var toRow = (clampedRow + rowsAfter).coerceAtMost(totalRows - 1)
+    if (toRow - fromRow + 1 < wantRows) {
+        // 顶部/尾部夹取后窗口不足一屏：整体朝有空间的一侧补齐
+        val missing = wantRows - (toRow - fromRow + 1)
+        val roomAfter = totalRows - 1 - toRow
+        val roomBefore = fromRow
+        if (roomAfter >= missing) toRow += missing
+        else if (roomBefore >= missing) fromRow -= missing
+        else {
+            toRow = (fromRow + wantRows - 1).coerceAtMost(totalRows - 1)
+            fromRow = (toRow - wantRows + 1).coerceAtLeast(0)
+        }
+    }
+    if (fromRow > toRow) return
+    val t0 = android.os.SystemClock.uptimeMillis()
+    var prepared = 0
+    var dup = 0
+    withContext(Dispatchers.IO) {
+        kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+            // **并发派发**，不能串行 await：单张低清实测 p50=8ms，但一屏 30~40 格串行
+            // 就要 260~320ms，必然撞超时——只备完小半屏就放行跳转，落地照样满屏洋红。
+            // 并发后由 lowResThrottle(10 路) 统一限流，总耗时 ≈ 屏容/10 × 8ms ≈ 32ms。
+            coroutineScope {
+                val jobs = ArrayList<Job>(64)
+                for (row in fromRow..toRow) {
+                    val base = row * columnCount
+                    for (c in 0 until columnCount) {
+                        val item = images.getOrNull(base + c) ?: continue
+                        val uri = (item as? com.example.yumoflatimagemanager.data.ImageItem)?.uri ?: item
+                        jobs += launch {
+                            val k = decodedCacheKey(uri, targetSize)
+                            val fresh = thumbBitmapCache.get(k) == null && decodedBitmapCache.get(k) == null
+                            preloadLowResThumbnailThrottled(context, uri, targetSize)
+                            if (thumbBitmapCache.get(k) != null || decodedBitmapCache.get(k) != null) {
+                                if (fresh) prepared++ else dup++
+                            }
+                        }
+                    }
+                }
+                jobs.forEach { it.join() }
+            }
+        }
+    }
+    if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+        com.example.yumoflatimagemanager.ui.performance.ChromaProbe.log(
+            "ev=prep rows=${toRow - fromRow + 1} prepared=${prepared} dup=${dup} ms=${android.os.SystemClock.uptimeMillis() - t0} idx=${fromRow * columnCount}-${toRow * columnCount + columnCount - 1}"
+        )
+    }
+}
 
 /**
  * 把一个 model 在 [targetSize] 下的清晰图解好写进 [decodedBitmapCache]，供**组合期同步命中**。
@@ -493,6 +714,13 @@ fun PixelArtAsyncImage(
                 thumbBitmapCache.get(decodedCacheKey(model, targetSize)) else null
         )
     }
+    // CHROMA 取证：组合期缓存命中情况（key 与预热侧同公式，若预热后落地仍洋红，
+    // 这里能看出是 size 不一致还是时机问题）。
+    if (com.example.yumoflatimagemanager.BuildConfig.CHROMA && bitmap == null && placeholderBitmap == null) {
+        com.example.yumoflatimagemanager.ui.performance.ChromaProbe.log(
+            "ev=miss key=${model.toString().takeLast(28)} size=$targetSize"
+        )
+    }
     // 清晰图淡入透明度：默认 1（直接显示）；仅当此前垫过低清占位时从 0 淡入（crossfade）。
     // 用普通 state 而非 Animatable 的暂停/恢复，避免每格常驻一个可动画对象；见下方 LaunchedEffect。
     var clearAlpha by remember(model, targetSize) {
@@ -667,6 +895,18 @@ fun PixelArtAsyncImage(
     // 刻意延迟 LOW_RES_PLACEHOLDER_DELAY_MS 再取：缓存命中的图清晰图会先到，直接跳过低清（不双份解码）。
     // 这是 ADR 0001 回退教训的反面：低清只在慢路径、且全程 IO 线程，绝不在主线程同步读盘。
     LaunchedEffect(model, targetSize, allowNewDecode) {
+        // 云图：磁盘上已有 300x300 小图就直接垫底（只解码、不联网）。这是云端格子在
+        // "首次可见但清晰图还没到"时的唯一低清来源——没有它，回摇/重进只能等网络往返。
+        if (bitmap == null && placeholderBitmap == null) {
+            val cloudLow = withContext(Dispatchers.IO) { loadCloudLowResFromDisk(context, model, targetSize) }
+            if (cloudLow != null && !cloudLow.isRecycled && bitmap == null) {
+                val lowImage = cloudLow.asImageBitmap()
+                thumbBitmapCache.put(decodedCacheKey(model, targetSize), lowImage)
+                clearAlpha = 0f
+                placeholderBitmap = lowImage
+                placeholderShownAt = SystemClock.uptimeMillis()
+            }
+        }
         if (!canLoadSystemThumbnail(model, targetSize)) return@LaunchedEffect
         if (bitmap != null) return@LaunchedEffect       // 清晰图已在（同步缓存命中）→ 无需低清
         if (placeholderBitmap != null) return@LaunchedEffect // 低清已由缓存提供（预取/回看）→ 无需再取
@@ -681,13 +921,16 @@ fun PixelArtAsyncImage(
             // 不占 Coil 解码池），与"清晰图解码"是两回事。此前 HOLD 档连低清都不取，甩动时新格子
             // 只能画纯占位色；降级到低清（五级降级管线里的低清一级）比降级到空占位更符合预期，
             // 也不会像清晰解码那样抢 UI 线程。用小配额 2 路限流，避免甩动时几十格同时取图。
-            lowResThrottle.withPermit {
-                runCatching {
-                    context.contentResolver.loadThumbnail(
-                        uri, android.util.Size(targetSize!!, targetSize!!), signal
-                    )
-                }.getOrNull()
-            }
+            // **可视区优先（两层限速的第二层）**：格子自己已经在屏上了，它的低清
+            // 请求不能和预取一起排队——预取窗口吃满 10 路许可时，屏上格子要等
+            // 一整轮预取（每轮可达 8~40 行）才轮到自己，洋红窗口被拉长。
+            // 这里是"已上屏"路径，天然只发生在可见的那几十格上，直读不会打爆
+            // MediaStore；预取（未上屏）走低一级的 lowResThrottle。
+            runCatching {
+                context.contentResolver.loadThumbnail(
+                    uri, android.util.Size(targetSize!!, targetSize!!), signal
+                )
+            }.getOrNull()
         }
         // 只在清晰图仍未到、且 !recycled 时采用；一旦采用，清晰图将从 0 淡入（crossfade）
         if (low != null && !low.isRecycled) {

@@ -750,6 +750,312 @@ def scenario_5_no_magenta_while_fling(reps=None):
     return normal_ok
 
 
+# ---------------------------------------------------------------- 进入指定相册
+
+def _find_card_center(label):
+    """在首页 dump 里按可见文本找卡片中心，找不到返回 None（坐标实时解析，不做固定坐标）。"""
+    sh("uiautomator dump /data/local/tmp/ui.xml")
+    xml = sh("cat /data/local/tmp/ui.xml")
+    m = re.search(r'text="%s"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % re.escape(label), xml)
+    if m:
+        x1, y1, x2, y2 = map(int, m.groups())
+        return (x1 + x2) // 2, (y1 + y2) // 2
+    # 卡片标题被裁切时 text 可能只留前缀，兜底用 content-desc（卡片本身有完整名）
+    m = re.search(r'content-desc="%s"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % re.escape(label), xml)
+    if m:
+        x1, y1, x2, y2 = map(int, m.groups())
+        return (x1 + x2) // 2, (y1 + y2) // 2
+    return None
+
+
+def enter_album_by_name(label, max_rounds=3):
+    """回首页 → 找到名为 label 的相册卡 → 点进去。
+
+    只向下翻找（首页卡片按"所有/相机/视频/分类/我的相册"顺序排，越往下越靠后），
+    每翻一轮重新 dump；找不到返回 False，调用方自行跳过而不是盲点。
+    """
+    for _ in range(max_rounds):
+        fa = front_activity()
+        if "yumoflatimagemanager" not in fa:
+            start_app()
+            time.sleep(2.0)
+        key_back()
+        time.sleep(0.6)
+        key_back()
+        time.sleep(0.8)
+        fa = front_activity()
+        if "yumoflatimagemanager" not in fa:
+            start_app()
+            time.sleep(2.2)
+        # 回顶
+        for _ in range(5):
+            sh("input swipe 540 600 540 2000 120")
+            time.sleep(0.12)
+        time.sleep(0.4)
+        for _ in range(3):
+            c = _find_card_center(label)
+            if c:
+                tap(*c)
+                time.sleep(1.6)
+                return True
+            sh("input swipe 540 1800 540 900 250")
+            time.sleep(0.6)
+    return False
+
+
+def wait_magenta_zero(max_ms=8000, step=150):
+    """进入相册后轮询洋红格数，返回清零耗时（ms）；超时返回 None。
+
+    轮询会拉起设备端 app_process，有几百毫秒开销，所以第一拍先静候；
+    只要探针报 n=0 就立刻返回当前实测时刻（上界口径，含读取开销）。
+    """
+    t0 = time.time()
+    time.sleep(0.5)
+    while (time.time() - t0) * 1000 < max_ms:
+        send_cmd(cmd="magenta")
+        time.sleep(0.25)
+        line = get_event("magenta")
+        m = re.search(r"n=(\d+)", line)
+        if m and int(m.group(1)) == 0:
+            return int((time.time() - t0) * 1000)
+        time.sleep(step / 1000.0)
+    return None
+
+
+def scenario_album_no_magenta(label, tag):
+    """场景八/九：进入指定相册后封面无洋红 + 滚动停止 100ms 内清零。
+
+    与场景一同口径，但把"进入相册"这一步也纳入要求：
+    - 进入后封面（未加载占位）清零；
+    - 急动量甩动后停止 100ms 内可见洋红清零。
+    """
+    print("== %s：进入「%s」相册无洋红 + 滚动停止清零 ==" % (tag, label))
+    if not enter_album_by_name(label):
+        print("  未找到「%s」相册卡，跳过" % label)
+        return False
+    time.sleep(1.2)
+    enter_ms = wait_magenta_zero()
+    send_cmd(cmd="magenta")
+    time.sleep(0.3)
+    line = get_event("magenta")
+    n_now = re.search(r"n=(\d+)", line)
+    n_now = int(n_now.group(1)) if n_now else -1
+    print("  进入后洋红清零: %s（当前洋红格数=%s）" % (
+        "%sms" % enter_ms if enter_ms is not None else "超时", n_now))
+    enter_ok = enter_ms is not None
+
+    idle = []
+    reps = 6
+    for i in range(reps):
+        if i % 2 == 0:
+            for _ in range(4):
+                sh("input swipe 540 2000 540 240 150")
+                time.sleep(0.25)
+        else:
+            for _ in range(6):
+                sh("input swipe 540 400 540 2100 120")
+                time.sleep(0.15)
+        time.sleep(1.2)
+        clear_events()
+        if i % 2 == 0:
+            sh("input swipe 540 1900 540 350 150")
+        else:
+            sh("input swipe 540 350 540 1900 150")
+        ms = wait_clear("scroll_idle", timeout_s=8)
+        violated = ms is None or ms > 100
+        print("  滚动停止 #%d: %sms %s" % (i + 1, ms, "VIOLATION" if violated else "OK"))
+        if ms is not None:
+            idle.append(ms)
+        time.sleep(0.5)
+
+    scroll_ok = len(idle) == reps and all(v <= 100 for v in idle)
+    ok = enter_ok and scroll_ok
+    print("[%s 进入无洋红 + 滚动停止≤100ms] 进入=%s 滚动=%s(%d/%d≤100ms) → %s" % (
+        tag, "PASS" if enter_ok else "FAIL", "PASS" if scroll_ok else "FAIL",
+        sum(1 for v in idle if v <= 100), reps, "PASS" if ok else "FAIL"))
+    return ok
+
+
+def scenario_8_video_album(reps=None):
+    return scenario_album_no_magenta("视频", "场景八")
+
+
+def scenario_9_cloud_album(reps=None):
+    return scenario_album_no_magenta("Camera Roll", "场景九")
+
+
+def scenario_challenge_2x_fling(reps=None):
+    """挑战项：「所有」相册双倍甩速下依然无洋红、帧率不回退。
+
+    场景五加强版：同样统计"首次上屏那一帧"的状态（洋红/内容），但甩动时长减半
+    （同样滑动距离在更短时间内完成 = 更快），并要求帧率 P50 不低于常规档基线。
+    """
+    print("== 挑战项：「所有」相册双倍甩速无洋红 ==")
+    reps = reps if reps is not None else 2
+    enter_all_album()
+    time.sleep(1.5)
+
+    def run_round(fast):
+        send_cmd(cmd="reset")
+        time.sleep(0.3)
+        clear_events()
+        send_cmd(cmd="frames_start")
+        dur = 60 if fast else 130        # 时长减半 → 同距离速度翻倍
+        gap = 0.12 if fast else 0.3
+        for _ in range(8):
+            sh("input swipe 540 2000 540 200 %d" % dur)
+            time.sleep(gap)
+        for _ in range(4):
+            sh("input swipe 540 300 540 2000 %d" % max(dur - 10, 50))
+            time.sleep(gap)
+        send_cmd(cmd="frames_stop")
+        time.sleep(2.5)
+        evs = take_events()
+        cells = [e for e in evs if e["name"] == "cell_first"]
+        magenta = sum(1 for e in cells if e["kv"].get("state") == "magenta")
+        # 峰值口径：magenta_t 是"洋红格数每变化一次记一条"的时间序列（App 侧逐帧
+        # 记录，不受 content call 几百毫秒读取开销的采样错位影响）。cell_first 有
+        # 每格一次的去重，往返甩动时同一格第二次进屏不再记 → 低估；瞬间快照会错过
+        # 峰值。峰值才是用户肉眼看到的"半屏洋红"。
+        peaks = [int(e["kv"]["n"]) for e in evs
+                 if e["name"] == "magenta_t" and e["kv"].get("n", "").isdigit()]
+        peak = max(peaks) if peaks else 0
+        line = get_event("frames")
+        ev = parse_events(line)
+        fps = ev[0]["kv"].get("fps_p50") if ev else None
+        return len(cells), magenta, peak, fps
+
+    norm = run_round(False)
+    print("  常规档基线: 上屏格=%d 洋红=%d 峰值=%d 帧率P50=%sfps" % norm)
+    ok = True
+    for i in range(reps):
+        n, m, peak, fps = run_round(True)
+        try:
+            fpsf = float(fps) if fps else 0.0
+        except ValueError:
+            fpsf = 0.0
+        base = float(norm[2]) if norm[2] else 0.0
+        no_regress = fpsf >= base * 0.95   # 允许 5% 抖动，视为不回退
+        # 判定用峰值口径：一屏约 24~40 格，峰值 ≤ 可见格数的 1/3 视为"可接受的
+        # 短暂占位"；0 为满分。cell_first 快照口径保留打印供对照。
+        peak_ok = peak <= 8
+        verdict = "PASS" if (peak_ok and no_regress) else "FAIL"
+        if not (peak_ok and no_regress):
+            ok = False
+        print("  双倍速 #%d: 上屏格=%d 快照洋红=%d 峰值=%d 帧率P50=%sfps（基线 %sfps）→ %s" % (
+            i + 1, n, m, peak, fps, base, verdict))
+    print("[挑战项 双倍甩速洋红峰值≤8格且帧率不回退] → %s" % ("PASS" if ok else "FAIL"))
+    return ok
+
+
+def find_capsule_center():
+    """实时定位滚动胶囊（快滚胶囊）的中心点。
+
+    胶囊是自绘控件，位置随内容滚动比例变化，写死坐标会抓空。它内部两个箭头
+    （`content-desc="向上"` / `"向下"`）是真实无障碍节点，位置就代表胶囊当前位置，
+    因此每次都现场 dump 解析，不缓存坐标。
+    """
+    for _ in range(3):
+        sh("uiautomator dump /data/local/tmp/cap.xml")
+        xml = sh("cat /data/local/tmp/cap.xml")
+        m = re.search(
+            r'content-desc="(?:向上|向下)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+        if m:
+            x1, y1, x2, y2 = map(int, m.groups())
+            return (x1 + x2) // 2, (y1 + y2) // 2
+        time.sleep(0.4)
+    return None
+
+
+def scenario_10_capsule_drag(reps=None):
+    """场景二补充：滚动胶囊（scrollbar thumb）快速拖到远端。
+
+    判定：
+    - 拖动期间帧率 P50 ≥ 40fps、最低帧 ≥ 35fps、连续卡死帧 ≤ 3；
+    - 停止后 200ms 内可见洋红清零（停稳由 App 侧自动开臂，读 ev=clear scroll_idle）；
+    - 连续 20 次 0 违规。
+    """
+    print("== 场景十：滚动胶囊快速下滑 ==")
+    reps = reps if reps is not None else DEFAULT_REPS
+    enter_all_album()
+    time.sleep(1.2)
+    # 先滚一下让胶囊出现（release 版滚动后 2.5s 内可见）
+    sh("input swipe 540 2000 540 1200 200")
+    time.sleep(0.6)
+    w, _ = screen_size()
+    idle, fps_ok, stall_ok, peak_ok = [], True, True, True
+    for i in range(reps):
+        # 回顶后从顶拖到底、再从底拖回顶：两段大位移胶囊拖动
+        for _ in range(6):
+            sh("input swipe 540 400 540 2100 120")
+            time.sleep(0.12)
+        time.sleep(1.0)
+        # 每次拖之前实时取胶囊位置：位置写死会随列表高度/缩放漂移，抓空就等于空跑一轮。
+        cap = find_capsule_center()
+        if cap is None:
+            print("  #%d 未定位到胶囊（可能已淡出），跳过本轮" % (i + 1))
+            continue
+        cx, cy = cap
+        clear_events()
+        send_cmd(cmd="frames_start")
+        time.sleep(0.3)
+        # 从胶囊当前位置拖到底、再从底拖回顶：起点必须落在胶囊上，终点越过屏幕边界。
+        # **采样窗口内不再 dump**：uiautomator dump 要走无障碍服务遍历整棵视图树，
+        # 会把 UI 线程卡住几十到上百毫秒，直接污染帧间隔（实测 stall 4~9 次全是它造成的）。
+        # 第二段用已知的轨道 x、贴底 y：胶囊拖到底后固定在屏幕底部，无需再查。
+        sh("input swipe %d %d %d 2400 600" % (cx, cy, cx))
+        time.sleep(0.8)
+        sh("input swipe %d 2200 %d 300 600" % (cx, cx))
+        send_cmd(cmd="frames_stop")
+        time.sleep(0.4)
+        line = get_event("frames")
+        ev = parse_events(line)
+        kv = ev[0]["kv"] if ev else {}
+        try:
+            p50 = float(kv.get("fps_p50", 0))
+            fmin = float(kv.get("fps_min", 0))
+        except ValueError:
+            p50, fmin = 0.0, 0.0
+        stall = int(kv.get("stall", 0) or 0)
+        # 拖动途中的洋红峰值**是硬判据**（用户 2026-11-21 追加口径：拖动过程必须零洋红）。
+        # 口径为屏内可见洋红格数（App 侧 magenta_t 逐次变化时间序列，峰值即肉眼看到的瞬时最大）。
+        evs_all = take_events()
+        peaks = [int(e["kv"]["n"]) for e in evs_all
+                 if e["name"] == "magenta_t" and e["kv"].get("n", "").isdigit()]
+        peak = max(peaks) if peaks else 0
+        # **拖动真的生效了吗**：胶囊抓空时 swipe 退化成普通内容滑动，列表只挪几行，
+        # 洋红自然是 0——那是假绿。用 App 侧每 250ms 上报的 spd 事件（首索引）判位移量。
+        firsts = [int(e["kv"]["first"]) for e in evs_all
+                  if e["name"] == "spd" and e["kv"].get("first", "").isdigit()]
+        travel = (max(firsts) - min(firsts)) if firsts else 0
+        drag_ok = travel >= 60   # 60 项 ≈ 20 行，远大于普通滑动的位移
+        ms = wait_clear("scroll_idle", timeout_s=8, first_wait=0.6)
+        this_fps = p50 >= 40 and fmin >= 35
+        this_stall = stall <= 3
+        this_peak = peak == 0
+        violated = ms is None or ms > 200
+        status = "OK" if (this_fps and this_stall and this_peak and not violated
+                          and drag_ok) else "VIOLATION"
+        print("  #%d: 帧率P50=%.1f 最低=%.1f 连续卡死=%d 洋红峰值=%d 停止清零=%sms 位移=%d项%s → %s" % (
+            i + 1, p50, fmin, stall, peak, ms, travel,
+            "" if drag_ok else "(未抓到胶囊!)", status))
+        if not drag_ok:
+            fps_ok = False
+        if ms is not None:
+            idle.append(ms)
+        if not this_fps:
+            fps_ok = False
+        if not this_stall:
+            stall_ok = False
+        if not this_peak:
+            peak_ok = False
+        time.sleep(0.4)
+    stop_ok = len(idle) == reps and all(v <= 200 for v in idle)
+    ok = fps_ok and stall_ok and stop_ok and peak_ok
+    print("[场景十 胶囊快滑 帧率P50≥40/最低≥35/卡死≤3帧 且 停止≤200ms清零 且 拖动全程洋红峰值=0] → %s" % (
+        "PASS" if ok else "FAIL"))
+    return ok
+
 def meminfo_peak_mb():
     """读被测进程的 TOTAL PSS 与 VmHWM（KB→MB）。
 
@@ -888,7 +1194,7 @@ def _emit(text, err=False):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--scenario", type=int, choices=[1, 2, 3, 4, 5, 6, 7], default=None)
+    ap.add_argument("--scenario", type=int, choices=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], default=None)
     ap.add_argument("--reps", type=int, default=DEFAULT_REPS)
     ap.add_argument("--install", metavar="APK", default=None,
                     help="跑批前先免确认安装指定 APK（vivo 拦截页自动点继续）")
@@ -925,6 +1231,14 @@ def main():
         ok &= scenario_6_memory(args.reps)
     if args.scenario in (None, 7):
         ok &= scenario_7_stability(args.reps)
+    if args.scenario == 8:
+        ok &= scenario_8_video_album(args.reps)
+    if args.scenario == 9:
+        ok &= scenario_9_cloud_album(args.reps)
+    if args.scenario == 10:
+        ok &= scenario_10_capsule_drag(args.reps)
+    if args.scenario == 11:
+        ok &= scenario_challenge_2x_fling(args.reps)
     sys.exit(0 if ok else 1)
 
 

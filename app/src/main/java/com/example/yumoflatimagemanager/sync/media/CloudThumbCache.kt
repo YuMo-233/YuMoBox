@@ -7,6 +7,8 @@ import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.GraphResult
 import java.io.File
 import java.security.MessageDigest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * 云端缩略图磁盘缓存（阶段二）。
@@ -23,6 +25,19 @@ object CloudThumbCache {
     private const val TAG = "CloudThumbCache"
     private const val DIR_NAME = "cloud_thumbnails"
     private const val MAX_FILES = 500
+
+    /**
+     * 磁盘占用硬上限（字节）。
+     *
+     * 单靠文件数上限管不住体积：网格档每张几 KB、查看器大档每张数百 KB，
+     * 同样 500 个文件可以从几 MB 到上百 MB。用户要求"日常使用云缓存不超过 100MB"，
+     * 因此按字节收紧；两者同时生效，无论哪个先触发都裁到限内。
+     */
+    private const val MAX_BYTES = 100L * 1024 * 1024
+
+    /** 写入计数：每 [TRIM_EVERY] 次落盘后顺手裁一次，避免只在清单刷新时才收敛体积。 */
+    private val writesSinceTrim = java.util.concurrent.atomic.AtomicInteger(0)
+    private const val TRIM_EVERY = 24
 
     /** 网格/封面用固定裁切尺寸；文档实测 `c300x300_crop` 可用（CloudSyncProbeActivity）。 */
     const val SIZE_GRID = "c300x300_crop"
@@ -54,7 +69,13 @@ object CloudThumbCache {
         val sink = file(ctx, remoteId, eTag, size)
         return when (val r = GraphClientManager.downloadThumbnail(token, remoteId, size, sink)) {
             is GraphResult.Ok -> {
-                sink.takeIf { it.exists() && it.length() > 0 }
+                // 落盘成功才计数：失败不占体积，没必要触发裁剪。
+                val ok = sink.takeIf { it.exists() && it.length() > 0 }
+                if (ok != null && writesSinceTrim.incrementAndGet() >= TRIM_EVERY) {
+                    writesSinceTrim.set(0)
+                    withContext(Dispatchers.IO) { trim(ctx) }
+                }
+                ok
             }
             is GraphResult.Err -> {
                 Log.w(TAG, "缩略图获取失败 $remoteId: ${r.code} ${r.message}")
@@ -63,15 +84,25 @@ object CloudThumbCache {
         }
     }
 
-    /** 按数量裁剪最旧的文件（简易 LRU：按修改时间升序删至上限内）。 */
+    /**
+     * 裁剪最旧的文件（简易 LRU：按修改时间升序删）。
+     *
+     * 双上限同时执行：文件数 ≤ [MAX_FILES] **且** 总字节 ≤ [MAX_BYTES]。
+     * 先按数量裁，再按体积继续删最旧的，直到两条都满足。
+     */
     fun trim(ctx: Context) {
         try {
             val dir = File(ctx.cacheDir, DIR_NAME)
             val files = dir.listFiles()?.filter { it.isFile } ?: return
-            if (files.size <= MAX_FILES) return
-            files.sortedBy { it.lastModified() }
-                .take(files.size - MAX_FILES)
-                .forEach { it.delete() }
+            if (files.isEmpty()) return
+            val ordered = files.sortedBy { it.lastModified() }   // 最旧在前
+            var drop = (files.size - MAX_FILES).coerceAtLeast(0)
+            var bytes = ordered.drop(drop).sumOf { it.length() }
+            while (bytes > MAX_BYTES && drop < ordered.size) {
+                bytes -= ordered[drop].length()
+                drop++
+            }
+            ordered.take(drop).forEach { it.delete() }
         } catch (e: Exception) {
             Log.w(TAG, "裁剪缩略图缓存失败: ${e.message}")
         }
