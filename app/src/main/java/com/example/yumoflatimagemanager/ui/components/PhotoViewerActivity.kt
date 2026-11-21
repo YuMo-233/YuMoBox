@@ -277,6 +277,9 @@ class PhotoViewerActivity : AppCompatActivity() {
         // 仅 debug 包：模拟器上没法做双指捏合，用两个按钮代替（见 setupDebugZoomControls）
         setupDebugZoomControls()
 
+        if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+            com.example.yumoflatimagemanager.ui.performance.ChromaProbe.onViewerStage("create")
+        }
         @Suppress("UNCHECKED_CAST")
         (savedInstanceState?.getSerializable("playback_positions") as? HashMap<String, Long>)?.let {
             playbackPositions.putAll(it)
@@ -1415,6 +1418,9 @@ class PhotoViewerActivity : AppCompatActivity() {
             val uri = imageUris[adapterPosition]
             when (holder) {
                 is PhotoViewHolder -> {
+                    if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+                        com.example.yumoflatimagemanager.ui.performance.ChromaProbe.onViewerStage("bind")
+                    }
                     holder.bindStartUptimeMs = android.os.SystemClock.uptimeMillis()
                     setupPhotoView(holder.photoView)
                     holder.setCurrentUri(uri)
@@ -1762,7 +1768,15 @@ class PhotoViewerActivity : AppCompatActivity() {
             val metrics = resources.displayMetrics
             val viewWidth = photoView.width.takeIf { it > 0 } ?: metrics.widthPixels
             val viewHeight = photoView.height.takeIf { it > 0 } ?: metrics.heightPixels
-            ViewerDecodeQueue.submit(holder.decodeToken, onResult = { probe: ViewerProbe? ->
+            // 首帧占位探测的优先级：**用户正盯着看的那一页**走交互优先通道，
+            // ViewPager2 预绑的相邻页走普通通道。原来是三页一起挤 2 线程的普通池，
+            // 当前页的缩略图探测排在自己邻页后面，直接吃掉几十毫秒首帧预算。
+            // 只改调度优先级，不减少任何探测内容，邻页照样预热（只是稍慢）。
+            val isCurrentPage = imageUris.getOrNull(viewPager.currentItem) == uri
+            ViewerDecodeQueue.submit(holder.decodeToken, interactive = isCurrentPage, onResult = { probe: ViewerProbe? ->
+                if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+                    com.example.yumoflatimagemanager.ui.performance.ChromaProbe.onViewerStage("probe_done")
+                }
                 if (probe == null) return@submit
                 val imageInfo = ImageInfo(probe.width, probe.height, probe.mimeType)
 

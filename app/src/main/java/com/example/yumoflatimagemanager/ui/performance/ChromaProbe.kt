@@ -87,6 +87,8 @@ object ChromaProbe {
     private var lastResumeTag = "cold_start"
 
     private var viewerT0Ms = 0L
+    /** 本次大图会话是否已记过清晰图上屏（一次打开只记第一次）。 */
+    private var viewerSharpDone = false
 
     /**
      * 事件回传缓冲（**不依赖 logcat**）。
@@ -288,6 +290,7 @@ object ChromaProbe {
     fun onViewerStart() {
         viewerWasOpened = true
         viewerT0Ms = now()
+        viewerSharpDone = false
         log("ev=viewer_open t0=$viewerT0Ms")
     }
 
@@ -301,9 +304,23 @@ object ChromaProbe {
         log("ev=red_gone ms=${now() - viewerT0Ms} path=$path")
     }
 
+    /**
+     * 大图页分段耗时（相对 viewerT0），用于定位"点击→首帧"的时间花在哪一段。
+     * 只在 CHROMA 变体调用，正式包零开销。
+     */
+    fun onViewerStage(stage: String) {
+        if (viewerT0Ms <= 0L) return
+        log("ev=viewer_stage stage=$stage ms=${now() - viewerT0Ms}")
+    }
+
     /** 大图页清晰图完全显示。 */
     fun onViewerSharp(path: String) {
         if (viewerT0Ms <= 0L) return
+        // ViewPager2 会预绑相邻页、preview 之后再上 highres——每次打开只认
+        // 第一次"清晰图上屏"，晚到的升级/邻页回调不再覆盖事件（否则宿主
+        // get:viewer_sharp 会取到被覆盖后的大值，P90 被离群值顶爆）。
+        if (viewerSharpDone) return
+        viewerSharpDone = true
         log("ev=viewer_sharp ms=${now() - viewerT0Ms} path=$path")
     }
 

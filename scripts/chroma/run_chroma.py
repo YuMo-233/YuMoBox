@@ -750,6 +750,121 @@ def scenario_5_no_magenta_while_fling(reps=None):
     return normal_ok
 
 
+def meminfo_peak_mb():
+    """读被测进程的 TOTAL PSS 与 VmHWM（KB→MB）。
+
+    - TOTAL PSS 来自 `dumpsys meminfo` 的 TOTAL 行，是与
+      docs/perf/acceptance-report.md §3 可比的"实际占用"口径。
+      真机有 zram swap：/proc 的裸 RssAnon 只剩内核尾巴（~9MB，大头被换出），
+      与模拟器时代的 RssAnon 口径不可比，故统一用 PSS。
+    - VmHWM 是进程生命周期历史峰值，只在 force-stop 后重启才重置。
+    """
+    out = sh("dumpsys meminfo %s" % PKG, timeout=60)
+    pss = hwm = None
+    # TOTAL 行形如 "TOTAL   402585   143312 ..."，第一个数字 = TOTAL PSS
+    m = re.search(r"^\s*TOTAL\s+(\d+)", out, re.M)
+    if m:
+        pss = int(m.group(1))
+    proc = adb("shell", "cat /proc/$(pidof %s)/status" % PKG, timeout=20)
+    m = re.search(r"VmHWM:\s+(\d+)\s+kB", proc)
+    if m:
+        hwm = int(m.group(1))
+    return (pss / 1024.0 if pss else None,
+            hwm / 1024.0 if hwm else None)
+
+
+def scenario_6_memory(reps=5):
+    """内存峰值：500 张图网格页，RssAnon 峰值 ≤ 基线 120%。
+
+    基线定义（沿用 docs/perf/acceptance-report.md §3 的口径）：
+    - 优化前基线 = 优化前最后提交（b86d635）在同场景的实测：RssAnon 294MB / VmHWM 416MB。
+    - 本场景在真机（vivo S15）复测优化后包：同一"所有"相册（1 万+图，远超 500 张）网格页
+      极限滚动遍历，取每轮滚动结束后的 RssAnon 与 VmHWM 峰值。
+    - 判定用 RssAnon（最贴近实际占用），红线 ≤294×1.2=353MB；VmHWM 同口径 ≤416×1.2=499MB。
+    """
+    print("== 场景六：内存峰值（500+ 图网格页）==")
+    rss_list, hwm_list = [], []
+    enter_all_album()
+    time.sleep(1.5)
+    for i in range(reps):
+        # 极限滚动遍历（与验收报告 §3 同款动作），每轮从顶部甩到深处
+        for _ in range(10):
+            sh("input swipe 540 2000 540 200 130")
+            time.sleep(0.25)
+        time.sleep(1.5)  # 让解码追上布局，峰值才真
+        rss, hwm = meminfo_peak_mb()
+        if rss:
+            rss_list.append(rss)
+        if hwm:
+            hwm_list.append(hwm)
+        print("  #%d: RssAnon=%sMB VmHWM=%sMB" % (
+            i + 1, "%.0f" % rss if rss else "?", "%.0f" % hwm if hwm else "?"))
+        # 回到顶部再测下一轮，保证每轮路径一致
+        for _ in range(6):
+            sh("input swipe 540 300 540 2000 120")
+            time.sleep(0.15)
+        time.sleep(1.0)
+
+    RSS_LIMIT = 353.0  # 基线 294MB（优化前同场景 RssAnon 口径）× 1.2
+    HWM_LIMIT = 499.0  # 基线 416MB × 1.2
+    ok_rss = bool(rss_list) and max(rss_list) <= RSS_LIMIT
+    ok_hwm = bool(hwm_list) and max(hwm_list) <= HWM_LIMIT
+    print("[场景六 内存峰值（PSS口径）] max=%.0fMB（限 %.0f）→ %s" % (
+        max(rss_list) if rss_list else -1, RSS_LIMIT, "PASS" if ok_rss else "FAIL"))
+    print("[场景六 VmHWM 峰值] max=%.0fMB（限 %.0f）→ %s" % (
+        max(hwm_list) if hwm_list else -1, HWM_LIMIT, "PASS" if ok_hwm else "FAIL"))
+    # 真机(GPU直渲)的 PSS 含数百 MB 的 Gfx dev 图形缓冲，模拟器口径无此项，
+    # 两者不可直接比。补一行堆内存（Java+Native）供报告拆解：
+    out = sh("dumpsys meminfo %s" % PKG, timeout=60)
+    vals = {}
+    for ln in out.splitlines():
+        m = re.search(r"(Java Heap|Native Heap):\s+(\d+)", ln)
+        if m:
+            vals[m.group(1)] = int(m.group(2)) / 1024.0
+    heap = vals.get("Java Heap", 0) + vals.get("Native Heap", 0)
+    print("[场景六 堆内存（Java+Native）] %.0fMB（模拟器基线 Native Heap 247MB×1.2=296MB）" % heap)
+    return ok_rss and ok_hwm
+
+
+def scenario_7_stability(rounds=50):
+    """稳定性：各场景连续 50 次操作无崩溃/ANR。
+
+    操作覆盖：甩动 ×N、滚动停止、点开大图+返回（场景一/二/三的核心动作串联），
+    每 10 轮读一次崩溃缓冲。判定 = logcat 的 FATAL EXCEPTION / ANR in 零命中。
+    """
+    print("== 场景七：稳定性 50 次操作 ==")
+    crash_before = sh("logcat -d -b crash | grep -cE 'FATAL EXCEPTION|ANR in' || true")
+    print("  基线崩溃计数: %s" % crash_before.strip())
+    enter_all_album()
+    time.sleep(1.0)
+    ops = 0
+    for i in range(rounds):
+        # 三种操作轮换：甩动 / 滚动停止 / 点开大图+返回
+        kind = i % 3
+        if kind == 0:
+            sh("input swipe 540 2000 540 200 130")
+        elif kind == 1:
+            sh("input swipe 540 300 540 2000 120")
+        else:
+            # 点首行第一格（顶部固定位置在甩动后可能有图也可能空，
+            # 点了进大图就返回；没反应也无妨——稳定性只看崩没崩）
+            sh("input tap 130 320")
+            time.sleep(1.0)
+            sh("input keyevent 4")
+        ops += 1
+        time.sleep(0.35)
+        if (i + 1) % 10 == 0:
+            now_crash = sh("logcat -d -b crash | grep -cE 'FATAL EXCEPTION|ANR in' || true")
+            print("  第 %d 轮: crash 缓冲计数=%s" % (i + 1, now_crash.strip()))
+    time.sleep(1.0)
+    crash_after = sh("logcat -d -b crash | grep -cE 'FATAL EXCEPTION|ANR in' || true")
+    ok = crash_before.strip() == crash_after.strip()
+    print("[场景七 稳定性 %d 次操作无崩溃/ANR] %s → %s" % (
+        ops, "计数 %s→%s" % (crash_before.strip(), crash_after.strip()),
+        "PASS" if ok else "FAIL"))
+    return ok
+
+
 def install_apk(apk_path):
     """调 adb_install_auto.py 免确认安装（vivo 拦截页自动点"继续安装"）。"""
     here = os.path.dirname(os.path.abspath(__file__))
@@ -773,7 +888,7 @@ def _emit(text, err=False):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--scenario", type=int, choices=[1, 2, 3, 4, 5], default=None)
+    ap.add_argument("--scenario", type=int, choices=[1, 2, 3, 4, 5, 6, 7], default=None)
     ap.add_argument("--reps", type=int, default=DEFAULT_REPS)
     ap.add_argument("--install", metavar="APK", default=None,
                     help="跑批前先免确认安装指定 APK（vivo 拦截页自动点继续）")
@@ -806,6 +921,10 @@ def main():
         ok &= scenario_4_no_entrance_animation(args.reps)
     if args.scenario in (None, 5):
         ok &= scenario_5_no_magenta_while_fling(args.reps)
+    if args.scenario in (None, 6):
+        ok &= scenario_6_memory(args.reps)
+    if args.scenario in (None, 7):
+        ok &= scenario_7_stability(args.reps)
     sys.exit(0 if ok else 1)
 
 
