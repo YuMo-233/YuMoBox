@@ -26,6 +26,7 @@ import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.ui.components.SimplifiedImageCard
 import com.example.yumoflatimagemanager.ui.components.gridReleaseStaggerMs
 import com.example.yumoflatimagemanager.ui.components.preloadLowResThumbnail
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import com.example.yumoflatimagemanager.ui.selection.*
 import com.example.yumoflatimagemanager.ui.selection.detectSlideSelection
@@ -125,6 +126,14 @@ fun AlbumDetailGrid(
         spanCount = gridColumnCount,
         modeState = externalScrollModeState
     )
+
+    if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+        // 色度验收：注册详情网格（后注册者覆盖，探针始终跟随前台页面）。
+        com.example.yumoflatimagemanager.ui.performance.ChromaProbe.registerGrid(
+            lazyGridState,
+            gridColumnCount,
+        )
+    }
 
     // 【已移除方向预取器】曾在滚动时按方向 enqueue 预取进内存缓存，但 Coil 2.5 的 enqueue 没有请求
     // 优先级：每滚一次发 24 个、快滑数千个，占满解码线程池把可见格子自己的加载饿死 → 永久占位。
@@ -700,29 +709,45 @@ private fun AlbumGridLowResPreloader(
 ) {
     // 与格子加载用同一目标尺寸，保证同步缓存 key 一致（key = "$model|$targetSize"）
     val targetSize = remember(columnCount) { SimpleImageEngine.getGridImageSize(columnCount) }
-    // 引导索引 = 可视区首/末位置的组合，任一变化都触发重新评估预取窗口
-    val visibleRange by remember(gridState) {
-        derivedStateOf {
-            val info = gridState.layoutInfo.visibleItemsInfo
-            if (info.isEmpty()) null else (info.first().index to info.last().index)
-        }
-    }
 
-    LaunchedEffect(visibleRange, images, targetSize) {
-        val range = visibleRange ?: return@LaunchedEffect
-        val (firstIndex, lastIndex) = range
-        // 前后各扩 1 屏（约 2 行）；可视区自身由格子加载，不重复预取
-        val margin = columnCount * 2
-        val start = (firstIndex - margin).coerceAtLeast(0)
-        val end = (lastIndex + margin + 1).coerceAtMost(images.size)
-        if (start >= end) return@LaunchedEffect
+    // **长期驻留的预取循环**（而非"窗口一变就重启"）。
+    //
+    // 旧实现把 `visibleRange` 当 LaunchedEffect 的 key：甩动时可视区每帧都在变，
+    // effect 每帧都被取消重启，循环一次都跑不完 —— 预取等于没有，甩动中新格子
+    // 只能画占位色。改成单条常驻协程逐帧采样可视区，按**滚动方向**把窗口放在
+    // 前方（相邻粗层准备），顺序读取，天然不会堆积。
+    LaunchedEffect(gridState, images, targetSize) {
         withContext(Dispatchers.IO) {
-            for (idx in start until end) {
-                if (!isActive) return@withContext
-                if (idx in firstIndex..lastIndex) continue // 可视区交给格子自己
-                val image = images.getOrNull(idx) ?: continue
-                if (image.isVideo) continue // 视频缩略图解码较重，交给格子
-                preloadLowResThumbnail(context, image.uri, targetSize)
+            var prevFirst = -1
+            while (currentCoroutineContext().isActive) {
+                val info = gridState.layoutInfo.visibleItemsInfo
+                if (info.isNotEmpty()) {
+                    val first = info.first().index
+                    val last = info.last().index
+                    // 方向：首索引变大 = 向下滚。首次采样（-1）按向下处理。
+                    val down = prevFirst < 0 || first >= prevFirst
+                    prevFirst = first
+                    // 前方 2 屏（约 4 行），后方 1 屏：前方多留是因为甩动时窗口主要在往
+                    // 前滚；后方留一屏保证"回摇"也不闪。可视区自身交给格子。
+                    val aheadRows = 4
+                    val behindRows = 2
+                    val aheadStart = if (down) last + 1 else first - columnCount * aheadRows
+                    val aheadEnd = if (down) last + columnCount * aheadRows else first - 1
+                    val behindStart = if (down) first - columnCount * behindRows else last + 1
+                    val behindEnd = if (down) first - 1 else last + columnCount * behindRows
+                    for ((s, e) in listOf(aheadStart to aheadEnd, behindStart to behindEnd)) {
+                        for (idx in s..e) {
+                            if (!currentCoroutineContext().isActive) return@withContext
+                            if (idx in first..last) continue // 可视区交给格子自己
+                            val image = images.getOrNull(idx) ?: continue
+                            if (image.isVideo) continue // 视频缩略图解码较重，交给格子
+                            preloadLowResThumbnail(context, image.uri, targetSize)
+                        }
+                    }
+                }
+                // 16ms ≈ 一帧：甩动时能在每帧移动后立刻把窗口推到新位置。
+                // 静止时该循环只读 layoutInfo + 查缓存，命中即返回，开销可忽略。
+                delay(16)
             }
         }
     }

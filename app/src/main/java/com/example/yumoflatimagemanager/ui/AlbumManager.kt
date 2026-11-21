@@ -141,6 +141,18 @@ class AlbumManagerImpl : AlbumManager {
     }
 
     override fun setAlbumsData(main: List<Album>, custom: List<Album>, merged: List<Album>) {
+        // 内容未变则跳过：媒体观察者会在启动后兜底触发一次 loadAlbumData，
+        // 重扫结果与首帧一致（无新增/删除/改名），再写一遍只是让 LazyGrid 空转一轮。
+        // 用 Album.equals（data class）逐项比较——重扫每次都是新列表对象，引用相等没用。
+        val unchanged = mainAlbums == main && customAlbums == custom && mergedAlbums == merged
+        // 场景四观测（仅 chroma）：每次**调用**打点并标 same=（打点先于跳过，测量不误报）。
+        if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+            com.example.yumoflatimagemanager.ui.performance.ChromaProbe.onAlbumsUiWrite(
+                main = main, custom = custom, merged = merged, unchanged = unchanged,
+                tag = com.example.yumoflatimagemanager.ui.performance.ChromaProbe.currentEnterTag
+            )
+        }
+        if (unchanged) return
         mainAlbums = main
         customAlbums = custom
         mergedAlbums = merged

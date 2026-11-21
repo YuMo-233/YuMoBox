@@ -96,8 +96,12 @@ class MediaActionsImpl(
      */
     override fun refreshOnResumeIfLoaded() {
         if (!media.isInitialized()) {
-            // 首次（还没扫过）→ 必须全量
-            refreshMedia()
+            // 冷启动早期：媒体还没初始化。**什么都不做，让启动编排负责**——它会把
+            // 媒体初始化 + 相册数据合并（含云缓存）后**只写一次 UI**。
+            // 曾经这里立刻 refreshMedia() 全量扫库并写 UI，于是冷启动首屏被写两遍：
+            // 先是没有云卡的本地列表，再是补上云卡的最终列表，卡片因此"先少几张、
+            // 再插入、其余整体下移"（场景四：开屏消失后相册元素仍在移动）。
+            // 启动编排完成后 isInitialized() 即为 true，后续 resume 走下面的轻量路径。
             return
         }
         scope.launch {

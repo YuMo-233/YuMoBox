@@ -139,6 +139,9 @@ class PhotoViewerActivity : AppCompatActivity() {
 
     private data class SourceMeta(val uri: Uri, val width: Int, val height: Int)
 
+    /** 色度验收：整页红色底是否还挂着（仅 chroma 变体读写，其余变体恒为 false）。 */
+    private var chromaRedArmed = false
+
     /** 后台探测到的一张图的全部信息（尺寸/占位位图/写盘时间）。 */
     private class ViewerProbe(
         val width: Int,
@@ -235,6 +238,11 @@ class PhotoViewerActivity : AppCompatActivity() {
             val intent = Intent(activity, PhotoViewerActivity::class.java)
             intent.putExtra(EXTRA_CURRENT_POSITION, position)
             intent.putExtra(EXTRA_PENDING_TOKEN, token)
+            if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+                // 色度验收：t0 记在这里而不是 onCreate——start() 是点击的最近收口点，
+                // onCreate 还要等活动调度，会少算几毫秒且口径不稳。
+                com.example.yumoflatimagemanager.ui.performance.ChromaProbe.onViewerStart()
+            }
             activity.startActivity(intent)
         }
 
@@ -257,6 +265,15 @@ class PhotoViewerActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_photo_viewer)
+        if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+            // 色度验收：整页背景先刷成纯红，任何一帧内容上屏时再换回正常底色。
+            // 红→正常色的时刻就是"点击到第一帧有效内容"的观感时间，可被探针精确记录。
+            // 只改内存里的 View 背景，不触碰文件。
+            chromaRedArmed = true
+            findViewById<View>(android.R.id.content).setBackgroundColor(
+                com.example.yumoflatimagemanager.ui.performance.ChromaProbe.CHROMA_RED
+            )
+        }
         // 仅 debug 包：模拟器上没法做双指捏合，用两个按钮代替（见 setupDebugZoomControls）
         setupDebugZoomControls()
 
@@ -1908,6 +1925,14 @@ class PhotoViewerActivity : AppCompatActivity() {
             withViewportPreserved(photoView) {
                 photoView.setImageDrawable(placeholder)
             }
+            if (this@PhotoViewerActivity.chromaRedArmed) {
+                // 模糊占位也算"有效内容"：红色背景到此撤掉（色度验收口径：模糊/低清/清晰都算非红）。
+                this@PhotoViewerActivity.chromaRedArmed = false
+                this@PhotoViewerActivity.findViewById<View>(android.R.id.content)
+                    .setBackgroundColor(android.graphics.Color.BLACK)
+                com.example.yumoflatimagemanager.ui.performance.ChromaProbe
+                    .onViewerFirstContent("placeholder")
+            }
         }
         
         /**
@@ -1965,6 +1990,10 @@ class PhotoViewerActivity : AppCompatActivity() {
                         // 预览图已上屏 = 用户已经看到内容，进度层即刻淡出；后续高清替换是静默的。
                         com.example.yumoflatimagemanager.feature.viewer.ViewerProgressOverlay
                             .fadeOut(holder.progressView)
+                        if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+                            com.example.yumoflatimagemanager.ui.performance.ChromaProbe
+                                .onViewerSharp("preview")
+                        }
                         if (holder.bindStartUptimeMs > 0L) {
                             com.example.yumoflatimagemanager.ui.performance.PerfCellLog.log {
                                 "detail_first_frame_ms=${android.os.SystemClock.uptimeMillis() - holder.bindStartUptimeMs} path=preview"
@@ -2014,6 +2043,10 @@ class PhotoViewerActivity : AppCompatActivity() {
                     if (highResBitmap != null) {
                         // 清晰图已上屏，进度层 200ms 淡出
                         ViewerProgressOverlay.fadeOut(holder.progressView)
+                        if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+                            com.example.yumoflatimagemanager.ui.performance.ChromaProbe
+                                .onViewerSharp("highres")
+                        }
                     }
                     val loadTime = System.currentTimeMillis() - startTime
                     val memoryUsage = getMemoryUsage()
@@ -2166,6 +2199,10 @@ class PhotoViewerActivity : AppCompatActivity() {
                         // 标准图一条路到底：上屏即完成，进度层淡出
                         com.example.yumoflatimagemanager.feature.viewer.ViewerProgressOverlay
                             .fadeOut(progressView)
+                        if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+                            com.example.yumoflatimagemanager.ui.performance.ChromaProbe
+                                .onViewerSharp("standard")
+                        }
                         if (bindStartUptimeMs > 0L) {
                             com.example.yumoflatimagemanager.ui.performance.PerfCellLog.log {
                                 "detail_first_frame_ms=${android.os.SystemClock.uptimeMillis() - bindStartUptimeMs} path=standard"
@@ -2743,6 +2780,14 @@ class PhotoViewerActivity : AppCompatActivity() {
 
     private fun setPhotoViewBitmap(photoView: PhotoView, bitmap: Bitmap?) {
         if (bitmap == null) return
+        if (chromaRedArmed) {
+            // 第一帧有效内容即将上屏：撤掉整页红色，恢复正常底色并记录"红消失"时刻。
+            chromaRedArmed = false
+            findViewById<View>(android.R.id.content)
+                .setBackgroundColor(android.graphics.Color.BLACK)
+            com.example.yumoflatimagemanager.ui.performance.ChromaProbe
+                .onViewerFirstContent("standard")
+        }
         val pixelArt = isPixelArt(minOf(bitmap.width, bitmap.height))
 
         // 已经是我们的 drawable：原地换位图，绝不碰 ImageView。

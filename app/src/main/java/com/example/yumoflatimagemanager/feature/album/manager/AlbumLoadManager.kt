@@ -182,9 +182,21 @@ class AlbumLoadManager(
         sortAlbumsPure(albums, sortConfig)
 
     /**
-     * 加载相册数据
+     * 加载相册数据。
+     *
+     * @param cloudAlbums 启动首帧专用：启动流程已把云缓存解析成 (云相册, 云图映射) 备着，
+     * 这里在写 UI 之前**一次性并入** [mediaContentManager]，使首帧即最终布局。
+     * 启动以外的调用一律传 null（默认），走既有路径——那时云数据由
+     * MediaCloudRepository 刷新后经 setCloudContent 自行并入。
      */
-    fun loadAlbumData() {
+    fun loadAlbumData(
+        cloudAlbums: Pair<List<Album>, Map<String, List<ImageItem>>>? = null
+    ) {
+        // 启动首帧：把云缓存数据并入（等效于一次 setCloudContent），但赶在写 UI 之前，
+        // 与本地数据合并成同一份最终列表——只组合一次，卡片不会"先少几张再补齐"。
+        if (cloudAlbums != null) {
+            mediaContentManager.setCloudContent(cloudAlbums.first, cloudAlbums.second)
+        }
         // 先加载私密相册内容
         val privateIds = SecureModeManager.getPrivateAlbumIds(context)
         if (privateIds.isNotEmpty()) {

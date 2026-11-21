@@ -95,6 +95,14 @@ fun AlbumGridScreen(
         modeState = scrollModeState
     )
 
+    if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+        // 色度验收：注册相册详情网格（后注册者覆盖，与前台页面一致）。
+        com.example.yumoflatimagemanager.ui.performance.ChromaProbe.registerGrid(
+            lazyGridState,
+            gridColumnCount.coerceAtLeast(1),
+        )
+    }
+
     // “更多”浮层展开状态
     var moreExpanded by remember { mutableStateOf(false) }
 

@@ -36,10 +36,22 @@ fun MediaPlaceholder(
     loading: Boolean = false,
     iconSize: Dp = 20.dp
 ) {
-    val base = MaterialTheme.colorScheme.surfaceVariant
+    // 色度验收变体：未加载占位改用高饱和洋红，让"这一格还没内容"成为可程序化判定的信号。
+    // 只改运行时内存里的绘制颜色，不动任何图片文件或缓存；其余变体走原主题色，零差异。
+    val chromaMode = com.example.yumoflatimagemanager.BuildConfig.CHROMA
+    val base = if (chromaMode) {
+        androidx.compose.ui.graphics.Color(
+            com.example.yumoflatimagemanager.ui.performance.ChromaProbe.CHROMA_MAGENTA
+        )
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant
+    }
     val iconTint = MaterialTheme.colorScheme.onSurfaceVariant
 
-    val alpha = if (loading) {
+    val alpha = if (chromaMode) {
+        // 色度模式必须是不透明纯色：半透明叠在主题底上会调不出精确的判定色。
+        1f
+    } else if (loading) {
         val transition = rememberInfiniteTransition(label = "mediaPlaceholder")
         val animated by transition.animateFloat(
             initialValue = 0.30f,
@@ -54,6 +66,8 @@ fun MediaPlaceholder(
     } else {
         0.35f
     }
+    // 图标也不要在色度模式下稀释判定色
+    val iconAlpha = if (chromaMode) 0f else 0.5f
 
     Box(
         modifier = modifier
@@ -65,7 +79,7 @@ fun MediaPlaceholder(
             imageVector = Icons.Filled.Image,
             contentDescription = if (loading) "加载中" else null,
             modifier = Modifier.size(iconSize),
-            tint = iconTint.copy(alpha = 0.5f)
+            tint = iconTint.copy(alpha = iconAlpha)
         )
     }
 }

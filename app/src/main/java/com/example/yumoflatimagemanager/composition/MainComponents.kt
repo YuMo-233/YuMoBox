@@ -3,6 +3,7 @@ package com.example.yumoflatimagemanager.composition
 import androidx.lifecycle.viewModelScope
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.Album
+import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.feature.album.manager.AlbumLoadManager
 import com.example.yumoflatimagemanager.feature.album.manager.AlbumMetadataManager
 import com.example.yumoflatimagemanager.feature.filter.manager.FilterEngine
@@ -278,7 +279,8 @@ internal class MainComponents(
             override fun invalidateTagStructureCache() = tagStructureCache.invalidate()
             override suspend fun pruneStaleTagCovers() = tagCoverManager.pruneStaleTagCovers()
             override fun updateAlbumsFromCache(albums: List<Album>) = albumLoadManager.updateAlbumsFromCache(albums)
-            override fun loadAlbumData() = albumLoadManager.loadAlbumData()
+            override fun loadAlbumData(cloudAlbums: Pair<List<Album>, Map<String, List<ImageItem>>>?) =
+                albumLoadManager.loadAlbumData(cloudAlbums)
             override fun refreshCloudState() {
                 vm.refreshCloudAlbumState()
                 vm.refreshCloudPendingAttach()

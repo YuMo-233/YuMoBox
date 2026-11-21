@@ -23,6 +23,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +35,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -53,6 +55,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -156,6 +159,21 @@ private val thumbBitmapCache = object : LruCache<String, ImageBitmap>(16 * 1024 
 }
 
 /**
+ * 低清缩略图（系统 [ContentResolver.loadThumbnail]）并发许可池。
+ *
+ * 低清与清晰图解码是两条独立成本：低清跨进程取系统已生成的小图（P50 约 10~30ms，见
+ * docs/perf/image-loading.md），不占 Coil 解码线程池；清晰图是本地大图直解（P50 40~140ms）。
+ * 极速滚动（HOLD）档不再给清晰解码放行，但仍允许低清并发——把"甩动时新格子画纯占位色"
+ * 降级成"画模糊真图"（五级视觉降级管线的低清一级），观感远好于占位色。
+ *
+ * 6 路：甩动时一屏 12~20 格同时进组合，2 路会让后进队列的格子等到滚出屏幕才轮到；
+ * 低清是跨进程取图（系统缩略图服务），加并发主要压的是 binder/服务端，不是本进程 CPU，
+ * 实测 6 路下甩动帧率仍为 62.5fps（见 docs/perf/acceptance-report.md）。许可可取消，
+ * 滚走的格子直接退队，不浪费。
+ */
+private val lowResThrottle = kotlinx.coroutines.sync.Semaphore(6)
+
+/**
  * 按系统内存压力释放本文件的三张自建缓存。
  *
  * 之前这三张表只靠"满了自然淘汰"，系统内存吃紧时不交还一字节——进程内 Coil 的 25% 堆
@@ -178,6 +196,19 @@ internal fun releaseImageCachesOnTrimMemory(runningCritical: Boolean) {
 }
 
 /**
+ * 清空本文件全部自建位图缓存（四张 LRU）。仅供色度验收的"清缓存后首次加载"档使用。
+ *
+ * 与 [releaseImageCachesOnTrimMemory] 的分级释放不同：这里是**全清**，模拟用户清缓存后的冷态。
+ * 只清内存表，不删磁盘缓存——磁盘层由调用方按目录清。
+ */
+internal fun clearChromaImageCaches() {
+    decodedBitmapCache.evictAll()
+    thumbBitmapCache.evictAll()
+    stripRegionCache.evictAll()
+    sourceShortSideCache.evictAll()
+}
+
+/**
  * 预取一张低清缩略图进 [thumbBitmapCache]，供**即将滚入视口**的格子首帧直接命中。
  *
  * 与已删除的"方向预取"根本区别：这里走系统 [ContentResolver.loadThumbnail]，
@@ -190,12 +221,31 @@ internal fun preloadLowResThumbnail(context: Context, model: Any?, targetSize: I
     val key = decodedCacheKey(model, targetSize)
     if (decodedBitmapCache.get(key) != null) return // 清晰图已在，无需低清
     if (thumbBitmapCache.get(key) != null) return   // 低清已缓存
+    // 取不到的图（云图未下载、权限、坏文件）不要在预取循环里每帧重试一次：
+    // 预取器是按帧跑的，一次失败会被无限重复，白烧 binder。近期失败过就跳过。
+    val failKey = "${model}_$targetSize"
+    val now = SystemClock.uptimeMillis()
+    val lastFail = lowResFailAt[failKey]
+    if (lastFail != null && now - lastFail < LOW_RES_RETRY_BACKOFF_MS) return
     val uri = model as Uri
     val low = runCatching {
         context.contentResolver.loadThumbnail(uri, android.util.Size(targetSize!!, targetSize!!), null)
-    }.getOrNull() ?: return
-    if (!low.isRecycled) thumbBitmapCache.put(key, low.asImageBitmap())
+    }.getOrNull()
+    if (low == null || low.isRecycled) {
+        lowResFailAt.put(failKey, now)
+        return
+    }
+    thumbBitmapCache.put(key, low.asImageBitmap())
 }
+
+/**
+ * 低清取图失败的短期退避表（防预取循环每帧重试同一张必失败的图）。
+ *
+ * 容量 512 应收全部"近期失败"的图；时间窗取 30 秒：足够跨过一次甩动/一次批次，
+ * 又不会把"用户刚补好权限/云图刚下载完"的图长期拉黑。
+ */
+private const val LOW_RES_RETRY_BACKOFF_MS = 30_000L
+private val lowResFailAt = object : LruCache<String, Long>(512) {}
 
 /**
  * 把一个 model 在 [targetSize] 下的清晰图解好写进 [decodedBitmapCache]，供**组合期同步命中**。
@@ -485,6 +535,9 @@ fun PixelArtAsyncImage(
     fun logSharpArrival() {
         if (sharpLogged) return
         sharpLogged = true
+        if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+            com.example.yumoflatimagemanager.ui.performance.ChromaProbe.onCellSharp(model)
+        }
         PerfCellLog.log {
             val now = SystemClock.uptimeMillis()
             val ph = if (placeholderShownAt > 0L) now - placeholderShownAt else -1L
@@ -615,8 +668,6 @@ fun PixelArtAsyncImage(
     // 这是 ADR 0001 回退教训的反面：低清只在慢路径、且全程 IO 线程，绝不在主线程同步读盘。
     LaunchedEffect(model, targetSize, allowNewDecode) {
         if (!canLoadSystemThumbnail(model, targetSize)) return@LaunchedEffect
-        // 极速滚动档：不读系统缩略图（同样是解压+取图，会与 UI 线程抢），停稳后再补。
-        if (!allowNewDecode) return@LaunchedEffect
         if (bitmap != null) return@LaunchedEffect       // 清晰图已在（同步缓存命中）→ 无需低清
         if (placeholderBitmap != null) return@LaunchedEffect // 低清已由缓存提供（预取/回看）→ 无需再取
         delay(LOW_RES_PLACEHOLDER_DELAY_MS)
@@ -626,11 +677,17 @@ fun PixelArtAsyncImage(
         // 随组合销毁/切换 model 取消系统缩略图请求
         currentCoroutineContext()[Job]?.invokeOnCompletion { signal.cancel() }
         val low = withContext(Dispatchers.IO) {
-            runCatching {
-                context.contentResolver.loadThumbnail(
-                    uri, android.util.Size(targetSize!!, targetSize!!), signal
-                )
-            }.getOrNull()
+            // **极速滚动档（allowNewDecode=false）也取低清**：低清只是系统缩略图（极小、跨进程取图，
+            // 不占 Coil 解码池），与"清晰图解码"是两回事。此前 HOLD 档连低清都不取，甩动时新格子
+            // 只能画纯占位色；降级到低清（五级降级管线里的低清一级）比降级到空占位更符合预期，
+            // 也不会像清晰解码那样抢 UI 线程。用小配额 2 路限流，避免甩动时几十格同时取图。
+            lowResThrottle.withPermit {
+                runCatching {
+                    context.contentResolver.loadThumbnail(
+                        uri, android.util.Size(targetSize!!, targetSize!!), signal
+                    )
+                }.getOrNull()
+            }
         }
         // 只在清晰图仍未到、且 !recycled 时采用；一旦采用，清晰图将从 0 淡入（crossfade）
         if (low != null && !low.isRecycled) {
@@ -641,6 +698,25 @@ fun PixelArtAsyncImage(
                 clearAlpha = 0f
                 placeholderBitmap = lowImage
                 placeholderShownAt = SystemClock.uptimeMillis()
+            }
+        }
+    }
+
+    if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+        // 色度验收：模糊占位首次上屏即记 t_blur（同格只记第一次，状态抖动不重复计时）。
+        // 放在状态层而非 draw lambda：每帧 draw 里做查表是无谓开销。
+        LaunchedEffect(placeholderBitmap) {
+            if (placeholderBitmap != null && bitmap == null) {
+                com.example.yumoflatimagemanager.ui.performance.ChromaProbe.onCellBlurShown(model)
+            }
+        }
+    }
+
+    if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+        // 色度验收：本格离开组合时从探针表里剔除，否则滚出屏幕的洋红格会把"清零"时刻无限推迟。
+        androidx.compose.runtime.DisposableEffect(model) {
+            onDispose {
+                com.example.yumoflatimagemanager.ui.performance.ChromaProbe.onCellGone(model)
             }
         }
     }
@@ -661,7 +737,17 @@ fun PixelArtAsyncImage(
         // 加载中 / 出错：中性静态占位（不再是透明空盒 → 消除"空白"）。
         // 刻意 loading=false：一屏几十格，逐格 shimmer 动画会压主线程。
         MediaPlaceholder(modifier = modifier.fillMaxSize(), loading = false)
+        if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+            // 色度验收：这一格此刻没有内容，回传洋红态让探针能判定"未加载"。
+            com.example.yumoflatimagemanager.ui.performance.ChromaProbe
+                .onCellDraw(model, "grid", true)
+        }
         return
+    }
+    if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+        // 这一格已有内容（模糊或清晰），不再是未加载态。
+        com.example.yumoflatimagemanager.ui.performance.ChromaProbe
+            .onCellDraw(model, "grid", false)
     }
 
     // 像素画判定优先用源图真实短边；读不到源尺寸时退回解码后短边兜底
@@ -670,7 +756,17 @@ fun PixelArtAsyncImage(
         modifier = modifier
             .fillMaxSize()
             // 记录"本格真正被放置到屏幕上"的时刻（验收埋点用，见上方 placedAt 注释）。
-            .onGloballyPositioned { if (placedAt == 0L) placedAt = SystemClock.uptimeMillis() }
+                .onGloballyPositioned {
+                    if (placedAt == 0L) placedAt = SystemClock.uptimeMillis()
+                    if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+                        // 色度验收：上报本格窗口坐标，宿主脚本据此随机点选。
+                        val b = it.boundsInWindow()
+                        com.example.yumoflatimagemanager.ui.performance.ChromaProbe.onCellBounds(
+                            model,
+                            b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt(),
+                        )
+                    }
+                }
             // 裁剪到本组件边界：Crop 会把细长图放大到远超画布，不裁剪会“溢出”到相邻元素/封面上
             .clipToBounds()
             .then(

@@ -281,6 +281,10 @@ class MainActivity : ComponentActivity() {
         // 切回前台时主动隐藏输入法，避免残留焦点把键盘带回来
         WindowCompat.getInsetsController(window, window.decorView)
             .hide(WindowInsetsCompat.Type.ime())
+        if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+            // 色度验收：首次进前台=冷启动臂（起点取进程启动时刻），此后按来路分流热启动/返回首页臂。
+            com.example.yumoflatimagemanager.ui.performance.ChromaProbe.onMainResume()
+        }
     }
 
     override fun onPause() {

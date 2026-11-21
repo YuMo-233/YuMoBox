@@ -166,6 +166,27 @@ fun AlbumsScreen(
     val albumInteractive =
         albumScrollMode != com.example.yumoflatimagemanager.ui.performance.ScrollLoadMode.HOLD
 
+    if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+        // 色度验收：注册首页网格（列数取自设置），供探针做确定性滚动与洋红清零判定。
+        com.example.yumoflatimagemanager.ui.performance.ChromaProbe.registerGrid(
+            gridState,
+            viewModel.albumsGridColumnCount,
+        )
+        // 场景四：从首帧起逐帧采样可见相册卡（id + 顶部 y），判定"入场期"是否还在
+        // 陆续新增/位移。这是唯一能抓到"开屏消失后页面还在组装"的观测点——
+        // uiautomator dump 单次 2s 太慢，完全错过该窗口。
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            com.example.yumoflatimagemanager.ui.performance.ChromaProbe.beginAlbumsEnter(
+                com.example.yumoflatimagemanager.ui.performance.ChromaProbe.mainResumeTag
+            )
+            androidx.compose.runtime.snapshotFlow {
+                gridState.layoutInfo.visibleItemsInfo.map { it.key.toString() to it.offset.y }
+            }.collect {
+                com.example.yumoflatimagemanager.ui.performance.ChromaProbe.sampleAlbumsEnter(it)
+            }
+        }
+    }
+
     // "所有"相册拼图封面：与相册网格**同源**——按「所有」相册的排序设置取前 4 张，
     // 响应式更新（媒体变化经 snapshot state 重算；排序变更靠返回首页重进 composition 重算）。
     val allAlbumCoverImages = remember {

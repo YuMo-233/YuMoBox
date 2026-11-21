@@ -34,6 +34,11 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
+        // 色度验收开关：默认关闭，只有 chroma 变体（见下方 buildTypes）覆盖为 true。
+        // 定义为编译期常量而非运行时开关——Kotlin 会对 `if (BuildConfig.CHROMA)` 做死代码消除，
+        // 关闭变体的探针调用整段不进 dex；ChromaProbe 随之无引用，被 R8 收缩整体删除。
+        buildConfigField("boolean", "CHROMA", "false")
+
         // 【2026-10-18 移除 BuildConfig.BUILD_TIME】曾在此写：
         //   val buildTime = SimpleDateFormat(...).format(Date())
         //   buildConfigField("String", "BUILD_TIME", "\"$buildTime\"")
@@ -77,6 +82,27 @@ android {
         // 缺 manifestPlaceholders 会直接让清单合并因 ${appIcon} 失败。
         create("benchmark") {
             resValue("string", "app_name", "YuMoBox")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android.txt"),
+                "proguard-rules.pro"
+            )
+            signingConfig = signingConfigs.getByName("release")
+            manifestPlaceholders["appIcon"] = "@mipmap/yumo"
+            manifestPlaceholders["appRoundIcon"] = "@mipmap/yumo"
+        }
+        // 色度捕捉验收专用变体：配置与 benchmark/release 一致（收缩/签名/图标），数字代表真实发布包；
+        // 仅在此变体里启用程序化色度探针（MAGENTA 未加载标记 / RED 点击未就绪标记 / 帧与清零计时）。
+        // 探针钩子在 main 代码里由 BuildConfig.CHROMA 守卫——其余变体 CHROMA=false，Kotlin 死代码消除
+        // 让钩子整段不进 dex，ChromaProbe 无引用被 R8 收缩删类，正式包零开销。
+        create("chroma") {
+            applicationIdSuffix = ".chroma"
+            buildConfigField("boolean", "CHROMA", "true")
+            resValue("string", "app_name", "YuMoBox Chroma")
+            // 注意：不要设 isDebuggable=true。它会让 ART 走解释执行，性能指标整体劣化
+            // （实测冷启动从 ~400ms 劣化到 ~1200ms），色度验收必须测真实性能。
+            // 需要 run-as 取证时临时加，做完立刻撤。
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
