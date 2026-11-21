@@ -396,24 +396,19 @@ fun AlbumGridScreen(
                     preparePx = { step ->
                         val info = lazyGridState.layoutInfo
                         val vis = info.visibleItemsInfo
-                        if (vis.isNotEmpty() && rowH > 0f && abs(step) > 0.5f) {
-                            val firstIdx = vis.first().index
-                            val lastIdx = vis.last().index
-                            val rowDelta = (step / rowH).toInt().coerceIn(-12, 12)
-                            val rangeFrom: Int
-                            val rangeTo: Int
-                            if (rowDelta > 0) {
-                                rangeFrom = lastIdx + 1
-                                rangeTo = lastIdx + rowDelta * cols
-                            } else {
-                                rangeFrom = firstIdx + rowDelta * cols
-                                rangeTo = firstIdx - 1
-                            }
-                            if (rangeFrom <= rangeTo) {
+                        if (vis.isNotEmpty()) {
+                            val range = com.example.yumoflatimagemanager.ui.components.dragPrepareRange(
+                                step = step,
+                                rowH = rowH,
+                                firstIdx = vis.first().index,
+                                lastIdx = vis.last().index,
+                                columnCount = cols
+                            )
+                            if (range != null) {
                                 prewarmRowsBlocking(
                                     context, images, cols,
                                     targetRow = 0,
-                                    rowRange = rangeFrom.coerceAtLeast(0)..rangeTo.coerceAtMost(images.size - 1)
+                                    rowRange = range.first.coerceAtLeast(0)..range.last.coerceAtMost(images.size - 1)
                                 )
                             }
                         }

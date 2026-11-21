@@ -365,6 +365,29 @@ internal suspend fun preloadLowResThumbnailThrottled(
  *
  * 必须在协程内调用（内部 withContext(Dispatchers.IO)）。
  */
+/**
+ * 把索引区间展开成待预取格子列表（去越界、保序、去重）。
+ *
+ * 抽成纯函数是为了给「精确区间模式」做单测：拖动跟手每步只进几行，
+ * 调用方直接给"本步即将进屏"的区间，函数只负责把它映射成格子下标，
+ * **不扩窗、不重复、不越界**——扩窗会浪费许可拖慢本步，越界会抛。
+ *
+ * @return 待取格子下标，按区间顺序、已过滤 0 until imagesSize 之外
+ */
+internal fun collectRowRangeIndexes(
+    imagesSize: Int,
+    columnCount: Int,
+    rowRange: IntRange
+): List<Int> {
+    if (columnCount <= 0 || imagesSize <= 0) return emptyList()
+    if (rowRange.first > rowRange.last) return emptyList()
+    val out = ArrayList<Int>(rowRange.last - rowRange.first + 1)
+    for (idx in rowRange) {
+        if (idx in 0 until imagesSize) out.add(idx)
+    }
+    return out
+}
+
 internal suspend fun prewarmRowsBlocking(
     context: Context,
     images: List<Any>,
@@ -389,8 +412,8 @@ internal suspend fun prewarmRowsBlocking(
             kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
                 coroutineScope {
                     val jobs = ArrayList<Job>(64)
-                    for (idx in rowRange) {
-                        val item = images.getOrNull(idx) ?: continue
+                    for (idx in collectRowRangeIndexes(images.size, columnCount, rowRange)) {
+                        val item = images[idx]
                         val uri = (item as? com.example.yumoflatimagemanager.data.ImageItem)?.uri ?: item
                         jobs += launch {
                             val k = decodedCacheKey(uri, targetSize)

@@ -360,29 +360,19 @@ fun AlbumDetailScreen(
                                 preparePx = { step ->
                                     val info = lazyGridState.layoutInfo
                                     val vis = info.visibleItemsInfo
-                                    if (vis.isNotEmpty() && rowH > 0f && kotlin.math.abs(step) > 0.5f) {
-                                        val firstIdx = vis.first().index
-                                        val lastIdx = vis.last().index
-                                        // 行数**背离零取整**：-4.4 行的步长若截断成 -4 行，每步欠
-                                        // 0.4 行没备到，最后一步的缺口无人补，落地帧露洋红
-                                        //（实测恒 3 格 = 恰好一行）。向上取整把小数行盖住。
-                                        val rawRows = step / rowH
-                                        val rowDelta = (if (rawRows > 0) kotlin.math.ceil(rawRows) else kotlin.math.floor(rawRows))
-                                            .toInt().coerceIn(-12, 12)
-                                        val rangeFrom: Int
-                                        val rangeTo: Int
-                                        if (rowDelta > 0) {
-                                            rangeFrom = lastIdx + 1
-                                            rangeTo = lastIdx + rowDelta * cols
-                                        } else {
-                                            rangeFrom = firstIdx + rowDelta * cols
-                                            rangeTo = firstIdx - 1
-                                        }
-                                        if (rangeFrom <= rangeTo) {
+                                    if (vis.isNotEmpty()) {
+                                        val range = com.example.yumoflatimagemanager.ui.components.dragPrepareRange(
+                                            step = step,
+                                            rowH = rowH,
+                                            firstIdx = vis.first().index,
+                                            lastIdx = vis.last().index,
+                                            columnCount = cols
+                                        )
+                                        if (range != null) {
                                             prewarmRowsBlocking(
                                                 context, images, cols,
                                                 targetRow = 0,
-                                                rowRange = rangeFrom.coerceAtLeast(0)..rangeTo.coerceAtMost(images.size - 1)
+                                                rowRange = range.first.coerceAtLeast(0)..range.last.coerceAtMost(images.size - 1)
                                             )
                                         }
                                     }
