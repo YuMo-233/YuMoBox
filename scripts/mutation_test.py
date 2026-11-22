@@ -625,6 +625,57 @@ TARGETS = {
             ("        isFullscreen || scale > ZOOM_HIDE_THRESHOLD",
              "        isFullscreen",
              "放大不再隐藏顶/底栏 → 应被『放大超过阈值时隐藏』抓住"),
+            # btn_info 与底栏/计数器拆分后独立可见性：只有视频全屏才隐藏信息钮
+            ("    fun shouldHideInfoButton(isVideoFullscreen: Boolean): Boolean = isVideoFullscreen",
+             "    fun shouldHideInfoButton(isVideoFullscreen: Boolean): Boolean = false",
+             "信息钮视频全屏也不隐藏 → 应被『视频全屏时信息钮隐藏』抓住"),
+            ("    fun shouldHideInfoButton(isVideoFullscreen: Boolean): Boolean = isVideoFullscreen",
+             "    fun shouldHideInfoButton(isVideoFullscreen: Boolean): Boolean = true",
+             "信息钮恒隐藏（图片放大也消失）→ 应被『图片放大时信息钮不隐藏』抓住"),
+        ],
+        "auto": False,
+    },
+    "albums_custom_filter": {
+        "source": f"{PKG}/ui/screens/AlbumCustomFilter.kt",
+        "test_class": "*AlbumCustomFilterTest*",
+        "description": "相册三态过滤：ALL 全显、LOCAL 去云、CLOUD 只云、无云相册恒 ALL、循环顺序、解析容错",
+        "mutations": [
+            # LOCAL 态反向只留云相册 → 过滤语义彻底反了
+            ("    CustomAlbumFilter.LOCAL -> albums.filterNot { isCloud(it) }",
+             "    CustomAlbumFilter.LOCAL -> albums.filter { isCloud(it) }",
+             "LOCAL 态反向只留云相册 → 应被『local_过滤掉纯云与已接入云的混合相册』抓住"),
+            # CLOUD 态反向只留本地相册
+            ("    CustomAlbumFilter.CLOUD -> albums.filter { isCloud(it) }",
+             "    CustomAlbumFilter.CLOUD -> albums.filterNot { isCloud(it) }",
+             "CLOUD 态反向只留本地相册 → 应被『cloud_只留纯云与已接入云的混合相册』抓住"),
+            # 无云相册仍循环切态 → 没有云相册时标题整行不可点，恒回 ALL
+            ("    if (!hasCloudAlbum) CustomAlbumFilter.ALL else when (state) {",
+             "    if (false) CustomAlbumFilter.ALL else when (state) {",
+             "无云相册仍循环切态 → 应被『无云相册时next恒为all』抓住"),
+            # ALL 直接跳到 CLOUD 破坏循环顺序
+            ("        CustomAlbumFilter.ALL -> CustomAlbumFilter.LOCAL",
+             "        CustomAlbumFilter.ALL -> CustomAlbumFilter.CLOUD",
+             "ALL 直接跳到 CLOUD 破坏循环顺序 → 应被『next循环_all到local到cloud再回all』抓住"),
+            # 解析容错大小写 → 篡改非法值回落边界（大小写敏感，小写枚举名应非法）
+            ("            runCatching { valueOf(value) }.getOrDefault(ALL)",
+             "            runCatching { valueOf(value.uppercase()) }.getOrDefault(ALL)",
+             "解析容错大小写（篡改非法值回落边界）→ 应被『解析非法值回落all』中的小写断言抓住"),
+        ],
+        "auto": False,
+    },
+    "mainviewmodel_leave_selection": {
+        "source": f"{PKG}/MainViewModel.kt",
+        "test_class": "*MainViewModelLeaveSelectionTest*",
+        "description": "退后台清理瞬时态只清 moved 角标，不代做清多选的退出决定",
+        "mutations": [
+            # 把 exitSelectionMode 重新塞回离开页面的清理 → 多选被误清
+            ("        clearMovedImages() // 经 MediaActions 委托（by mediaActions）转发",
+             "        selectionManager.exitSelectionMode(); clearMovedImages()",
+             "把 exitSelectionMode 重新塞回离开页面的清理 → 多选被误清，应被『退后台清空瞬时状态后多选与勾选仍保留_核心回归』抓住"),
+            # 整段清空 moved 清理 → 已移动角标不再清
+            ("        clearMovedImages() // 经 MediaActions 委托（by mediaActions）转发",
+             "        /* clearMovedImages 已被移除 */",
+             "整段清空 moved 清理 → 已移动角标不再清，应被『退后台仍清已移动角标_清理未被一并删空』抓住"),
         ],
         "auto": False,
     },

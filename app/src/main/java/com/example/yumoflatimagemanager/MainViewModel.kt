@@ -530,15 +530,18 @@ class MainViewModel private constructor(
     ): com.example.yumoflatimagemanager.ui.BackAction = navCoordinator.handleBackPress(state)
 
     /**
-     * 离开当前界面（退后台）时清掉"仅当前视图有效"的瞬态 UI 状态：
-     * 多选选中集合（角标）与"已移动"文件名角标。幂等。
+     * 离开当前界面（退后台、打开大图等场景下 Activity 走 onStop）时清掉
+     * "仅当前视图有效"的瞬态 UI 状态：目前只有"已移动"文件名角标。幂等。
      *
-     * 与 [com.example.yumoflatimagemanager.ui.RefreshManager.refreshSelectionMode] 同口径——
-     * 后者在"离开相册回首页"时调用；本方法补上"退后台"这条没有经过导航的路径
-     * （切后台再回来，选中与移动角标不该还在）。
+     * **刻意不清多选**：多选不是"仅当前视图有效"的瞬态——打开独立大图（PhotoViewerActivity）
+     * 也会让宿主走 onStop，若在这里退出多选，用户"长按进入多选 → 点开大图 → 返回"后
+     * 勾选全部丢失。多选只由用户显式退出（顶部栏取消 / 返回键退出多选），
+     * 生命周期回调不代做决定。
+     *
+     * 历史注记：本方法曾与 [com.example.yumoflatimagemanager.ui.RefreshManager.refreshSelectionMode]
+     * 同口径清多选；后者服务"离开相册回首页"的导航路径，语义仍正确，此处两者已分化。
      */
     fun clearTransientViewStateForLeave() {
-        selectionManager.exitSelectionMode()
         clearMovedImages() // 经 MediaActions 委托（by mediaActions）转发
     }
     

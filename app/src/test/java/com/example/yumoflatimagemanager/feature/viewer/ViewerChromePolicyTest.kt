@@ -41,4 +41,19 @@ class ViewerChromePolicyTest {
     fun `未全屏且未放大时不隐藏`() {
         assertFalse(ViewerChromePolicy.shouldHideChrome(isFullscreen = false, scale = 1f))
     }
+
+    @Test
+    fun `图片放大时信息钮不隐藏`() {
+        assertFalse(ViewerChromePolicy.shouldHideInfoButton(isVideoFullscreen = false))
+    }
+
+    @Test
+    fun `视频全屏时信息钮隐藏`() {
+        assertTrue(ViewerChromePolicy.shouldHideInfoButton(isVideoFullscreen = true))
+    }
+
+    @Test
+    fun `图片未放大时信息钮不隐藏`() {
+        assertFalse(ViewerChromePolicy.shouldHideInfoButton(isVideoFullscreen = false))
+    }
 }

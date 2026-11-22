@@ -88,53 +88,28 @@ fun GridLowResPreloader(
                 val aheadRows = (speedRowsPerSec * 0.35f).toInt().coerceIn(6, 32)
                 val behindRows = 2
 
-                // 候选按优先级入有序集合：宿主进屏提示 > 前方窗口 > 后方窗口
-                val candidates = LinkedHashSet<Int>()
+                // 候选按优先级入有序集合：宿主进屏提示 > 前方窗口 > 后方窗口。
                 // **进屏提示优先**：胶囊跟手是离散大跳（每次 scrollByPx 换掉约半屏），
                 // 只能靠 layoutInfo 事后发现的话，那半屏 20 格的首帧必然落空。
                 // 宿主在调用 scrollByPx 前已确切知道哪段索引要进屏，写进 hint；
                 // 这里当帧就把它排在最前。不带提示时（普通慢滚）自然退化到速度窗口。
-                if (GridPrefetchHint.fresh(300L)) {
+                // 排序规则见 [buildPrefetchCandidates]（抽成纯函数以便单测，见 PrefetchOrderTest）。
+                val hintRange = if (GridPrefetchHint.fresh(300L)) {
                     val hFrom = GridPrefetchHint.targetFrom.coerceIn(0, images.size - 1)
                     val hTo = GridPrefetchHint.targetTo.coerceIn(0, images.size - 1)
-                    // 最多取两屏，防止异常大区间把许可全吃掉
-                    val cap = columnCount * 24
-                    var n = 0
-                    for (idx in hFrom..hTo) {
-                        if (n++ >= cap) break
-                        candidates += idx
-                    }
-                }
-                val aheadStartRow = if (down) last / columnCount + 1 else first / columnCount - aheadRows
-                val aheadEndRow = if (down) last / columnCount + aheadRows else first / columnCount - 1
-                // **按「距视口由近及远」入队**，与方向无关。窗口在高速下可达 32 行，
-                // 而入队循环受 MAX_IN_FLIGHT 上限截断：固定升序时向下滚的近端在队首
-                //（恰好正确），向上滚的队首却是窗口最远端，真正下一帧就要进屏的行排在
-                // 截断线之外（实测上甩洋红峰值 18 > 下甩 11 的来源）。
-                if (down) {
-                    for (row in aheadStartRow..aheadEndRow) {
-                        val base = row * columnCount
-                        for (c in 0 until columnCount) candidates += base + c
-                    }
-                } else {
-                    for (row in aheadEndRow downTo aheadStartRow) {
-                        val base = row * columnCount
-                        for (c in 0 until columnCount) candidates += base + c
-                    }
-                }
-                val behindStartRow = if (down) first / columnCount - behindRows else last / columnCount + 1
-                val behindEndRow = if (down) first / columnCount - 1 else last / columnCount + behindRows
-                if (down) {
-                    for (row in behindEndRow downTo behindStartRow) {
-                        val base = row * columnCount
-                        for (c in 0 until columnCount) candidates += base + c
-                    }
-                } else {
-                    for (row in behindStartRow..behindEndRow) {
-                        val base = row * columnCount
-                        for (c in 0 until columnCount) candidates += base + c
-                    }
-                }
+                    hFrom..hTo
+                } else null
+                val candidates = buildPrefetchCandidates(
+                    down = down,
+                    first = first,
+                    last = last,
+                    columnCount = columnCount,
+                    aheadRows = aheadRows,
+                    behindRows = behindRows,
+                    imagesSize = images.size,
+                    hintRange = hintRange,
+                    hintCap = columnCount * 24,
+                )
 
                 for (idx in candidates) {
                     if (!isActive) break
@@ -171,3 +146,64 @@ fun GridLowResPreloader(
  * 一下子堆出几百个协程对象。24 ≈ 两屏多的储备，足够覆盖一次瞬跳落点。
  */
 private const val MAX_IN_FLIGHT = 24
+
+/**
+ * 低清预取候选格子的**排序纯函数**（从 [GridLowResPreloader] 抽出以便单测，见 PrefetchOrderTest）。
+ *
+ * 候选按优先级入有序集合，方向无关地"距视口由近及远"：
+ * 1. **进屏提示优先**：宿主在 scrollByPx 前写的落点区间当帧排在最前（胶囊跟手是离散大跳）。
+ * 2. **前方窗口**：向下滚 = 可见末行之下 [aheadRows] 行；向上滚 = 可见首行之上 [aheadRows] 行。
+ *    入队方向保证近端在队首——固定升序会让向上滚的队首变成窗口最远端，真正下一帧进屏的行
+ *    落在 MAX_IN_FLIGHT 截断线之外（实测上甩洋红峰值 18 > 下甩 11 的来源）。
+ * 3. **后方窗口**：已滚过的行，方向同理。
+ *
+ * 越界索引（< 0 或 ≥ [imagesSize]）被过滤，可视区内的格子由调用方自行排除（不进候选）。
+ */
+internal fun buildPrefetchCandidates(
+    down: Boolean,
+    first: Int,
+    last: Int,
+    columnCount: Int,
+    aheadRows: Int,
+    behindRows: Int,
+    imagesSize: Int,
+    hintRange: IntRange? = null,
+    hintCap: Int = columnCount * 24,
+): List<Int> {
+    val candidates = LinkedHashSet<Int>()
+    if (hintRange != null) {
+        // 最多取 hintCap 个，防止异常大区间把许可全吃掉
+        var n = 0
+        for (idx in hintRange) {
+            if (n++ >= hintCap) break
+            candidates += idx
+        }
+    }
+    val aheadStartRow = if (down) last / columnCount + 1 else first / columnCount - aheadRows
+    val aheadEndRow = if (down) last / columnCount + aheadRows else first / columnCount - 1
+    if (down) {
+        for (row in aheadStartRow..aheadEndRow) {
+            val base = row * columnCount
+            for (c in 0 until columnCount) candidates += base + c
+        }
+    } else {
+        for (row in aheadEndRow downTo aheadStartRow) {
+            val base = row * columnCount
+            for (c in 0 until columnCount) candidates += base + c
+        }
+    }
+    val behindStartRow = if (down) first / columnCount - behindRows else last / columnCount + 1
+    val behindEndRow = if (down) first / columnCount - 1 else last / columnCount + behindRows
+    if (down) {
+        for (row in behindEndRow downTo behindStartRow) {
+            val base = row * columnCount
+            for (c in 0 until columnCount) candidates += base + c
+        }
+    } else {
+        for (row in behindStartRow..behindEndRow) {
+            val base = row * columnCount
+            for (c in 0 until columnCount) candidates += base + c
+        }
+    }
+    return candidates.filter { it >= 0 && it < imagesSize }.toList()
+}

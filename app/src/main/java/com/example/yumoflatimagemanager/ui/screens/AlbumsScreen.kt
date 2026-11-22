@@ -52,6 +52,52 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.clickable
+import com.example.yumoflatimagemanager.data.PreferencesManager
+
+/**
+ * 景深标题字：颜色恒定，只用缩放表现远近。
+ * 缩放由调用方按三态算好传入（都开=1.0，只开一个=1.16 突出 + 另一个 0.82），
+ * 切换走 spring 带回弹，像从屏幕里弹出来。
+ * 用 graphicsLayer（不是改 fontSize），文字占位不变，两段位置不会左右跳。
+ */
+@Composable
+private fun DepthTitleText(
+    label: String,
+    targetScale: Float,
+    baseStyle: TextStyle,
+    color: Color
+) {
+    val scale by animateFloatAsState(
+        targetValue = targetScale,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "depthTitleScale"
+    )
+    // graphicsLayer 缩放不参与布局，放大后会压到邻居。这里同步补等量横向 padding 预留空间，
+    // 让「/」和相邻段自动让位（放大越多，两侧留白越多）。
+    val reserve = ((scale - 1f).coerceAtLeast(0f) * 30f).dp
+    Text(
+        text = label,
+        color = color,
+        style = baseStyle,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+        modifier = Modifier
+            .padding(horizontal = reserve)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+    )
+}
 
 @Composable
 fun AlbumsScreen(
@@ -184,6 +230,31 @@ fun AlbumsScreen(
             }.collect {
                 com.example.yumoflatimagemanager.ui.performance.ChromaProbe.sampleAlbumsEnter(it)
             }
+        }
+    }
+
+    // 「我的相册」三态过滤态：初值从 PreferencesManager 读，切换时写回；切页/杀进程后保留。
+    // 用 rememberSaveable 兜住进程内重组，持久化兜住杀进程重启。
+    val prefs = remember { PreferencesManager.getInstance(screenContext) }
+    val customFilter = androidx.compose.runtime.saveable.rememberSaveable {
+        mutableStateOf(CustomAlbumFilter.fromPersisted(prefs.getString("albums_custom_filter_state", CustomAlbumFilter.ALL.name)))
+    }
+    // 云相册判定与 badgeFor 的 linked 口径完全一致：type==CLOUD 或 isCloudLinked。
+    val isCloudAlbum: (Album) -> Boolean = remember(viewModel) {
+        { a -> a.type == AlbumType.CLOUD || viewModel.mediaContentManager.isCloudLinked(a) }
+    }
+    val visibleCustomAlbums = remember(customAlbums, customFilter.value) {
+        filterCustomAlbums(customAlbums, customFilter.value, isCloudAlbum)
+    }
+    // 网格里一个云相册都没有 → 隐藏「/云相册」段且整行不可点。
+    // 判定基于**未过滤的** customAlbums，避免过滤后自己把自己锁死（CLOUD 态下仍能切回）。
+    val hasCloudAlbum = remember(customAlbums) { customAlbums.any { isCloudAlbum(it) } }
+
+    // 云相册全部消失（删除/取消接入）时回落 ALL，否则会停在 CLOUD 态看空网格且无入口切回。
+    LaunchedEffect(hasCloudAlbum) {
+        if (!hasCloudAlbum && customFilter.value != CustomAlbumFilter.ALL) {
+            customFilter.value = CustomAlbumFilter.ALL
+            prefs.putString("albums_custom_filter_state", CustomAlbumFilter.ALL.toPersisted())
         }
     }
 
@@ -406,7 +477,19 @@ fun AlbumsScreen(
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Row(
                         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                        modifier = Modifier.padding(bottom = 12.dp, top = 24.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp, top = 24.dp)
+                            .then(
+                                // 有云相册才可点：整行切三态；无云相册时不设 clickable（标题保持静态）
+                                if (hasCloudAlbum) {
+                                    Modifier.clickable {
+                                        val next = nextCustomAlbumFilter(customFilter.value, hasCloudAlbum)
+                                        customFilter.value = next
+                                        prefs.putString("albums_custom_filter_state", next.toPersisted())
+                                    }
+                                } else Modifier
+                            )
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Image,
@@ -415,16 +498,39 @@ fun AlbumsScreen(
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "我的相册",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.Medium
-                        )
+                        if (!hasCloudAlbum) {
+                            // 无云相册：标题保持现样式（单段「我的相册」，onSurfaceVariant 灰）。
+                            Text(
+                                text = "我的相册",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.Medium
+                            )
+                        } else {
+                            // 三态过滤：整行可点循环 ALL→LOCAL→CLOUD。
+                            // 沿用「我的相册 / 云相册」样式，两段颜色完全一致，只靠字号区分远近：
+                            // 启用段大（贴近屏幕）、关闭段小（远离屏幕），切换时 spring 回弹。
+                            val titleColor = MaterialTheme.colorScheme.onSurface
+                            val titleStyle = MaterialTheme.typography.titleSmall
+                            val strongOn = customFilter.value == CustomAlbumFilter.ALL || customFilter.value == CustomAlbumFilter.LOCAL
+                            val strongCloud = customFilter.value == CustomAlbumFilter.ALL || customFilter.value == CustomAlbumFilter.CLOUD
+                            // 都开启 = 默认大小(1.0)；只有一个开启时，开启的那个放大突出(1.16)，另一个缩小。
+                            val onlyOne = customFilter.value != CustomAlbumFilter.ALL
+                            val onScale = if (onlyOne && strongOn) 1.16f else if (strongOn) 1f else 0.82f
+                            val cloudScale = if (onlyOne && strongCloud) 1.16f else if (strongCloud) 1f else 0.82f
+                            Row(
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                DepthTitleText("我的相册", onScale, titleStyle, titleColor)
+                                DepthTitleText("/", 0.76f, titleStyle, titleColor)
+                                DepthTitleText("云相册", cloudScale, titleStyle, titleColor)
+                            }
+                        }
                     }
                 }
 
-                items(customAlbums, key = { it.id }, contentType = { "album" }) {
+                items(visibleCustomAlbums, key = { it.id }, contentType = { "album" }) {
                     Box(modifier = Modifier.animateItem()) {
                         AlbumCard(
                             album = it,

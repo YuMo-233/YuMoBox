@@ -276,7 +276,8 @@ class MainActivity : AppCompatActivity() {
     
     override fun onStop() {
         super.onStop()
-        // 退到后台即离开当前界面：清空多选选中与移动角标，避免"退后台再回来角标还在"。
+        // 退到后台（含打开独立大图 PhotoViewerActivity）即离开当前界面：只清"已移动"角标。
+        // 多选刻意保留——打开大图也走 onStop，在这里清多选会让"勾选后点开大图再返回"丢勾选。
         // 幂等，正常使用无副作用（前台内操作不会触发 onStop）。
         viewModel?.clearTransientViewStateForLeave()
     }

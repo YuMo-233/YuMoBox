@@ -327,19 +327,26 @@ class PhotoViewerActivity : AppCompatActivity() {
     private var lastZoomScale = 1f
 
     /**
-     * 根据当前状态决定顶/底栏（信息钮 + 底部分享/标签栏 + 底部计数器）显隐。
-     * - 视频全屏（沉浸式观看）→ 隐藏
-     * - 图片缩放到 >1.02（用户在看细节）→ 隐藏，避免遮挡图片
-     * 两个来源任一成立即隐藏（判定在 [ViewerChromePolicy.shouldHideChrome]）。
-     * 只在状态翻转时改 visibility，避免每帧重复设置。
+     * 根据当前状态决定 chrome 显隐。
+     * 底部分享/标签栏 + 底部计数器：视频全屏 或 图片缩放到 >1.02（看细节）任一成立即隐藏
+     * （判定在 [ViewerChromePolicy.shouldHideChrome]），只在状态翻转时改 visibility，避免每帧重复设置。
+     * 右上角信息钮（btn_info）独立处理：仅视频全屏时隐藏，图片放大时始终可见
+     * （判定在 [ViewerChromePolicy.shouldHideInfoButton]）。
      */
     private fun updateChromeVisibilityForZoom(scale: Float) {
         lastZoomScale = scale
         refreshChromeVisibility()
     }
 
-    /** 汇总两个隐藏来源，应用到三处 chrome。 */
+    /** 汇总两个隐藏来源，应用到 chrome。信息钮只在视频全屏时隐藏，图片放大时始终可见。 */
     private fun refreshChromeVisibility() {
+        // 信息钮的可见性独立于底部栏：纯图片放大时底部隐藏但信息钮保留，只有视频全屏才隐藏。
+        // 必须放在早退守卫之前，否则"仅信息钮需要变"的场景会被跳过。
+        val infoTarget = if (com.example.yumoflatimagemanager.feature.viewer.ViewerChromePolicy
+            .shouldHideInfoButton(isVideoFullscreen)
+        ) View.GONE else View.VISIBLE
+        findViewById<View?>(R.id.btn_info)?.visibility = infoTarget
+
         val hide = com.example.yumoflatimagemanager.feature.viewer.ViewerChromePolicy
             .shouldHideChrome(isVideoFullscreen, lastZoomScale)
         if (hide == chromeHidden) return
@@ -347,7 +354,6 @@ class PhotoViewerActivity : AppCompatActivity() {
         val target = if (hide) View.GONE else View.VISIBLE
         findViewById<View?>(R.id.viewer_bottom_bar)?.visibility = target
         findViewById<View?>(R.id.image_counter)?.visibility = target
-        findViewById<View?>(R.id.btn_info)?.visibility = target
     }
 
     /** 分享当前图（只加 UI 入口，复用系统分享，不改解码/缩放） */
