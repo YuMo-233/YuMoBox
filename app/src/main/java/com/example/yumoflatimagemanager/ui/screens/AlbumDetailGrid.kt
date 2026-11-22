@@ -647,8 +647,12 @@ private fun AlbumGridClearImagePreloader(
     val scope = rememberCoroutineScope()
     // 存当前在途预取请求，供档位变化/离开时统一取消
     val activeDisposables = remember { mutableListOf<Disposable>() }
+    // 屏宽/列数进 key：转屏时列数或 loadMode 可能不变，但屏幕宽度变了——不重启 effect 会沿用
+    // 转屏前捕获的 columnCount 与旧档位值，按错误尺寸预取（坑2 同类 stale）。列数单独变化
+    //（网格密度切换）同理，故三者同入 key。
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
 
-    DisposableEffect(loadMode) {
+    DisposableEffect(loadMode, columnCount, screenWidthDp) {
         var prefetchJob: kotlinx.coroutines.Job? = null
         if (loadMode == ScrollLoadMode.LOAD) {
             prefetchJob = scope.launch {

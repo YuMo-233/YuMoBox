@@ -10,7 +10,6 @@ import com.example.yumoflatimagemanager.ui.SelectionManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
 /**
@@ -129,11 +128,19 @@ class DeleteOperations(
 
         // 本地图需先建档（标签归档）— 必须在文件删除前完成，且撤销窗口内不落盘。
         // 纯云图本机无文件，无归档意义，跳过。
-        if (local.isNotEmpty()) {
-            runBlocking(Dispatchers.IO) {
-                onArchiveDeletedImages(local)
+        //
+        // 归档要读像素算 SHA-256，量大有 ANR 风险。原来 runBlocking(Dispatchers.IO) 只是把工作
+        // 搬到 IO 线程、主线程仍阻塞等它跑完，卡顿原样保留。这里改为只「启动」后台任务，真正的
+        // 顺序保证（归档完成 → 再删文件）放在下面延迟删文件块里 join：撤销窗口内用户撤销时
+        // 归档可能还在跑，但此时文件没删、撤销只把行塞回列表，归档完成也只是多写一份回收站档案，
+        // 由惰性回收检查在图片仍然存在时丢弃档案、标签关联保持（ADR 0004），不污染可见列表。
+        // 失败只记日志不外抛：TagRecycleArchiver 逐图自吞异常，取标签表失败也不该阻断删除。
+        val archiveJob = if (local.isNotEmpty()) {
+            scope.launch(Dispatchers.IO) {
+                runCatching { onArchiveDeletedImages(local) }
+                    .onFailure { it.printStackTrace() }
             }
-        }
+        } else null
 
         // 清理 Coil 缓存，避免删除后显示错误的缓存图片（两类都有缩略图缓存）
         // 放到 IO：这里是 N 张 × 7 档内存/磁盘删除，全在主线程会卡住 UI；此段不碰任何 UI state
@@ -185,7 +192,13 @@ class DeleteOperations(
                     val cloudBatch = batch.filter { it.isCloudOnly }
                     val localBatch = batch.filterNot { it.isCloudOnly }
 
-                    // 本地图：归档已在乐观隐藏时完成，这里只删文件（归档幂等）。
+                    // 本地图：归档任务（confirmDeleteSelectedImages 里启动）必须在真删前完成——
+                    // 归档要读像素算哈希，文件删了就算不出来。这里 join 才能保住
+                    // 「归档 → 删文件 → 刷新」顺序不变量。用 withContext(非取消) 保底不必要：
+                    // 该协程若被取消，说明整个 VM 已销毁、延迟块不会继续删文件，顺序仍不被破坏。
+                    // 归档失败已在启动处吞掉，join 不会抛。
+                    archiveJob?.join()
+
                     var localResult: DeletionResult? = null
                     if (localBatch.isNotEmpty()) {
                         localResult = mediaDeletion.deleteFilesArchived(localBatch)

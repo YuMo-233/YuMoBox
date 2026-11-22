@@ -19,6 +19,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -68,6 +69,8 @@ class DeleteOperationsCloudUndoTest {
         onCloudDelete: (List<ImageItem>) -> Unit,
         onAddPendingIds: (Set<String>) -> Unit = {},
         onRemovePendingIds: (Set<String>) -> Unit = {},
+        onArchive: suspend (List<ImageItem>) -> Unit = {},
+        onFileDelete: suspend (List<ImageItem>) -> DeletionResult = { DeletionResult(success = true) },
     ) = DeleteOperations(
         context = context,
         scope = scope,
@@ -75,13 +78,13 @@ class DeleteOperationsCloudUndoTest {
         mediaOpState = MediaOperationStateManager(),
         imagesProvider = { selection.selectedImages },
         onImagesChanged = {},
-        onArchiveDeletedImages = {},
+        onArchiveDeletedImages = onArchive,
         onTriggerFilterUpdate = {},
         onRefreshMedia = {},
         onUpdateAllTagStatistics = {},
         mediaDeletion = MediaDeletion(
             archive = {},
-            fileDeleter = { DeletionResult(success = true) },
+            fileDeleter = onFileDelete,
             onDeleted = {},
         ),
         onDeleteCloudCounterparts = { images -> onCloudDelete(images) },
@@ -291,6 +294,68 @@ class DeleteOperationsCloudUndoTest {
 
         assertEquals("撤销应恰好注销一次待删 id", 1, removeCalls.size)
         assertEquals("撤销注销的 id 必须等于本批 id", setOf("cloud_R1", "local_b"), removeCalls.single())
+    }
+
+    // ===== 坑1 守护：归档必须先于删文件（顺序不变量）=====
+    //
+    // DeleteOperations 把归档改成后台协程（archiveJob）后，顺序全靠延迟真删块里的
+    // `archiveJob?.join()` 保住。删掉那一行不会崩、也不会让任何既有用例变红，因为
+    // 归档回调在旧用例里是空实现 `{}`——秒回，看起来永远"先归档"。
+    // 所以这里故意让归档**卡住不返回**：只要 join 还在，删文件就必须一直等着；
+    // 一旦去掉 join，删文件会抢在归档完成前发生，下面的断言立刻变红。
+
+    @Test
+    fun `本地图删除_归档未完成前不得删文件`() = runTest(dispatcher) {
+        val selection = SelectionManagerImpl().apply {
+            selectedImages = listOf(localPhoto("local_a"))
+        }
+        // 顺序记录：两个 lambda 各 append 一次，用 synchronized 包一层（两者跑在不同 IO 线程）
+        val order = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val archiveStarted = java.util.concurrent.CountDownLatch(1)
+        val allowArchiveFinish = java.util.concurrent.CountDownLatch(1)
+
+        val ops = newOps(
+            selection,
+            this,
+            onCloudDelete = {},
+            onArchive = {
+                // 归档"开始"后不放行：模拟读像素算 SHA-256 的真实耗时
+                archiveStarted.countDown()
+                allowArchiveFinish.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                order.add("archive")
+            },
+            onFileDelete = {
+                order.add("delete")
+                DeletionResult(success = true)
+            },
+        )
+
+        ops.confirmDeleteSelectedImages()
+        runCurrent()
+        assertTrue("撤销窗口内不应已删文件", order.isEmpty())
+
+        // 推进过撤销窗口 → 提交；提交协程会先等在 archiveJob 上
+        advanceTimeBy(60_000L)
+        assertTrue("归档协程应当已启动", awaitWhilePumping(archiveStarted))
+
+        // 归档此刻仍卡着（allowArchiveFinish 未放行）。join 在，删文件就绝不该发生。
+        // 这里给删文件足够的时间窗口去"抢跑"：有 join 它会一直等 → 返回 false；
+        // 去掉 join 它会立刻执行 → 返回 true，断言直接红。
+        val deleteRanBeforeArchiveFinished = awaitWhilePumpingUntil(timeoutMs = 1_500L) {
+            order.contains("delete")
+        }
+        assertFalse(
+            "归档未完成就删了文件：archiveJob?.join() 的顺序保证失效（归档要读像素算哈希，文件删了就算不出来）",
+            deleteRanBeforeArchiveFinished,
+        )
+
+        // 放行归档，之后才允许删文件
+        allowArchiveFinish.countDown()
+        assertTrue(
+            "放行归档后应完成删文件",
+            awaitWhilePumpingUntil(timeoutMs = 5_000L) { order.contains("delete") },
+        )
+        assertEquals("归档与删文件应各发生一次", listOf("archive", "delete"), order.toList())
     }
 
     // ===== 文案口径：撤回提示条与完成提示用同一函数，避免同一批删除两种说法 =====
