@@ -79,6 +79,7 @@ set CI=1 && run-tests.bat        无头（AI/CI 用，纯文本 + 退出码，�
 4. **截图基线目录不能叫 `screenshot*`**（`.gitignore` 会吞），现用 `app/src/test/roborazzi-baselines/`，测试包名用 `visual`。
 5. `./gradlew test` 会挂 → 永远用 `testDebugUnitTest`。
 6. 自定义 task `generateBuildStamp` 在 `preBuild` 跑（`outputs.upToDateWhen{false}`，每次 1–2 秒）。
+7. **多 SDK 矩阵测试的锚点要按「行为分界」选，不是取两端**：`@Config(sdk=[...])` 缺的 android-all jar 会按阿里云镜像自动下载（不是只能用已缓存的）。但只取 minSdk+最高 SDK 两端，分界在中间的（Q=29 分区存储、34 部分授权）夹不出真实行为 —— 锚点必须落在每个分界的「恰好跨越侧」。本仓兼容矩阵取 26/29/33/36。低版本（API<30）读不回 `WindowInsetsControllerCompat.getSystemBarsBehavior()`（Impl20 恒返回 0），验沉浸式只能断言 `decorView.systemUiVisibility` 标志位。
 
 ---
 
