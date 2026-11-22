@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -244,8 +245,13 @@ class MediaContentManager(private val context: Context) {
     // 媒体内容观察者
     private lateinit var mediaContentObserver: MediaContentObserver
     
-    // 协程作用域
-    private val coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // 协程作用域。
+    // **为什么是 `var` + @Volatile**：release() 会 cancel() 它，而本类允许"先 release 后在同一实例上
+    // 重新 initialize"（选择器开合复用同一实例）。若仍是 `val`，cancel 后无人重建，重新 initialize 后的
+    // launch 会因 scope 已取消而**静默不执行**（任务永远不跑也不报错）——最难排查的一类潜伏缺陷。
+    // 改成可重建后由 initialize() 按需换新。@Volatile：initialize 跑在 IO 线程、release 跑在主线程。
+    @Volatile
+    private var coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     
     // 防抖Handler
     private val debounceHandler = Handler(Looper.getMainLooper())
@@ -358,6 +364,12 @@ class MediaContentManager(private val context: Context) {
     fun initialize() {
         // 幂等守卫：重复 initialize 会再注册一套 ContentObserver 造成泄漏（旋转/重进页面场景）
         if (isInitialized) return
+        // **scope 重建**：上一次 release() 已 cancel() 它，同一实例再次 initialize（选择器复用）
+        // 必须换新 scope，否则后续 launch 全部静默失效。以 isActive 判定：已取消才重建；
+        // 首次进入时 scope 本来活跃，保留原实例 → 行为与旧实现完全一致。
+        if (!coroutineScope.isActive) {
+            coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        }
         // 创建媒体内容观察者
         mediaContentObserver = MediaContentObserver(
             context,

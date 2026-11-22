@@ -41,6 +41,7 @@ import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -160,10 +161,6 @@ fun SimplifiedImageCard(
         TemporaryUriIndex.isTemporaryUri(image.uri)
     }
     
-    // 性能优化：缓存计算结果，减少重组
-    val imageSize = remember(columnCount) {
-        SimpleImageEngine.getGridImageSize(columnCount)
-    }
     val coroutineScope = rememberCoroutineScope()
     
     // 简化的状态管理 - 只保留必要的状态
@@ -560,7 +557,14 @@ private fun ImageContent(
     // 为什么改：按速度闸门在快滚时会整屏都是占位图标，用户观感就是"卡顿/加载感"。
     // 可见格子数量有界（一屏约 20 个），Coil 会在格子滑出时自动 cancel——不会像"滚动预取"那样堵队列。
     // （视频格子仍走各自的 loadMode 闸门：抽帧重，见 VideoContent。）
-    val imageSize = remember(columnCount) {
+    //
+    // **screenWidthDp 必须进 remember key**：解码边长由 SizeTierTable 按屏宽推导（见 SizeTierTable.applyScreen）。
+    // 主界面声明了 configChanges，转屏后 Activity 不重建、`columnCount` 也可能不变（横竖屏同为该列数），
+    // 若只以 columnCount 为 key，这里的旧尺寸会被永久记住 → 转屏后仍用竖屏档解码 → 放大发糊。
+    // 带上屏宽后，转屏时 key 变化重算，与 MainActivity.onConfigurationChanged 里的 refresh 形成双保险
+    // （后者可能在同一帧的 composition 之后才生效，这里保证组合期就拿对）。
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val imageSize = remember(columnCount, screenWidthDp) {
         SimpleImageEngine.getGridImageSize(columnCount)
     }
 
@@ -635,7 +639,9 @@ private fun VideoContent(
     // 现在把视频接进和图片同一条低清通路：系统 MediaStore 已经为视频生成过缩略图，
     // loadThumbnail 只需一次跨进程读（十几毫秒），代价远低于抽帧，因此**任何滚动档都取**。
     // 取到的低清按 (uri, 格宽) 存进与图片共用的低清缓存，网格预取器也会预先填好这一层。
-    val videoTargetSize = remember(columnCount) { SimpleImageEngine.getGridImageSize(columnCount) }
+    // 同 ImageContent：解码边长随屏宽变化，转屏（configChanges 下不重建 Activity）必须靠 key 触发重算。
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val videoTargetSize = remember(columnCount, screenWidthDp) { SimpleImageEngine.getGridImageSize(columnCount) }
     // 组合期同步命中：滚回/重进同一格时首帧直接是模糊真图，不再先闪一帧占位。
     var lowResThumb by remember(image.uri, videoTargetSize) {
         mutableStateOf(cachedImageFor(image.uri, videoTargetSize))

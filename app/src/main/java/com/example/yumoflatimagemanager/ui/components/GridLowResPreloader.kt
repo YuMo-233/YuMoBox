@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.media.SimpleImageEngine
@@ -47,8 +48,12 @@ fun GridLowResPreloader(
     val context = LocalContext.current
     val appContext = remember(context) { context.applicationContext ?: context }
     val scope = rememberCoroutineScope()
-    // 与格子加载用同一目标尺寸，保证同步缓存 key 一致（key = "$model|$targetSize"）
-    val targetSize = remember(columnCount) { SimpleImageEngine.getGridImageSize(columnCount) }
+    // 与格子加载用同一目标尺寸，保证同步缓存 key 一致（key = "$model|$targetSize"）。
+    // **screenWidthDp 必须进 key**：档位按屏宽推导，转屏后 Activity 不重建（configChanges），
+    // 列数也可能不变；只以 columnCount 为 key 会把旧尺寸永久记住 → 预取写进旧尺寸缓存键，
+    // 与格子新尺寸对不上，预取全部白做（滚入仍空白）。
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val targetSize = remember(columnCount, screenWidthDp) { SimpleImageEngine.getGridImageSize(columnCount) }
 
     LaunchedEffect(gridState, images, targetSize) {
         val inFlight = ConcurrentHashMap.newKeySet<String>()
