@@ -27,6 +27,7 @@ object DebugAlbumGenerator {
      * @return 生成的相册文件夹名；非 Q 版本未实现时返回 null。
      */
     fun generate(context: Context, albumName: String, count: Int): String? {
+        // RELATIVE_PATH / DISPLAY_NAME 分区存储写入自 API 29(Q) 起可用，更低版本无此能力直接放弃
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         if (count <= 0) return null
 

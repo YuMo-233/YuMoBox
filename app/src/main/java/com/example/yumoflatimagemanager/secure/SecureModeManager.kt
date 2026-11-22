@@ -234,7 +234,8 @@ object SecureModeManager {
             return
         }
 
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+        // isExternalStorageLegacy 自 API 29(Q) 起才有；曾在 28 上被判为 P 而调用导致 NoSuchMethodError
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
             val hasFullAccess = Environment.isExternalStorageLegacy()
             if (!hasFullAccess) {
                 FileLogger.w("Android 9+ detected without legacy storage access. Some operations may be limited.")

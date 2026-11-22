@@ -532,9 +532,11 @@ object FileOperationManager {
         val baseDir = StoragePathCompat.getExternalStorageDirectory(context).absolutePath
         // 系统相册走固定路径
         val systemPath = when (albumName) {
-            "相机" -> "${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM).absolutePath}/Camera"
-            "截图" -> "${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).absolutePath}/Screenshots"
-            "视频" -> "${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM).absolutePath}/Camera"
+            // 走 StoragePathCompat 封装：它在 getExternalStoragePublicDirectory 抛异常时回退到外部存储根目录，
+            // 正常设备返回值与裸调用完全一致（行为不变），仅多一条降级路径。
+            "相机" -> "${StoragePathCompat.getPublicDirectory(context, Environment.DIRECTORY_DCIM).absolutePath}/Camera"
+            "截图" -> "${StoragePathCompat.getPublicDirectory(context, Environment.DIRECTORY_PICTURES).absolutePath}/Screenshots"
+            "视频" -> "${StoragePathCompat.getPublicDirectory(context, Environment.DIRECTORY_DCIM).absolutePath}/Camera"
             else -> null
         }
         if (systemPath != null) return systemPath

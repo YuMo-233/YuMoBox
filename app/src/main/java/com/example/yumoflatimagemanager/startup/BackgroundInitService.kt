@@ -1,13 +1,16 @@
 package com.example.yumoflatimagemanager.startup
 
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import ando.file.core.FileOperator
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
 import com.example.yumoflatimagemanager.data.ConfigMigration
@@ -33,11 +36,9 @@ class BackgroundInitService : Service() {
         fun start(context: Context) {
             val intent = Intent(context, BackgroundInitService::class.java)
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
-                }
+                // ContextCompat 内部按 Build.VERSION.SDK_INT 判定走 startForegroundService（O+），
+                // 替掉原先手写的版本分支，行为等价。
+                ContextCompat.startForegroundService(context, intent)
             } catch (e: Exception) {
                 // Android 12+ 从后台（如 WorkManager 冷启进程）启动前台服务会被系统拒绝。
                 // 这是 OS 边界：初始化服务起不来不影响 App，Worker 自行初始化 MSAL。
@@ -121,26 +122,55 @@ class BackgroundInitService : Service() {
     }
     
     private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "后台初始化",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "应用初始化任务，完成后自动消失"
-            }
-            val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(channel)
-        }
+        // NotificationChannelCompat 内部按版本建渠道，替掉原先手写的 SDK_INT >= O 分支。
+        // minSdk=26 恒走渠道路径；渠道建后重要级不可改，改需换新 id。
+        val channel = NotificationChannelCompat
+            .Builder(CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_LOW)
+            .setName("后台初始化")
+            .setDescription("应用初始化任务，完成后自动消失")
+            .build()
+        NotificationManagerCompat.from(this).createNotificationChannel(channel)
     }
-    
+
     private fun showNotification() {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("正在初始化...")
             .setSmallIcon(android.R.drawable.ic_menu_sort_by_size)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
+            // 前台服务通知立即显示，避免部分版本延迟弹出（compat 内部对 31 以下自动忽略）
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
-        startForeground(NOTIFICATION_ID, notification)
+
+        // Android 13+ 未授予 POST_NOTIFICATIONS 时前台服务通知不可见（服务本身仍存活）。
+        // 本批只在清单声明该权限，运行时全仓不申请（也不弹窗）：Android 13+ 新装用户
+        // 需自行到系统设置里打开通知开关。这里只记录状态。
+        if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) {
+            android.util.Log.w(
+                "BackgroundInitService",
+                "通知权限未授予，前台服务通知将不在通知抽屉显示（服务仍正常运行）"
+            )
+        }
+
+        // Android 14+ 要求 startForeground 与清单 foregroundServiceType 一致，
+        // 类型取 dataSync（对应 FOREGROUND_SERVICE_DATA_SYNC 权限，清单已声明）。
+        // 29 以下无类型概念，传 0；ServiceCompat 内部再按 34/29 分流。
+        val foregroundServiceType =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            } else {
+                0
+            }
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, foregroundServiceType)
+    }
+
+    /**
+     * Android 15+ 对 dataSync 类型前台服务有 24 小时内累计 6 小时配额；
+     * 超时后系统回调此方法（fgsType 携带触发超时的类型），若不在数秒内 stopSelf 会抛 RemoteServiceException。
+     * 初始化任务本身很短，超时即视为异常情形，直接停服。
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        android.util.Log.w("BackgroundInitService", "前台服务超时，停止初始化服务 (fgsType=$fgsType)")
+        stopSelf()
     }
 }
