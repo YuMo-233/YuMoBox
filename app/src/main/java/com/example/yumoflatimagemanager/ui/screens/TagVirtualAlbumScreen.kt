@@ -84,7 +84,10 @@ fun TagVirtualAlbumScreen(
     val orientation = LocalConfiguration.current.orientation
     var showMoreMenu by remember { mutableStateOf(false) }
     var showGridDialog by remember { mutableStateOf(false) }
-    var gridColumns by remember { mutableIntStateOf(if (orientation == Configuration.ORIENTATION_LANDSCAPE) 5 else 4) }
+    // 以 orientation 为 key：主界面已声明 configChanges（转屏不重建 Activity），
+    // 无 key 的 remember 不会重算 → 横竖屏列数会停在上一次的档位。加 key 使转屏时
+    // 与"重建后重算"行为等价。
+    var gridColumns by remember(orientation) { mutableIntStateOf(if (orientation == Configuration.ORIENTATION_LANDSCAPE) 5 else 4) }
     var isSecureMode by remember { mutableStateOf(SecureModeManager.isSecureModeEnabled(context)) }
 
     // 只读模式：使用独立选择管理器，与外层相册/标签选择完全隔离（没有选中项、不进入选择模式、不显示底部工具栏）；

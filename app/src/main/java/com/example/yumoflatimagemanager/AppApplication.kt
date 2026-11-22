@@ -29,6 +29,9 @@ class AppApplication : Application(), ImageLoaderFactory {
             .apply { isDaemon = true }.start()
         BackgroundInitService.start(this)
         CloudSyncForegroundTrigger.register(this)
+        // 进程级前台状态：MediaContentManager 用它把"后台期间的 MediaStore 变动"降级成脏标记，
+        // 回前台再补扫，避免后台空转重扫（发热/耗电）。
+        AppForegroundState.register(this)
         // 自建的三张位图缓存（网格清晰图/低清/长条区域）不归 Coil 管，必须自己响应内存压力：
         // 否则系统吃紧时只有 Coil 的 25% 堆被清，自建那几十 MB 一动不动，滚回时反而闪得更厉害。
         registerComponentCallbacks(object : ComponentCallbacks2 {

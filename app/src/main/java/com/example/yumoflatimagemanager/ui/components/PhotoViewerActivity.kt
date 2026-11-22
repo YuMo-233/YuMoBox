@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.util.LruCache
 import android.view.GestureDetector
 import android.view.GestureDetector.SimpleOnGestureListener
 import android.view.Gravity
@@ -1113,6 +1114,9 @@ class PhotoViewerActivity : AppCompatActivity() {
         val currentViewHolder = findViewHolderForPosition(position)
         when (currentViewHolder) {
             is PhotoPagerAdapter.VideoViewHolder -> {
+                // 邻页 bind 期故意没建播放器（见 ensurePlayer 注释）：它现在成了当前页，
+                // 在这里补建，之后照旧按"仅入场页自动播放"决定 playWhenReady。
+                adapter.ensurePlayerForPosition(position, currentViewHolder)
                 currentViewHolder.player?.playWhenReady = adapter.shouldAutoPlay(position)
                 currentViewHolder.setVideoContainerVisible(true)
             }
@@ -1360,6 +1364,45 @@ class PhotoViewerActivity : AppCompatActivity() {
             if (position != entryPageIndex) hasLeftEntryPage = true
         }
 
+        /**
+         * 为某个位置上的视频页建播放器（bind 期与"成为当前页"期共用）。
+         *
+         * 为什么要有这个方法：ExoPlayer 的 build + prepare 会在主线程上准备渲染器与
+         * MediaCodec，几十到上百毫秒。offscreenPageLimit=1 时入场一次就 bind 三页，
+         * 原来在 onBindViewHolder 里无条件建 → 邻页的播放器也压在主线程首帧上。
+         * 现在邻页只记 pendingUri，等 bind 的 itemView.post（首帧之后的消息循环）再建；
+         * 极窄窗口下（post 还没跑就滑到了）由 ensurePlayerForPosition 补建。
+         * 自动播放语义仍由 shouldAutoPlay 决定（ADR 0003：仅入场页且从未滑离过才自动播放）。
+         */
+        private fun ensurePlayer(holder: VideoViewHolder, uri: Uri, position: Int) {
+            holder.pendingUri = null
+            holder.pendingPosition = RecyclerView.NO_POSITION
+            val existing = holder.player
+            if (existing != null && holder.boundUri == uri) return // 已有同一媒体的播放器，别重建成"从头开始"
+            holder.releasePlayer()
+            val player = SimpleExoPlayer.Builder(this@PhotoViewerActivity).build().apply {
+                setMediaItem(MediaItem.Builder().setUri(uri).build())
+                prepare()
+                playWhenReady = shouldAutoPlay(position)
+                val key = uri.toString()
+                val last = playbackPositions[key] ?: 0L
+                if (last > 0L) seekTo(last)
+            }
+            holder.boundUri = uri
+            holder.player = player
+            holder.playerView.player = player
+        }
+
+        /**
+         * 某页刚成为当前页：若它是被延后建播放器的视频页，现在补建。
+         * 由 [pauseAllVideosExcept]（onPageSelected 与 SCROLL_STATE_IDLE 两处）调用。
+         */
+        fun ensurePlayerForPosition(position: Int, holder: VideoViewHolder) {
+            val pending = holder.pendingUri ?: return
+            if (holder.pendingPosition != position) return
+            ensurePlayer(holder, pending, position)
+        }
+
         /** 自动播放判定：仅入场页且从未滑离过时才自动播放（严格一次）。策略在 ViewerPolicy。 */
         fun shouldAutoPlay(position: Int): Boolean =
             com.example.yumoflatimagemanager.feature.viewer.ViewerPolicy
@@ -1369,10 +1412,40 @@ class PhotoViewerActivity : AppCompatActivity() {
         private val VIEW_TYPE_VIDEO = 2
         private val VIEW_TYPE_GIF = 3
 
+        /**
+         * MIME 类型缓存。
+         *
+         * getItemViewType 会先问 isVideo 再问 isGif，两处各打一次 contentResolver.getType()
+         * ——这是跨进程 ContentProvider IPC，offscreenPageLimit=1 时入场一次就 3 页齐 bind，
+         * 直接压在主线程首帧上。同一页的 mime 只需查一次，且它在一个页面生命周期内不会变。
+         *
+         * 用哨兵对象缓存"查过但没有 mime"的结果：LruCache 无法区分"没缓存"与"缓存值为 null"，
+         * 不这样做，没有 mime 的页（如云端 http 直链）每次都会重查。
+         */
+        private val mimeTypeCache = LruCache<String, Any>(256)
+        private val noMimeType = Any()
+
+        private fun mimeTypeOf(uri: Uri): String? {
+            val key = uri.toString()
+            val cached = mimeTypeCache.get(key)
+            if (cached != null) return if (cached === noMimeType) null else cached as String
+            // 必须区分"查到了，确实没有 mime"与"这次查询失败"：
+            // getType 会跨进程调 ContentProvider，Binder 抖动、云端 uri 未就绪时都可能抛异常。
+            // 前者可以永久缓存（该 uri 的类型在页面生命周期内不会变），
+            // 后者只是一次瞬时失败，若也落成 noMimeType 就会被永久缓存成"无 mime"，
+            // 该 uri 在 Activity 余下生命周期里永远当图片处理，视频/GIF 判定全部失效。
+            // 故失败时不写缓存，下次调用重试。
+            val result = runCatching { contentResolver.getType(uri) }
+            if (result.isFailure) return null
+            val type = result.getOrNull()
+            mimeTypeCache.put(key, type ?: noMimeType)
+            return type
+        }
+
         private fun isVideo(uri: Uri): Boolean {
             // 云端视频直链末段无扩展名：靠打开前登记的"视频"标记判定
             if (com.example.yumoflatimagemanager.sync.media.CloudViewUriMap.isVideo(uri.toString())) return true
-            val type = contentResolver.getType(uri)
+            val type = mimeTypeOf(uri)
             if (type?.startsWith("video") == true) return true
             // file:// 与 http(s)（云端视频直链）→ 走扩展名检测
             if (uri.scheme == "file" || uri.scheme == "http" || uri.scheme == "https") {
@@ -1383,7 +1456,7 @@ class PhotoViewerActivity : AppCompatActivity() {
         }
 
         private fun isGif(uri: Uri): Boolean {
-            val type = contentResolver.getType(uri)
+            val type = mimeTypeOf(uri)
             if (type == "image/gif") return true
             // file:// URI → 走扩展名检测
             if (uri.scheme == "file") {
@@ -1436,19 +1509,46 @@ class PhotoViewerActivity : AppCompatActivity() {
                 }
                 is VideoViewHolder -> {
                     holder.releasePlayer()
-                    val player = SimpleExoPlayer.Builder(this@PhotoViewerActivity).build().apply {
-                        setMediaItem(MediaItem.Builder().setUri(uri).build())
-                        prepare()
-                        // 仅入场页且从未滑离过才自动播放（滑动到达的视频保持暂停）
-                        playWhenReady = shouldAutoPlay(adapterPosition)
-                        val key = uri.toString()
-                        val last = playbackPositions[key] ?: 0L
-                        if (last > 0L) seekTo(last)
-                    }
-                    holder.player = player
-                    holder.playerView.player = player
                     // 设置视频容器的可见性
                     holder.setVideoContainerVisible(adapterPosition == viewPager.currentItem)
+                    if (adapterPosition == viewPager.currentItem) {
+                        ensurePlayer(holder, uri, adapterPosition)
+                    } else {
+                        // 预绑的邻页：先只记下"到我这页该播什么"，不在 bind 里同步建播放器
+                        // （build+prepare 会初始化 MediaCodec，压在首帧主线程上）。
+                        // 但也不能一律等到 onPageSelected 才建——那会让滑入瞬间现做 codec 初始化，
+                        // 出现可见黑屏（旧版无此问题）。折中：post 到消息队列，等本次布局/首帧
+                        // 画完之后再建；真滑过去时 player 已经 prepare 完，首帧即可显示。
+                        holder.pendingUri = uri
+                        holder.pendingPosition = adapterPosition
+                        holder.itemView.post {
+                            // holder 可能已被回收复用（甚至换到别的 uri / 别的位置），页面也可能
+                            // 已经关掉：这些校验全过才动播放器，否则会给错误页建播放器、
+                            // 或在 Activity 销毁后建出一个再也没人释放的播放器。
+                            val stillBoundHere = holder.pendingUri == uri &&
+                                holder.pendingPosition == adapterPosition &&
+                                holder.bindingAdapterPosition == adapterPosition &&
+                                !this@PhotoViewerActivity.isFinishing &&
+                                !this@PhotoViewerActivity.isDestroyed
+                            if (stillBoundHere) {
+                                // 也可能 onPageSelected → ensurePlayerForPosition 已经先建好了：
+                                // ensurePlayer 对"同一 uri 已有播放器"会早退，不会重建、不丢进度。
+                                if (holder.player == null) {
+                                    ensurePlayer(holder, uri, adapterPosition)
+                                }
+                                // 关键：这里必须按**执行时刻**的最新状态重判，不能沿用 bind 时刻
+                                // 算好的 shouldAutoPlay —— post 期间用户可能已经滑走，
+                                // hasLeftEntryPage 已变 true。非当前页、或已滑离入场页 → 强制暂停
+                                // （ADR 0003：仅入场页且未滑离才自动播放）；其余情况交给
+                                // onPageSelected 的既有逻辑接管，不在这里抢着 play。
+                                if (adapterPosition != viewPager.currentItem ||
+                                    !shouldAutoPlay(adapterPosition)
+                                ) {
+                                    holder.player?.playWhenReady = false
+                                }
+                            }
+                        }
+                    }
                     // 移除自定义点击事件，让 ExoPlayer 的默认控制器处理播放/暂停
                     // 确保进度条和控制按钮可以正常工作
                     holder.playerView.setShowFastForwardButton(false)
@@ -2056,8 +2156,11 @@ class PhotoViewerActivity : AppCompatActivity() {
             holder.highResLoadStartTime = System.currentTimeMillis()
 
             // 走统一的解码队列（可取消 + 并发上限 2 + OOM 兜底）。翻页离开后结果自动丢弃。
+            // interactive 与上面的首帧探测保持一致：当前页的高清整幅解码走交互优先通道，
+            // 不要排在预绑邻页的探测后面（原来这里漏传，落 2 线程普通池）。
+            val isCurrentPage = imageUris.getOrNull(viewPager.currentItem) == uri
             val startTime = System.currentTimeMillis()
-            ViewerDecodeQueue.submit(holder.decodeToken, onResult = { highResBitmap: Bitmap? ->
+            ViewerDecodeQueue.submit(holder.decodeToken, interactive = isCurrentPage, onResult = { highResBitmap: Bitmap? ->
                 if (photoView.isAttachedToWindowCompat()) {
                     // 换图会让 PhotoView 把缩放重置为 1.0，这里按"画面中心对应的图片坐标"
                     // 复位倍率与平移，避免正在看的像素跳走（ADR 0016）
@@ -2404,6 +2507,19 @@ class PhotoViewerActivity : AppCompatActivity() {
             val videoContainer: FrameLayout = itemView.findViewById(R.id.video_container)
             val fullscreenButton: ImageButton = itemView.findViewById(R.id.fullscreen_button)
             var player: SimpleExoPlayer? = null
+
+            /**
+             * 播放器延后创建用：预绑（非当前页）时只记下"该页要播什么"，由 bind 里
+             * itemView.post 在首帧之后建；成为当前页时若 post 尚未执行，
+             * PhotoPagerAdapter.ensurePlayerForPosition 会立刻补建（兜底，避免黑屏）。
+             * 免得 offscreenPageLimit=1 时邻页的 ExoPlayer build+prepare 压在首帧主线程上。
+             */
+            var pendingUri: Uri? = null
+            var pendingPosition: Int = RecyclerView.NO_POSITION
+
+            /** 当前 player 绑的是哪个 uri，避免同一页重复 bind 时把播放进度重建回起点 */
+            var boundUri: Uri? = null
+
             private var _isFullscreen = false
 
             // === 滑动手势状态 ===
@@ -2669,6 +2785,11 @@ class PhotoViewerActivity : AppCompatActivity() {
             }
 
             fun releasePlayer() {
+                // 播放器没了，"等成为当前页再建"的记录也必须一起作废：
+                // 否则这个 holder 被复用给别的页时，onPageSelected 会拿旧的 uri 建播放器。
+                pendingUri = null
+                pendingPosition = RecyclerView.NO_POSITION
+                boundUri = null
                 if (_isFullscreen) {
                     _isFullscreen = false
                     currentFullscreenVideoHolder = null

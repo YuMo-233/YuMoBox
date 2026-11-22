@@ -132,6 +132,9 @@ class TagAlbumProvider(
             (if (secureMode) mediaContentManager.allPrivateImages else emptyList()) +
             mediaContentManager.allCloudImages
         val matched = filterEngine.filterByTags(base, setOf(tagId))
+        // **与 loadTagAlbumImages 同口径**：处于「进行中移动/复制」的图片立刻从视图剔除，
+        // 不等整库刷新——否则 DF-1 修好的回闪会从标签虚拟相册这条读路径漏回来。
         MediaManager.sortImages(matched, sortConfig)
+            .filter { it.id !in pendingOperationImageIdsProvider() }
     }
 }

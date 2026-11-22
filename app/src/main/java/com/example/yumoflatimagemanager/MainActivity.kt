@@ -1,6 +1,7 @@
 package com.example.yumoflatimagemanager
 
 import android.Manifest
+import android.content.res.Configuration
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Bundle
@@ -36,6 +37,7 @@ import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.ui.components.AppNoticeBarHost
 import com.example.yumoflatimagemanager.ui.theme.Elevation
 import com.example.yumoflatimagemanager.ui.ScreenTransitions
+import com.example.yumoflatimagemanager.data.ThemePresets
 import com.example.yumoflatimagemanager.debug.DebugAlbumGenerator
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Column
@@ -219,7 +221,9 @@ class MainActivity : AppCompatActivity() {
         val contentRoot = findViewById<View>(android.R.id.content) as FrameLayout
         setContent {
             val activity = this@MainActivity
-            YuMoFlatImageManagerTheme(selectedPresetId = viewModel!!.selectedThemePresetId) {
+            // onDestroy 会 release 并置空 viewModel，若同帧还有一次待处理重组，
+            // 这里可能读到 null；兜底到默认主题（Theme.kt 内部同样以 lavenderDream 兜底）。
+            YuMoFlatImageManagerTheme(selectedPresetId = viewModel?.selectedThemePresetId ?: ThemePresets.lavenderDream.id) {
                 Box {
                     App(viewModel, drawerController, watermarkPreviewLauncher, activity::captureHomeScreenSnapshot, snapshotBitmapState)
                     if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
@@ -282,9 +286,34 @@ class MainActivity : AppCompatActivity() {
         viewModel?.clearTransientViewStateForLeave()
     }
     
+    /**
+     * 转屏/分屏等屏幕尺寸变化时重算解码档位。
+     *
+     * 为什么必须在这里做：Manifest 给 MainActivity 声明了 `configChanges`（避免每次旋转
+     * 重建 Activity、净增 ContentObserver），旋转后 Activity **不再重建**。而档位表
+     * [SizeTierTable] 是进程级单例、`init()` 有 `if (initialized) return` 守卫，唯一重算
+     * 入口是 `AlbumsScreen.kt:310` 的 `LaunchedEffect(configuration.orientation)`——停在
+     * 详情页/标签页时 `MainActivity:535` 的 `AnimatedVisibility(currentScreen is Screen.Albums)`
+     * 为 false，AlbumsScreen 根本不参与组合，那个 effect 永不执行。
+     * 结果：列数跟着横屏切了（AlbumLoadManager:323），解码边长却还是竖屏档 → 放大后明显发糊。
+     *
+     * 一处覆盖相册/详情/标签/设置：`refresh()` 按当前 displayMetrics 重算全局档位。
+     * [SizeTierTable.refresh] 自带"尺寸没变则不重算"守卫，只改 density/字体等非尺寸变化
+     * 不会造成无谓的缓存失效；`!initialized` 时它内部会先 init，无需额外判空。
+     */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        com.example.yumoflatimagemanager.media.SizeTierTable.refresh(this)
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         drawerController.detach()
+        // ViewModel 是裸构造、不走 ViewModelProvider，故 onCleared 永不回调：
+        // 在此显式释放，避免每次旋转/重建净增 3 个 ContentObserver 并全量重扫（LK-1）。
+        // release 已幂等，未初始化/重复调用安全。
+        viewModel?.mediaContentManager?.release()
+        viewModel = null
     }
     
     private fun captureHomeScreenSnapshotIfOnAlbums() {

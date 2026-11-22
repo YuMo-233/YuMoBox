@@ -132,9 +132,10 @@ fun GridLowResPreloader(
                     }
                 }
             }
-            // 16ms ≈ 一帧：甩动时能在每帧移动后立刻把窗口推到新位置。
-            // 静止时该循环只读 layoutInfo + 查缓存，命中即返回，开销可忽略。
-            delay(16)
+            // 滚动/甩动中用 16ms≈一帧：每次移动后立刻把窗口推到新位置，跟手不掉队。
+            // 静止时降频到 200ms：此时窗口不变、候选基本都在缓存里，没必要每帧读 layoutInfo + 查缓存；
+            // 既省 CPU/唤醒又不影响落点语义（窗口不动，预取结果一致）。
+            delay(if (gridState.isScrollInProgress) 16L else 200L)
         }
     }
 }

@@ -256,12 +256,22 @@ class MediaContentManager(private val context: Context) {
     // 是否正在加载媒体内容
     private var isLoadingMedia = false
     
-    // 是否已初始化
+    // 是否已初始化。
+    // @Volatile：initialize() 跑在 Dispatchers.IO（选择器里 withContext），release() 跑在主线程，
+    // 不加可见性修饰的话 release 可能读到旧值 false 而跳过注销观察者。
+    @Volatile
     private var isInitialized = false
     
     // 挂起媒体重载：开关安全模式期间阻止 Observer 触发刷新
     @Volatile
     var suspendReload: Boolean = false
+
+    /** 后台期间收到过 MediaStore 变动：等回前台补一次重扫，避免后台空转（发热/耗电）。 */
+    @Volatile
+    private var pendingRescanInBackground: Boolean = false
+
+    /** 前台状态监听器，initialize 时注册、release 时注销。 */
+    private val foregroundListener: (Boolean) -> Unit = ::onAppForegroundChanged
     
     /** 私密相册内容是否需重新扫描（避免每次 loadAlbumData 都扫盘） */
     @Volatile
@@ -346,6 +356,8 @@ class MediaContentManager(private val context: Context) {
      * 初始化媒体内容管理器
      */
     fun initialize() {
+        // 幂等守卫：重复 initialize 会再注册一套 ContentObserver 造成泄漏（旋转/重进页面场景）
+        if (isInitialized) return
         // 创建媒体内容观察者
         mediaContentObserver = MediaContentObserver(
             context,
@@ -354,12 +366,19 @@ class MediaContentManager(private val context: Context) {
         
         // 注册媒体内容观察者
         mediaContentObserver.register()
-        
-        // 初始加载媒体内容
-        loadAllMedia()
-        
-        // 标记为已初始化
+
+        // 订阅进程前台状态：后台期间的变动先记脏，回前台补扫（与上面的 register 一一对应）
+        com.example.yumoflatimagemanager.AppForegroundState.addListener(foregroundListener)
+
+        // 标记为已初始化 —— 必须紧跟注册之后，不能放在 loadAllMedia() 之后。
+        // 首扫要几百毫秒，这期间用户若立刻退出选择器，onDispose 里的 release() 会因
+        // isInitialized 还是 false 而直接 return，已经 register() 的 ContentObserver（以及
+        // 刚加的前台监听器）就永远没人注销：每开一次选择器泄漏一套观察者，正是 LK-1 的同类问题。
+        // 提前到"资源已经握在手里"的这一刻置位，release() 的幂等守卫从此时起才真正对应实际状态。
         isInitialized = true
+
+        // 初始加载媒体内容（耗时操作放在置位之后，避免它撑大上面的竞速窗口）
+        loadAllMedia()
     }
     
     /**
@@ -767,7 +786,28 @@ class MediaContentManager(private val context: Context) {
     private fun onMediaContentChanged() {
         // 开关安全模式期间挂起重载，避免大量改名操作触发反复刷新
         if (suspendReload) return
+        // 后台（含云端同步/批量下载大量写盘）期间不重扫：界面无人看，重扫纯属空转耗电。
+        // 只记脏标记，回前台补一次（见 onAppForegroundChanged）。
+        if (com.example.yumoflatimagemanager.AppForegroundState.isBackgroundConfirmed) {
+            pendingRescanInBackground = true
+            return
+        }
         // 使用防抖机制避免频繁刷新
+        debounceMediaUpdate()
+    }
+
+    /**
+     * 前台状态变化回调：从后台回到前台且期间积压过媒体变动，则补一次重扫。
+     * 放在防抖之后仍然走 [loadAllMediaAsync]，保持原有"异步 + 只写一次 UI"的语义。
+     */
+    private fun onAppForegroundChanged(foreground: Boolean) {
+        if (!foreground) return
+        if (!pendingRescanInBackground) return
+        // 先判闸门，再清脏标记。反过来的话，回前台时若正处于投放/上传的 suspendReload 期间，
+        // 脏标记会先被清掉，然后 return —— 这次积压的变动就永久丢了，之后再也不会补扫。
+        // 保持"标记还在"才有下一次机会（安全模式切换结束时 forceRefresh 也会兜一次）。
+        if (suspendReload) return
+        pendingRescanInBackground = false
         debounceMediaUpdate()
     }
     
@@ -783,12 +823,19 @@ class MediaContentManager(private val context: Context) {
      * 释放资源
      */
     fun release() {
+        // 幂等守卫：mediaContentObserver 是 lateinit，未初始化/重复 release 时
+        // 直接 unregister 会抛 UninitializedProperty 或重复注销异常
+        if (!isInitialized) return
+        isInitialized = false
         // 注销媒体内容观察者
-        context.contentResolver.unregisterContentObserver(mediaContentObserver)
-        
+        runCatching { context.contentResolver.unregisterContentObserver(mediaContentObserver) }
+
+        // 退订前台状态，避免持有已释放实例的监听器（泄漏）
+        com.example.yumoflatimagemanager.AppForegroundState.removeListener(foregroundListener)
+
         // 取消所有协程
         coroutineScope.cancel()
-        
+
         // 移除所有待处理的回调
         debounceHandler.removeCallbacksAndMessages(null)
     }

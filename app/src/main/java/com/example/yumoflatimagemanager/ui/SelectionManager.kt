@@ -67,7 +67,22 @@ interface SelectionManager {
  */
 class SelectionManagerImpl : SelectionManager {
     override var isSelectionMode: Boolean by mutableStateOf(false)
-    override var selectedImages: List<ImageItem> by mutableStateOf(emptyList())
+
+    // 选中的图片 id 集合：与 selectedImages 同步维护，供 isImageSelected 做 O(1) 判定。
+    // 为什么单独存一份：原先 isImageSelected 是 selectedImages.any{...}（O(选中数)），
+    // 详情网格拖动选择时每次 move 会对每格都扫一遍；改成集合后是 O(1)。
+    // 每次 selectedImages 变化都重建一个新 Set（快照状态靠"换实例"触发订阅者）。
+    private var selectedIds by mutableStateOf<Set<String>>(emptySet())
+
+    private var _selectedImages by mutableStateOf<List<ImageItem>>(emptyList())
+    override var selectedImages: List<ImageItem>
+        get() = _selectedImages
+        set(value) {
+            _selectedImages = value
+            // 走 setter 统一收口：即便外部直接赋值 selectedImages（测试/探针），id 集合也保持一致。
+            selectedIds = value.mapTo(HashSet(value.size), ImageItem::id)
+        }
+
     override var selectedAlbums: List<Album> by mutableStateOf(emptyList())
     
     override fun toggleSelectionMode() {
@@ -159,7 +174,8 @@ class SelectionManagerImpl : SelectionManager {
     }
     
     override fun isImageSelected(image: ImageItem): Boolean {
-        return selectedImages.any { it.id == image.id }
+        // O(1)：直接查同步维护的 id 集合，语义与原先 selectedImages.any{...} 完全一致
+        return image.id in selectedIds
     }
     
     override fun isAlbumSelected(album: Album): Boolean {

@@ -15,13 +15,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import kotlin.math.abs
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.debounce
 
 /**
  * 网格图片加载档位：宿主根据滚动速度选择当前该让 cell 怎么加载。
@@ -73,17 +72,17 @@ object ScrollPerformanceManager {
     private const val VELOCITY_EMA_ALPHA = 0.45f
     private const val ACCEL_EMA_ALPHA = 0.3f
 
-    // 看门狗：停稳后超过该时长仍无位移 → 复位 LOAD
+    // 看门狗：位置连续该时长无变化 → 复位 LOAD（同时作为 debounce 的静默窗口）
     private const val IDLE_RESET_MS = 150L
-
-    // 看门狗轮询间隔
-    private const val WATCHDOG_TICK_MS = 100L
 
     /**
      * 观察 [lazyGridState] 的滚动速度，返回当前应使用的 [ScrollLoadMode]。
      * [spanCount] 为网格列数，用于把 item 索引折算成单调滚动行位置。
      * [enabled] 为 false 时恒返回 [ScrollLoadMode.LOAD]（宿主可关闭门控）。
      */
+    // debounce 目前仍带 @FlowPreview 标记（coroutines 1.9 亦然），此处仅用其"静默窗口"语义，
+    // 不依赖会变的行为，故显式 opt-in 接受该预览 API。
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
     @Composable
     fun rememberScrollLoadMode(
         lazyGridState: LazyGridState,
@@ -99,9 +98,6 @@ object ScrollPerformanceManager {
     ): State<ScrollLoadMode> {
         if (!enabled) return remember { mutableStateOf(ScrollLoadMode.LOAD) }
         val mode = modeState ?: remember { mutableStateOf(ScrollLoadMode.LOAD) }
-
-        // 上一次"发生位移"的时间，供两个协程共享：速度采集器更新它，静止看门狗读取它
-        val lastMoveMs = remember { mutableLongStateOf(Long.MIN_VALUE) }
 
         // 速度采集器：位置变化时按"行/秒"更新 EMA 速度/加速度并映射到档位（不依赖 isScrollInProgress）
         LaunchedEffect(lazyGridState, spanCount) {
@@ -134,7 +130,6 @@ object ScrollPerformanceManager {
 
                     lastPos = pos
                     lastEventMs = nowMs
-                    lastMoveMs.longValue = nowMs
 
                     // 瞬时极速：不等 EMA 平滑，直接进 HOLD（避免极速拖拽头几帧仍狂解码造成尖刺）。
                     val newMode = if (instRowsPerSec > ROWS_PER_SEC_INSTANT_HOLD) {
@@ -151,22 +146,20 @@ object ScrollPerformanceManager {
                     }
                     if (newMode != mode.value) mode.value = newMode
                 }
-                // 无位移帧不处理（胶囊短促间隙等），交给看门狗按静止时长判定
+                // 无位移帧不处理（胶囊短促间隙等），交给静止看门狗按"位置不变"判定
             }
         }
 
-        // 静止看门狗：只看"最后一次位移"距今的时长——无位移持续超过宽限即复位 LOAD。
-        // 故意不判 isScrollInProgress：手指按住不动时 Compose 拖拽会话会让它保持 true，
-        // 若依赖它，"快滚后按住看"会一直停在 HOLD 不加载，直到松手才恢复。
+        // 静止看门狗：位置连续 IDLE_RESET_MS 无变化 → 复位 LOAD。
+        // 用 debounce 代替 100/500ms 轮询：静止期间零唤醒（比退避更省），
+        // 且有位移时计时立即重置、"停手 IDLE_RESET_MS 即复位"的时效与最初版本一致。
+        // 仍然故意不判 isScrollInProgress：手指按住不动时改由"位置不变"判定，语义不变。
         LaunchedEffect(lazyGridState, spanCount) {
-            while (true) {
-                delay(WATCHDOG_TICK_MS)
-                val nowMs = SystemClock.uptimeMillis()
-                val lastMove = lastMoveMs.longValue
-                if (lastMove != Long.MIN_VALUE && nowMs - lastMove >= IDLE_RESET_MS) {
+            snapshotFlow { scrollPositionPx(lazyGridState, spanCount) }
+                .debounce(IDLE_RESET_MS)
+                .collect {
                     if (mode.value != ScrollLoadMode.LOAD) mode.value = ScrollLoadMode.LOAD
                 }
-            }
         }
 
         return mode

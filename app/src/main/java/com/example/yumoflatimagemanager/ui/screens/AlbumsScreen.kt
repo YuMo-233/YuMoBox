@@ -7,8 +7,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.flow.debounce
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalConfiguration
@@ -99,6 +101,9 @@ private fun DepthTitleText(
     )
 }
 
+// debounce 目前仍带 @FlowPreview 标记（coroutines 1.9 亦然），此处仅用其"静默窗口"语义、
+// 不依赖会变的行为，故显式 opt-in 接受该预览 API。
+@OptIn(kotlinx.coroutines.FlowPreview::class)
 @Composable
 fun AlbumsScreen(
     onAlbumClick: (Album) -> Unit,
@@ -306,13 +311,37 @@ fun AlbumsScreen(
         viewModel.updateAlbumsGridColumnCountForOrientation()
     }
 
-    LaunchedEffect(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset) {
-        viewModel.saveGridScroll(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset)
-        // 接近顶部：第一项且滚动偏移很小 —— 与详情页同一口径
-        val nearTop = gridState.firstVisibleItemIndex == 0 &&
-            gridState.firstVisibleItemScrollOffset < 100
-        onScrollPositionChange(nearTop)
-        nearTopForGradient.value = nearTop
+    // 「是否接近顶部」只在布尔翻转时才变：用 derivedStateOf 收口，effect 键绑这个布尔，
+    // 避免每帧滚动都重启 effect（旧写法按 index/offset 作键，offset 每帧变 → 每帧重启）。
+    val isNearTop by remember { derivedStateOf {
+        gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset < 100
+    } }
+    LaunchedEffect(isNearTop) {
+        onScrollPositionChange(isNearTop)
+        nearTopForGradient.value = isNearTop
+    }
+
+    // **滚动的写盘要防抖**：firstVisibleItemScrollOffset 每帧都变，旧写法每帧同步做
+    // Moshi 序列化整份 album.json + 写文件 + rename（全在 UI 线程）→ 掉帧。
+    // 改为 snapshotFlow + debounce：滚动停下 400ms 才写一次，仍写真实滚动位。
+    // （saveGridScroll 内部保留「无变化不写」「(0,0) 不写」两道守卫，见 MediaActionsImpl；
+    //  这两道守卫是防止默认值+mtime 覆盖云端配置的红线，本处不碰。）
+    LaunchedEffect(gridState) {
+        androidx.compose.runtime.snapshotFlow {
+            gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
+        }
+            .debounce(400)
+            .collect { (index, offset) -> viewModel.saveGridScroll(index, offset) }
+    }
+    // 离开页面时补写一次最终位置：debounce 在 400ms 内被取消的尾值不会丢，
+    // 保证「快速滚一下立刻返回」也不会回退到旧位置。
+    DisposableEffect(gridState) {
+        onDispose {
+            viewModel.saveGridScroll(
+                gridState.firstVisibleItemIndex,
+                gridState.firstVisibleItemScrollOffset
+            )
+        }
     }
 
     // 进页面先按当前状态上报一次，避免首帧顶栏颜色错

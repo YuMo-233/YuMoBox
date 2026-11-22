@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 
 /**
  * 删除选中图片。
@@ -37,7 +38,14 @@ class DeleteOperations(
      * 删除图片时**同时删除云端对应文件**（"删除=两端都删"，审查 P0-4）。
      * 传空实现即可退化为"只删本地"。在延迟真删提交后调用（撤销窗口内不动云端）。
      */
-    private val onDeleteCloudCounterparts: suspend (List<ImageItem>) -> Unit = {}
+    private val onDeleteCloudCounterparts: suspend (List<ImageItem>) -> Unit = {},
+    /**
+     * 删除进入撤销窗口时登记"待删 id"：让窗口内的磁盘重读（AlbumLoadManager 的 pending 过滤）
+     * 跳过这些行，避免整表写回把已乐观隐藏的图又塞回网格（DF-1 回闪）。窗口结束再注销。
+     */
+    private val onAddPendingOperationImageIds: (Set<String>) -> Unit = {},
+    /** 撤销窗口任一出口（提交/撤销/失败）注销上述 id。默认空实现保持向后兼容。 */
+    private val onRemovePendingOperationImageIds: (Set<String>) -> Unit = {}
 ) {
     /**
      * 纯逻辑伴生（便于纯 JVM 单测锁定口径）：
@@ -79,6 +87,8 @@ class DeleteOperations(
     fun undoDelete(): Boolean {
         val restored = pendingDelete.undo() ?: return false
         if (restored.isNotEmpty()) {
+            // 撤销即窗口结束：注销待删 id，否则这些行会一直被重读过滤掉、回不来
+            onRemovePendingOperationImageIds(restored.map { it.id }.toSet())
             val merged = (imagesProvider() + restored).distinctBy { it.uri }
             onImagesChanged(merged)
             onTriggerFilterUpdate()
@@ -126,7 +136,8 @@ class DeleteOperations(
         }
 
         // 清理 Coil 缓存，避免删除后显示错误的缓存图片（两类都有缩略图缓存）
-        scope.launch(Dispatchers.Main) {
+        // 放到 IO：这里是 N 张 × 7 档内存/磁盘删除，全在主线程会卡住 UI；此段不碰任何 UI state
+        scope.launch(Dispatchers.IO) {
             try {
                 // 必须用应用的单例 loader。原来这里 `coil.ImageLoader(context)` 新建了一个
                 // 默认配置的实例（20% 内存、默认磁盘、无云图 Fetcher），清的是它自己的缓存，
@@ -160,6 +171,9 @@ class DeleteOperations(
             selectedImages.any { toDelete -> toDelete.uri == image.uri }
         }
         onImagesChanged(currentImages)
+
+        // 登记待删 id：撤销窗口内任何"重读磁盘→整表写回"都会按此过滤，防止已隐藏的行回闪（DF-1）
+        onAddPendingOperationImageIds(selectedImages.map { it.id }.toSet())
 
         // 触发过滤更新，确保删除后的图片列表正确应用标签过滤
         onTriggerFilterUpdate()
@@ -201,6 +215,20 @@ class DeleteOperations(
                     onRefreshMedia()
                     scope.launch(Dispatchers.Main) {
                         AppMessageBus.show("删除操作失败: ${e.message}")
+                    }
+                } finally {
+                    // 窗口到期/本批被立即落盘 = 这批图已处理完（成功或失败）：此时文件已从磁盘和
+                    // MediaStore 摘掉，后到的重扫读不到它们，才可以注销待删 id。
+                    // 不能在真删之前注销：deleteFilesArchived 删 N 张文件期间 MediaStore 持续发变更，
+                    // 那些重扫读到的是"文件仍在"的旧表，pending 已注销就会把已乐观隐藏的行塞回网格
+                    // （即 DF-1 回闪在"窗口到期提交"路径上复现，CP-1）。
+                    // 必须切主线程：pending id 落在 mutableStateOf 上，写口径是"读旧集合再整体覆盖"，
+                    // 与 CopyMoveOperations 的并发读改写叠加会丢更新（本仓库约定：所有 pending-id
+                    // 变更都在 withContext(Dispatchers.Main) 内，见 CopyMoveOperations:270/310/322/382）。
+                    // 已知可接受边缘：协程在 withContext 处被取消（ViewModel clear）时注销可能不执行，
+                    // 但那时 _pendingOperationImageIds 随 VM 一起销毁，不存在永久过滤。
+                    withContext(Dispatchers.Main) {
+                        onRemovePendingOperationImageIds(batch.map { it.id }.toSet())
                     }
                 }
             }

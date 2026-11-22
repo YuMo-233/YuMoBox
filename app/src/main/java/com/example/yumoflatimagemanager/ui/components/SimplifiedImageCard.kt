@@ -435,17 +435,14 @@ fun SimplifiedImageCard(
 
         // 移动标记角标 - 右上角，回车箭头图标
         if (showMovedBadge) {
-            val animatedAlpha by animateFloatAsState(
-                targetValue = 1f,
-                animationSpec = androidx.compose.animation.core.tween(durationMillis = 300),
-                label = "movedBadgeAlpha"
-            )
+            // 原先这里是 animateFloatAsState(targetValue = 1f)：初值即 1f、永不变化，
+            // 只会多挂一个动画和一次重组，视觉零变化，直接去掉、写死 alpha(1f)。
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(4.dp)
                     .size(20.dp)
-                    .alpha(animatedAlpha)
+                    .alpha(1f)
                     .background(
                         color = Color.Black.copy(alpha = 0.6f),
                         shape = CircleShape
@@ -505,18 +502,26 @@ fun SimplifiedImageCard(
             }
         }
 
-        // 临时展示图片：灰色流动虚线边框
+        // 临时展示图片：灰色流动虚线边框。
+        // HOLD 档（快速甩动时）不驱动逐帧动画——无限动画在 HOLD 下仍每帧重绘 border，白白拖慢滚动。
+        // 交互不变：HOLD 时只是虚线暂时不流动（dashPhase 固定 0f，仍画同样颜色/宽度/间隔的静态虚线）。
         if (isTemporary) {
-            val infiniteTransition = rememberInfiniteTransition(label = "tempBorder")
-            val dashPhase by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 24f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 800, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "dashPhase"
-            )
+            val animateBorder = loadMode != ScrollLoadMode.HOLD
+            val dashPhase: Float = if (animateBorder) {
+                val infiniteTransition = rememberInfiniteTransition(label = "tempBorder")
+                val phase by infiniteTransition.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 24f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 800, easing = LinearEasing),
+                        repeatMode = RepeatMode.Restart
+                    ),
+                    label = "dashPhase"
+                )
+                phase
+            } else {
+                0f
+            }
             Box(
                 modifier = Modifier
                     .matchParentSize()

@@ -116,6 +116,16 @@ fun ImagePickerScreen(
         com.example.yumoflatimagemanager.media.MediaContentManager(context.applicationContext)
     }
 
+    // 离开本页时释放：MediaContentManager 在 initialize() 里 register() 了 ContentObserver
+    // 并持有一个永不结束的 CoroutineScope。选择器是独立 Activity，不复用主界面实例，
+    // 若不释放，每开一次选择器就多一套观察者（LK-1 同类泄漏）。
+    // 与 remember 配对：manager 实例的生命周期就是本 Composable 的组合期。
+    DisposableEffect(mediaManager) {
+        onDispose {
+            mediaManager.release()
+        }
+    }
+
     var mainAlbums by remember { mutableStateOf<List<Album>>(emptyList()) }
     var customAlbums by remember { mutableStateOf<List<Album>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }

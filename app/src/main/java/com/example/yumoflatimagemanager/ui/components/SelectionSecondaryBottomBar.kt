@@ -36,9 +36,11 @@ fun SelectionSecondaryBottomBar(
     onShare: (() -> Unit)? = null
 ) {
     var showSetTimeConfirm by remember { mutableStateOf(false) }
-    // 保持当前网格顺序：以传入的显示顺序过滤出已选图片
+    // 保持当前网格顺序：以传入的显示顺序过滤出已选图片。
+    // 用 isImageSelected（HA-2 后是 O(1) Set 判定）替代原先对 selectedImages 的 O(n·m) 双循环扫。
+    // viewModel 自身不实现 SelectionManager，但公开持有 selectionManager，故走 viewModel.selectionManager。
     val orderedSelected = orderedImages.filter { image ->
-        viewModel.selectedImages.any { it.id == image.id }
+        viewModel.selectionManager.isImageSelected(image)
     }
 
     Surface(

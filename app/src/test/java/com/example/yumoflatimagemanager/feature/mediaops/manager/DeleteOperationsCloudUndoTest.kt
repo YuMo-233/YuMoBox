@@ -66,6 +66,8 @@ class DeleteOperationsCloudUndoTest {
         selection: SelectionManagerImpl,
         scope: CoroutineScope,
         onCloudDelete: (List<ImageItem>) -> Unit,
+        onAddPendingIds: (Set<String>) -> Unit = {},
+        onRemovePendingIds: (Set<String>) -> Unit = {},
     ) = DeleteOperations(
         context = context,
         scope = scope,
@@ -83,6 +85,50 @@ class DeleteOperationsCloudUndoTest {
             onDeleted = {},
         ),
         onDeleteCloudCounterparts = { images -> onCloudDelete(images) },
+        onAddPendingOperationImageIds = onAddPendingIds,
+        onRemovePendingOperationImageIds = onRemovePendingIds,
+    )
+
+    /**
+     * 等待真实 IO 线程上的提交完成。
+     *
+     * commit 协程现在会 `withContext(Dispatchers.Main)` 回主线程写 pending id，而测试里的
+     * Main 被 [setUp] 换成了 StandardTestDispatcher —— 只有测试线程推进调度器它才会执行。
+     * 所以不能再像以前那样 `latch.await()` 干等：那样会把测试线程（= 唯一能推进调度器的线程）
+     * 堵住，Main 块永远排不上，只能等到超时假失败。这里边等边推进虚拟时间。
+     */
+    private fun awaitWhilePumping(latch: java.util.concurrent.CountDownLatch, timeoutMs: Long = 5_000L): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (latch.count > 0L && System.currentTimeMillis() < deadline) {
+            dispatcher.scheduler.advanceUntilIdle()
+            if (latch.count == 0L) break
+            Thread.sleep(5)
+        }
+        return latch.count == 0L
+    }
+
+    /**
+     * 同 [awaitWhilePumping]，但等待的是任意条件成立。
+     *
+     * 为什么需要它：pending-id 注销已挪到 commit 的 `finally`（CP-1：必须在文件真正删掉之后才注销，
+     * 否则删文件期间的重扫会把已隐藏的行塞回网格）。而 `onCloudDelete` 在 `try` 内、**早于** finally，
+     * 所以"云端删除回调到了"不再等价于"注销也做完了"。只等前者会让随后对 removeCalls 的断言偶发假红。
+     */
+    private fun awaitWhilePumpingUntil(timeoutMs: Long = 5_000L, condition: () -> Boolean): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!condition() && System.currentTimeMillis() < deadline) {
+            dispatcher.scheduler.advanceUntilIdle()
+            if (condition()) break
+            Thread.sleep(5)
+        }
+        return condition()
+    }
+
+    private fun localPhoto(id: String) = ImageItem(
+        id = id,
+        uri = android.net.Uri.parse("file:///sdcard/Pictures/$id.jpg"),
+        albumId = "旅行",
+        name = "$id.jpg",
     )
 
     @Test
@@ -91,7 +137,9 @@ class DeleteOperationsCloudUndoTest {
             selectedImages = listOf(cloud("a", "R1"), cloud("b", "R2"))
         }
         val cloudDeletes = mutableListOf<List<ImageItem>>()
-        val ops = newOps(selection, this) { cloudDeletes.add(it) }
+        // 具名实参：newOps 末尾还有 onAddPendingIds/onRemovePendingIds 两个默认参，
+        // 用尾随 lambda 会落到最后一个（Set<String>）上而不是 onCloudDelete（Kotlin 的尾随 lambda 规则）
+        val ops = newOps(selection, this, onCloudDelete = { cloudDeletes.add(it) })
 
         ops.confirmDeleteSelectedImages()
 
@@ -115,13 +163,20 @@ class DeleteOperationsCloudUndoTest {
             selectedImages = listOf(cloud("a", "R1"))
         }
         val cloudDeletes = mutableListOf<List<ImageItem>>()
+        val removeCalls = mutableListOf<Set<String>>()
         // commit 内用 scope.launch(Dispatchers.IO)（真实线程池），虚拟时间管不到，
         // 用 latch 真实等待云端删除回调被触发一次。
+        // 注销待删 id 已挪到 commit 的 finally（CP-1），晚于 onCloudDelete，所以要等两个都到。
         val latch = java.util.concurrent.CountDownLatch(1)
-        val ops = newOps(selection, this) {
-            cloudDeletes.add(it)
-            latch.countDown()
-        }
+        val ops = newOps(
+            selection,
+            this,
+            onCloudDelete = {
+                cloudDeletes.add(it)
+                latch.countDown()
+            },
+            onRemovePendingIds = { ids -> removeCalls.add(ids) },
+        )
 
         ops.confirmDeleteSelectedImages()
         runCurrent()
@@ -131,11 +186,111 @@ class DeleteOperationsCloudUndoTest {
         advanceUntilIdle()
         assertTrue(
             "窗口到期后应提交云端删除",
-            latch.await(5, java.util.concurrent.TimeUnit.SECONDS),
+            awaitWhilePumping(latch),
         )
         assertEquals("窗口到期后应恰好提交一次云端删除", 1, cloudDeletes.size)
         assertEquals("R1", cloudDeletes.first().first().remoteId)
+        // finally 里的注销晚于云端删除，单独等一次，否则下面的断言会偶发假红。
+        assertTrue(
+            "窗口到期提交完成后应注销待删 id",
+            awaitWhilePumpingUntil { removeCalls.isNotEmpty() },
+        )
+        assertEquals("提交完成后应恰好注销一次待删 id", 1, removeCalls.size)
+        assertEquals("注销的 id 必须等于本批 id", setOf("cloud_R1"), removeCalls.single())
         assertTrue(!ops.canUndoPhotoDelete)
+    }
+
+    // ===== DF-1 守护：撤销窗口内登记/注销"待删 id" =====
+    //
+    // 这两条回调把待删 id 记进全局 pending 集合，让窗口内的"重读磁盘→整表写回"跳过这些行，
+    // 否则已乐观隐藏的图会被整表覆盖塞回网格（删除后回闪）。把修复语句删掉，下面测试必须变红。
+
+    @Test
+    fun `删除进入撤销窗口_登记待删id`() = runTest(dispatcher) {
+        val selection = SelectionManagerImpl().apply {
+            selectedImages = listOf(cloud("a", "R1"), localPhoto("local_b"))
+        }
+        val addCalls = mutableListOf<Set<String>>()
+        val addOnMainThread = mutableListOf<Boolean>()
+        val ops = newOps(
+            selection,
+            this,
+            onCloudDelete = {},
+            onAddPendingIds = { ids ->
+                addCalls.add(ids)
+                addOnMainThread.add(android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
+            },
+        )
+
+        ops.confirmDeleteSelectedImages()
+        runCurrent()
+
+        assertEquals("进入撤销窗口应恰好登记一次待删 id", 1, addCalls.size)
+        assertEquals(
+            "登记的 id 必须精确等于选中图片的 id 集合",
+            setOf("cloud_R1", "local_b"),
+            addCalls.single(),
+        )
+        assertTrue("登记待删 id 必须在主线程执行（写的是 mutableStateOf）", addOnMainThread.single())
+        // 收尾：别让这个用例把撤回转成的 remove 也留着，顺带验证撤销路径
+        assertTrue(ops.undoDelete())
+    }
+
+    @Test
+    fun `窗口到期提交_注销待删id`() = runTest(dispatcher) {
+        val selection = SelectionManagerImpl().apply {
+            selectedImages = listOf(cloud("a", "R1"))
+        }
+        val removeCalls = mutableListOf<Set<String>>()
+        val removeOnMainThread = mutableListOf<Boolean>()
+        val committed = java.util.concurrent.CountDownLatch(1)
+        val ops = newOps(
+            selection,
+            this,
+            onCloudDelete = { committed.countDown() },
+            onRemovePendingIds = { ids ->
+                removeCalls.add(ids)
+                removeOnMainThread.add(android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
+            },
+        )
+
+        ops.confirmDeleteSelectedImages()
+        runCurrent()
+        assertTrue("窗口未过时不应注销待删 id", removeCalls.isEmpty())
+
+        advanceTimeBy(60_000L)
+        advanceUntilIdle()
+        assertTrue("窗口到期后应完成提交", awaitWhilePumping(committed))
+        // 注销已挪到 finally（CP-1），晚于 onCloudDelete：等它真的发生再断言。
+        assertTrue(
+            "窗口到期提交完成后应注销待删 id",
+            awaitWhilePumpingUntil { removeCalls.isNotEmpty() },
+        )
+
+        assertEquals("窗口到期应恰好注销一次待删 id", 1, removeCalls.size)
+        assertEquals("注销的 id 必须等于本批 id", setOf("cloud_R1"), removeCalls.single())
+        assertTrue("注销待删 id 必须在主线程执行（与 CopyMove 的读改写互斥）", removeOnMainThread.single())
+    }
+
+    @Test
+    fun `撤销_注销待删id`() = runTest(dispatcher) {
+        val selection = SelectionManagerImpl().apply {
+            selectedImages = listOf(cloud("a", "R1"), localPhoto("local_b"))
+        }
+        val removeCalls = mutableListOf<Set<String>>()
+        val ops = newOps(
+            selection,
+            this,
+            onCloudDelete = {},
+            onRemovePendingIds = { ids -> removeCalls.add(ids) },
+        )
+
+        ops.confirmDeleteSelectedImages()
+        runCurrent()
+        assertTrue(ops.undoDelete())
+
+        assertEquals("撤销应恰好注销一次待删 id", 1, removeCalls.size)
+        assertEquals("撤销注销的 id 必须等于本批 id", setOf("cloud_R1", "local_b"), removeCalls.single())
     }
 
     // ===== 文案口径：撤回提示条与完成提示用同一函数，避免同一批删除两种说法 =====

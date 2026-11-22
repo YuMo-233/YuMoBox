@@ -263,6 +263,14 @@ fun AlbumGridScreen(
                                     key = { _, image -> image.uri.toString() },
                                     contentType = { _, image -> if (image.isVideo) "video" else "image" }
                                 ) { index, image ->
+                                    // 为什么用 derivedStateOf：若在 cell 里直接读 selectionManager.selectedImages
+                                    // （一个 mutableStateOf 列表），任一次选择变化都会让**所有可见 cell**订阅到
+                                    // 同一个 State 而全部失效重组 = 多选每点一下整屏重排。
+                                    // derivedStateOf 只订阅"本格选中与否"这一个布尔，其余格不受影响。
+                                    // key 用 image.id（而非 image 对象），避免 data class 引用变化时每帧重建。
+                                    val isSelected by remember(image.id, selectionManager) {
+                                        derivedStateOf { selectionManager.isImageSelected(image) }
+                                    }
                                     SimplifiedImageCard(
                                         image = image,
                                         cloudBadge = badgeForImage(
@@ -287,7 +295,7 @@ fun AlbumGridScreen(
                                                 }
                                             }
                                         },
-                                        isSelected = selectionManager.selectedImages.contains(image),
+                                        isSelected = isSelected,
                                         isSelectionMode = selectionManager.isSelectionMode,
                                         columnCount = gridColumnCount,
                                         loadMode = scrollLoadMode, // LOAD 正常 / DEFERRED 驻留后加载 / HOLD 极快不加载

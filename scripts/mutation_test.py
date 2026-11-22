@@ -233,6 +233,52 @@ TARGETS = {
             ("            if (batch.isNotEmpty() && batch.all { it.isCloudOnly }) {",
              "            if (batch.isNotEmpty() && batch.any { it.isCloudOnly }) {",
              "纯云图文案判据 all 改 any → 应被『含本地图的批次文案说图片』抓住"),
+            # CP-1：注销若不在 finally（或干脆不注销），窗口到期提交这一路就丢注销。
+            # 保留 withContext 外壳、只清空 lambda 体：语法仍合法，避免被读成 INVALID 而不是 KILLED。
+            ("                    withContext(Dispatchers.Main) {\n" +
+             "                        onRemovePendingOperationImageIds(batch.map { it.id }.toSet())\n" +
+             "                    }",
+             "                    withContext(Dispatchers.Main) {\n" +
+             "                    }",
+             "提交路径不注销待删 id（CP-1 退化）→ 应被『窗口到期提交_注销待删id』抓住"),
+            # DF-1：进入撤销窗口时若不登记待删 id，窗口内的整表重读会把已乐观隐藏的行塞回网格
+            ("        onAddPendingOperationImageIds(selectedImages.map { it.id }.toSet())",
+             "        onAddPendingOperationImageIds(emptySet())",
+             "进入撤销窗口不登记待删 id（DF-1 退化）→ 应被『删除进入撤销窗口_登记待删id』抓住"),
+            # 撤销出口若不注销，这些行会被 pending 过滤永久挡住、回不来
+            ("            onRemovePendingOperationImageIds(restored.map { it.id }.toSet())",
+             "            onRemovePendingOperationImageIds(emptySet())",
+             "撤销时不注销待删 id → 应被『撤销_注销待删id』抓住"),
+        ],
+        "auto": False,
+    },
+    # 标签虚拟相册的 pending 过滤读路径：切相册走 onImagesChanged（loadTagAlbumImages）
+    # 与无副作用查询 getTagAlbumImages 各一条。两条读路径都要锁——任一漏 filter，DF-1 修好的
+    # 回闪会从该路径漏回来。锚点靠上一行 sortImages 的变量名（filtered/matched）唯一区分，
+    # 因为 `.filter { it.id !in pendingOperationImageIdsProvider() }` 本身出现两次。
+    "tag_album_load_pending": {
+        "source": f"{PKG}/feature/tag/manager/TagAlbumProvider.kt",
+        "test_class": "*TagAlbumProviderPendingFilterTest*",
+        "description": "标签虚拟相册切相册读路径剔除进行中图片（loadTagAlbumImages）",
+        "mutations": [
+            ("                MediaManager.sortImages(filtered, sortConfig)\n" +
+             "                    .filter { it.id !in pendingOperationImageIdsProvider() }",
+             "                MediaManager.sortImages(filtered, sortConfig)\n" +
+             "                    .filter { true }",
+             "切相册读路径不剔除进行中图片 → 应被『pending 命中时两条读路径都剔除进行中图片』抓住"),
+        ],
+        "auto": False,
+    },
+    "tag_album_query_pending": {
+        "source": f"{PKG}/feature/tag/manager/TagAlbumProvider.kt",
+        "test_class": "*TagAlbumProviderPendingFilterTest*",
+        "description": "标签虚拟相册无副作用查询剔除进行中图片（getTagAlbumImages）",
+        "mutations": [
+            ("        MediaManager.sortImages(matched, sortConfig)\n" +
+             "            .filter { it.id !in pendingOperationImageIdsProvider() }",
+             "        MediaManager.sortImages(matched, sortConfig)\n" +
+             "            .filter { true }",
+             "无副作用查询读路径不剔除进行中图片 → 应被『pending 命中时两条读路径都剔除进行中图片』抓住"),
         ],
         "auto": False,
     },

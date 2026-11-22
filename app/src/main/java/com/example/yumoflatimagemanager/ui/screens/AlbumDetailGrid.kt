@@ -271,6 +271,11 @@ fun AlbumDetailGrid(
                         if (image.isVideo) "video" else "image"
                     }
                 ) { index, image ->
+                // 只订阅"本格选中态"这一个布尔：derivedStateOf 会缓存结果，
+                // 只有该 boolean 真变化时才让这一格重组（原先整个选中 List 换实例，全部可见格都重组）。
+                val isSelected by remember(image.id, selectionManager) {
+                    derivedStateOf { selectionManager.isImageSelected(image) }
+                }
                 SimplifiedImageCard(
                     image = image,
                     onImageClick = {
@@ -285,7 +290,7 @@ fun AlbumDetailGrid(
                         onImageLongClick(image)
                         slideSelectionHandler.start(index, optimizedImages, triggerHaptic = false)
                     },
-                    isSelected = selectionManager.isImageSelected(image),
+                    isSelected = isSelected,
                     isSelectionMode = selectionManager.isSelectionMode,
                     columnCount = gridColumnCount,
                     loadMode = scrollLoadMode,
@@ -347,7 +352,10 @@ fun AlbumDetailGrid(
                 if (image.isVideo) "video" else "image"
             }
         ) { index, image ->
-            // 移除不必要的计算，参考PictureSelector的简洁实现
+            // 同上：只订阅本格选中态这一个布尔，避免任一格选中变化时整屏可见格重组。
+            val isSelected by remember(image.id, selectionManager) {
+                derivedStateOf { selectionManager.isImageSelected(image) }
+            }
             SimplifiedImageCard(
                 image = image,
                 onImageClick = {
@@ -364,7 +372,7 @@ fun AlbumDetailGrid(
                     // 然后在本地启动滑动选择（锚点保护逻辑在 handler 内部处理）
                     slideSelectionHandler.start(index, optimizedImages, triggerHaptic = false)
                 },
-                isSelected = selectionManager.isImageSelected(image),
+                isSelected = isSelected,
                 isSelectionMode = selectionManager.isSelectionMode,
                 columnCount = gridColumnCount,
                 loadMode = scrollLoadMode, // LOAD 正常 / DEFERRED 驻留后加载 / HOLD 极快不加载
@@ -448,9 +456,9 @@ private fun findItemAtPosition(
         val dx = position.x - itemCenterX
         val dy = adjustedY - itemCenterY
         
-        // 计算加权距离（水平方向权重更高，改善水平滑动）
-        val weightedDistance = kotlin.math.sqrt(dx * dx * 0.5f + dy * dy * 1.5f)
-        weightedDistance
+        // 计算加权距离（水平方向权重更高，改善水平滑动）。
+        // 只比较大小，sqrt 单调不影响 minBy 结果——去掉 sqrt 省掉每次 move 对可见项的开方。
+        dx * dx * 0.5f + dy * dy * 1.5f
     }
     
     // 3. 检查最近的项目是否在合理范围内

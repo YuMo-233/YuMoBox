@@ -164,7 +164,10 @@ internal class MainComponents(
         onUpdateAllTagStatistics = { vm.updateAllTagStatistics() },
         mediaDeletion = mediaDeletion,
         // 删除=两端都删（审查 P0-4）：删本地时同步删云端对应文件
-        onDeleteCloudCounterparts = { images -> mediaCloudActions.deleteCloudFilesForImages(images) }
+        onDeleteCloudCounterparts = { images -> mediaCloudActions.deleteCloudFilesForImages(images) },
+        // 撤销窗口内登记/注销待删 id：让窗口内的磁盘重读跳过这些行，修删除后回闪（DF-1）
+        onAddPendingOperationImageIds = { ids -> mediaActions.addPendingOperationImageIds(ids) },
+        onRemovePendingOperationImageIds = { ids -> mediaActions.removePendingOperationImageIds(ids) }
     )
 
     // 本地相册接入云端（阶段二 P2a）
