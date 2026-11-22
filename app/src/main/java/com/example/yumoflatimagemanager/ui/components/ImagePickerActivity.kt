@@ -56,11 +56,21 @@ class ImagePickerActivity : AppCompatActivity() {
             // 主题是独立 Activity：切主题发生在主屏，故在 onResume 重新取一次最新值，
             // 避免停留在打开时的快照（ADR 0033）。
             val themeState = remember { mutableStateOf(ConfigManager.readThemeConfig().selectedPresetId) }
+            // Android 14 部分授权态同样要「回前台重读」，且必须自己持有 state：
+            // themeState 是结构化相等的 mutableStateOf，主题没变时 ON_RESUME 里赋同值**不触发重组**，
+            // 而 ImagePickerScreen 内部的 loadKey 只重组下层、不会重跑本 lambda。
+            // 若只靠主题态刷新，用户在本页点「管理」去系统设置改完授权返回后，banner 会停在旧态。
+            val partialAccessState = remember {
+                mutableStateOf(PartialMediaAccessHelper.isPartialAccess(this@ImagePickerActivity))
+            }
             val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
             DisposableEffect(lifecycleOwner) {
                 val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
                     if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                         themeState.value = ConfigManager.readThemeConfig().selectedPresetId
+                        // 不依赖主题是否变化，ON_RESUME 里主动重读授权态
+                        partialAccessState.value =
+                            PartialMediaAccessHelper.isPartialAccess(this@ImagePickerActivity)
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)
@@ -69,12 +79,9 @@ class ImagePickerActivity : AppCompatActivity() {
             YuMoFlatImageManagerTheme(
                 selectedPresetId = themeState.value
             ) {
-                // Android 14 部分授权检测：每次回到前台（ON_RESUME 后主题态刷新）都会重组，
-                // 这里读一次当前授权态。用户从系统权限页改完授权返回时，Activity 会 onResume → 重组，
-                // 从而刷新该值（配合下方 LaunchedEffect 重扫，见 ImagePickerScreen）。
-                val partialAccess = PartialMediaAccessHelper.isPartialAccess(this@ImagePickerActivity)
+                // 读 state（而非直接调 helper）：值变化会驱动重组，banner 随之显示/隐藏。
                 ImagePickerScreen(
-                    partialAccess = partialAccess,
+                    partialAccess = partialAccessState.value,
                     onImageSelected = { uri ->
                         val resultIntent = Intent().apply {
                             putExtra(RESULT_IMAGE_URI, uri.toString())
@@ -118,8 +125,13 @@ fun ImagePickerScreen(
 
     // 网格滚动状态提升到 isLoading 分支之外：回前台重扫会把整棵网格子树卸载再重建，
     // 若状态留在网格内部 remember，重建后滚动位置会归零（体感倒退）。提升到这里即可跨重扫存活。
+    //
+    // 相册列表不随相册切换重建，故 albumGridState 不加 key，跨重扫存活即可。
+    // 图片网格必须按相册 keyed：否则「相册A滑到中段→返回列表→进相册B」会沿用 A 的滚动位置。
+    // 加 key(selectedAlbum?.id) 后：重扫期间 selectedAlbum 不变 → 状态仍存活（A2 目标不丢）；
+    // 切相册 id 变 → 换新状态 → 从顶部开始（与改动前行为一致）；仍是 saveable 版本，旋转不丢。
     val albumGridState = rememberLazyGridState()
-    val imageGridState = rememberLazyGridState()
+    val imageGridState = key(selectedAlbum?.id) { rememberLazyGridState() }
 
     // 扫描逻辑：部分授权下 MediaStore 只返回被勾选条目，扫描"不报错、也偏少"，故不会误报，
     // 只是结果不全。这里把扫描放在 loadKey 依赖的 LaunchedEffect 里，便于返回权限页后重跑，

@@ -15,10 +15,9 @@
         写明 targetSdk 34+ 且清单声明该权限 → Selected Photos Access 由应用掌控；
         未声明 → 系统把 App 关进"兼容模式"，用户选"仅选部分照片"时
         READ_MEDIA_IMAGES/VIDEO 只在本次会话内临时授予，切后台/杀进程即回收。
-        声明本身不触发任何运行时弹窗，也不需要运行时显式申请：
-        用户在上述系统权限弹窗里选"仅选择部分照片"时，系统凭本条清单声明
-        直接授予本权限（应用掌控模式）；用户之后想改选，走系统设置页，
-        应用侧不再二次弹窗。当前仓库内没有任何代码运行时申请此权限。
+        本权限无需单独加入运行时申请列表；但仍需照常申请 READ_MEDIA_IMAGES/VIDEO，
+        用户在上述弹窗里选"仅选择部分照片"时，系统随之授予本权限（应用掌控模式）。
+        用户之后想改选，走系统设置页，应用侧不再二次弹窗。
     -->
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
 
