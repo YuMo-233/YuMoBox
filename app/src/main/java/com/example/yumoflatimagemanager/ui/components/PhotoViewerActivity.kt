@@ -15,13 +15,14 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
-import android.view.WindowInsets
-import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import coil.load
@@ -1322,20 +1323,20 @@ class PhotoViewerActivity : AppCompatActivity() {
      * 隐藏系统UI（状态栏和导航栏）
      */
     private fun hideSystemUI() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            // 使用WindowInsetsController隐藏状态栏和导航栏
-            window.insetsController?.apply {
-                hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-                systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        // 统一走 WindowInsetsControllerCompat：R+ 内部转调 insetsController，R 以下转调
+        // systemUiVisibility，一套代码覆盖 26~36。
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            // behavior 必须按版本分流：Compat 在 API<30 的 Impl20 里把
+            // BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE 映射成 SYSTEM_UI_FLAG_IMMERSIVE_STICKY（粘性），
+            // 而原实现在 API<30 用的是 IMMERSIVE（非粘性，轻扫边缘即退出影院）。
+            // 低版本沿用 BEHAVIOR_DEFAULT（Impl20 里相当于不设 IMMERSIVE 标志），保持原有手感，
+            // 同时避免粘性标志残留导致退出影院后系统栏唤不出来。
+            systemBarsBehavior = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            } else {
+                WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
             }
-        } else {
-            // 兼容旧版本
-            @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = (
-                View.SYSTEM_UI_FLAG_IMMERSIVE
-                    or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                    or View.SYSTEM_UI_FLAG_FULLSCREEN
-            )
         }
     }
 
@@ -2384,7 +2385,10 @@ class PhotoViewerActivity : AppCompatActivity() {
                 // 复用 View 上可能还挂着上一张图：立刻换成中性占位，避免翻页时闪一下别人的照片。
                 // 真正的占位（系统缩略图 + 模糊）由后台探测返回后再贴，两者不会冲突。
                 photoView.setImageDrawable(
-                    itemView.context.getDrawable(R.drawable.media_placeholder)
+                    // 走 AppCompatResources：能正确处理主题属性化 drawable，context.getDrawable 在部分 ROM 上解析不稳
+                    androidx.appcompat.content.res.AppCompatResources.getDrawable(
+                        itemView.context, R.drawable.media_placeholder
+                    )
                 )
                 // 新图开始加载：进度层立刻出现（淡出由图片上屏时触发）
                 com.example.yumoflatimagemanager.feature.viewer.ViewerProgressOverlay.show(progressView)
@@ -2685,12 +2689,9 @@ class PhotoViewerActivity : AppCompatActivity() {
      * 隐藏系统UI（沉浸式影院模式）
      */
     private fun showSystemUI() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.insetsController?.show(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-        } else {
-            @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
-        }
+        // 同 hideSystemUI：一套 compat 调用即覆盖全版本（R+ 转 insetsController，R 以下转 systemUiVisibility）。
+        WindowCompat.getInsetsController(window, window.decorView)
+            .show(WindowInsetsCompat.Type.systemBars())
     }
 
     // ==== 仅 debug 包：缩放替身按钮 ====

@@ -28,41 +28,34 @@ object VibrationHelper {
      * 兼容 API 31+ (VibratorManager) 和旧版本
      */
     private fun getVibrator(context: Context): Vibrator? {
-        return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                // API 31+: 使用 VibratorManager
-                val vibratorManager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-                vibratorManager?.defaultVibrator
-            } else {
-                // 旧版本: 直接获取 Vibrator
-                @Suppress("DEPRECATION")
-                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-            null
+        // getSystemService 走 as? 已能安全返回 null，不再用 try/catch 吞异常
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // API 31+: 使用 VibratorManager
+            val vibratorManager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+            vibratorManager?.defaultVibrator
+        } else {
+            // 旧版本: 直接获取 Vibrator
+            @Suppress("DEPRECATION")
+            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
         }
     }
-    
+
     /**
      * 执行震动
      * 兼容 API 26+ (VibrationEffect) 和更低版本
      */
     private fun performVibration(context: Context, durationMs: Long, amplitude: Int) {
         val vibrator = getVibrator(context) ?: return
-        
+
         // 检查设备是否支持震动
         if (!vibrator.hasVibrator()) {
             return
         }
-        
+
+        // minSdk 26 起 VibrationEffect 恒可用，无需再判 O；个别 ROM 震动调用可能抛异常，吞掉即可（纯反馈，不影响主流程）
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val effect = VibrationEffect.createOneShot(durationMs, amplitude)
-                vibrator.vibrate(effect)
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
+            vibrator.vibrate(VibrationEffect.createOneShot(durationMs, amplitude))
+        } catch (_: Exception) {
         }
     }
     

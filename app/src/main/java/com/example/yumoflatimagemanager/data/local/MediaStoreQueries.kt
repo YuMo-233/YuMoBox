@@ -16,8 +16,6 @@ object MediaStoreQueries {
 
     val ID_PROJECTION: Array<String> = arrayOf(MediaStore.MediaColumns._ID)
 
-    private val isAtLeastQ: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-
     /**
      * 文件绝对路径 → MediaStore 的 `RELATIVE_PATH` 形态。
      * 去掉 `/storage/emulated/0` 前缀、去首斜杠、补尾斜杠；根目录返回空串。
