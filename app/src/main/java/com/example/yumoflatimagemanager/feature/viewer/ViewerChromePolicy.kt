@@ -21,4 +21,12 @@ object ViewerChromePolicy {
      */
     fun shouldHideChrome(isFullscreen: Boolean, scale: Float): Boolean =
         isFullscreen || scale > ZOOM_HIDE_THRESHOLD
+
+    /**
+     * 是否隐藏右上角"详细信息"按钮（btn_info）。
+     *
+     * 只有视频全屏时才隐藏；纯图片放大时始终可见，方便用户在放大时查看图片信息。
+     * （底部栏/计数器仍由 [shouldHideChrome] 统一控制，两者不同步。）
+     */
+    fun shouldHideInfoButton(isVideoFullscreen: Boolean): Boolean = isVideoFullscreen
 }
