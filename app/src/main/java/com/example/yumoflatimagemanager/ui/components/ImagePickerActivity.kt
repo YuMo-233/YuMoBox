@@ -156,8 +156,10 @@ fun ImagePickerScreen(
         isLoading = false
     }
 
-    // 每次从后台/系统权限页返回（ON_RESUME）都 bump loadKey 触发重扫：用户改完授权后回到本页，
-    // 列表会刷新；同时 onCreate 处读到的 partialAccess 也会在 Activity 重组时同步刷新。
+    // 每次从后台/系统权限页返回（ON_RESUME）都 bump loadKey 触发重扫：用户改完授权后回到本页，列表会刷新。
+    // 注意：本层的 loadKey 只重组子层，不会重跑父 lambda，故授权态刷新**不**依赖这里的重组——
+    // 它由 Activity 层 ON_RESUME 主动重读 partialAccessState 负责（见 ImagePickerActivity.onCreate），
+    // 不要指望本层重组顺带刷新 banner。
     DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
