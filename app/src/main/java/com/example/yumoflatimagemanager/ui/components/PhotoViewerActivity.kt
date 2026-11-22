@@ -1330,8 +1330,9 @@ class PhotoViewerActivity : AppCompatActivity() {
             // behavior 必须按版本分流：Compat 在 API<30 的 Impl20 里把
             // BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE 映射成 SYSTEM_UI_FLAG_IMMERSIVE_STICKY（粘性），
             // 而原实现在 API<30 用的是 IMMERSIVE（非粘性，轻扫边缘即退出影院）。
-            // 低版本沿用 BEHAVIOR_DEFAULT（Impl20 里相当于不设 IMMERSIVE 标志），保持原有手感，
-            // 同时避免粘性标志残留导致退出影院后系统栏唤不出来。
+            // 低版本沿用 BEHAVIOR_DEFAULT（Impl20 里等价于设 IMMERSIVE(2048) 非粘性标志，与原实现手感一致），
+            // 而 BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE 在 Impl20 会落 IMMERSIVE_STICKY(4096) 粘性，
+            // 残留后退出影院系统栏唤不出来，故低版本不用它。
             systemBarsBehavior = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             } else {
