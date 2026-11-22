@@ -8,18 +8,23 @@
 ### 跑
 
 ```bash
-python scripts/mutation_test.py --changed       # 【日常默认】只跑 git 改动沾边的目标
-python scripts/mutation_test.py --list          # 看有哪些目标
-python scripts/mutation_test.py --target badge  # 跑某个目标
-python scripts/mutation_test.py --target all --json report.json   # 全量（默认 --workers auto 并行）
-python scripts/mutation_test.py --target all --workers 1          # 全量串行（旧行为）
-python scripts/mutation_test.py --clean         # 清掉持久 worktree 池
-python scripts/mutation_test.py --selfcheck     # 自检 harness 判定逻辑（不跑 Gradle，秒级）
+python scripts/mutation_test.py                 # 【默认快跑】只跑 git 改动沾边的目标
+python scripts/mutation_test.py --target badge   # 快跑某个目标（显式）
+python scripts/mutation_test.py --list           # 看有哪些目标
+python scripts/mutation_test.py --clean          # 清掉持久 worktree 池
+python scripts/mutation_test.py --selfcheck      # 自检 harness 判定逻辑（不跑 Gradle，秒级）
+# 全量（覆盖全部目标，需要显式指定；发版前 / 改过 harness 时用）：
+python scripts/mutation_test.py --target all --json report.json   # 默认 --workers auto 并行
+python scripts/mutation_test.py --target all --workers 1          # 串行
 ```
 
-耗时（16GB/20 核）：全量 `--workers auto`(=3) 冷首次 ~130s、热态 ~110-125s（串行 ~244s）；单 target 秒级。
+**默认即快跑**：不带 `--target` 时，只体检被 git 改动沾边的目标；要覆盖全部必须显式 `--target all`。
+输出首行形如 `[mode] quick: 3 of 28 target(s) ...` 或 `[mode] full: all 28 target(s)`，一眼区分本次覆盖范围。
+`--changed` 仍可用，与不带 `--target` 等价。
 
-退出码：`0` 全杀死；`1` 有存活变异、有被拒变异串、**或 `--changed` 下有 SKIP/INVALID**；
+耗时（16GB/20 核）：全量 `--workers auto`(=3) 冷首次 ~130s、热态 ~110-125s（串行 ~244s）；快跑单 target 秒级。
+
+退出码：`0` 全杀死；`1` 有存活变异、有被拒变异串、**或快跑下有 SKIP/INVALID**；
 `2` 环境/用法错误。
 
 ### 为什么要分包跑（提速）
@@ -45,12 +50,13 @@ python scripts/mutation_test.py --selfcheck     # 自检 harness 判定逻辑（
 ② 每批精确删除旧 XML，"缺文件=没跑"；③ `finally` 恢复全部源并做字节 idempotency 校验；
 ④ `classify_suite()` 是纯函数，有 `--selfcheck` 正对照。
 
-### --changed：日常路径
+### 快跑（默认）：只体检 git 改动沾边的目标
 
-只看 `git diff --name-only HEAD`（+ 未跟踪）改了哪些文件，映射到 target：源文件精确命中，
-或测试文件 basename 命中 `test_class` 模式（改测试=断言变了，也必须复检）。
-无命中 → `[noop]` **exit 0**（日常不阻塞）。**改了 `scripts/mutation_test.py` 自身** → 打印
-警告（变异串可能失效，建议 `--target all`）。`--base-ref REF` 可换对比基线（默认 `HEAD`）。
+不带 `--target`（或显式 `--changed`）时，只看 `git diff --name-only HEAD`（+ 未跟踪）改了哪些文件，
+映射到 target：源文件精确命中，或测试文件 basename 命中 `test_class` 模式（改测试=断言变了，也必须复检）。
+无命中 → `[noop] quick: ... nothing inspected (0 of N targets)` **exit 0**（明确说明未检查任何目标，不静默）。
+**改了 `scripts/mutation_test.py` 自身** → 打印警告（变异串可能失效，建议 `--target all`）。
+`--base-ref REF` 可换对比基线（默认 `HEAD`）。
 
 ### 并行池（--workers）：把 12 批摊到多个 worktree
 
@@ -60,7 +66,7 @@ python scripts/mutation_test.py --selfcheck     # 自检 harness 判定逻辑（
 ```bash
 python scripts/mutation_test.py --target all              # 默认 --workers auto = min(3, 核数/6)
 python scripts/mutation_test.py --target all --workers 3  # 显式 3 路
-python scripts/mutation_test.py --workers 1               # 关并行（旧就地行为）
+python scripts/mutation_test.py --target all --workers 1  # 关并行（旧就地行为），全量串行
 python scripts/mutation_test.py --clean                   # 清掉持久 worktree 池
 ```
 

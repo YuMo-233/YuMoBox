@@ -2228,14 +2228,18 @@ def run_verify(mutants):
 
 def main():
     ap = argparse.ArgumentParser(description="Small mutation tester for this repo")
-    ap.add_argument("--target", default="all", help="target key, or 'all'")
+    ap.add_argument("--target", default="",
+                    help="target key, or 'all'. Omitted -> quick path: only "
+                         "targets touched by git changes. Full sweep needs an "
+                         "explicit --target all.")
     ap.add_argument("--list", action="store_true", help="list targets and exit")
     ap.add_argument("--limit", type=int, default=0, help="max mutants to run")
     ap.add_argument("--json", default="", help="write JSON report to this path")
     ap.add_argument("--selfcheck", action="store_true",
                     help="run harness self-checks (no Gradle) and exit")
     ap.add_argument("--changed", action="store_true",
-                    help="only targets touched by git changes (the daily path)")
+                    help="explicit synonym for the quick path (targets touched "
+                         "by git changes). Same as omitting --target.")
     ap.add_argument("--base-ref", default="HEAD",
                     help="git ref to diff against for --changed (default HEAD)")
     ap.add_argument("--serial", action="store_true",
@@ -2276,23 +2280,35 @@ def main():
         return 0
 
     # ---- pick targets -------------------------------------------------------
-    if args.changed:
+    # Default is the quick path: only targets touched by git changes. A full
+    # sweep requires an explicit `--target all`; a single key is also explicit.
+    # (`--changed` is a synonym for the quick path, kept for muscle memory.)
+    quick = args.changed or args.target == ""
+    full = args.target == "all"
+    if quick:
         paths = changed_files(args.base_ref)
         keys, harness_changed = targets_touched_by(paths)
         if not keys:
-            print(f"[noop] no target touched by {len(paths)} changed file(s) "
-                  f"since {args.base_ref}")
+            print(f"[noop] quick: {len(paths)} changed file(s) since "
+                  f"{args.base_ref} touched no mutation-backed target -- "
+                  f"nothing inspected (0 of {len(TARGETS)} targets)")
             return 0
+        print(f"[mode] quick: {len(keys)} of {len(TARGETS)} target(s) touched "
+              f"since {args.base_ref}")
         print(f"[changed] {len(keys)} target(s): {', '.join(keys)}")
         if harness_changed:
             print("[warn] scripts/mutation_test.py itself changed -> mutation "
                   "strings may be stale; run --target all to be sure")
     else:
-        keys = list(TARGETS.keys()) if args.target == "all" else [args.target]
+        keys = list(TARGETS.keys()) if full else [args.target]
         for k in keys:
             if k not in TARGETS:
                 print(f"[ERR] unknown target: {k}")
                 return 2
+        if full:
+            print(f"[mode] full: all {len(keys)} target(s)")
+        else:
+            print(f"[mode] single: {args.target}")
 
     for k in keys:
         src = os.path.join(REPO_ROOT, TARGETS[k]["source"])
@@ -2335,10 +2351,14 @@ def main():
         print(f"[report] {args.json}")
 
     ret = 1 if (any_survived or any_rejected) else 0
-    # In --changed mode a SKIP/INVALID is a real signal: the mutation string
+    # In quick mode a SKIP/INVALID is a real signal: the mutation string
     # likely no longer matches the code you just edited. Don't let it pass.
-    if args.changed and (any_skipped or any_invalid):
+    if quick and (any_skipped or any_invalid):
         ret = 1
+    if quick:
+        print(f"[mode] quick: covered {len(keys)} of {len(TARGETS)} target(s); "
+              f"the remaining {len(TARGETS) - len(keys)} were not inspected "
+              f"in this run")
     return ret
 
 

@@ -21,8 +21,8 @@
     跑测试**永远用 `testDebugUnitTest`**（`./gradlew test` 会因 schema 只在 debug assets 而挂）。需 JDK 21。
   - **单测并行**：`testOptions` 里 `maxParallelForks` 默认按 CPU 自适应（`min(4, 核数/4)`）；
     环境变量 `YUMO_TEST_FORKS` 覆盖（=1 纯串行回退）。不改断言/覆盖率。
-  - **有效性用变异测试验证，不只看 CI 绿**：日常跑 `python scripts/mutation_test.py --changed`
-    （只体检 git 改动沾边的目标，见 `scripts/README.md`）；发版前/改过 harness 时跑 `--target all`。
+  - **有效性用变异测试验证，不只看 CI 绿**：日常跑 `python scripts/mutation_test.py`（**默认即快跑**，
+    只体检 git 改动沾边的目标，见 `scripts/README.md`）；全量覆盖需显式 `--target all`（发版前/改过 harness 时）。
     CI 通过只证明没编译错、没跑挂，不证明断言抓得住回归。给改动的业务逻辑加/改单测后应跑一次变异测试；
     追加目标在脚本 `TARGETS` 里写 `(原文, 替换, 说明)`。注意：`rg` 数行数型 UI 验收无法用变异测试覆盖，
     那类靠 Roborazzi 或渲染断言。
