@@ -30,6 +30,10 @@ build_error.txt
 err.log
 .tmp_scratch/
 docs/debug_shots/
+# 宣传片资料包：文档（*.md）入库；素材图片（体积大、含调试态）不入库
+/docs/promo/**
+!/docs/promo/
+!/docs/promo/*.md
 docs/architecture-review.html
 *.tmp
 *.bak
