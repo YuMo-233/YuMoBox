@@ -39,3 +39,5 @@
 - 【第5轮·C3 拖拽中锁「更多」】`MoreToggleButton` 的 `onClick` 改为 `{ if (draggingId == null) onToggleMore() }`：拖拽中收起会让被拖格的落点参照系瞬间消失，被拖格会飞到屏幕外。
 - 【第5轮·C4 空抽屉强制收起】`LaunchedEffect(drawerVisible.isEmpty())` 在抽屉变空且当前展开时 `onExpandedChange(false)`：此前「更多」会置灰但空抽屉段仍挂着，视觉上是空面板。
 - 【第5轮·C5 释放空间二次确认】两入口（主页相册多选 `AlbumsScreen.kt` releaseEntry、详情页 `AlbumDetailTopAppBar.kt` 的「释放空间」菜单项）统一改为先弹 **`ui/components/AppDialog.kt` 的 `ConfirmActionDialog`** 再执行，不自造 AlertDialog；主页文案「将删除 N 个相册的本地照片，云端备份保留。」其中 N 只数选中项里**已接入云端**的（未接入的无云端备份、不在删除范围内），详情页文案「将删除「相册名」的本地照片，云端备份保留。」。确认按钮文案「释放」。理由是本地文件删掉后必须重新下载才能回来、不可撤销；两点一致性要求：两入口文案措辞与按钮语义保持同款，避免用户在两处看到不同承诺。
+- 【backlog·隐藏项占位致可见项位移】`visible=false` 的按钮不渲染，但仍占 `MenuLayout` 里的扁平顺序位（见第22条）。未接云端时「置顶」「释放空间」隐形占位，用户拖完松手会看到后面几个可见按钮位置莫名前移一格。**修法需在持久化层按可见性重编号**，会改动已存用户的顺序数据，牵涉迁移，单开一轮做，本轮不修。用户可感知，属已知缺陷而非设计。
+- 【backlog·热区需真机验证】底行高度 56dp、行距 4dp、抽屉 compact 图标 20dp（见第15、35条）在小屏（≤360dp）与暗色主题下，点击热区是否达到 48dp 可触最小尺寸、误触率是否可接受，静态读码判不了，需真机实测。若不合格再调 `BOTTOM_ROW_MIN_HEIGHT_DP` / `ROW_SPACING_DP` / 图标尺寸，调之前先问用户（涉及视觉变化）。
