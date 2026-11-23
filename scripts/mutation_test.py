@@ -206,13 +206,24 @@ TARGETS = {
     "pending_delete": {
         "source": f"{PKG}/feature/mediaops/manager/PendingDeleteManager.kt",
         "test_class": "*PendingDeleteManagerTest*",
-        "description": "照片延迟真删状态机（撤销/到期落盘/连删不泄漏）",
+        "description": "照片延迟真删状态机（撤销/到期落盘/连删不泄漏/可观察快照）",
         "mutations": [
             ("            oldCommit(oldBatch)\n", "", "连删时上一批不立即落盘 → 应被『不泄漏』用例抓住"),
             ("            clear()\n            c?.invoke(batch)", "            c?.invoke(batch)", "到期落盘前不清状态 → 应被『到期落盘』或『落盘后不能撤销』抓住"),
             ("        if (job == null) return null", "        if (job == null) return pending", "无可撤销批次却返回非 null → 应被『无待删批次撤销返回 null』抓住"),
             ("        canUndo = true", "        canUndo = false", "安排后不可撤销 → 应被『窗口内撤销』抓住"),
             ("            delay(windowMillis)", "            delay(0)", "窗口缩短为 0（立即删）→ 应被『窗口内撤销不落盘』抓住"),
+            # 缺陷③：快照只在首次推送、之后不更新 → UI 的 effect 键永不变化，第二批撤回条被吞
+            ("        _snapshot.value = PendingDeleteSnapshot(",
+             "        if (_snapshot.value == null) _snapshot.value = PendingDeleteSnapshot(",
+             "快照只在首次推送、之后不再更新 → 应被『连续两批删除产生两个不同token的快照』抓住"),
+            # 缺陷③：撤销/提交后快照残留 → UI 下次组合再弹一条已失效的撤回
+            ("        canUndo = false\n        _snapshot.value = null",
+             "        canUndo = false",
+             "清空状态时不清快照 → 应被『撤销后快照置空』抓住"),
+            # 批次序号不自增 → 撤销后重删同一张图，effect 键不变、撤回条不弹
+            ("            batchId = nextBatchId++", "            batchId = nextBatchId",
+             "批次序号不自增 → 应被『撤销后重删同一张图 仍产生新的批次序号』抓住"),
         ],
         "auto": False,
     },
@@ -226,10 +237,18 @@ TARGETS = {
              "        windowMillis = 0L,",
              "撤销窗口缩为 0（云图立即删）→ 应被『窗口内撤回』用例抓住"),
             # 只把本地图排进延迟窗口 → 纯云图又回到无撤回
-            # 原文带 opToken 具参（本轮代码形状）。替换体只保留本地图：用调用点可见的 selectedImages
-            # .filterNot{isCloudOnly} 折算（batch 是其后 lambda 形参、实参位置不可见，不可用）。
-            ("        pendingDelete.schedule(selectedImages, opToken = opToken) { batch ->",
-             "        pendingDelete.schedule(selectedImages.filterNot { it.isCloudOnly }, opToken = opToken) { batch ->",
+            # 原文为多行具参调用（本轮代码形状：selectedImages/opToken/message + lambda）。
+            # 替换体只保留本地图：用调用点可见的 selectedImages.filterNot{isCloudOnly} 折算。
+            ("        pendingDelete.schedule(\n" +
+             "            selectedImages,\n" +
+             "            opToken = opToken,\n" +
+             "            message = deletedMessage(selectedImages)\n" +
+             "        ) { batch ->",
+             "        pendingDelete.schedule(\n" +
+             "            selectedImages.filterNot { it.isCloudOnly },\n" +
+             "            opToken = opToken,\n" +
+             "            message = deletedMessage(selectedImages)\n" +
+             "        ) { batch ->",
              "纯云图不进撤销窗口 → 应被『纯云图删除后应可撤回』抓住"),
             # 文案口径：整批纯云图才说"云图"；改成 any 会让混合批次也误报云图
             ("            if (batch.isNotEmpty() && batch.all { it.isCloudOnly }) {",
@@ -945,7 +964,7 @@ TARGETS = {
     "app_notice_bus": {
         "source": f"{PKG}/ui/components/AppMessageBus.kt",
         "test_class": "*AppMessageBusTest*",
-        "description": "唯一提示总线：新覆盖旧、旧动作失效、进度夹取",
+        "description": "唯一提示总线：新覆盖旧、旧动作失效、进度夹取、跨批次抑制不串味",
         "mutations": [
             # 覆盖时不清旧动作 → 旧"撤回"按钮残留，误撤回
             ("        pendingAction = null // 覆盖旧提示时，旧的动作按钮必须失效，否则会误触发\n        _notice.value = Notice(seq.incrementAndGet(), message, opToken = opToken, kind = kind)",
@@ -955,6 +974,22 @@ TARGETS = {
             ("progress = progress?.coerceIn(0f, 1f)",
              "progress = progress",
              "不夹取进度 → 应被『确定进度被夹到0到1』抓住"),
+            # 缺陷③：抑制判定按"族前缀"而不是"精确 token" → 点掉 a 就会连 b 一起吞
+            ("        kind == NoticeKind.INFO && opToken != null && isSuppressed(opToken)",
+             "        kind == NoticeKind.INFO && opToken != null &&\n            (isSuppressed(opToken) || suppressed.keys.any { it.substringBefore(':') == opToken.substringBefore(':') })",
+             "抑制按族前缀匹配（跨批次串味）→ 应被『点掉A的撤回条 A的完成提示被抑制 但B的撤回条照常弹』抓住"),
+            # 缺陷③变体：旧批完成提示直接覆盖新批的撤回条 → 用户点不到撤回
+            ("        if (currentToken == opToken) return false\n        return currentToken.substringBefore(':') == opToken.substringBefore(':')",
+             "        if (currentToken == opToken) return false\n        return false",
+             "取消同族避让 → 应被『旧批完成提示不顶掉新批撤回条_yieldToInteractive』抓住"),
+            # 避让过宽：同批次也会被吞 → 正常完成提示消失
+            ("        if (currentToken == opToken) return false\n",
+             "",
+             "同批次也避让（正常完成提示被吞）→ 应被『yieldToInteractive不吞跨族或同批次提示』抓住"),
+            # 避让不看 kind → INFO 覆盖 INFO 也被拦，提示不更新
+            ("        if (current.kind != NoticeKind.INTERACTIVE) return false\n",
+             "",
+             "避让不限定交互型 → 应被『yieldToInteractive只避让交互型不避让纯文字』抓住"),
         ],
         "auto": False,
     },
@@ -1541,7 +1576,7 @@ TARGETS = {
     "menu_drag_logic": {
         "source": f"{PKG}/data/MenuDragLogic.kt",
         "test_class": "*MenuDragLogicTest*",
-        "description": "菜单拖拽几何/速度纯逻辑（速度符号与深度映射、落点判定、切片像素）",
+        "description": "菜单拖拽几何/速度纯逻辑（速度符号与深度映射、落点判定、切片像素、让位预演）",
         "mutations": [
             ("                -depth * maxMultiplier",
              "                depth * maxMultiplier",
@@ -1587,6 +1622,40 @@ TARGETS = {
             ("            val threshold = if (activationDistance > 0f) activationDistance else 0f",
              "            val threshold = activationDistance",
              "死区参数不再对非正值兜底 → 负值平方成真死区，应被『零死区任何位移立即接受_负死区按零处理』抓住"),
+            # ── 让位预演 yieldTranslations（缺陷②：未拖动格重合）──
+            # 被拖项必须从目标集合里剔除，否则它会带着「跟手位移 + 让位位移」双重偏移。
+            ("            if (id == draggedId) continue",
+             "            if (false) continue",
+             "被拖项混进让位结果 → 应被『底行左移_腾出的空坑由邻居直接填补_目标两两不相交』抓住"),
+            # SpaceEvenly 把剩余空间切成 **n+1** 份；写成 n 份会让每格整体偏移，相邻格贴死甚至重叠。
+            ("        val gap = ((box.second - box.first) - totalWidth).let { if (it > 0f) it / (newMembers.size + 1) else 0f }",
+             "        val gap = ((box.second - box.first) - totalWidth).let { if (it > 0f) it / newMembers.size else 0f }",
+             "SpaceEvenly 份数错成 n（应为 n+1）→ 应被『隐藏项不占槽_不产生它的目标』或『抽屉跨项移动_各格占不同槽位且不重叠』抓住"),
+            # 每行必须用**自己那一行**的实测盒；共用「最宽行」的盒会把没变动的行也算出非 0 位移。
+            ("                val box = rowBox(curRow, rects) ?: fallbackDrawerBox ?: return@forEachIndexed",
+             "                val box = fallbackDrawerBox ?: rowBox(curRow, rects) ?: return@forEachIndexed",
+             "抽屉各行共用兜底行盒 → 应被『抽屉未变动的行_不产生位移』抓住"),
+            # 单格行实测不足两格时应放弃预演（返回 null），否则会把唯一一格按错误盒挪走。
+            ("        if (measured.size < 2) return null",
+             "        if (measured.isEmpty()) return null",
+             "单格行也硬反推行盒（<2 的守卫被放宽）→ 应被『抽屉跨项移动_各格占不同槽位且不重叠』中的单格行 h 断言抓住"),
+            # 行盒两端留白取**相邻间距中位数**；改成取首段间距会让行盒整体偏窄、各格落位整体漂移。
+            ("        val gap = medianOf(measured.zipWithNext { a, b -> b.left - a.right }).coerceAtLeast(0f)",
+             "        val gap = measured.zipWithNext { a, b -> b.left - a.right }.first().coerceAtLeast(0f)",
+             "行盒留白取首段间距而非中位数 → 应被『行盒外扩的留白取实测间距中位数_间距个数为偶数时取中间两数均值』抓住"),
+            # 中位数偶数个取**中间两数均值**；改成取左端会让行盒宽度偏小。
+            ("        return if (sorted.size % 2 == 1) sorted[mid] else (sorted[mid - 1] + sorted[mid]) / 2f",
+             "        return if (sorted.size % 2 == 1) sorted[mid] else sorted[mid - 1]",
+             "中位数偶数个取左端而非均值 → 应被『行盒外扩的留白取实测间距中位数_间距个数为偶数时取中间两数均值』抓住"),
+            # 抽屉行数变化时中心线自**底向上**推（面板贴底、抽屉向上长）；改成自顶向下会让新增行
+            # 跑到最上方、原行整体下移，新旧行叠在同一水平带。
+            ("            bottom - (newRowCount - 1 - index) * pitch - rowHeight / 2f",
+             "            bottom - index * pitch - rowHeight / 2f",
+             "抽屉行中心自顶向下推（应为自底向上）→ 应被『拖动让抽屉多出一行_新行落在最下方且原行整体上移』抓住"),
+            # 底行行成员必须过滤隐藏项；漏过滤会让 hidden 项也进均分、与可见格抢槽位。
+            ("            for (i in 0 until end) {\n                val id = flat[i]\n                if (isVisible(id)) members.add(id)",
+             "            for (i in 0 until end) {\n                val id = flat[i]\n                members.add(id)",
+             "底行行成员不过滤隐藏项 → 应被『隐藏项不占槽_不产生它的目标』抓住"),
         ],
         "auto": False,
     },
@@ -1640,6 +1709,49 @@ TARGETS = {
             ("        if (customIndex >= 0) return mainIds.size + 2 + customIndex // 跳过两段标题",
              "        if (customIndex >= 0) return mainIds.size + 1 + customIndex // 跳过两段标题",
              "custom 段漏跳一个标题 → 应被『indexOfAlbum - main 与 custom 段各自命中』抓住"),
+        ],
+        "auto": False,
+    },
+    "albums_grid_scroll_policy": {
+        "source": f"{PKG}/data/AlbumsGridScrollPolicy.kt",
+        "test_class": "*AlbumsGridScrollPolicyTest*",
+        "description": "主页滚动位处置：内存无条件记(含0,0)、磁盘守(0,0)/无变化两道红线",
+        "mutations": [
+            # 内存记忆被磁盘守卫拖累（守卫拒绝时记旧值）→ 缺陷 ① 原样复现：
+            # 滚回顶部进相册，内存记成旧底部，退回又回弹。
+            ("        return SavePlan(remember = next, writeToDisk = write)",
+             "        return SavePlan(remember = previous ?: next, writeToDisk = write)",
+             "内存被磁盘守卫拖累 → 应被『planSave 磁盘拒绝落盘时内存照样记本次位置』抓住"),
+            # 删掉 (0,0) 写盘守卫 → 无配置启动落盘默认值，首轮同步覆盖云端（红线破防）。
+            ("        if (next.index == 0 && next.offset == 0) return false\n        return true",
+             "        return true",
+             "删 (0,0) 写盘守卫 → 应被『无旧值且位置在顶部时不写盘』或『旧值存在时回到顶部仍不写盘』抓住"),
+            # 「无变化」不比 albumId → 列表位置没动、顶部相册换了锚点却漏写。
+            ("            previous.albumId == next.albumId\n", "            true\n",
+             "无变化判定漏掉 albumId → 应被『位置没动但顶部相册 id 变了要写盘』抓住"),
+            # 「无变化」只比 albumId、不比 index/offset → 同一相册内滚动却不写。
+            ("previous.index == next.index && previous.offset == next.offset &&\n", "",
+             "无变化判定漏掉下标与偏移 → 应被『同一相册内滚动位置变化要写盘』抓住"),
+        ],
+        "auto": False,
+    },
+    "albums_grid_scroll_memory": {
+        "source": f"{PKG}/data/AlbumsGridScrollMemory.kt",
+        "test_class": "*AlbumsGridScrollMemoryTest*",
+        "description": "主页滚动位会话内存：恢复内存优先、顶部(0,0)有效、clear 作废",
+        "mutations": [
+            # 恢复永远用磁盘 → 内存记了也没人读，缺陷 ① 原样复现。
+            ("fun resolveForRestore(disk: ScrollPosition): ScrollPosition = remembered ?: disk",
+             "fun resolveForRestore(disk: ScrollPosition): ScrollPosition = disk",
+             "恢复忽略内存 → 应被『记住顶部位置后优先于磁盘旧底部值』抓住"),
+            # 把顶部 (0,0) 当"无记忆"丢弃 → 同样是缺陷 ①。
+            ("    fun remember(position: ScrollPosition) {\n        remembered = position\n    }",
+             "    fun remember(position: ScrollPosition) {\n        if (position.index != 0 || position.offset != 0) remembered = position\n    }",
+             "记住时丢弃顶部 (0,0) → 应被『记住顶部位置后优先于磁盘旧底部值』抓住"),
+            # clear 不作废 → 冷启动会接上一会话位置，与「冷启动从顶部开始」冲突。
+            ("    fun clear() {\n        remembered = null\n    }",
+             "    fun clear() {\n    }",
+             "clear 不作废记忆 → 应被『clear 后回到磁盘兜底』抓住"),
         ],
         "auto": False,
     },

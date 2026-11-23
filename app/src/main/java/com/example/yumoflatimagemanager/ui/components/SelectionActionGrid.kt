@@ -1,6 +1,8 @@
 package com.example.yumoflatimagemanager.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -26,8 +28,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
@@ -45,6 +49,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicReference
 import com.example.yumoflatimagemanager.data.MenuDragLogic
@@ -145,6 +153,40 @@ fun SelectionActionGrid(
     // 「已移入更多」提示每次会话只弹一次，避免拖拽过程中反复刷屏。
     val hasShownOverflowHint = remember { mutableStateOf(false) }
 
+    // 让位动画的**单一进度**：所有格的让位位移都由「冻结起点 → 新目标」按同一个 t 插值。
+    //
+    // 为什么是单一进度而不是每格一条独立动画：动画中途的位置是两端位置的凸组合，
+    // 同一进度 t 下相邻两格间距 = (1-t)·旧间距 + t·新间距；两种排列各自的间距都非负
+    // （落位后的几何已由 [MenuDragLogic.yieldTranslations] 保证互不相交），故全程不相交。
+    // 若各格独立计时（尤其落点连续变化时有的格在飞、有的格刚重启），凸组合失效，
+    // 快格会追上慢格叠在一起。
+    //
+    // 目标值在 [yieldTransitionFlow] 里由落点/实测矩形/可见集驱动；这里只是持有动画状态。
+    val yieldScope = rememberCoroutineScope()
+    val yieldTransition = remember(flat) { YieldTransition(yieldScope) }
+
+    // 让位目标流：落点（滞回后）、实测矩形、可见集任何一处变化，都重算一次各格的目标位移，
+    // 交给 [YieldTransition.update] 从**当前实际位置**重新起跳（不回跳起点，指针快速移动时
+    // 不出现整行闪一下）。拖拽结束（落点归零）时目标变空 → 各格平滑收敛回 0。
+    LaunchedEffect(flat, yieldTransition) {
+        snapshotFlow {
+            val dragId = draggingId
+            val hover = hoverTargetIndex.value
+            if (dragId != null && hover != Int.MIN_VALUE) {
+                MenuDragLogic.yieldTranslations(
+                    flat = flatState.value,
+                    draggedId = dragId,
+                    hoverIndex = hover,
+                    rowSpacing = ROW_SPACING_DP.value * densityState.value,
+                    rects = cellRects.toMap(),
+                    isVisible = { byIdState.value[it]?.visible == true },
+                )
+            } else {
+                emptyMap()
+            }
+        }.collectLatest { yieldTransition.update(it) }
+    }
+
     /** 由当前扁平顺序 + 实测矩形组装落点候选（「更多」不参与，故永远换不走它）。
      *  重点：返回的 [MenuDragLogic.IndexedCell.index] 是**扁平列表真实下标**（`mapIndexedNotNull`
      *  保留原下标、只跳过被过滤项），与拖拽松手时 `reorderOnDrop(flat, from, to)` 的下标口径一致。 */
@@ -234,27 +276,25 @@ fun SelectionActionGrid(
     }
 
     /**
-     * 一格：只负责实测矩形、被拖时的跟手变换、以及非被拖项的「让位」微移。
+     * 一格：只负责实测矩形、被拖时的跟手变换、以及非被拖项的「让位」位移。
      *
      * 手势**不挂在这里**：条目换行（抽屉↔底行）时组合实例会重建，挂在格子上的手势随之被系统取消，
      * 拖到一半就断。拖拽统一由外层容器的一个稳定手势驱动（见下方 [gridGestures]），
      * 起手时用实测矩形做命中判定。
      *
-     * 让位只在**绘制阶段**（graphicsLayer lambda）读 [hoverTargetIndex] / [cellRects] 计算：
-     * 拖拽期间列表本身不动（只在松手时一次落位），因此布局零重排；这里只是把「松手后会滑向
-     * 哪个槽位」用小比例位移提前示意。判定方式是「试算落位后的顺序，看本格会落到哪个**视觉
-     * 槽位**，朝当前布局里那个槽位的矩形微移」；跨「更多」两侧（换行）同样做预移——按视觉槽位
-     * 比较后，本格会朝对面分区里对应槽位的占位格矩形平移，落点即松手后的真实位置。
-     * 全部是 Draw 阶段状态读取，不触发重组。
+     * 让位位移的**目标值**由 [MenuDragLogic.yieldTranslations] 解算（落位后的真实几何，不再拿
+     * 「目标槽位当前占位格的矩形」硬搬——那样会在空槽/宽度不等时让两格压在一起），
+     * 动画由 [YieldTransition] 用**单一全局进度**驱动：每帧所有让位格按同一个 t 从冻结起点插值到
+     * 新目标。两端的排列都互不相交，凸组合保证动画任意帧也不相交。
+     * 这里只做读取与绘制：每帧重绘不重组，不触碰列表、不触发布局重排。
      */
     @Composable
     fun cell(
         id: String,
-        content: @Composable () -> Unit
+        yieldTransition: YieldTransition,
+        content: @Composable () -> Unit,
     ) {
         val isDragging = draggingId == id
-        // 被拖项在扁平表里的起手下标：拖拽期间列表不变，它在整个会话里恒定。
-        val dragFromIndex = draggingId?.let { flat.indexOf(it) } ?: -1
         // 外层 Box 保持「未变换的实测矩形」；跟手位移与放大放在内层 graphicsLayer。
         // 二者若同处一个节点，实测矩形会读到被自身位移污染的坐标，形成自激抖动。
         Box(
@@ -281,48 +321,11 @@ fun SelectionActionGrid(
                         scaleX = DRAG_SCALE
                         scaleY = DRAG_SCALE
                     } else {
-                        // 让位：算出「松手后本格会落到哪个槽位」，朝那个槽位（当前布局里的
-                        // 占位格矩形）做一个比例预移，给出「它会滑过去」的提示。
-                        // 槽位矩形取的是**布局矩形**——被拖格的外层 Box 不随手指移动，
-                        // 所以整个拖拽期间各槽位几何完全稳定，预移不会来回跳。
-                        // 纯 Draw 阶段读写，不触发重组；跨「更多」两侧（换行）的格也做预移，
-                        // 按视觉槽位取对面分区对应槽位的占位格矩形平移，落点即松手后的真实位置。
-                        val hover = hoverTargetIndex.value
-                        val ownIndex = flat.indexOf(id)
-                        val moreIndex = flat.indexOf(MenuOrderLogic.MORE_SENTINEL)
-                        if (dragFromIndex >= 0 && ownIndex >= 0 && ownIndex != dragFromIndex &&
-                            hover != Int.MIN_VALUE && moreIndex >= 0 &&
-                            id != MenuOrderLogic.MORE_SENTINEL
-                        ) {
-                            val preview = MenuOrderLogic.reorderOnDrop(flat, dragFromIndex, hover).flat
-                            // 让位预演必须按**视觉槽位**（分区 + 区内第几个可见项）比较，
-                            // 不能按扁平下标：跨「更多」边界时扁平下标会整体位移而屏幕位置不动，
-                            // 按下标比会让整段抽屉项一起平移一格叠到右邻居上（M2 叠字根因）。
-                            val visible = { cellId: String -> byIdState.value[cellId]?.visible == true }
-                            val fromSlot = MenuOrderLogic.visualSlot(flat, id, visible)
-                            val toSlot = MenuOrderLogic.visualSlot(preview, id, visible)
-                            if (fromSlot != null && toSlot != null && fromSlot != toSlot) {
-                                val slotId = MenuOrderLogic.occupantAtVisualSlot(
-                                    flat = flat,
-                                    region = toSlot.first,
-                                    ordinal = toSlot.second,
-                                    isVisible = visible,
-                                )
-                                // 槽位当前占位者可能正是被拖项自己（它的布局矩形仍在原槽），
-                                // 也可能没有可信矩形——后者跳过。
-                                val slotRect = if (slotId == id) {
-                                    rect
-                                } else {
-                                    slotId?.let { cellRects[it] }
-                                }
-                                if (slotRect != null) {
-                                    translationX =
-                                        (slotRect.centerX - rect.centerX) * DRAG_YIELD_FRACTION
-                                    translationY =
-                                        (slotRect.centerY - rect.centerY) * DRAG_YIELD_FRACTION
-                                }
-                            }
-                        }
+                        // 让位：朝「落位后本格真实位置」缓动过去。
+                        // 在这里（Draw 阶段）读动画状态：只让本图层失效重绘，不触发重组。
+                        val offset = yieldTransition.offsets()[id]
+                        translationX = offset?.x ?: 0f
+                        translationY = offset?.y ?: 0f
                     }
                 }
             ) {
@@ -584,7 +587,7 @@ fun SelectionActionGrid(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 rowEntries.forEach { entry ->
-                                    cell(entry.id) {
+                                    cell(entry.id, yieldTransition) {
                                         SelectionActionButton(
                                             icon = entry.icon,
                                             label = entry.label,
@@ -613,7 +616,7 @@ fun SelectionActionGrid(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     outerVisible.forEach { entry ->
-                        cell(entry.id) {
+                        cell(entry.id, yieldTransition) {
                             SelectionActionButton(
                                 icon = entry.icon,
                                 label = entry.label,
@@ -623,7 +626,7 @@ fun SelectionActionGrid(
                             )
                         }
                     }
-                    cell(MenuOrderLogic.MORE_SENTINEL) {
+                    cell(MenuOrderLogic.MORE_SENTINEL, yieldTransition) {
                         MoreToggleButton(
                             expanded = expanded,
                             // 拖拽进行中不接受「更多」点击：此时手指一直按着，
@@ -654,16 +657,88 @@ private val BOTTOM_ROW_MIN_HEIGHT_DP = 56.dp
 private const val DRAG_SCALE = 1.06f
 
 /**
- * 非被拖项让位预移的幅度：取到目标槽位中心距的这个比例。
+ * 让位动画：一**整批**格共用一个进度，从「冻结的起点位移」插值到「本批目标位移」。
  *
- * 取满格（1.0）而不是半格：落位是一个**排列**，每格的目的槽位彼此不同，整槽位移后各格正好
- * 占住互不相同的槽位，文字图标不会互相压住。半格位移会让「移动的格」与「还没移动的邻格」
- * 在半途叠印（实测底行满 4 项时出现「临时展编辑标签」这类叠字），比不动更难看。
+ * 为什么必须共用一个进度：任意时刻某格位置 = 起点 + t·(目标 - 起点)，是两端位置的凸组合。
+ * 两端排列各自互不相交（起点是本批开始时的实际位置，目标由 [MenuDragLogic.yieldTranslations]
+ * 保证不相交），故同一 t 下所有格也不相交。若每格各自 animateTo（各自有独立 t），
+ * 落点连续变化时会出现「有的格已到新位、有的格还在半路」，两格中间重叠。
+ *
+ * 起点是**当前实际位置**而不是上一批的目标：指针快速掠过多个落点时，不会先把上一批飞完
+ * 再从终点重新起步（那样表现为整行突然跳一下）。这样每次改目标都是连续加速，无跳变。
+ *
+ * 只在 Draw 阶段被读（[offsets] 进 graphicsLayer lambda），写它不让任何格子重组。
  */
-private const val DRAG_YIELD_FRACTION = 1.0f
+private class YieldTransition(private val scope: CoroutineScope) {
+    /** 本批起点（冻结的屏幕实际位移）。 */
+    private val from = HashMap<String, Offset>()
+    /** 本批目标位移；表里没有的 id 目标即 0（回原位）。 */
+    private val to = HashMap<String, Offset>()
+    /** 进度 0f→1f；换批时归零重跑。 */
+    private val progress = Animatable(0f)
+    /** 正在推进的那一批动画；换批时先取消，避免两批抢同一个 [progress]。 */
+    private var job: Job? = null
+    /**
+     * 本批是否已开始推进。换批到新批启动之间有一帧空档，此时 [progress] 还是上一批的旧值，
+     * 若不屏蔽就会按「旧进度 × 新目标」算出一个屏幕上看不到的位置——表现为整行先跳一下再回来。
+     * 屏蔽后这一帧不动（起点本来就等于屏幕现状），下一帧才开始动。
+     */
+    private var running = false
+    /** 位移快照（Draw 阶段读，避免每个格子各算一遍 → 每帧 O(n²)）。 */
+    private val current = HashMap<String, Offset>()
+    /** 快照对应的进度值；同帧内多个格子来读时直接复用。 */
+    private var cachedT = Float.NaN
+    /** 快照作废标记（换批时置位）。 */
+    private var cacheDirty = true
+
+    /** 换一批目标：把起点冻在当前屏幕实际位置，然后从 0 跑到 1。 */
+    fun update(targets: Map<String, Pair<Float, Float>>) {
+        // 必须在改 from/to 之前取快照：此时 progress 仍是上一批的真实进度，算出来的就是屏幕现状。
+        val snapshot = offsets()
+        job?.cancel()
+        running = false
+        from.clear()
+        to.clear()
+        // 并集：新批要动的格 + 上一批动过、这一批该回原位的格。
+        for (id in snapshot.keys + targets.keys) {
+            from[id] = snapshot[id] ?: Offset.Zero
+            to[id] = targets[id]?.let { Offset(it.first, it.second) } ?: Offset.Zero
+        }
+        cacheDirty = true
+        job = scope.launch {
+            progress.snapTo(0f)
+            running = true
+            progress.animateTo(1f, YIELD_ANIM_SPEC)
+        }
+    }
+
+    /** 当前各格的位移（Draw 阶段读：只重绘不重组）。 */
+    fun offsets(): Map<String, Offset> {
+        // 新批尚未启动：保持屏幕现状（= 本批起点），不做任何插值。
+        val t = if (running) progress.value else 0f
+        if (!cacheDirty && t == cachedT) return current
+        current.clear()
+        for ((id, goal) in to) {
+            val start = from[id] ?: Offset.Zero
+            current[id] = if (t <= 0f) start else if (t >= 1f) goal else lerp(start, goal, t)
+        }
+        cachedT = t
+        cacheDirty = false
+        return current
+    }
+}
+
+/** 位移线性插值（两条轴各算一次，不引 Offset 的 lerp 重载以免受 Compose 版本差异影响）。 */
+private fun lerp(start: Offset, goal: Offset, t: Float): Offset =
+    Offset(start.x + (goal.x - start.x) * t, start.y + (goal.y - start.y) * t)
 
 /**
- * 落点滞回距离＝格宽的这个比例。指针位移小于它时不接受落点变更，
+ * 让位动画规格：整批格共用。时长取 160ms：够顺滑，又短于一般移格节奏，
+ * 落点频繁变化时也不会积压追赶。缓动只影响「批内」观感，不影响不相交性（凸组合与缓动无关）。
+ */
+private val YIELD_ANIM_SPEC = tween<Float>(durationMillis = 160, easing = FastOutSlowInEasing)
+
+/** 落点滞回距离＝格宽的这个比例。指针位移小于它时不接受落点变更，
  * 从而关掉「指针在中线/行带上沿微抖 → 一批格子半格来回翻面」的窗口（必修 M1）。
  */
 private const val HOVER_DEAD_ZONE_FRACTION = 0.25f

@@ -185,6 +185,200 @@ object MenuDragLogic {
         return pointerY >= rowRect.centerY - half && pointerY <= rowRect.centerY + half
     }
 
+    /**
+     * 拖拽让位：算出每个**非被拖可见格**要平移多少（dx, dy），松手落位后才正好躺在它的新槽位上。
+     *
+     * 旧实现拿「目标视觉槽位在当前布局里的占位格矩形」当目标，有两种必然重叠：
+     * 1) 占位格不存在（新开一行、隐藏项腾出的空位、行尾空槽）→ 本格原地不动，而邻居已经占住
+     *    它腾出的坑，两格压在一起；
+     * 2) 占位格存在但各格宽度不等（按钮宽度随文案变化）→ 中心互换后首尾仍然相交。
+     *
+     * 这里改为「按落位后的几何直接解目标中心」：先用 [MenuOrderLogic.reorderOnDrop] 试算落位后的
+     * 顺序（与松手落位完全同口径），再按**落位后的行成员**重新做一次 SpaceEvenly 均分。行盒
+     * （左右边界）与行中心线从**当前实测矩形**反推（取相邻间距的中位数外扩），不硬编码格宽，
+     * 因此 compact/non-compact 两档、文案长短、真实行宽变化都不会让预测漂移。
+     *
+     * 抽屉行数变化（被挤入/挤出一项）时行高与行距同样取实测中位数，并以当前抽屉最下沿为锚、
+     * 自底向上推每一行的中心线——与 Column「面板贴底、抽屉向上长」的真实布局一致。
+     *
+     * 返回 id → (dx, dy)；表里没有的可见格平移量为 0；被拖项自身不返回（它跟手）。
+     * 不变量（[MenuDragLogicTest] 断言）：各目标矩形两两不相交；一个目标槽位只对应一个源格。
+     */
+    fun yieldTranslations(
+        flat: List<String>,
+        draggedId: String,
+        hoverIndex: Int,
+        rowSpacing: Float,
+        rects: Map<String, DragRect>,
+        isVisible: (String) -> Boolean,
+    ): Map<String, Pair<Float, Float>> {
+        val from = flat.indexOf(draggedId)
+        if (from < 0 || hoverIndex !in flat.indices || hoverIndex == from) return emptyMap()
+        if (flat[from] == MenuOrderLogic.MORE_SENTINEL) return emptyMap()
+        val preview = MenuOrderLogic.reorderOnDrop(flat, from, hoverIndex).flat
+        if (preview == flat) return emptyMap()
+
+        val deltas = LinkedHashMap<String, Pair<Float, Float>>()
+
+        // ── 底行：可见外层项 + 焊死的「更多」（「更多」永远参与均分）──
+        val curBottom = rowMembers(flat, isVisible, bottom = true)
+        val newBottom = rowMembers(preview, isVisible, bottom = true)
+        val bottomBox = rowBox(curBottom, rects)
+        val bottomCenterY = rowCenterY(curBottom, rects)
+        if (bottomBox != null && bottomCenterY != null) {
+            distributeRow(curBottom, newBottom, bottomBox, bottomCenterY, draggedId, rects, deltas)
+        }
+
+        // ── 抽屉：每 DRAWER_COLUMNS 个一行 ──
+        val curRows = rowMembers(flat, isVisible, bottom = false).chunked(MenuOrderLogic.DRAWER_COLUMNS)
+        val newRows = rowMembers(preview, isVisible, bottom = false).chunked(MenuOrderLogic.DRAWER_COLUMNS)
+        // 兜底行盒：只在「本行实测不足两格」（新开的一行）时用，取格数最多的那行（样本多、反推最稳）。
+        val fallbackDrawerBox = curRows.sortedByDescending { it.size }
+            .firstNotNullOfOrNull { rowBox(it, rects) }
+        if (curRows.isNotEmpty() && newRows.isNotEmpty()) {
+            val rowCentersY = if (curRows.size == newRows.size) {
+                curRows.map { rowCenterY(it, rects) }
+            } else {
+                drawerFlowRowCenters(curRows, newRows.size, rowSpacing, rects)
+            }
+            newRows.forEachIndexed { rowIndex, newRow ->
+                val centerY = rowCentersY.getOrNull(rowIndex) ?: return@forEachIndexed
+                val curRow = curRows.getOrNull(rowIndex) ?: emptyList()
+                // **每行用自己那一行的实测盒**：各行的格数不同 → SpaceEvenly 的真实留白也不同，
+                // 共用「最宽那行」的盒会把没变动的行也算出非 0 位移（无端挪位）。
+                // 只有本行实测不足（新开行）才退回兜底盒。
+                val box = rowBox(curRow, rects) ?: fallbackDrawerBox ?: return@forEachIndexed
+                distributeRow(curRow, newRow, box, centerY, draggedId, rects, deltas)
+            }
+        }
+
+        return deltas
+    }
+
+    /**
+     * 一行的成员（只看可见项）。[bottom] = 底行：可见外层项 + 「更多」；否则为「更多」之后的抽屉项。
+     * 「更多」无论 visible 与否都焊在底行末尾（它由 [MenuOrderLogic.MORE_SENTINEL] 表达，不是真实条目）。
+     */
+    private fun rowMembers(
+        flat: List<String>,
+        isVisible: (String) -> Boolean,
+        bottom: Boolean,
+    ): List<String> {
+        val moreIndex = flat.indexOf(MenuOrderLogic.MORE_SENTINEL)
+        if (bottom) {
+            val end = if (moreIndex >= 0) moreIndex else flat.size
+            val members = ArrayList<String>(end + 1)
+            for (i in 0 until end) {
+                val id = flat[i]
+                if (isVisible(id)) members.add(id)
+            }
+            if (moreIndex >= 0) members.add(MenuOrderLogic.MORE_SENTINEL)
+            return members
+        }
+        if (moreIndex < 0) return emptyList()
+        val members = ArrayList<String>(flat.size - moreIndex - 1)
+        for (i in moreIndex + 1 until flat.size) {
+            val id = flat[i]
+            if (isVisible(id)) members.add(id)
+        }
+        return members
+    }
+
+    /**
+     * 由当前实测矩形反推一行 SpaceEvenly 的**内容盒**（左右边界）。
+     * 取相邻格间距的中位数当「两端留白」，向最左格左侧 / 最右格右侧外扩。实测不足两格时返回
+     * null（无从反推，宁可不预演也不瞎猜——少动一格绝不会造成重叠，多动错一格才会）。
+     */
+    private fun rowBox(members: List<String>, rects: Map<String, DragRect>): Pair<Float, Float>? {
+        val measured = members.mapNotNull { rects[it] }.sortedBy { it.left }
+        if (measured.size < 2) return null
+        val gap = medianOf(measured.zipWithNext { a, b -> b.left - a.right }).coerceAtLeast(0f)
+        return (measured.first().left - gap) to (measured.last().right + gap)
+    }
+
+    /** 一行当前的中心线（取实测矩形上下沿的中点，纵向排布对 SpaceEvenly 无影响）。 */
+    private fun rowCenterY(members: List<String>, rects: Map<String, DragRect>): Float? {
+        val measured = members.mapNotNull { rects[it] }
+        if (measured.isEmpty()) return null
+        return (measured.minOf { it.top } + measured.maxOf { it.bottom }) / 2f
+    }
+
+    /**
+     * 把 [newMembers] 按 SpaceEvenly 铺在内容盒 [box] 内、中心线 [centerY] 上，逐个算平移量。
+     *
+     * 宽度优先用各自实测；未实测（新出现的格）用本行中位宽兜底。被拖项若本来就属于这一行，
+     * 用它的实测宽（精确）；若它是从另一档飞过来的（compact ↔ 非 compact，宽度不同），
+     * 用目标行的中位宽更接近落位后的真实值。
+     */
+    private fun distributeRow(
+        curMembers: List<String>,
+        newMembers: List<String>,
+        box: Pair<Float, Float>,
+        centerY: Float,
+        draggedId: String,
+        rects: Map<String, DragRect>,
+        out: MutableMap<String, Pair<Float, Float>>,
+    ) {
+        if (newMembers.isEmpty()) return
+        val measuredNew = newMembers.mapNotNull { rects[it] }
+        if (measuredNew.isEmpty()) return
+        val fallbackWidth = medianOf(measuredNew.filter { it.width > 0f }.map { it.width })
+        val widths = newMembers.map { id ->
+            val rect = rects[id]
+            when {
+                id != draggedId -> rect?.width ?: fallbackWidth
+                rect != null && curMembers.contains(id) -> rect.width
+                else -> fallbackWidth
+            }
+        }
+        val totalWidth = widths.sum()
+        val gap = ((box.second - box.first) - totalWidth).let { if (it > 0f) it / (newMembers.size + 1) else 0f }
+        var cursor = box.first + gap
+        for (i in newMembers.indices) {
+            val id = newMembers[i]
+            val width = widths[i]
+            val centerX = cursor + width / 2f
+            cursor += width + gap
+            if (id == draggedId) continue
+            val rect = rects[id] ?: continue
+            out[id] = (centerX - rect.centerX) to (centerY - rect.centerY)
+        }
+    }
+
+    /**
+     * 抽屉行数变化时每行的中心线：以当前抽屉最下沿为锚、实测行距/行高为步长自底向上推。
+     * 真实布局里抽屉紧贴底行、面板贴底，行数增加时整体向上长，故新增行落在最下方。
+     */
+    private fun drawerFlowRowCenters(
+        curRows: List<List<String>>,
+        newRowCount: Int,
+        rowSpacing: Float,
+        rects: Map<String, DragRect>,
+    ): List<Float?> {
+        val measured = curRows.flatten().mapNotNull { rects[it] }
+        if (measured.isEmpty()) return List(newRowCount) { null }
+        val rowHeight = medianOf(measured.filter { it.height > 0f }.map { it.height })
+        val pitch = if (curRows.size >= 2) {
+            val tops = curRows.mapNotNull { row -> row.mapNotNull { rects[it] }.minOfOrNull { it.top } }
+            val diffs = tops.zipWithNext { a, b -> b - a }.filter { it > 0f }
+            if (diffs.isNotEmpty()) medianOf(diffs) else rowHeight + rowSpacing
+        } else {
+            rowHeight + rowSpacing
+        }
+        val bottom = measured.maxOf { it.bottom }
+        return (0 until newRowCount).map { index ->
+            bottom - (newRowCount - 1 - index) * pitch - rowHeight / 2f
+        }
+    }
+
+    /** 中位数（偶数个取中间两数均值）；空表返回 0。 */
+    private fun medianOf(values: List<Float>): Float {
+        if (values.isEmpty()) return 0f
+        val sorted = values.sorted()
+        val mid = sorted.size / 2
+        return if (sorted.size % 2 == 1) sorted[mid] else (sorted[mid - 1] + sorted[mid]) / 2f
+    }
+
     /** 落点「无候选」的哨兵值，与渲染层 `Int.MIN_VALUE` 约定一致。 */
     const val NO_TARGET = Int.MIN_VALUE
 
