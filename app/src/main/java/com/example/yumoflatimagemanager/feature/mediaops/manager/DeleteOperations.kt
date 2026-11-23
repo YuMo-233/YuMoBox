@@ -61,6 +61,17 @@ class DeleteOperations(
             } else {
                 "已删除${batch.size}张图片"
             }
+
+        /** 批次图片的稳定标识：按 id 排序后拼串取哈希，保证同一批图片无论顺序如何得到同一 token。 */
+        fun stableBatchToken(images: List<ImageItem>): String {
+            val joined = images.map { it.id }.sorted().joinToString(",")
+            var h = 1125899906842597L // FNV-1a 64 偏移基
+            for (ch in joined) {
+                h = h xor ch.code.toLong()
+                h *= 1099511628211L
+            }
+            return (h and Long.MAX_VALUE).toString(36)
+        }
     }
 
     // ===== 延迟真删（undo-delete 议题）=====
@@ -75,6 +86,12 @@ class DeleteOperations(
     val pendingDeleteCount: Int get() = pendingDelete.pendingCount
     /** 是否有可撤销的删除 */
     val canUndoPhotoDelete: Boolean get() = pendingDelete.canUndo
+
+    /**
+     * 当前待删批次的操作链标识（toast 同操作链抑制用）。
+     * MainActivity 弹「撤回」条时把它传给 showAction；后继"已删除"完成提示用同一 token 才能被抑制。
+     */
+    val pendingDeleteOpToken: String? get() = pendingDelete.pendingOpToken
 
     /**
      * 待删批次文案（撤回提示条用）：与 [deletedMessage] 同一口径，
@@ -186,7 +203,11 @@ class DeleteOperations(
         onTriggerFilterUpdate()
 
         // ===== 延迟真删：交给状态机（窗口内可撤销，连删也不会泄漏）=====
-        pendingDelete.schedule(selectedImages) { batch ->
+        // opToken 贯穿整条删除操作链：撤回条(MainActivity)与后继"已删除"完成提示共用它。
+        // 用户若中途主动关掉撤回条，这条 token 被记入抑制，后继 INFO 完成提示会被静默丢弃。
+        // token 只取批次图片 id 的稳定哈希，避免把一长串 id 串进总线。
+        val opToken = "del-photos:" + stableBatchToken(selectedImages)
+        pendingDelete.schedule(selectedImages, opToken = opToken) { batch ->
             scope.launch(Dispatchers.IO) {
                 try {
                     val cloudBatch = batch.filter { it.isCloudOnly }
@@ -217,17 +238,30 @@ class DeleteOperations(
                     if (localResult == null || localResult.success) {
                         onUpdateAllTagStatistics()
                         scope.launch(Dispatchers.Main) {
-                            AppMessageBus.show(deletedMessage(batch))
+                            // 成功提示带同一 opToken：若用户已主动关掉撤回条，此处被抑制。
+                            // 注意用闭包捕获的局部 opToken：此刻 PendingDeleteManager 已 clear，
+                            // pendingOpToken 已置空，不能读属性。
+                            AppMessageBus.show(
+                                deletedMessage(batch),
+                                opToken = opToken,
+                                kind = AppMessageBus.NoticeKind.INFO
+                            )
                         }
                     } else {
                         scope.launch(Dispatchers.Main) {
-                            AppMessageBus.show("删除操作失败: ${localResult.message}")
+                            AppMessageBus.show(
+                                "删除操作失败: ${localResult.message}",
+                                kind = AppMessageBus.NoticeKind.ERROR
+                            )
                         }
                     }
                 } catch (e: Exception) {
                     onRefreshMedia()
                     scope.launch(Dispatchers.Main) {
-                        AppMessageBus.show("删除操作失败: ${e.message}")
+                        AppMessageBus.show(
+                            "删除操作失败: ${e.message}",
+                            kind = AppMessageBus.NoticeKind.ERROR
+                        )
                     }
                 } finally {
                     // 窗口到期/本批被立即落盘 = 这批图已处理完（成功或失败）：此时文件已从磁盘和

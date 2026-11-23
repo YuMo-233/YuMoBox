@@ -1,5 +1,6 @@
 package com.example.yumoflatimagemanager.testutil
 
+import com.example.yumoflatimagemanager.data.MenuOrderRepository
 import com.example.yumoflatimagemanager.data.PreferencesManager
 import com.example.yumoflatimagemanager.data.local.AppDatabase
 import com.example.yumoflatimagemanager.data.model.TagFileManager
@@ -27,6 +28,7 @@ class SingletonResetRule : ExternalResource() {
     private fun reset() {
         AppDatabase.resetForTest()
         PreferencesManager.resetForTest()
+        MenuOrderRepository.resetForTest()
         TagFileManager.resetForTest()
         TagGroupFileManager.resetForTest()
     }

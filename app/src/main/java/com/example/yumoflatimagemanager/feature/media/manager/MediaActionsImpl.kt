@@ -205,22 +205,24 @@ class MediaActionsImpl(
         return context.resources.configuration.orientation
     }
 
-    override fun saveGridScroll(firstIndex: Int, firstOffset: Int) {
+    override fun saveGridScroll(firstIndex: Int, firstOffset: Int, topAlbumId: String?) {
         val albumConfig = ConfigManager.readAlbumConfig()
         val previous = albumConfig.gridScrollPositions["default"]
         // **无变化不写盘**：首帧会以 (0,0) 触发一次；若无条件写，会在无配置启动时造出
         // "默认＋新 mtime" 的 album.json，首轮同步判「本地较新」→ 用空默认覆盖云端配置
         // （真机实测缺陷，见 ConfigMigrationContent 说明）。
-        if (previous != null && previous.index == firstIndex && previous.offset == firstOffset) return
+        // 注意：相册 id 也算进「有无变化」——否则列表位置没动、只是顶部相册换了锚点时会被误判无变化而漏写。
+        if (previous != null && previous.index == firstIndex && previous.offset == firstOffset &&
+            previous.albumId == topAlbumId
+        ) return
         if (firstIndex == 0 && firstOffset == 0) return
-        albumConfig.gridScrollPositions["default"] = ScrollPosition(firstIndex, firstOffset)
+        albumConfig.gridScrollPositions["default"] = ScrollPosition(firstIndex, firstOffset, topAlbumId)
         ConfigManager.writeAlbumConfig(albumConfig)
     }
 
-    override fun loadGridScroll(): Pair<Int, Int> {
+    override fun loadGridScroll(): ScrollPosition {
         val albumConfig = ConfigManager.readAlbumConfig()
-        val scrollPosition = albumConfig.gridScrollPositions["default"] ?: ScrollPosition()
-        return scrollPosition.index to scrollPosition.offset
+        return albumConfig.gridScrollPositions["default"] ?: ScrollPosition()
     }
 
     override fun clearSavedScrollPosition() {

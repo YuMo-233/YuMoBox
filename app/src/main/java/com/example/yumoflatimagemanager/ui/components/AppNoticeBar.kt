@@ -44,15 +44,19 @@ import androidx.compose.ui.zIndex
  * 形态：深色圆角卡，底部居中浮起；文字 + 进度条 + 可选动作按钮；点整条即关闭。
  * 进度条含义随提示类型变：带业务进度（如需接/下载的百分比）时画业务进度，
  * 只有文字时画**倒计时**（还剩多久自动消失，白条从满走到空）。
- * 自动消失时长见 [NoticeDurations]（debug 30 秒 / release 4 秒），同时也是撤回窗口。
+ * 自动消失时长见 [NoticeDurations]（debug 30 秒 / release 6 秒），同时也是撤回窗口。
  *
  * 调用方只需 [com.example.yumoflatimagemanager.ui.components.AppMessageBus]，不直接用它。
  */
 @Composable
 fun AppNoticeBarHost(
     notice: AppMessageBus.Notice?,
-    onAction: () -> Unit,
-    onDismiss: () -> Unit
+    /** 倒计时到期自动消失（不是用户主动关掉，不登记抑制）。 */
+    onTimeout: () -> Unit,
+    /** 用户点击提示条本体关掉（主动，可能登记同操作链抑制）。 */
+    onUserDismiss: () -> Unit,
+    /** 用户点击动作按钮（如"撤回"）；调用方负责触发动作并清空提示。 */
+    onAction: () -> Unit
 ) {
     val countdownMillis = NoticeDurations.countdownMillis
     val running = remember { mutableStateOf(true) }
@@ -71,7 +75,7 @@ fun AppNoticeBarHost(
         }
         if (running.value) {
             running.value = false
-            onDismiss()
+            onTimeout()
         }
     }
 
@@ -98,7 +102,7 @@ fun AppNoticeBarHost(
                     .padding(horizontal = 16.dp, vertical = 20.dp)
                     .clickable {
                         running.value = false
-                        onDismiss()
+                        onUserDismiss()
                     },
                 shape = RoundedCornerShape(14.dp),
                 color = Color(0xFF1C1C1E).copy(alpha = 0.85f),
@@ -132,7 +136,6 @@ fun AppNoticeBarHost(
                                     .clickable {
                                         running.value = false
                                         onAction()
-                                        onDismiss()
                                     }
                                     .padding(horizontal = 8.dp, vertical = 6.dp)
                             )

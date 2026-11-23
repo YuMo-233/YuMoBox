@@ -1503,6 +1503,8 @@ class PhotoViewerActivity : AppCompatActivity() {
                         com.example.yumoflatimagemanager.ui.performance.ChromaProbe.onViewerStage("bind")
                     }
                     holder.bindStartUptimeMs = android.os.SystemClock.uptimeMillis()
+                    // 注入翻页目标：EdgeSwipeFrameLayout 在「图已放大且横向顶到边缘」时接管横滑翻页
+                    (holder.itemView as? EdgeSwipeFrameLayout)?.pager = viewPager
                     setupPhotoView(holder.photoView)
                     holder.setCurrentUri(uri)
                     loadImageWithDynamicResolution(holder.photoView, uri, holder)
@@ -1609,6 +1611,12 @@ class PhotoViewerActivity : AppCompatActivity() {
             photoView.minimumScale = 1.0f
             photoView.mediumScale = 1.75f // 参考PictureSelector的DEFAULT_MID_SCALE
             photoView.maximumScale = 10.0f
+
+            // 显式固定「到边缘时允许父级（ViewPager2）拦截」的语义。
+            // PhotoView 2.0.0 构造里默认即 true，此处写出防止日后升级库改变默认值。
+            // 注意：它只覆盖 scale≈1 / 已贴边后重新按下两种子场景；
+            // 「稍微放大、图宽超视口但未到边界」(EDGE_NONE) 由 EdgeSwipeFrameLayout 接管。
+            photoView.setAllowParentInterceptOnEdge(true)
 
             // 换页时清掉上一张图的超限区状态
             resetUltraZoomState(photoView)
@@ -2408,6 +2416,10 @@ class PhotoViewerActivity : AppCompatActivity() {
                         // 标记用户已经手动缩放（缩放过就不再自动升级整幅，
                         // 改由 requestDeepDecode 按"需要多清晰"决定，避免与用户意图打架）
                         userHasZoomed = true
+                        // 放大/还原会改变「边缘翻页是否生效」→ 同步系统返回手势排除区：
+                        // 放大且横向可平移时排除左右窄边（边缘横滑=翻页而非返回），
+                        // 还原成 scale≈1 时清空排除区，恢复系统默认「边缘侧滑=返回」。
+                        (itemView as? EdgeSwipeFrameLayout)?.refreshSystemGestureExclusion()
                     }
                 }
             }

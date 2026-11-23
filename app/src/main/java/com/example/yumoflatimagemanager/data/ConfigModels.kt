@@ -64,7 +64,10 @@ data class AlbumConfig(
 @JsonClass(generateAdapter = true)
 data class ScrollPosition(
     val index: Int = 0,
-    val offset: Int = 0
+    val offset: Int = 0,
+    // 顶部可见相册的 id（列数/增删导致的扁平索引漂移锚点）。为空表示旧数据或顶部是标题项，
+    // 恢复时回退到 index 方案。KSP 生成的 Moshi 适配器对旧 JSON 缺字段自动取默认值 null，向后兼容。
+    val albumId: String? = null
 )
 
 /**

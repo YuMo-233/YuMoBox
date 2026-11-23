@@ -38,6 +38,11 @@ class PreferencesManager private constructor(context: Context) {
         }
     }
 
+    /** 同步落盘，用于关键小数据（如菜单顺序），防止进程被杀丢序。 */
+    fun putStringSync(key: String, value: String) {
+        preferences.edit().putString(key, value).commit()
+    }
+
     fun getLong(key: String, defaultValue: Long = 0L): Long {
         return preferences.getLong(key, defaultValue)
     }

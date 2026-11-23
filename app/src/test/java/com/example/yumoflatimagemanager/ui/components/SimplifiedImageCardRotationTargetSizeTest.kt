@@ -4,6 +4,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
@@ -28,6 +29,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 import java.io.File
 
 /**
@@ -68,6 +70,24 @@ import java.io.File
  */
 @RunWith(RobolectricTestRunner::class)
 class SimplifiedImageCardRotationTargetSizeTest {
+
+    companion object {
+        // 与 compat/MultiSdkCompatMatrixTest.kt 同款四锚点：夹住本项目 minSdk=26 到 target=36 的分叉区间。
+        private const val SDK_O = Build.VERSION_CODES.O // API 26
+        private const val SDK_Q = Build.VERSION_CODES.Q // API 29
+        private const val SDK_T = Build.VERSION_CODES.TIRAMISU // API 33
+        private const val SDK_BAKLAVA = Build.VERSION_CODES.BAKLAVA // API 36
+
+        /**
+         * 1080×2340、density=2.75 屏上的 2..8 列档位**固定基准值**。
+         *
+         * 由 `SizeTierTable.applyScreen` 的纯计算得出：spacingPx = round(4×2.75) = 11，
+         * `cellPx = (1080 − (cols−1)×11) / cols`，`档位 = round(cellPx × 1.3)`。
+         * 这是四条 SDK 用例共享的同一份期望——若某个 SDK 上算出不同值，说明档位计算被
+         * 掺入了版本分支，对应的那一格必红。
+         */
+        private val EXPECTED_TIERS_1080P = listOf(695, 458, 340, 269, 222, 188, 163) // cols 2..8
+    }
 
     @get:Rule
     val compose = createComposeRule()
@@ -248,6 +268,35 @@ class SimplifiedImageCardRotationTargetSizeTest {
         } finally {
             file.delete()
         }
+    }
+
+    // ==================== 锚点4：档位计算与 SDK 版本无关（SDK 矩阵·纯计算） ====================
+
+    /**
+     * **SDK 矩阵·纯算术守卫**：同一块屏在 API 26/29/33/36 上算出的解码目标档位必须逐值相等。
+     *
+     * 为什么是一条**纯计算**用例而不是给上面两个真解码 `@Test` 挂 `@Config`：
+     *  - `SimpleImageEngine.getGridImageSize` → `SizeTierTable.gridPx`，其计算路径
+     *    (`SizeTierTable`/`SimpleImageEngine`/`FastLocalThumbDecoder`/`VideoThumbnailCache`)
+     *    **全程无 `Build.VERSION.SDK_INT` 分支**（已核），故四档恒同；
+     *  - 给真解码用例挂 `@Config` 会让 Robolectric 在 26/29/33 上真解 JPEG，而 JPEG `BitmapFactory`
+     *    shadow 的跨 SDK 行为未证明（目前仅 SDK36 跑通）→ 引入 J7 的脆弱性、把一条逻辑回归
+     *    误报成"低版本解码器坏"。此处只跑算术，规避该噪声。
+     *
+     * 反例：若将来有人把某个档位计算塞进 `if (SDK_INT >= X)`，对应 SDK 那一格就会算出不同值 → 红。
+     */
+    @Test
+    @Config(sdk = [SDK_O, SDK_Q, SDK_T, SDK_BAKLAVA])
+    fun `解码目标档位计算在各 SDK 上逐值一致`() {
+        val dm = app.resources.displayMetrics
+        dm.widthPixels = 1080
+        dm.heightPixels = 2340
+        dm.density = 2.75f
+        SizeTierTable.resetForTest()
+        SizeTierTable.refresh(app)
+
+        val actual = (2..8).map { SimpleImageEngine.getGridImageSize(it) }
+        assertThat(actual).isEqualTo(EXPECTED_TIERS_1080P)
     }
 
     // ==================== 锚点3：GridLowResPreloader（源码守卫） ====================

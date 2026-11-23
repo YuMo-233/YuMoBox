@@ -226,8 +226,10 @@ TARGETS = {
              "        windowMillis = 0L,",
              "撤销窗口缩为 0（云图立即删）→ 应被『窗口内撤回』用例抓住"),
             # 只把本地图排进延迟窗口 → 纯云图又回到无撤回
-            ("        pendingDelete.schedule(selectedImages) { batch ->",
-             "        pendingDelete.schedule(local) { batch ->",
+            # 原文带 opToken 具参（本轮代码形状）。替换体只保留本地图：用调用点可见的 selectedImages
+            # .filterNot{isCloudOnly} 折算（batch 是其后 lambda 形参、实参位置不可见，不可用）。
+            ("        pendingDelete.schedule(selectedImages, opToken = opToken) { batch ->",
+             "        pendingDelete.schedule(selectedImages.filterNot { it.isCloudOnly }, opToken = opToken) { batch ->",
              "纯云图不进撤销窗口 → 应被『纯云图删除后应可撤回』抓住"),
             # 文案口径：整批纯云图才说"云图"；改成 any 会让混合批次也误报云图
             ("            if (batch.isNotEmpty() && batch.all { it.isCloudOnly }) {",
@@ -946,8 +948,8 @@ TARGETS = {
         "description": "唯一提示总线：新覆盖旧、旧动作失效、进度夹取",
         "mutations": [
             # 覆盖时不清旧动作 → 旧"撤回"按钮残留，误撤回
-            ("        pendingAction = null // 覆盖旧提示时，旧的动作按钮必须失效，否则会误触发\n        _notice.value = Notice(seq.incrementAndGet(), message)",
-             "        _notice.value = Notice(seq.incrementAndGet(), message)",
+            ("        pendingAction = null // 覆盖旧提示时，旧的动作按钮必须失效，否则会误触发\n        _notice.value = Notice(seq.incrementAndGet(), message, opToken = opToken, kind = kind)",
+             "        _notice.value = Notice(seq.incrementAndGet(), message, opToken = opToken, kind = kind)",
              "覆盖不清旧动作 → 应被『新提示替换时旧动作不能误触发』抓住"),
             # 不夹取进度 → 越界进度画坏
             ("progress = progress?.coerceIn(0f, 1f)",
@@ -1437,6 +1439,139 @@ TARGETS = {
             ("        if (!coroutineScope.isActive) {",
              "        if (false) {",
              "去掉 scope 失效重建(坑3 MediaContentManager.kt:370)，复用一个已 cancel 的旧 scope"),
+        ],
+        "auto": False,
+    },
+    # ── 五类 UX 改造批次新增：菜单 DIY 排序 / 拖拽几何 / 边缘翻页排除区 / 相册网格锚点 ──
+    "menu_order_logic": {
+        "source": f"{PKG}/data/MenuOrderLogic.kt",
+        "test_class": "*MenuOrderLogicTest*",
+        "description": "菜单 DIY 排序纯逻辑（缺失补回、外层封顶顺移、扁平表回推、就地搬移）",
+        "mutations": [
+            # 扫过持久化串后，默认区块里没出现过的已知 id 必须补回该区末尾。
+            ("        for (id in defaults.outer) if (seen.add(id)) outer.add(id)",
+             "        for (id in defaults.outer) if (false) outer.add(id)",
+             "外层缺失项不再按默认归属补回 → 应被『未知id被丢弃_已知id保留(外层补回 privacy)』抓住"),
+            ("        for (id in defaults.drawer) if (seen.add(id)) drawer.add(id)",
+             "        for (id in defaults.drawer) if (false) drawer.add(id)",
+             "抽屉缺失项不再补回 → 应被『未知id被丢弃_已知id保留(抽屉补回 pin/release)』抓住"),
+            # 外层封顶：溢出项顺移到抽屉最前；从尾部删则留下最后几项，顺序翻转。
+            ("            while (outer.size > MAX_OUTER) outer.removeAt(outer.size - 1)\n" +
+             "            drawer.addAll(0, overflow)\n        }\n        return MenuLayout(outer, drawer)\n    }\n\n    /** 序列化",
+             "            while (outer.size > MAX_OUTER) outer.removeAt(0)\n" +
+             "            drawer.addAll(0, overflow)\n        }\n        return MenuLayout(outer, drawer)\n    }\n\n    /** 序列化",
+             "封顶时从头删而非尾删 → 外层留下最后四项而非前三项，应被『外层超过4_溢出顺移到抽屉最前』抓住"),
+            # 扁平表回推：分隔位之后才是抽屉，分隔位本身必须丢掉。
+            ("            flat.subList(0, idx) to flat.subList(idx + 1, flat.size)",
+             "            flat.subList(0, idx) to flat.subList(idx, flat.size)",
+             "抽屉段把分隔位本身也收进来 → 应被『由扁平表还原_项跨过分隔位即换区』抓住"),
+            # 无分隔位时全部算外层（再由封顶顺移），不能全塞抽屉。
+            ("        val (before, after) = if (idx < 0) {\n            flat to emptyList()",
+             "        val (before, after) = if (idx < 0) {\n            emptyList<String>() to flat",
+             "无分隔位时误把全部项当抽屉 → 应被『扁平表无分隔位_全归外层并封顶』抓住"),
+            ("        val drawer = after.toMutableList()\n" +
+             "        if (outer.size > MAX_OUTER) {",
+             "        val drawer = after.toMutableList()\n" +
+             "        if (outer.size > MAX_OUTER + 1) {",
+             "扁平表回推的外层封顶放松一档 → 应被『由扁平表还原_外层超过4溢出』抓住"),
+            # onMove 语义：取-删-插；插入下标错一位就整体错位。
+            ("        list.add(to, item)",
+             "        list.add(to - 1, item)",
+             "搬移插入下标错一位 → 应被『moveMutable_正常移动』抓住"),
+            ("        if (from == to) return false",
+             "        if (false) return false",
+             "同位置也搬移并返回 true → 应被『moveMutable_同位置或越界返回false』抓住"),
+            # clampSentinel 已从 Compose 层搬进逻辑层（object 内 public），MORE 夹回 MAX_OUTER。
+            # 注意：`<=` 改 `<` 在此处是等价变异（index==MAX_OUTER 时 removeAt+add 同一位置仍是原列表，
+            # 只有列表对象身份不同、内容相同），测不出来。改用有行为差的：原地返回改成返回空表。
+            ("        if (index < 0 || index <= MAX_OUTER) return flat",
+             "        if (index < 0 || index <= MAX_OUTER) return emptyList()",
+             "早退分支返回空表而非原列表 → 应被『MORE 恰在 MAX_OUTER 时不移动』与『无 MORE 原样返回』抓住"),
+            ("        mutable.add(MAX_OUTER, MORE_SENTINEL)",
+             "        mutable.add(MAX_OUTER - 1, MORE_SENTINEL)",
+             "MORE 夹回时插错位一档 → 应被『MORE 超界_夹回第4位且顺移次序对』抓住"),
+        ],
+        "auto": False,
+    },
+    "menu_drag_logic": {
+        "source": f"{PKG}/data/MenuDragLogic.kt",
+        "test_class": "*MenuDragLogicTest*",
+        "description": "菜单拖拽几何/速度纯逻辑（速度符号与深度映射、落点判定、切片像素）",
+        "mutations": [
+            ("                -depth * maxMultiplier",
+             "                depth * maxMultiplier",
+             "顶部触发带符号丢失(上滑变下滑) → 应被『贴顶部边缘_向上满速』抓住"),
+            ("                val depth = ((band - intoTop) / band).coerceIn(0f, 1f)",
+             "                val depth = (intoTop / band).coerceIn(0f, 1f)",
+             "深度映射反了(越靠边越慢) → 应被『贴顶部边缘_向上满速』或『侵入越深速度越大_单调』抓住"),
+            ("        multiplier > 0f -> ScrollDirection.DOWN",
+             "        multiplier >= 0f -> ScrollDirection.DOWN",
+             "零倍率被判成向下滚 → 应被『两带之外不滚动』抓住"),
+            # 被拖项自身不得参与落点判定。
+            ("        val others = cells.filter { it.index != draggingIndex }",
+             "        val others = cells",
+             "被拖项自身参与落点判定 → 应被『被拖项本身不会被选中』抓住"),
+            # 兜底是二维欧氏最近；只看 x 会在同列多行时选错行。
+            ("            dx * dx + dy * dy",
+             "            dx * dx",
+             "兜底只按 x 距离(忽略行) → 应被『拖到很远的空白处_兜底取欧氏最近』抓住"),
+            # 切片像素 = 基础速度 × 秒数 × 倍率。
+            ("        return basePxPerSecond * (sliceDurationMs / 1000f) * multiplier",
+             "        return basePxPerSecond * (sliceDurationMs / 1000f) + multiplier",
+             "倍率错成加法 → 应被『切片像素与切片时长成正比』抓住"),
+        ],
+        "auto": False,
+    },
+    "edge_swipe": {
+        "source": f"{PKG}/ui/components/EdgeSwipeFrameLayout.kt",
+        "test_class": "*EdgeSwipeExclusionTest*",
+        "description": "系统手势排除区按侧登记（exclusionSidesFor）：登记判据须与边缘接管同构，防死区",
+        "mutations": [
+            # 恰好等于放大门槛时视为未放大（<= 而非 <）。
+            ("    if (scale <= EdgeSwipeFrameLayout.MIN_TRACK_SCALE || viewWidth <= 0 || itemCount <= 1) return emptySet()",
+             "    if (scale < EdgeSwipeFrameLayout.MIN_TRACK_SCALE || viewWidth <= 0 || itemCount <= 1) return emptySet()",
+             "放大门槛 <= 放宽为 < → 应被『恰好等于放大门槛也视为未放大』抓住"),
+            ("    if (scale <= EdgeSwipeFrameLayout.MIN_TRACK_SCALE || viewWidth <= 0 || itemCount <= 1) return emptySet()",
+             "    if (scale <= EdgeSwipeFrameLayout.MIN_TRACK_SCALE || viewWidth < 0 || itemCount <= 1) return emptySet()",
+             "零宽视口不再直接清空 → 应被『视口宽度无效时不登记』抓住"),
+            # 首图左侧没有上一页，永不登记。
+            ("    if (contentLeft >= -edgeEps && currentItem > 0) sides += EdgeSide.LEFT",
+             "    if (contentLeft >= -edgeEps && currentItem >= 0) sides += EdgeSide.LEFT",
+             "首图也登记左侧(死区) → 应被『首图左顶边只登记右侧』抓住"),
+            ("    if (contentRight <= viewWidth + edgeEps && currentItem < itemCount - 1) sides += EdgeSide.RIGHT",
+             "    if (contentRight <= viewWidth + edgeEps && currentItem <= itemCount - 1) sides += EdgeSide.RIGHT",
+             "末图也登记右侧(死区) → 应被『末图右顶边只登记左侧』抓住"),
+            # 顶边容差须与 resolveEdgeTarget 同一余量(1px)。
+            ("    val edgeEps = 1f\n    if (scale <=",
+             "    val edgeEps = 0f\n    if (scale <=",
+             "顶边容差 1px 变 0 → 应被『左边缘容差1px内视为顶边』抓住"),
+        ],
+        "auto": False,
+    },
+    "grid_scroll_anchor": {
+        "source": f"{PKG}/ui/screens/AlbumsGridScrollAnchor.kt",
+        "test_class": "*AlbumsGridScrollAnchorTest*",
+        "description": "主页相册网格「扁平 item 下标与相册 id」换算（列数漂移修复的锚点）",
+        "mutations": [
+            # 「我的相册」标题项必须返回 null（不能把某个相册 id 顶给恢复逻辑）。
+            # 只把标题判定挪到 index==mainCount 是等价变异（前面 `index <= mainCount`
+            # 已经先返回，落下来 customIndex 又是 -1 照样 null），必须改返回值才有行为差。
+            ("        if (index == mainCount + 1) return null // 「我的相册」标题",
+             "        if (index == mainCount + 1) return mainIds.lastOrNull() // 「我的相册」标题",
+             "标题项顶替成最后一个 main 相册而非 null → 应被『albumIdAt - 各位置映射正确』抓住"),
+            # main 段右边界收紧（== mainCount 落空）→ 最后一个 main 相册被当标题。
+            ("        if (index <= mainCount) return mainIds[index - 1] // 1..mainCount",
+             "        if (index < mainCount) return mainIds[index - 1] // 1..mainCount",
+             "main 段右边界 <= 变 < → 应被『albumIdAt - 各位置映射正确(camera@3)』抓住"),
+            ("        val customIndex = index - (mainCount + 2) // 0-based into customIds",
+             "        val customIndex = index - (mainCount + 1) // 0-based into customIds",
+             "custom 段起点少跳一个标题 → 应被『albumIdAt - 各位置映射正确』抓住"),
+            ("        if (mainIndex >= 0) return mainIndex + 1 // main 从下标 1 开始",
+             "        if (mainIndex >= 0) return mainIndex + 2 // main 从下标 1 开始",
+             "main 段下标偏移错 → 应被『indexOfAlbum - main 与 custom 段各自命中』抓住"),
+            ("        if (customIndex >= 0) return mainIds.size + 2 + customIndex // 跳过两段标题",
+             "        if (customIndex >= 0) return mainIds.size + 1 + customIndex // 跳过两段标题",
+             "custom 段漏跳一个标题 → 应被『indexOfAlbum - main 与 custom 段各自命中』抓住"),
         ],
         "auto": False,
     },

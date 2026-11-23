@@ -120,4 +120,33 @@ class PendingDeleteManagerTest {
         assertNull(mgr.undo())
         assertEquals(1, committed.size)
     }
+
+    @Test
+    fun `schedule携带opToken期间可读 落盘后清空`() = runTest {
+        var committedToken: String? = null
+        val mgr = PendingDeleteManager(scope = this, windowMillis = 5_000L)
+        mgr.schedule(listOf(image("1")), opToken = "del-photos:abc") { _ -> committedToken = null }
+
+        assertEquals("del-photos:abc", mgr.pendingOpToken)
+
+        advanceTimeBy(5_001L)
+        advanceUntilIdle()
+
+        // 落盘后（clear()）token 应被清空，避免泄漏到下一次删除
+        assertNull(mgr.pendingOpToken)
+    }
+
+    @Test
+    fun `同一批图片不同顺序得到同一opToken`() {
+        val a = DeleteOperations.stableBatchToken(listOf(image("1"), image("2")))
+        val b = DeleteOperations.stableBatchToken(listOf(image("2"), image("1")))
+        assertEquals(a, b)
+    }
+
+    @Test
+    fun `不同批次得到不同opToken`() {
+        val a = DeleteOperations.stableBatchToken(listOf(image("1")))
+        val b = DeleteOperations.stableBatchToken(listOf(image("2")))
+        assertTrue(a != b)
+    }
 }

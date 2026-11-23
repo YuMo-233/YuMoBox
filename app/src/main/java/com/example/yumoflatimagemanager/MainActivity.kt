@@ -912,24 +912,31 @@ class MainActivity : AppCompatActivity() {
         // 撤销类反馈统一走 AppMessageBus.showAction；各来源仍在自家状态里维护"能否撤销"。
         LaunchedEffect(viewModel.tagViewModel.showUndoDeleteMessage, viewModel.tagViewModel.deletedTagName) {
             if (viewModel.tagViewModel.showUndoDeleteMessage && viewModel.tagViewModel.deletedTagName.isNotEmpty()) {
+                val tagId = viewModel.tagViewModel.recentlyDeletedTag?.tag?.id
                 AppMessageBus.showAction(
-                    "已删除 ${viewModel.tagViewModel.deletedTagName}", "撤回"
+                    "已删除 ${viewModel.tagViewModel.deletedTagName}", "撤回",
+                    opToken = tagId?.let { "del-tag:$it" }
                 ) { viewModel.undoDeleteTag() }
             }
         }
         LaunchedEffect(tagViewModel.showUndoDeleteTagGroupMessage, tagViewModel.deletedTagGroupName) {
             if (tagViewModel.showUndoDeleteTagGroupMessage && tagViewModel.deletedTagGroupName.isNotEmpty()) {
+                val groupId = tagViewModel.recentlyDeletedTagGroup?.tagGroupData?.id
                 AppMessageBus.showAction(
-                    "已删除标签组 ${tagViewModel.deletedTagGroupName}", "撤回"
+                    "已删除标签组 ${tagViewModel.deletedTagGroupName}", "撤回",
+                    opToken = groupId?.let { "del-tag-group:$it" }
                 ) { tagViewModel.undoDeleteTagGroup() }
             }
         }
         // 照片/云图删除：删除后立即弹「撤回」条（窗口内可恢复，时长见 NoticeDurations）。
         // 文案由 pendingDeleteMessage 统一给出：整批纯云图说"云图"，否则说"图片"。
+        // opToken 与 DeleteOperations 里同一批删除的完成提示共用——用户中途主动关掉本撤回条后，
+        // 窗口到期的"已删除 N 张"成功提示会被静默。
         LaunchedEffect(viewModel.canUndoPhotoDelete, viewModel.pendingDeletePhotoCount, viewModel.pendingDeleteMessage) {
             if (viewModel.canUndoPhotoDelete && viewModel.pendingDeletePhotoCount > 0) {
                 AppMessageBus.showAction(
-                    viewModel.pendingDeleteMessage, "撤回"
+                    viewModel.pendingDeleteMessage, "撤回",
+                    opToken = viewModel.pendingDeleteOpToken
                 ) { viewModel.undoDeletePhotos() }
             }
         }
@@ -941,15 +948,22 @@ class MainActivity : AppCompatActivity() {
         }
 
         // 唯一渲染点。
+        // 三条消失路径分开路由，只有"用户点整条"才可能登记同操作链抑制：
+        // 超时(TIMEOUT)/动作按钮(ACTION)/程序性(PROGRAMMATIC) 都不抑制后继成功提示。
+        val onNoticeGone: (AppMessageBus.DismissReason) -> Unit = { reason ->
+            AppMessageBus.dismiss(reason)
+            // 清掉各页面"待撤销"的源状态，避免下次组合又弹一次。
+            viewModel.tagViewModel.hideUndoDeleteMessage()
+            tagViewModel.hideUndoDeleteTagGroupMessage()
+            tagViewModel.hideTagReferenceMessage()
+        }
         AppNoticeBarHost(
             notice = appNotice,
-            onAction = { AppMessageBus.invokeAction() },
-            onDismiss = {
-                AppMessageBus.dismiss()
-                // 清掉各页面"待撤销"的源状态，避免下次组合又弹一次。
-                viewModel.tagViewModel.hideUndoDeleteMessage()
-                tagViewModel.hideUndoDeleteTagGroupMessage()
-                tagViewModel.hideTagReferenceMessage()
+            onTimeout = { onNoticeGone(AppMessageBus.DismissReason.TIMEOUT) },
+            onUserDismiss = { onNoticeGone(AppMessageBus.DismissReason.USER_CLICK) },
+            onAction = {
+                AppMessageBus.invokeAction()
+                onNoticeGone(AppMessageBus.DismissReason.ACTION)
             }
         )
 

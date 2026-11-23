@@ -3,14 +3,15 @@ package com.example.yumoflatimagemanager.ui.screens
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalConfiguration
@@ -31,9 +32,6 @@ import androidx.compose.animation.slideOutVertically
 import android.content.res.Configuration
 import com.example.yumoflatimagemanager.ui.components.TopGradientScrim
 import com.example.yumoflatimagemanager.ui.components.EmptyState
-import com.example.yumoflatimagemanager.ui.theme.Elevation
-import com.example.yumoflatimagemanager.ui.theme.Radius
-import com.example.yumoflatimagemanager.ui.theme.Spacing
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.data.AlbumType
@@ -41,11 +39,13 @@ import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.ui.components.AlbumCard
 import com.example.yumoflatimagemanager.ui.components.CreateAlbumCard
 import com.example.yumoflatimagemanager.ui.components.RenameAlbumDialog
-import com.example.yumoflatimagemanager.ui.components.SelectionBottomBar
-import com.example.yumoflatimagemanager.ui.components.SelectionActionButton
-import com.example.yumoflatimagemanager.ui.components.SelectionMoreOverlay
-import com.example.yumoflatimagemanager.ui.components.PrivacyButtonState
-import com.example.yumoflatimagemanager.ui.components.SelectionPageType
+import com.example.yumoflatimagemanager.ui.components.MenuEntry
+import com.example.yumoflatimagemanager.ui.components.SelectionActionGrid
+import com.example.yumoflatimagemanager.ui.components.rememberMenuOrderState
+import com.example.yumoflatimagemanager.ui.components.sortByIds
+import com.example.yumoflatimagemanager.ui.components.ConfirmActionDialog
+import com.example.yumoflatimagemanager.data.MenuOrderLogic
+import com.example.yumoflatimagemanager.data.PrefKeys
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Image
@@ -53,6 +53,11 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.animation.core.Spring
@@ -63,7 +68,8 @@ import androidx.compose.foundation.clickable
 import com.example.yumoflatimagemanager.data.PreferencesManager
 
 /**
- * 景深标题字：颜色恒定，只用缩放表现远近。
+ * 景深标题字：颜色由调用方按选中态传入（选中=主文字色，未选中=次要文字色），
+ * 远近只用缩放表现。
  * 缩放由调用方按三态算好传入（都开=1.0，只开一个=1.16 突出 + 另一个 0.82），
  * 切换走 spring 带回弹，像从屏幕里弹出来。
  * 用 graphicsLayer（不是改 fontSize），文字占位不变，两段位置不会左右跳。
@@ -98,6 +104,171 @@ private fun DepthTitleText(
                 scaleX = scale
                 scaleY = scale
             }
+    )
+}
+
+/** 列表页隐私按钮的可用态 + 当前是否全私密（原 PrivacyButtonState 四态的内联化，映射逐一对应）。 */
+private data class PrivacyUi(val enabled: Boolean, val isPrivate: Boolean)
+
+/**
+ * 列表页云端相关条目的两份视图：
+ * - [panel]：「更多」面板实际渲染的条目（**受业务门控**，未接入云端时只有 cloud 一项，外观与改造前一致）；
+ * - [edit]：菜单整理态用的条目标签表（**不受门控**，恒含 cloud/pin/release 三项）。
+ * 整理态只借 id/icon/label 铺格子、不触发真实动作，因此条目齐全才能避免持久化 layout 里的
+ * pin/release 查不到而把英文 id 裸显上屏（真机缺陷：中文界面露出 "pin"/"release" 两个字）。
+ */
+private data class AlbumListCloudEntries(
+    val entries: List<MenuEntry>,
+)
+
+/**
+ * 相册列表页「更多」面板的按钮全集：云端接入状态机（一条随状态变文案/图标）+ 固定 + 释放空间。
+ * 从原先内联在浮层里的实现整段搬出，逐项保持一致，两条真机缺陷修复必须继续成立：
+ * 1. 忙态只对**选中的相册**生效（用全局单值会跨相册污染）；
+ * 2. 接入进行中仍显示「固定/释放」（原先 `!attaching` 让整排按钮消失）。
+ * 除「取消中…」外，每个动作点完都先关面板（onDismiss）。
+ */
+@Composable
+private fun rememberAlbumListCloudEntries(
+    viewModel: MainViewModel,
+    onDismiss: () -> Unit
+): AlbumListCloudEntries {
+    val attachProgress by viewModel.cloudAttachProgress.collectAsState()
+    val selectedAlbums = viewModel.getSelectedAlbumsList()
+    val anyLinked = selectedAlbums.isNotEmpty() && selectedAlbums.all {
+        viewModel.mediaContentManager.isCloudLinked(it) || it.cloudDriveId != null
+    }
+    val attachUi = com.example.yumoflatimagemanager.sync.media.attachUiFor(
+        attachProgress,
+        selectedAlbums.map { com.example.yumoflatimagemanager.sync.media.albumKeyOf(it) }
+    )
+    val hasAttachable = com.example.yumoflatimagemanager.sync.media.hasAttachable(selectedAlbums)
+    // 未完成接入（被杀/取消后遗留）：按钮显示"继续接入 X/Y"。
+    val pendingAttach by viewModel.cloudPendingAttach.collectAsState()
+    val pendingUi = com.example.yumoflatimagemanager.sync.media.pendingAttachUiFor(
+        pendingAttach, selectedAlbums.map { it.name }
+    )
+    // 正在取消：选中相册里有任意一个在取消中 → 按钮显示"取消中…"且不可点。
+    val cancelling by viewModel.cancellingAlbums.collectAsState()
+    val isCancelling = selectedAlbums.any { it.name in cancelling }
+    // 「释放空间」二次确认：本地照片删掉要重新下载才回来，属不可撤销动作，动手前先问一句。
+    val showReleaseConfirm = remember { mutableStateOf(false) }
+    // 文案里的 N 只数**已接入云端**的选中项：未接入的没有云端备份，不在删除范围内。
+    val linkedSelectedCount = selectedAlbums.count {
+        viewModel.mediaContentManager.isCloudLinked(it) || it.cloudDriveId != null
+    }
+
+    val cloudEntry = when {
+        // 取消中：按钮先变"取消中…"且禁用，收尾后自动回落（别让用户以为没点上）。
+        isCancelling -> MenuEntry(
+            id = MenuOrderLogic.ID_CLOUD,
+            icon = Icons.Filled.CloudOff,
+            label = "取消中…",
+            enabled = false,
+            onClick = {}
+        )
+        // 接入中：同一个按钮兼作"取消接入"（点了立即中止上传，已传的保留）。
+        attachUi.busy -> MenuEntry(
+            id = MenuOrderLogic.ID_CLOUD,
+            icon = Icons.Filled.CloudOff,
+            label = "取消接入 ${attachUi.done}/${attachUi.total}",
+            onClick = {
+                onDismiss()
+                viewModel.cancelSelectedAlbumsAttach()
+            }
+        )
+        // 未完成接入：显示"继续接入 X/Y"（用户点才续传，不自动跑）。
+        pendingUi != null -> MenuEntry(
+            id = MenuOrderLogic.ID_CLOUD,
+            icon = Icons.Filled.CloudUpload,
+            label = "继续接入 ${pendingUi.done}/${pendingUi.total}",
+            onClick = {
+                onDismiss()
+                viewModel.attachSelectedAlbumsToCloud()
+            }
+        )
+        // 已接入：删云端备份（原"取消接入"，改名避免与上面的"取消接入上传"混淆）。
+        anyLinked -> MenuEntry(
+            id = MenuOrderLogic.ID_CLOUD,
+            icon = Icons.Filled.CloudOff,
+            label = "删除云端备份",
+            onClick = {
+                onDismiss()
+                viewModel.detachSelectedAlbumsFromCloud()
+            }
+        )
+        else -> MenuEntry(
+            id = MenuOrderLogic.ID_CLOUD,
+            icon = Icons.Filled.CloudUpload,
+            label = "接入云端",
+            // 主相册/纯云/系统虚拟相册不可接入 → 变灰禁用；多选时只要有任意一个可接入就保持可点。
+            enabled = attachUi.enabled && hasAttachable,
+            onClick = {
+                onDismiss()
+                viewModel.attachSelectedAlbumsToCloud()
+            }
+        )
+    }
+
+    // 已固定 → 显示"取消固定"；否则显示"固定到设备"。意图键统一用相册名。
+    val anyPinned = selectedAlbums.any { alb ->
+        viewModel.cloudAlbumStateFlow.value[alb.name] ==
+            com.example.yumoflatimagemanager.sync.media.MediaCloudActions.STATE_PINNED
+    }
+    val pinEntry = if (anyPinned) {
+        MenuEntry(
+            id = MenuOrderLogic.ID_PIN,
+            icon = Icons.Filled.PushPin,
+            label = "取消固定",
+            // 固定/释放只对已接入云端的相册有意义；业务门控下移到 visible，
+            // 这样全集自带可见性、顺序位仍被持久化（缺 id 也不会静默丢按钮）。
+            visible = anyLinked,
+            onClick = {
+                onDismiss()
+                viewModel.unpinSelectedAlbumsFromDevice()
+            }
+        )
+    } else {
+        MenuEntry(
+            id = MenuOrderLogic.ID_PIN,
+            icon = Icons.Filled.PushPin,
+            label = "固定到设备",
+            visible = anyLinked,
+            onClick = {
+                onDismiss()
+                viewModel.pinSelectedAlbumsToDevice()
+            }
+        )
+    }
+    val releaseEntry = MenuEntry(
+        id = MenuOrderLogic.ID_RELEASE_SPACE,
+        icon = Icons.Filled.CloudDownload,
+        label = "释放空间",
+        visible = anyLinked,
+        onClick = {
+            // 不直接释放：先弹确认，确认后才关面板并执行。
+            showReleaseConfirm.value = true
+        }
+    )
+
+    if (showReleaseConfirm.value) {
+        ConfirmActionDialog(
+            title = "释放空间",
+            message = "将删除 $linkedSelectedCount 个相册的本地照片，云端备份保留。",
+            confirmLabel = "释放",
+            onConfirm = {
+                showReleaseConfirm.value = false
+                onDismiss()
+                viewModel.releaseSelectedAlbumsSpace()
+            },
+            onDismiss = { showReleaseConfirm.value = false },
+        )
+    }
+
+    return AlbumListCloudEntries(
+        // 全集恒定；可见性由各条目的 visible 表达（pin/release 在未接入云端时 visible=false，
+        // 保留顺序位不渲染）。渲染层只按 visible 过滤，缺 id 不会静默丢按钮。
+        entries = listOf(cloudEntry, pinEntry, releaseEntry),
     )
 }
 
@@ -199,7 +370,14 @@ fun AlbumsScreen(
         }
     }
 
+    // 菜单顺序（外层 4 项 + 抽屉），按页持久化；长按底栏任一按钮进入整理态
+    val menuOrder = rememberMenuOrderState(PrefKeys.MENU_ORDER_ALBUM_LIST)
+
     val gridState = rememberLazyGridState()
+    // 恢复期闸门：为 true 时禁止一切写盘（debounce collect / onDispose 都跳过），
+    // 防止「恢复点尚未滚到位前」Lazy 报出的钳制中间值（如 0）覆盖磁盘上的正确位置。
+    // 恢复完成（成功滚到目标位，或本就无需恢复）后置 false，之后恢复正常写盘。
+    var pendingRestore by remember { mutableStateOf(true) }
     // 顶部渐变遮罩显隐（与 onScrollPositionChange 同步）
     val nearTopForGradient = remember { mutableStateOf(true) }
     val configuration = LocalConfiguration.current
@@ -254,6 +432,12 @@ fun AlbumsScreen(
     // 网格里一个云相册都没有 → 隐藏「/云相册」段且整行不可点。
     // 判定基于**未过滤的** customAlbums，避免过滤后自己把自己锁死（CLOUD 态下仍能切回）。
     val hasCloudAlbum = remember(customAlbums) { customAlbums.any { isCloudAlbum(it) } }
+    // 三态筛选行「可点」暗示：累计点击达 3 次后不再显示（只提示头几次，教一次即可）。
+    // PreferencesManager 无 getInt/putInt，故用 Long 存取计数（等价，且是它既有的能力）。
+    var tabHintClicks by remember {
+        mutableStateOf(prefs.getLong(com.example.yumoflatimagemanager.data.PrefKeys.TAB_CLICK_HINT_COUNT, 0L))
+    }
+    val showTabHint = hasCloudAlbum && tabHintClicks < 3L
 
     // 云相册全部消失（删除/取消接入）时回落 ALL，否则会停在 CLOUD 态看空网格且无入口切回。
     LaunchedEffect(hasCloudAlbum) {
@@ -297,11 +481,56 @@ fun AlbumsScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        val (firstIndex, firstOffset) = viewModel.loadGridScroll()
-        if (firstIndex > 0 || firstOffset > 0) {
-            gridState.scrollToItem(firstIndex, firstOffset)
+    // 恢复滚动位：**必须等**数据就绪且首帧布局算完（totalItemsCount>0）再滚。
+    // 旧写法在 composition 首帧就 scrollToItem，此时 Lazy 还没测量真实条目数，
+    // 会把 index 钳制到当前可见上限（常见为 0）——随后写盘逻辑把这个钳制值覆盖回去，
+    // 造成「快滚后进相册、退出位置回退」。用数据作键：列表从缓存→扫描→云相册逐步到位时，
+    // 每次换键都会重试，直到某次命中「已就绪 + 有可见条目」才真正滚到位并放行写盘。
+    // 网格扁平 item 顺序的两段相册 id（供「索引↔id」换算；见 AlbumsGridScrollAnchor）。
+    // 用 id 而非下标作锚点：列数随方向变化时，同一裸下标指向的相册会漂移（用户拍板的次因）。
+    val mainAlbumIds = remember(mainAlbums) { mainAlbums.map { it.id } }
+    val visibleCustomAlbumIds = remember(visibleCustomAlbums) { visibleCustomAlbums.map { it.id } }
+    // 供写盘 effect 取「最新」id 列表：save effect 键是 gridState（不随列表重启），
+    // 用 rememberUpdatedState 保证它读到的是当前列表而非首帧快照。
+    val latestMainIds by rememberUpdatedState(mainAlbumIds)
+    val latestCustomIds by rememberUpdatedState(visibleCustomAlbumIds)
+
+    LaunchedEffect(mainAlbums, visibleCustomAlbums) {
+        // **只恢复一次**：数据到位滚到位后即放闸。此后列表再变（增删相册）重启本 effect，
+        // 必须直接跳过，否则会把已滚到别处的用户强拽回旧保存位。
+        if (!pendingRestore) return@LaunchedEffect
+        // 若 gridState 已被 rememberLazyGridState 的 saveable 还原到非顶部（典型为转屏重建），
+        // 说明屏幕上已是真实位置，不该再拿磁盘旧值覆盖（否则会跳位）。直接放闸。
+        if (gridState.firstVisibleItemIndex != 0 || gridState.firstVisibleItemScrollOffset != 0) {
+            pendingRestore = false
+            return@LaunchedEffect
         }
+        val saved: com.example.yumoflatimagemanager.data.ScrollPosition = viewModel.loadGridScroll()
+        if (saved.index == 0 && saved.offset == 0) {
+            // 本就该在顶部：无需滚，直接放闸。
+            pendingRestore = false
+            return@LaunchedEffect
+        }
+        // 目标下标：优先按保存的相册 id 在当前列表里重算（列数/增删后仍锁定同一张卡）；
+        // id 为空（顶部是标题项/旧数据）或该相册已不在列表（被删/被过滤）→ 回退到裸下标。
+        val targetIndex = saved.albumId
+            ?.let { AlbumsGridScrollAnchor.indexOfAlbum(it, mainAlbumIds, visibleCustomAlbumIds) }
+            ?: saved.index
+        // 先读保存位，再等条目数**超过**它——保证 scrollToItem 不会被 Lazy 钳制到更小 index。
+        // 热启动首帧常只有表头项、相册数据随后才到；等到够数再滚，才不会先滚个钳制值又放闸。
+        kotlinx.coroutines.withTimeoutOrNull(5000L) {
+            androidx.compose.runtime.snapshotFlow { gridState.layoutInfo.totalItemsCount }
+                .first { it > targetIndex }
+        }
+        val count = gridState.layoutInfo.totalItemsCount
+        if (count == 0) {
+            // 数据还没到（等待超时）——不放闸也不写盘：磁盘里的正确位置原样保留，
+            // 等列表数据到位触发本 effect 重启再重试恢复；即使此刻离开页面也不会写坏值。
+            return@LaunchedEffect
+        }
+        // 目标下标超出当前条目数（相册被删）时钳制收尾，绝不把闸门永久卡死。
+        gridState.scrollToItem(targetIndex.coerceIn(0, count - 1), saved.offset)
+        pendingRestore = false
     }
 
     LaunchedEffect(configuration.orientation) {
@@ -331,16 +560,29 @@ fun AlbumsScreen(
             gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
         }
             .debounce(400)
-            .collect { (index, offset) -> viewModel.saveGridScroll(index, offset) }
+            .collect { (index, offset) ->
+                // 恢复期不写：此刻的滚动位可能是钳制中间值，写下去会覆盖正确位置。
+                if (pendingRestore) return@collect
+                // 一并记录顶部可见相册的 id 作稳定锚点（列数/增删后仍能锁定同一张卡）。
+                val topId = AlbumsGridScrollAnchor.albumIdAt(index, latestMainIds, latestCustomIds)
+                viewModel.saveGridScroll(index, offset, topId)
+            }
     }
     // 离开页面时补写一次最终位置：debounce 在 400ms 内被取消的尾值不会丢，
     // 保证「快速滚一下立刻返回」也不会回退到旧位置。
     DisposableEffect(gridState) {
         onDispose {
-            viewModel.saveGridScroll(
-                gridState.firstVisibleItemIndex,
-                gridState.firstVisibleItemScrollOffset
-            )
+            // 恢复尚未完成就离开（如进详情比恢复还快、或空列表）→ 不写，保住磁盘里的原位置。
+            // 用 if 包住而非早退：onDispose 的 lambda 非 inline，`return@DisposableEffect` 会编译不过。
+            if (!pendingRestore) {
+                val index = gridState.firstVisibleItemIndex
+                val topId = AlbumsGridScrollAnchor.albumIdAt(index, latestMainIds, latestCustomIds)
+                viewModel.saveGridScroll(
+                    index,
+                    gridState.firstVisibleItemScrollOffset,
+                    topId
+                )
+            }
         }
     }
 
@@ -351,25 +593,76 @@ fun AlbumsScreen(
         onScrollPositionChange(nearTop)
     }
 
-    val privacyButtonState = remember { derivedStateOf {
+    // 隐私按钮四态：逻辑与原 PrivacyButtonState 完全一致，只是内联成数据（enabled + 当前是否全私密）
+    val privacyUi = remember { derivedStateOf {
         val selectedAlbums = viewModel.getSelectedAlbumsList()
-
-        if (selectedAlbums.isEmpty() || selectedAlbums.any { it.type == AlbumType.MAIN } || selectedAlbums.any { it.type == AlbumType.SYSTEM } || selectedAlbums.any { it.type == AlbumType.GROUPED }) {
-            return@derivedStateOf PrivacyButtonState.DISABLED
-        }
-
-        val allPrivate = selectedAlbums.all { it.isPrivate }
-        val allPublic = selectedAlbums.all { !it.isPrivate }
-
-        if (allPrivate) {
-            PrivacyButtonState.REMOVE_PRIVATE
-        } else if (allPublic) {
-            PrivacyButtonState.SET_TO_PRIVATE
-        } else {
-            PrivacyButtonState.DISABLED
+        when {
+            selectedAlbums.isEmpty() ||
+                selectedAlbums.any { it.type == AlbumType.MAIN } ||
+                selectedAlbums.any { it.type == AlbumType.SYSTEM } ||
+                selectedAlbums.any { it.type == AlbumType.GROUPED } -> PrivacyUi(enabled = false, isPrivate = false)
+            selectedAlbums.all { it.isPrivate } -> PrivacyUi(enabled = true, isPrivate = true)
+            selectedAlbums.all { !it.isPrivate } -> PrivacyUi(enabled = true, isPrivate = false)
+            else -> PrivacyUi(enabled = false, isPrivate = false)
         }
     }}
 
+    val canDeleteAlbums = viewModel.canDeleteSelectedAlbums()
+    val canRenameAlbum = viewModel.canRenameSelectedAlbum()
+
+    // 外层按钮（列表页）：删除 / 编辑相册（或重命名）/ 隐私；文案与可用态与原固定底栏逐项一致
+    val outerEntries = remember(
+        menuOrder.layout,
+        showEditAlbum.value,
+        privacyUi.value,
+        canDeleteAlbums,
+        canRenameAlbum
+    ) {
+        val privacy = privacyUi.value
+        val editAlbumMode = showEditAlbum.value
+        val all = listOf(
+            MenuEntry(
+                id = MenuOrderLogic.ID_DELETE,
+                icon = Icons.Filled.Delete,
+                label = "删除",
+                enabled = canDeleteAlbums,
+                onClick = { viewModel.showDeleteAlbumConfirm() }
+            ),
+            MenuEntry(
+                id = MenuOrderLogic.ID_ALBUM_EDIT,
+                icon = Icons.Filled.Edit,
+                label = if (editAlbumMode) "编辑相册" else "重命名",
+                // 编辑相册不受重命名条件限制；重命名才看 canRename
+                enabled = if (editAlbumMode) true else canRenameAlbum,
+                onClick = {
+                    if (editAlbumMode) {
+                        viewModel.navigateToAlbumEdit()
+                    } else {
+                        val album = viewModel.getSingleSelectedCustomAlbum()
+                        if (album != null) {
+                            albumToRename.value = album
+                            showRenameDialog.value = true
+                        }
+                    }
+                }
+            ),
+            MenuEntry(
+                id = MenuOrderLogic.ID_PRIVACY,
+                icon = if (privacy.isPrivate) Icons.Filled.LockOpen else Icons.Filled.Lock,
+                label = if (privacy.isPrivate) "取消私密" else "设为私密",
+                enabled = privacy.enabled,
+                onClick = { viewModel.toggleSelectedAlbumsPrivacy() }
+            )
+        )
+        sortByIds(all, menuOrder.layout.outer)
+    }
+
+    // 抽屉（更多面板）按钮：云端接入状态机 + 固定 + 释放空间
+    val cloudEntries = rememberAlbumListCloudEntries(
+        viewModel = viewModel,
+        onDismiss = { moreExpanded.value = false }
+    )
+    // 抽屉排序现由 SelectionActionGrid 内部按 menuOrder.layout 完成，不再需要预排序副本。
 
     Scaffold(
         // 内层 Scaffold：inset 已由外层（MainActivity 的 Scaffold + innerPadding）消费，
@@ -393,30 +686,15 @@ fun AlbumsScreen(
                     animationSpec = tween(durationMillis = 150)
                 )
             ) {
-                SelectionBottomBar(
-                    onShare = { },
-                    onAddTo = { },
-                    onDelete = { viewModel.showDeleteAlbumConfirm() },
-                    onTag = { },
-                    onMore = { },
-                    onRename = {
-                        val album = viewModel.getSingleSelectedCustomAlbum()
-                        if (album != null) {
-                            albumToRename.value = album
-                            showRenameDialog.value = true
-                        }
-                    },
-                    onEditAlbum = {
-                        viewModel.navigateToAlbumEdit()
-                    },
-                    canRename = viewModel.canRenameSelectedAlbum(),
-                    canDelete = viewModel.canDeleteSelectedAlbums(),
-                    showEditAlbum = showEditAlbum.value,
-                    onTogglePrivacy = { viewModel.toggleSelectedAlbumsPrivacy() },
-                    privacyButtonState = privacyButtonState.value,
-                    pageType = SelectionPageType.ALBUM_LIST,
-                    moreExpanded = moreExpanded.value,
-                    onToggleMore = { moreExpanded.value = !moreExpanded.value }
+                SelectionActionGrid(
+                    outerEntries = outerEntries,
+                    drawerEntries = cloudEntries.entries,
+                    menuOrder = menuOrder,
+                    expanded = moreExpanded.value,
+                    onToggleMore = { moreExpanded.value = !moreExpanded.value },
+                    onExpandedChange = { moreExpanded.value = it },
+                    // 抽屉可见项为空（未接入云端且无固定/释放）时「更多」置灰
+                    moreEnabled = cloudEntries.entries.any { it.visible }
                 )
             }
 
@@ -455,7 +733,11 @@ fun AlbumsScreen(
             // 不用整体 padding，否则遮罩会被推到顶栏下方、盖不到顶栏。
             contentPadding = PaddingValues(
                 top = outerTopInset + 12.dp,
-                bottom = outerBottomInset + 12.dp
+                // 底部让位跟随内层 Scaffold 的实际 padding：多选菜单是单容器可折叠的，
+                // 展开「更多」时 bottomBar 变高，这里必须同步跟着变，否则抽屉会盖住内容。
+                // 非多选态 bottomBar 为空、内层 padding 为 0，故与外层导航栏 inset 取较大值，
+                // 避免内容钻到导航栏下面（收起态取到的就是 outerBottomInset，与改动前等价）。
+                bottom = outerBottomInset.coerceAtLeast(paddingValues.calculateBottomPadding()) + 12.dp
             ),
             modifier = modifier
                 .fillMaxSize()
@@ -516,6 +798,15 @@ fun AlbumsScreen(
                                         val next = nextCustomAlbumFilter(customFilter.value, hasCloudAlbum)
                                         customFilter.value = next
                                         prefs.putString("albums_custom_filter_state", next.toPersisted())
+                                        // 每点一次计一次，满 3 次后暗示不再出现（持久化）。
+                                        if (tabHintClicks < 3L) {
+                                            val n = tabHintClicks + 1
+                                            tabHintClicks = n
+                                            prefs.putLong(
+                                                com.example.yumoflatimagemanager.data.PrefKeys.TAB_CLICK_HINT_COUNT,
+                                                n
+                                            )
+                                        }
                                     }
                                 } else Modifier
                             )
@@ -537,9 +828,11 @@ fun AlbumsScreen(
                             )
                         } else {
                             // 三态过滤：整行可点循环 ALL→LOCAL→CLOUD。
-                            // 沿用「我的相册 / 云相册」样式，两段颜色完全一致，只靠字号区分远近：
+                            // 选中段（当前过滤包含的那段）用主文字色、未选中段用次要文字色
+                            // （与「主要相册」标签同源，保证灰色一致）；远近另用字号区分：
                             // 启用段大（贴近屏幕）、关闭段小（远离屏幕），切换时 spring 回弹。
-                            val titleColor = MaterialTheme.colorScheme.onSurface
+                            val onColor = MaterialTheme.colorScheme.onSurface
+                            val offColor = MaterialTheme.colorScheme.onSurfaceVariant
                             val titleStyle = MaterialTheme.typography.titleSmall
                             val strongOn = customFilter.value == CustomAlbumFilter.ALL || customFilter.value == CustomAlbumFilter.LOCAL
                             val strongCloud = customFilter.value == CustomAlbumFilter.ALL || customFilter.value == CustomAlbumFilter.CLOUD
@@ -551,9 +844,26 @@ fun AlbumsScreen(
                                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                DepthTitleText("我的相册", onScale, titleStyle, titleColor)
-                                DepthTitleText("/", 0.76f, titleStyle, titleColor)
-                                DepthTitleText("云相册", cloudScale, titleStyle, titleColor)
+                                DepthTitleText(
+                                    "我的相册", onScale, titleStyle,
+                                    if (strongOn) onColor else offColor
+                                )
+                                // 斜杠只作分隔，恒用次要色，不参与选中态。
+                                DepthTitleText("/", 0.76f, titleStyle, offColor)
+                                DepthTitleText(
+                                    "云相册", cloudScale, titleStyle,
+                                    if (strongCloud) onColor else offColor
+                                )
+                                // 可点暗示：轻量 ⇄ 图标，仅在头几次点击前出现；不显示时不占位。
+                                if (showTabHint) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Icon(
+                                        imageVector = Icons.Filled.SwapHoriz,
+                                        contentDescription = "点击切换相册筛选",
+                                        tint = offColor,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -589,152 +899,8 @@ fun AlbumsScreen(
             // 与相册详情页同款的顶部渐变遮罩（共用 TopGradientScrim，参数完全一致）
             TopGradientScrim(isNearTop = nearTopForGradient.value)
 
-            // “更多”浮层：淡遮罩 + 悬浮于底部操作栏上方
-            SelectionMoreOverlay(
-                expanded = moreExpanded.value,
-                selectionActive = isSelectionMode,
-                bottomBarInset = paddingValues.calculateBottomPadding(),
-                onDismiss = { moreExpanded.value = false }
-            ) { panelModifier ->
-                Surface(
-                    // 与底部主操作栏区分：左右各缩 24dp、描边 + 更高阴影，视觉上"浮起"且更扁
-                    modifier = panelModifier.padding(horizontal = 24.dp),
-                    shape = RoundedCornerShape(Radius.lg),
-                    color = MaterialTheme.colorScheme.surface,
-                    shadowElevation = Elevation.Overlay
-                ) {
-                    // 浮层只放**云相关动作**（接入/取消接入、固定到设备、释放空间）一行。
-                    // 「删除/重命名/设为私密」底栏已有，不在此重复。
-                    // 与底栏区分：更窄（左右各缩）、更扁（上下/图标/字号收紧）、加描边+升阴影。
-                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.xs)) {
-                        val attachProgress by viewModel.cloudAttachProgress.collectAsState()
-                        // 选中相册是否**已接入云端**：已接入则菜单切为"取消接入"、并显示固定/释放
-                        val selectedAlbums = viewModel.getSelectedAlbumsList()
-                        val anyLinked = selectedAlbums.isNotEmpty() && selectedAlbums.all {
-                            viewModel.mediaContentManager.isCloudLinked(it) || it.cloudDriveId != null
-                        }
-                        // 忙态只对「选中的相册」生效：选 B 时 A 在接入，B 仍显示"接入云端"且可点，
-                        // 也不再显示 A 的进度（真机实测缺陷：此前全局单值污染所有相册）。
-                        val attachUi = com.example.yumoflatimagemanager.sync.media.attachUiFor(
-                            attachProgress,
-                            selectedAlbums.map { com.example.yumoflatimagemanager.sync.media.albumKeyOf(it) }
-                        )
-                        val hasAttachable = com.example.yumoflatimagemanager.sync.media.hasAttachable(selectedAlbums)
-                        // 未完成接入（被杀/取消后遗留）：按钮显示"继续接入 X/Y"。
-                        val pendingAttach by viewModel.cloudPendingAttach.collectAsState()
-                        val pendingUi = com.example.yumoflatimagemanager.sync.media.pendingAttachUiFor(
-                            pendingAttach, selectedAlbums.map { it.name }
-                        )
-                        // 正在取消：选中相册里有任意一个在取消中 → 按钮显示"取消中…"且不可点。
-                        val cancelling by viewModel.cancellingAlbums.collectAsState()
-                        val isCancelling = selectedAlbums.any { it.name in cancelling }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 32.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            when {
-                                // 取消中：按钮先变"取消中…"且禁用，收尾后自动回落（别让用户以为没点上）。
-                                isCancelling -> SelectionActionButton(
-                                    icon = Icons.Filled.CloudOff,
-                                    label = "取消中…",
-                                    compact = true,
-                                    enabled = false,
-                                    onClick = {}
-                                )
-                                // 接入中：同一个按钮兼作"取消接入"（点了立即中止上传，已传的保留）。
-                                attachUi.busy -> SelectionActionButton(
-                                    icon = Icons.Filled.CloudOff,
-                                    label = "取消接入 ${attachUi.done}/${attachUi.total}",
-                                    compact = true,
-                                    enabled = true,
-                                    onClick = {
-                                        moreExpanded.value = false
-                                        viewModel.cancelSelectedAlbumsAttach()
-                                    }
-                                )
-                                // 未完成接入：显示"继续接入 X/Y"（用户点才续传，不自动跑）。
-                                pendingUi != null -> SelectionActionButton(
-                                    icon = Icons.Filled.CloudUpload,
-                                    label = "继续接入 ${pendingUi.done}/${pendingUi.total}",
-                                    compact = true,
-                                    enabled = true,
-                                    onClick = {
-                                        moreExpanded.value = false
-                                        viewModel.attachSelectedAlbumsToCloud()
-                                    }
-                                )
-                                // 已接入：删云端备份（原"取消接入"，改名避免与上面的"取消接入上传"混淆）。
-                                anyLinked -> SelectionActionButton(
-                                    icon = Icons.Filled.CloudOff,
-                                    label = "删除云端备份",
-                                    compact = true,
-                                    onClick = {
-                                        moreExpanded.value = false
-                                        viewModel.detachSelectedAlbumsFromCloud()
-                                    }
-                                )
-                                else -> SelectionActionButton(
-                                    icon = Icons.Filled.CloudUpload,
-                                    label = "接入云端",
-                                    compact = true,
-                                    // 主相册/纯云/系统虚拟相册不可接入 → 变灰禁用（真机反馈：原来亮着点了才提示）。
-                                    // 多选时混入主相册不阻挡：只要有任意一个可接入就保持可点。
-                                    enabled = attachUi.enabled && hasAttachable,
-                                    onClick = {
-                                        moreExpanded.value = false
-                                        viewModel.attachSelectedAlbumsToCloud()
-                                    }
-                                )
-                            }
-                            // 固定/取消固定 + 释放空间：仅对**已接入云端**的相册显示（相册级，持续生效）。
-                            // **接入进行中仍显示且可点**：接入的锁只挡"重复接入"，不阻塞对其他相册的
-                            // 固定/释放（真机反馈：原来此处 `!attaching` 让这排按钮整个消失，用户无法操作）。
-                            if (anyLinked) {
-                                // 已固定 → 显示"取消固定"；否则显示"固定到设备"
-                                val anyPinned = selectedAlbums.any { alb ->
-                                    val k = alb.name // 意图键统一用相册名（见 P0-3）
-                                    viewModel.cloudAlbumStateFlow.value[k] ==
-                                        com.example.yumoflatimagemanager.sync.media.MediaCloudActions.STATE_PINNED
-                                }
-                                if (anyPinned) {
-                                    SelectionActionButton(
-                                        icon = Icons.Filled.PushPin,
-                                        label = "取消固定",
-                                        compact = true,
-                                        onClick = {
-                                            moreExpanded.value = false
-                                            viewModel.unpinSelectedAlbumsFromDevice()
-                                        }
-                                    )
-                                } else {
-                                    SelectionActionButton(
-                                        icon = Icons.Filled.PushPin,
-                                        label = "固定到设备",
-                                        compact = true,
-                                        onClick = {
-                                            moreExpanded.value = false
-                                            viewModel.pinSelectedAlbumsToDevice()
-                                        }
-                                    )
-                                }
-                                SelectionActionButton(
-                                    icon = Icons.Filled.CloudDownload,
-                                    label = "释放空间",
-                                    compact = true,
-                                    onClick = {
-                                        moreExpanded.value = false
-                                        viewModel.releaseSelectedAlbumsSpace()
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            // 旧的「更多」浮层 / 整理浮层已并入 bottomBar 的单容器 SelectionActionGrid，
+            // 这里不再有独立浮层（收起时点「更多」向上展开，长按任一按钮进入拖拽）。
         }
     }
 }

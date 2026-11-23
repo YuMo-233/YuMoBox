@@ -35,8 +35,15 @@ interface MediaActions {
     // ── 网格列数与滚动 ──────────────────────────────────────────────
     /** 按当前屏幕方向重算主页面（相册列表）网格列数 */
     fun updateAlbumsGridColumnCountForOrientation()
-    fun saveGridScroll(firstIndex: Int, firstOffset: Int)
-    fun loadGridScroll(): Pair<Int, Int>
+    /**
+     * 保存主页相册网格滚动位。
+     *
+     * [topAlbumId]：顶部可见相册的 id（稳定锚点）。列数变化或列表增删会让同一扁平索引指向
+     * 另一个相册；恢复时优先按此 id 在新列表里重新求索引，找不到（相册被删/被过滤）再回退到
+     * [firstIndex]。[topAlbumId] 为空（顶部是标题项或旧调用）时行为与旧实现一致。
+     */
+    fun saveGridScroll(firstIndex: Int, firstOffset: Int, topAlbumId: String? = null)
+    fun loadGridScroll(): com.example.yumoflatimagemanager.data.ScrollPosition
     fun clearSavedScrollPosition()
     fun clearScrollPositionOnAppRestart()
     fun updateScrollPosition(isNearTop: Boolean)

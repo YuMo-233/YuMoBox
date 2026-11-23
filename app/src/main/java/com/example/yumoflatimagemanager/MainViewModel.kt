@@ -464,6 +464,8 @@ class MainViewModel private constructor(
     // 照片/云图删除撤销（undo-delete 议题）：延迟真删窗口内可撤销
     val canUndoPhotoDelete: Boolean get() = deleteOps.canUndoPhotoDelete
     val pendingDeletePhotoCount: Int get() = deleteOps.pendingDeleteCount
+    /** 待删批次操作链标识（toast 同操作链抑制用），弹撤回条时传给 showAction。 */
+    val pendingDeleteOpToken: String? get() = deleteOps.pendingDeleteOpToken
     /** 待删批次文案（撤回提示条用，区分"云图"/"照片"）。 */
     val pendingDeleteMessage: String get() = deleteOps.pendingDeleteMessage
     fun undoDeletePhotos(): Boolean = deleteOps.undoDelete()

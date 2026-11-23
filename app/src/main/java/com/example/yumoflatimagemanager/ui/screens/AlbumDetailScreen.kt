@@ -39,11 +39,17 @@ import com.example.yumoflatimagemanager.ui.components.DragScrollThumb
 import com.example.yumoflatimagemanager.ui.components.prewarmRowsBlocking
 import kotlinx.coroutines.isActive
 import com.example.yumoflatimagemanager.ui.components.ScrollProgressBar
-import com.example.yumoflatimagemanager.ui.components.SelectionBottomBar
-import com.example.yumoflatimagemanager.ui.components.SelectionMoreOverlay
-import com.example.yumoflatimagemanager.ui.components.SelectionSecondaryBottomBar
-import com.example.yumoflatimagemanager.ui.components.PrivacyButtonState
-import com.example.yumoflatimagemanager.ui.components.SelectionPageType
+import com.example.yumoflatimagemanager.ui.components.MenuEntry
+import com.example.yumoflatimagemanager.ui.components.SelectionActionGrid
+import com.example.yumoflatimagemanager.ui.components.SelectionSetTimeConfirmDialog
+import com.example.yumoflatimagemanager.ui.components.rememberMenuOrderState
+import com.example.yumoflatimagemanager.ui.components.rememberSelectionDrawerEntries
+import com.example.yumoflatimagemanager.ui.components.sortByIds
+import com.example.yumoflatimagemanager.data.MenuOrderLogic
+import com.example.yumoflatimagemanager.data.PrefKeys
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.Tag
 import com.example.yumoflatimagemanager.ui.selection.SelectionManagerFacade
 import com.example.yumoflatimagemanager.ui.selection.createSelectionManagerFacade
 import com.example.yumoflatimagemanager.ui.drawer.DrawerController
@@ -93,8 +99,25 @@ fun AlbumDetailScreen(
     // 新的命令到来先取消上一个，避免"惯性动画未结束又拖胶囊"两路争抢 LazyState
     val capsuleScrollJob = remember { mutableStateOf<Job?>(null) }
 
-    // “更多”浮层展开状态
+    // 「更多」抽屉展开状态
     var moreExpanded by remember { mutableStateOf(false) }
+    // 「设为当前时间」二次确认框
+    var showSetTimeConfirm by remember { mutableStateOf(false) }
+
+    // 菜单顺序（外层 4 项 + 抽屉），按页持久化；长按底栏任一按钮进入整理态
+    val menuOrder = rememberMenuOrderState(PrefKeys.MENU_ORDER_ALBUM_DETAIL)
+
+    // 抽屉条目的*外观*来源：整理态要按下标查找 icon/label，故这里也构建一份（remember 内缓存，不重复做重活）。
+    // 真正的点击行为仍由下方 SelectionSecondaryBottomBar 现场构建的条目承担。
+    val drawerEntriesForEdit = rememberSelectionDrawerEntries(
+        viewModel = viewModel,
+        orderedImages = images,
+        onDismiss = { moreExpanded = false },
+        onRequestSetTime = {
+            // 只弹确认框、不收起抽屉（保持原行为），确认框关闭时再收
+            showSetTimeConfirm = true
+        }
+    )
 
     // 云状态角标：本地有文件的图**一律不画**（"本地+云"是常态，见 CloudStatusBadge.badgeForImage）。
     // 只有"纯云未下载"画蓝云；下载进行中**只对真正的下载目标**临时显示"同步中"，下完变本地即消失。
@@ -126,16 +149,7 @@ fun AlbumDetailScreen(
     }
     
     val isNearTop = remember { mutableStateOf(true) }
-    
-    // 计算隐私按钮状态
-    val privacyButtonState = remember { derivedStateOf {
-        if (selectionManager.selectedImages.isEmpty()) {
-            PrivacyButtonState.HIDDEN
-        } else {
-            PrivacyButtonState.SET_TO_PRIVATE
-        }
-    }}
-    
+
     // 监听滚动位置变化
     LaunchedEffect(lazyGridState.firstVisibleItemIndex, lazyGridState.firstVisibleItemScrollOffset) {
         val newIsNearTop = lazyGridState.firstVisibleItemIndex == 0 && 
@@ -204,6 +218,38 @@ fun AlbumDetailScreen(
         }
     }
     
+    // 外层区条目（最多 MAX_OUTER 个）：按用户自定义顺序取，缺项自动补到末尾。
+    // 业务开关（能否删除/是否显示隐私）在条目内以 visible/enabled 表达，外观与旧版逐字一致。
+    val outerEntries = remember(menuOrder.layout, selectionManager.selectedImages.size) {
+        val all = buildList {
+            add(
+                MenuEntry(
+                    id = MenuOrderLogic.ID_ADD_TO,
+                    icon = Icons.Filled.DriveFileMove,
+                    label = "添加到",
+                    onClick = { viewModel.showAlbumSelection() }
+                )
+            )
+            add(
+                MenuEntry(
+                    id = MenuOrderLogic.ID_DELETE,
+                    icon = Icons.Filled.Delete,
+                    label = "删除",
+                    onClick = { viewModel.deleteSelectedImages() }
+                )
+            )
+            add(
+                MenuEntry(
+                    id = MenuOrderLogic.ID_TAG,
+                    icon = Icons.Filled.Tag,
+                    label = "编辑标签",
+                    onClick = { viewModel.tagViewModel.showTagSelectionDialog() }
+                )
+            )
+        }
+        sortByIds(all, menuOrder.layout.outer)
+    }
+
     Scaffold(
         // 内层 Scaffold：inset 已由外层（MainActivity 的 Scaffold + innerPadding）消费，
         // 这里置零，避免 edge-to-edge 下状态栏/导航栏留白被算两遍（顶部大空白）。
@@ -225,16 +271,16 @@ fun AlbumDetailScreen(
                     animationSpec = tween(durationMillis = 150)
                 )
             ) {
-                SelectionBottomBar(
-                    onShare = { viewModel.shareSelectedImages() },
-                    onAddTo = { viewModel.showAlbumSelection() },
-                    onDelete = { viewModel.deleteSelectedImages() },
-                    onTag = { viewModel.tagViewModel.showTagSelectionDialog() },
-                    onMore = { /* 更多功能 */ },
-                    privacyButtonState = privacyButtonState.value,
-                    pageType = SelectionPageType.ALBUM_DETAIL,
-                    moreExpanded = moreExpanded,
-                    onToggleMore = { moreExpanded = !moreExpanded }
+                SelectionActionGrid(
+                    outerEntries = outerEntries,
+                    drawerEntries = drawerEntriesForEdit,
+                    menuOrder = menuOrder,
+                    expanded = moreExpanded,
+                    onToggleMore = { moreExpanded = !moreExpanded },
+                    onExpandedChange = { moreExpanded = it },
+                    // 抽屉里三项全隐藏（无可下载云图 / 可释放 / 无选中）时「更多」置灰，
+                    // 否则点开只会得到一片空白
+                    moreEnabled = drawerEntriesForEdit.any { it.visible }
                 )
             }
         }
@@ -442,20 +488,17 @@ fun AlbumDetailScreen(
                 )
             }
 
-            // “更多”浮层：淡遮罩 + 悬浮于底部操作栏上方的操作卡片
-            SelectionMoreOverlay(
-                expanded = moreExpanded,
-                selectionActive = selectionManager.isSelectionMode,
-                bottomBarInset = paddingValues.calculateBottomPadding(),
-                onDismiss = { moreExpanded = false }
-            ) { panelModifier ->
-                SelectionSecondaryBottomBar(
-                    viewModel = viewModel,
-                    orderedImages = images,
-                    onDismiss = { moreExpanded = false },
-                    modifier = panelModifier
-                )
-            }
+            // 旧的「更多」浮层 / 整理浮层已并入 bottomBar 的单容器 SelectionActionGrid：
+// 收起时点「更多」向上展开抽屉段，长按任一按钮进入拖拽整理。
+            SelectionSetTimeConfirmDialog(
+                visible = showSetTimeConfirm,
+                viewModel = viewModel,
+                orderedImages = images,
+                onDismiss = {
+                    showSetTimeConfirm = false
+                    moreExpanded = false
+                }
+            )
         }
     }
 }

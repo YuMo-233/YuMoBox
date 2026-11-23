@@ -29,11 +29,18 @@ import com.example.yumoflatimagemanager.ui.components.prewarmRowsBlocking
 import com.example.yumoflatimagemanager.ui.components.GridLowResPreloader
 import com.example.yumoflatimagemanager.ui.components.GridPrefetchHint
 import com.example.yumoflatimagemanager.ui.components.ScrollProgressBar
-import com.example.yumoflatimagemanager.ui.components.SelectionBottomBar
-import com.example.yumoflatimagemanager.ui.components.SelectionMoreOverlay
-import com.example.yumoflatimagemanager.ui.components.SelectionSecondaryBottomBar
-import com.example.yumoflatimagemanager.ui.components.PrivacyButtonState
-import com.example.yumoflatimagemanager.ui.components.SelectionPageType
+import com.example.yumoflatimagemanager.ui.components.MenuEntry
+import com.example.yumoflatimagemanager.ui.components.SelectionActionGrid
+import com.example.yumoflatimagemanager.ui.components.SelectionSetTimeConfirmDialog
+import com.example.yumoflatimagemanager.ui.components.rememberMenuOrderState
+import com.example.yumoflatimagemanager.ui.components.rememberSelectionDrawerEntries
+import com.example.yumoflatimagemanager.ui.components.sortByIds
+import com.example.yumoflatimagemanager.data.MenuOrderLogic
+import com.example.yumoflatimagemanager.data.PrefKeys
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.Tag
 import com.example.yumoflatimagemanager.ui.components.SimplifiedImageCard
 import com.example.yumoflatimagemanager.ui.components.badgeForImage
 import com.example.yumoflatimagemanager.ui.components.isSyncingTarget
@@ -65,7 +72,6 @@ fun AlbumGridScreen(
     onImageClick: (ImageItem) -> Unit,
     onImageLongClick: (ImageItem) -> Unit,
     onScrollPositionChange: (Boolean) -> Unit = {},
-    privacyButtonState: PrivacyButtonState = PrivacyButtonState.HIDDEN,
     floatingActionButton: @Composable () -> Unit = {},
     modifier: Modifier = Modifier,
     slideSelectionHandler: SlideSelectionHandler? = null,
@@ -110,8 +116,21 @@ fun AlbumGridScreen(
         )
     }
 
-    // “更多”浮层展开状态
+    // 「更多」抽屉展开状态
     var moreExpanded by remember { mutableStateOf(false) }
+    // 「设为当前时间」二次确认框
+    var showSetTimeConfirm by remember { mutableStateOf(false) }
+
+    // 菜单顺序（外层 4 项 + 抽屉），按页持久化；长按底栏任一按钮进入整理态。
+    // 本屏（标签虚拟相册）与相册详情页共用同一套按钮语义，故共用 ALBUM_DETAIL 的排序。
+    val menuOrder = rememberMenuOrderState(PrefKeys.MENU_ORDER_ALBUM_DETAIL)
+
+    val drawerEntriesForEdit = rememberSelectionDrawerEntries(
+        viewModel = viewModel,
+        orderedImages = images,
+        onDismiss = { moreExpanded = false },
+        onRequestSetTime = { showSetTimeConfirm = true }
+    )
 
     // 低清缩略图预取器：本网格（「所有」/虚拟相册）此前没有任何预取，滚入的新格
     // 只能等格子自己取低清 → 首帧恒为洋红。共享 GridLowResPreloader 消费 GridPrefetchHint
@@ -160,6 +179,31 @@ fun AlbumGridScreen(
         }
     }
 
+    // 外层 4 项按钮：按持久化的顺序排列（未编辑时与原先的「添加/删除/标签」完全一致）
+    val outerEntries = remember(menuOrder.layout, selectionManager.selectedImages.size) {
+        val all = listOf(
+            MenuEntry(
+                id = MenuOrderLogic.ID_ADD_TO,
+                icon = Icons.Filled.DriveFileMove,
+                label = "添加到",
+                onClick = { viewModel.showAlbumSelection() }
+            ),
+            MenuEntry(
+                id = MenuOrderLogic.ID_DELETE,
+                icon = Icons.Filled.Delete,
+                label = "删除",
+                onClick = { viewModel.deleteSelectedImages() }
+            ),
+            MenuEntry(
+                id = MenuOrderLogic.ID_TAG,
+                icon = Icons.Filled.Tag,
+                label = "编辑标签",
+                onClick = { viewModel.tagViewModel.showTagSelectionDialog() }
+            )
+        )
+        sortByIds(all, menuOrder.layout.outer)
+    }
+
     Scaffold(
         // 内层 Scaffold：inset 已由外层（MainActivity 的 Scaffold + innerPadding）消费，
         // 这里置零，避免 edge-to-edge 下状态栏/导航栏留白被算两遍（顶部大空白）。
@@ -180,16 +224,15 @@ fun AlbumGridScreen(
                     animationSpec = tween(durationMillis = 150)
                 )
             ) {
-                SelectionBottomBar(
-                    onShare = { viewModel.shareSelectedImages() },
-                    onAddTo = { viewModel.showAlbumSelection() },
-                    onDelete = { viewModel.deleteSelectedImages() },
-                    onTag = { viewModel.tagViewModel.showTagSelectionDialog() },
-                    onMore = { },
-                    privacyButtonState = privacyButtonState,
-                    pageType = SelectionPageType.ALBUM_DETAIL,
-                    moreExpanded = moreExpanded,
-                    onToggleMore = { moreExpanded = !moreExpanded }
+                SelectionActionGrid(
+                    outerEntries = outerEntries,
+                    drawerEntries = drawerEntriesForEdit,
+                    menuOrder = menuOrder,
+                    expanded = moreExpanded,
+                    onToggleMore = { moreExpanded = !moreExpanded },
+                    onExpandedChange = { moreExpanded = it },
+                    // 抽屉里三项全隐藏时（如无可下载/可释放云图）「更多」置灰，避免点开一片空白
+                    moreEnabled = drawerEntriesForEdit.any { it.visible }
                 )
             }
         }
@@ -321,20 +364,16 @@ fun AlbumGridScreen(
 
             floatingActionButton()
 
-            // “更多”浮层：淡遮罩 + 悬浮于底部操作栏上方的操作卡片
-            SelectionMoreOverlay(
-                expanded = moreExpanded,
-                selectionActive = selectionManager.isSelectionMode,
-                bottomBarInset = paddingValues.calculateBottomPadding(),
-                onDismiss = { moreExpanded = false }
-            ) { panelModifier ->
-                SelectionSecondaryBottomBar(
-                    viewModel = viewModel,
-                    orderedImages = images,
-                    onDismiss = { moreExpanded = false },
-                    modifier = panelModifier
-                )
-            }
+            // 旧的「更多」浮层 / 整理浮层已并入 bottomBar 的单容器 SelectionActionGrid。
+            SelectionSetTimeConfirmDialog(
+                visible = showSetTimeConfirm,
+                viewModel = viewModel,
+                orderedImages = images,
+                onDismiss = {
+                    showSetTimeConfirm = false
+                    moreExpanded = false
+                }
+            )
 
             // 拖拽快滚胶囊（占满内容区做命中区，实际可拖的只有右侧胶囊）
             if (images.isNotEmpty() && !isLoading) {

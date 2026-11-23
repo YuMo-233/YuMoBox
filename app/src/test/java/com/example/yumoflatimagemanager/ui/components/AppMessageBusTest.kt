@@ -13,6 +13,8 @@ class AppMessageBusTest {
     @Before
     fun reset() {
         AppMessageBus.dismiss()
+        AppMessageBus.clearSuppressionsForTest()
+        AppMessageBus.clock = { System.currentTimeMillis() }
     }
 
     @Test
@@ -82,5 +84,102 @@ class AppMessageBusTest {
         AppMessageBus.show("新") // 覆盖（无动作）
         AppMessageBus.invokeAction()
         assertThat(oldHits).isEqualTo(0) // 覆盖后旧动作应失效
+    }
+
+    // ===== 同操作链抑制（toast-chain-dedupe）=====
+
+    private val now = 1_000_000L
+
+    @Test
+    fun `用户点掉撤回条后 同token的成功提示被静默`() {
+        AppMessageBus.clock = { now }
+        AppMessageBus.showAction("已删除 3 张", "撤回", opToken = "del:1") {}
+        AppMessageBus.dismiss(AppMessageBus.DismissReason.USER_CLICK)
+
+        // 窗口结束，同一操作链的成功提示应被丢弃
+        AppMessageBus.show("已删除3张图片", opToken = "del:1", kind = AppMessageBus.NoticeKind.INFO)
+        assertThat(AppMessageBus.notice.value).isNull()
+    }
+
+    @Test
+    fun `超时消失不抑制 后继成功提示照常弹`() {
+        AppMessageBus.clock = { now }
+        AppMessageBus.showAction("已删除 3 张", "撤回", opToken = "del:1") {}
+        AppMessageBus.dismiss(AppMessageBus.DismissReason.TIMEOUT)
+
+        AppMessageBus.show("已删除3张图片", opToken = "del:1", kind = AppMessageBus.NoticeKind.INFO)
+        assertThat(AppMessageBus.notice.value).isNotNull()
+        assertThat(AppMessageBus.notice.value!!.text).isEqualTo("已删除3张图片")
+    }
+
+    @Test
+    fun `点撤回按钮 不抑制`() {
+        AppMessageBus.showAction("已删除 3 张", "撤回", opToken = "del:1") {}
+        AppMessageBus.dismiss(AppMessageBus.DismissReason.ACTION)
+        AppMessageBus.show("已删除3张图片", opToken = "del:1")
+        assertThat(AppMessageBus.notice.value).isNotNull()
+    }
+
+    @Test
+    fun `错误提示永不被抑制`() {
+        AppMessageBus.clock = { now }
+        AppMessageBus.showAction("已删除 3 张", "撤回", opToken = "del:1") {}
+        AppMessageBus.dismiss(AppMessageBus.DismissReason.USER_CLICK)
+
+        AppMessageBus.show("删除操作失败: x", opToken = "del:1", kind = AppMessageBus.NoticeKind.ERROR)
+        assertThat(AppMessageBus.notice.value).isNotNull()
+        assertThat(AppMessageBus.notice.value!!.kind).isEqualTo(AppMessageBus.NoticeKind.ERROR)
+    }
+
+    @Test
+    fun `不同token互不影响`() {
+        AppMessageBus.clock = { now }
+        AppMessageBus.showAction("已删除 3 张", "撤回", opToken = "del:1") {}
+        AppMessageBus.dismiss(AppMessageBus.DismissReason.USER_CLICK)
+
+        AppMessageBus.show("已删除5张图片", opToken = "del:2", kind = AppMessageBus.NoticeKind.INFO)
+        assertThat(AppMessageBus.notice.value).isNotNull()
+    }
+
+    @Test
+    fun `无token的信息提示不受抑制影响`() {
+        AppMessageBus.clock = { now }
+        AppMessageBus.showAction("已删除 3 张", "撤回", opToken = "del:1") {}
+        AppMessageBus.dismiss(AppMessageBus.DismissReason.USER_CLICK)
+
+        AppMessageBus.show("已复制3张图片") // 无 token
+        assertThat(AppMessageBus.notice.value).isNotNull()
+    }
+
+    @Test
+    fun `抑制窗口过期后 同token照常弹`() {
+        var t = now
+        AppMessageBus.clock = { t }
+        AppMessageBus.showAction("已删除 3 张", "撤回", opToken = "del:1") {}
+        AppMessageBus.dismiss(AppMessageBus.DismissReason.USER_CLICK)
+
+        // 越过抑制 TTL（= countdownMillis*2）
+        t = now + NoticeDurations.countdownMillis * 2 + 1
+        AppMessageBus.show("已删除3张图片", opToken = "del:1", kind = AppMessageBus.NoticeKind.INFO)
+        assertThat(AppMessageBus.notice.value).isNotNull()
+    }
+
+    @Test
+    fun `程序性dismiss不抑制`() {
+        AppMessageBus.showAction("已删除 3 张", "撤回", opToken = "del:1") {}
+        AppMessageBus.dismiss() // 默认 PROGRAMMATIC
+        AppMessageBus.show("已删除3张图片", opToken = "del:1")
+        assertThat(AppMessageBus.notice.value).isNotNull()
+    }
+
+    @Test
+    fun `仅INFO被抑制 INTERACTIVE不受影响`() {
+        AppMessageBus.clock = { now }
+        AppMessageBus.showAction("已删除 3 张", "撤回", opToken = "del:1") {}
+        AppMessageBus.dismiss(AppMessageBus.DismissReason.USER_CLICK)
+
+        // 同 token 再来一条交互型（有动作按钮）提示不应被吞
+        AppMessageBus.showAction("已删除 4 张", "撤回", opToken = "del:1") {}
+        assertThat(AppMessageBus.notice.value).isNotNull()
     }
 }

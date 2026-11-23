@@ -57,6 +57,9 @@ fun AlbumDetailTopAppBar(
 
     // 使用remember保存动画状态，避免组件重建导致动画重置
     val titleAnimationState = remember { mutableStateOf(isSelectionMode) }
+    // 「释放空间」二次确认：本地照片删掉要重新下载才回来，不可撤销，先问一句。
+    // 开关只存布尔；相册名在渲染时现取（避免把 Album 快照进 State 里与选中项脱钩）。
+    val showReleaseConfirm = remember { mutableStateOf(false) }
     
     // 只在选择模式真正改变时更新动画状态
     LaunchedEffect(isSelectionMode) {
@@ -149,11 +152,25 @@ fun AlbumDetailTopAppBar(
                         // 「固定到设备」只在**主页相册多选**里提供（用户要求不在详情页重复）。
                         *if (cloudLinked) arrayOf(
                             AppBarMenuHelper.MenuItem("释放空间") {
-                                selectedAlbum?.let { viewModel.releaseSpaceForAlbum(it) }
+                                // 不直接释放：先弹确认，确认后才执行。
+                                showReleaseConfirm.value = true
                             }
                         ) else emptyArray()
                     )
                 }
             }
         )
+
+    if (showReleaseConfirm.value && selectedAlbum != null) {
+        ConfirmActionDialog(
+            title = "释放空间",
+            message = "将删除「${selectedAlbum.name}」的本地照片，云端备份保留。",
+            confirmLabel = "释放",
+            onConfirm = {
+                showReleaseConfirm.value = false
+                viewModel.releaseSpaceForAlbum(selectedAlbum)
+            },
+            onDismiss = { showReleaseConfirm.value = false },
+        )
+    }
 }
