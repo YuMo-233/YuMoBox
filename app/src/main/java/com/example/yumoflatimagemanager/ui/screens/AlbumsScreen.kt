@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -377,7 +378,13 @@ fun AlbumsScreen(
     // 恢复期闸门：为 true 时禁止一切写盘（debounce collect / onDispose 都跳过），
     // 防止「恢复点尚未滚到位前」Lazy 报出的钳制中间值（如 0）覆盖磁盘上的正确位置。
     // 恢复完成（成功滚到目标位，或本就无需恢复）后置 false，之后恢复正常写盘。
-    var pendingRestore by remember { mutableStateOf(true) }
+    //
+    // 用 rememberSaveable 而非 remember：进程被系统回收后回来（savedInstanceState != null →
+    // isColdStart=false → 既不清盘也不清会话内存），内存里的 (0,0) 已经丢了，只剩磁盘上的旧位置
+    // （用户滚回顶部时被 (0,0) 红线守卫拒绝写盘）。此时若闸门重置为 true，恢复 effect 会按磁盘
+    // 旧位置把页面跳到旧底部——正是"退出再回来位置变了"的体感。记住闸门的 false 才能沿用
+    // gridState 自己 saveable 还原的位置。首次进入（无 savedInstanceState）仍是 true，语义不变。
+    var pendingRestore by rememberSaveable { mutableStateOf(true) }
     // 顶部渐变遮罩显隐（与 onScrollPositionChange 同步）
     val nearTopForGradient = remember { mutableStateOf(true) }
     val configuration = LocalConfiguration.current
@@ -526,6 +533,13 @@ fun AlbumsScreen(
         if (count == 0) {
             // 数据还没到（等待超时）——不放闸也不写盘：磁盘里的正确位置原样保留，
             // 等列表数据到位触发本 effect 重启再重试恢复；即使此刻离开页面也不会写坏值。
+            return@LaunchedEffect
+        }
+        // **复检一次**：等待期间用户可能已经自己滚动了（热启动列表分批到位，常耗时数百 ms）。
+        // 此时若仍 scrollToItem(saved)，会把用户刚滑动的位置强行拽回保存位——正是"回弹"体感。
+        // 与 :504 同口径：屏幕已不在顶部就说明有真实位置，放闸别覆盖。
+        if (gridState.firstVisibleItemIndex != 0 || gridState.firstVisibleItemScrollOffset != 0) {
+            pendingRestore = false
             return@LaunchedEffect
         }
         // 目标下标超出当前条目数（相册被删）时钳制收尾，绝不把闸门永久卡死。

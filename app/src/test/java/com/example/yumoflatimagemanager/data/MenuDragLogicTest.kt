@@ -802,6 +802,8 @@ class MenuDragLogicTest {
             flat = flat, draggedId = "w", hoverIndex = 3, rowSpacing = 20f,
             rects = rects, isVisible = { true },
         )
+        // 防空转：空表会让下面几条几何断言退化成恒真。
+        assertThat(deltas).isNotEmpty()
         assertPairwiseDisjoint(targetsOf(rects, deltas))
         assertDisjointThroughoutAnimation(rects, deltas)
         assertUniqueSlots(targetsOf(rects, deltas))
@@ -818,6 +820,9 @@ class MenuDragLogicTest {
             flat = flat, draggedId = "h", hoverIndex = 0, rowSpacing = 20f,
             rects = rects, isVisible = { true },
         )
+        // 防空转：若这里返回空表，下面两个"两两不相交"断言会遍历空集合而恒真，
+        // 用例变成永远绿的空壳（挑刺指出的假绿形态）。
+        assertThat(deltas).isNotEmpty()
         assertPairwiseDisjoint(targetsOf(rects, deltas))
         assertDisjointThroughoutAnimation(rects, deltas)
     }
