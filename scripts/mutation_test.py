@@ -1622,7 +1622,7 @@ TARGETS = {
             ("            val threshold = if (activationDistance > 0f) activationDistance else 0f",
              "            val threshold = activationDistance",
              "死区参数不再对非正值兜底 → 负值平方成真死区，应被『零死区任何位移立即接受_负死区按零处理』抓住"),
-            # ── 让位预演 yieldTranslations（缺陷②：未拖动格重合）──
+            # ── 让位预演 planYield（缺陷②：未拖动格重合）──
             # 被拖项必须从目标集合里剔除，否则它会带着「跟手位移 + 让位位移」双重偏移。
             ("            if (id == draggedId) continue",
              "            if (false) continue",
@@ -1669,14 +1669,26 @@ TARGETS = {
             ("            else -> d > 0f",
              "            else -> d >= 0f",
              "贴边(间距恰为0)被误判为相交 → 应被『轨迹重叠判定』中的贴着擦过用例抓住"),
-            # 消解循环的「摘谁」：跨行者优先摘是对的，改成「位移大者优先」会摘掉横向让位格而留下跨行格。
-            ("        if (va > 0.5f && vb <= 0.5f) return a\n        if (vb > 0.5f && va <= 0.5f) return b",
-             "        if (false) return a",
-             "冲突对不再优先摘跨行格 → 应被『冲突消解_优先摘跨行格_而不是位移更大的横移格』抓住"),
-            # 消解后必须重判（新障碍出现可能引出新冲突）；只摘一轮会漏掉连锁冲突。
-            ("            val a = clashA ?: break\n            val b = clashB ?: break",
-             "            val a = clashA ?: break\n            val b = clashB ?: break\n            if (guard > 1) break",
-             "冲突消解只做一轮不重判 → 应被『冲突消解_摘掉一格后必须重判_两处独立冲突都要处理』抓住"),
+            # 兜底消解每轮只摘一格；一次摘多个/摘到静止格会把整行连锁拖空。
+            ("            val v = victim ?: break\n            deltas.remove(v)",
+             "            deltas.clear()\n            val v = victim ?: \"\"",
+             "兜底消解一次清空整表 → 应被『同区内跨区但不跨行时_仍然预演且全程不叠』抓住"),
+            # 被兜底摘掉的格必须记进 removed（渲染层据此淡出）。漏记 = 它停在原地不淡、
+            # 邻居滑过来压住它，正是用户报的"两格重合"。
+            ("            deltas.remove(v)\n            removed.add(v)",
+             "            deltas.remove(v)",
+             "兜底摘掉的格不记进 removed → 应被『兜底摘多格时_每一个都记进 removed』抓住"),
+            # 弃动即淡出：跨行格被摘出位移表后必须淡出。
+            # 注意 removedByResidual 那半边**不单独锚**：同行内重排的格宽之和恒等于当前行总宽
+            # （成员集合相同），SpaceEvenly 目标必然互不相交，故该分支在 planYield 内不可达（纯防御）。
+            ("            (crossing + removedByResidual).toSet()",
+             "            removedByResidual.toSet()",
+             "淡出集合丢掉跨行格 → 应被『跨行格被排除预演_但仍能被 crossBandIds 精确识别』抓住"),
+            # 位移表为空时不得淡出任何人：实测几何不足会让位移表空、而跨行集合仍非空，
+            # 若照淡就会出现"一格无故变暗、周围一格没动"。
+            ("        val faded: Set<String> = if (deltas.isEmpty()) {",
+             "        val faded: Set<String> = if (false) {",
+             "位移表为空时仍按跨行集合淡出 → 应被『位移表为空时谁都不淡_避免无故变暗』抓住"),
         ],
         "auto": False,
     },

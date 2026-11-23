@@ -375,7 +375,7 @@ class MenuDragLogicTest {
             .isEqualTo(2)
     }
 
-    // ==================== 让位预演 yieldTranslations ====================
+    // ==================== 让位预演 planYield ====================
     //
     // 核心不变量（用户报的「未拖动按钮会重合」就是它被破坏）：
     //   1. 所有非被拖格的目标矩形**两两不相交**——任意两格都不会叠在一起；
@@ -416,10 +416,11 @@ class MenuDragLogicTest {
         val rects = mapOf(
             "a" to at(0, 0), "b" to at(1, 0), "c" to at(2, 0), more to at(3, 0),
         )
-        val deltas = MenuDragLogic.yieldTranslations(
+        val plan = MenuDragLogic.planYield(
             flat = flat, draggedId = "a", hoverIndex = 2, rowSpacing = 0f,
             rects = rects, isVisible = { true },
         )
+        val deltas = plan.deltas
         val targets = targetsOf(rects, deltas)
         // b 必须精确落到 a 原来的坑（左边 0），c 落到 b 的坑（左边 100）。
         assertThat(targets.getValue("b").left).isWithin(0.5f).of(0f)
@@ -443,10 +444,11 @@ class MenuDragLogicTest {
             "d" to at(0, 0), "e" to at(1, 0), "f" to at(2, 0), "g" to at(3, 0),
             "h" to DragRect(20f, 100f, 120f, 200f),
         )
-        val deltas = MenuDragLogic.yieldTranslations(
+        val plan = MenuDragLogic.planYield(
             flat = flat, draggedId = "d", hoverIndex = 3, rowSpacing = 0f,
             rects = rects, isVisible = { true },
         )
+        val deltas = plan.deltas
         val targets = targetsOf(rects, deltas)
         assertThat(deltas.containsKey("d")).isFalse()
         // e 顶上 d 原来的坑（左 0），f 顶上 e 的坑（左 100）。
@@ -467,10 +469,11 @@ class MenuDragLogicTest {
             "c" to DragRect(150f, 0f, 250f, 100f),
             more to DragRect(275f, 0f, 375f, 100f),
         )
-        val deltas = MenuDragLogic.yieldTranslations(
+        val plan = MenuDragLogic.planYield(
             flat = flat, draggedId = "a", hoverIndex = 2, rowSpacing = 0f,
             rects = rects, isVisible = { it != "b" },
         )
+        val deltas = plan.deltas
         assertThat(deltas.containsKey("b")).isFalse()
         val targets = targetsOf(rects, deltas)
         // c 顶上 a 腾出的坑（左 25）。
@@ -494,10 +497,11 @@ class MenuDragLogicTest {
             "h" to DragRect(20f, 100f, 120f, 200f),
             "i" to DragRect(120f, 100f, 220f, 200f),
         )
-        val deltas = MenuDragLogic.yieldTranslations(
+        val plan = MenuDragLogic.planYield(
             flat = flat, draggedId = "d", hoverIndex = 3, rowSpacing = 0f,
             rects = rects, isVisible = { true },
         )
+        val deltas = plan.deltas
         val targets = targetsOf(rects, deltas)
         assertThat(targets.getValue("h").left).isWithin(0.01f).of(20f)
         assertThat(targets.getValue("i").left).isWithin(0.01f).of(120f)
@@ -510,10 +514,11 @@ class MenuDragLogicTest {
         val rects = mapOf(
             "a" to at(0, 0), "b" to at(1, 0), "c" to at(2, 0), more to at(3, 0),
         )
-        val deltas = MenuDragLogic.yieldTranslations(
+        val plan = MenuDragLogic.planYield(
             flat = flat, draggedId = "a", hoverIndex = 0, rowSpacing = 0f,
             rects = rects, isVisible = { true },
         )
+        val deltas = plan.deltas
         assertThat(deltas).isEmpty()
     }
 
@@ -554,10 +559,11 @@ class MenuDragLogicTest {
             more to DragRect(250f, 0f, 300f, 100f),
         )
         // a 拖到第 3 位 → 落位 b c a [更多]。
-        val deltas = MenuDragLogic.yieldTranslations(
+        val plan = MenuDragLogic.planYield(
             flat = flat, draggedId = "a", hoverIndex = 2, rowSpacing = 0f,
             rects = rects, isVisible = { true },
         )
+        val deltas = plan.deltas
         val targets = targetsOf(rects, deltas).toList().sortedBy { it.second.left }
         // 横序必须是落位后的顺序（被拖项 a 由手指领着，不在表内）。
         assertThat(targets.map { it.first }).containsExactly("b", "c", more).inOrder()
@@ -583,10 +589,11 @@ class MenuDragLogicTest {
             "b" to DragRect(52f, 0f, 92f, 100f),
             more to DragRect(120f, 0f, 160f, 100f),
         )
-        val deltas = MenuDragLogic.yieldTranslations(
+        val plan = MenuDragLogic.planYield(
             flat = flat, draggedId = "a", hoverIndex = 1, rowSpacing = 0f,
             rects = rects, isVisible = { true },
         )
+        val deltas = plan.deltas
         val targets = targetsOf(rects, deltas)
         // 落位 b a [更多]：等宽 40、留白 20 → 槽位左沿 0 / 60 / 120。a 被手指领走不计，
         // 故 b 精确到 0、「更多」维持原位 120。
@@ -602,10 +609,11 @@ class MenuDragLogicTest {
         val flat = listOf("b", "c", more, "d", "e", "f")
         val rects = row(listOf("b", "c", more), listOf(50f, 70f, 60f), left = 0f, top = 120f, height = 60f) +
             row(listOf("d", "e", "f"), listOf(60f, 60f, 60f), left = 0f, top = 0f)
-        val deltas = MenuDragLogic.yieldTranslations(
+        val plan = MenuDragLogic.planYield(
             flat = flat, draggedId = "e", hoverIndex = 1, rowSpacing = 0f,
             rects = rects, isVisible = { true },
         )
+        val deltas = plan.deltas
         val targets = targetsOf(rects, deltas)
         assertThat(deltas).doesNotContainKey("e")
         // 抽屉行行数不变、纵中心不变 → dy 恒 0；横向 d(+20)、f(-20) 相向收拢。
@@ -625,10 +633,11 @@ class MenuDragLogicTest {
         val flat = listOf("b", "c", more, "d", "e", "f", "g")
         val rects = row(listOf("d", "e", "f", "g"), listOf(60f, 80f, 70f, 90f), left = 0f, top = 0f) +
             row(listOf("b", "c", more), listOf(50f, 70f, 60f), left = 0f, top = 120f, height = 60f)
-        val deltas = MenuDragLogic.yieldTranslations(
+        val plan = MenuDragLogic.planYield(
             flat = flat, draggedId = "b", hoverIndex = 6, rowSpacing = 8f,
             rects = rects, isVisible = { true },
         )
+        val deltas = plan.deltas
         val targets = targetsOf(rects, deltas)
         assertThat(deltas).doesNotContainKey("b")
         // 步长 = 实测行高 100 + 行距 8 = 108；原行 4 格整体上移 108（同量平移 → 仍互不相交）。
@@ -644,10 +653,11 @@ class MenuDragLogicTest {
         // 布局动画中途可能一格都还没测到。此时行盒无从反推 → 返回空表（少动一格绝不会重叠，
         // 多动错一格才会），不能按 0 宽硬铺。
         val flat = listOf("a", "b", more, "d")
-        val deltas = MenuDragLogic.yieldTranslations(
+        val plan = MenuDragLogic.planYield(
             flat = flat, draggedId = "a", hoverIndex = 1, rowSpacing = 0f,
             rects = emptyMap(), isVisible = { true },
         )
+        val deltas = plan.deltas
         assertThat(deltas).isEmpty()
     }
 
@@ -689,26 +699,6 @@ class MenuDragLogicTest {
         }
     }
 
-    @Test
-    fun `跨行挤出的场景_只剔除冲突格_其余格照常让位且全程不叠`() {
-        // 最凶的跨区场景：外层已满 4，把抽屉首项拖到外层最前 → 原外层末项 d 被 clamp 挤进抽屉，
-        // 它要从底行纵跨到抽屉行；同时抽屉里其它项横向顺移。
-        // 「两端不相交 ⇒ 任意帧不相交」在这里**不成立**（d 进入目标行时 f 还没让开，t≈0.4~0.6 重叠）。
-        // 处理不是整批放弃（那会把正常的同向让位一起吞掉），而是精确解轨迹重叠并摘掉跨行的 d。
-        val flat = listOf("a", "b", "c", "d", more, "e", "f", "g", "h")
-        val rects = row(listOf("a", "b", "c", "d", more), List(5) { 100f }, left = 0f, top = 0f) +
-            row(listOf("e", "f", "g", "h"), List(4) { 100f }, left = 0f, top = 120f)
-        val deltas = MenuDragLogic.yieldTranslations(
-            flat = flat, draggedId = "e", hoverIndex = 0, rowSpacing = 20f,
-            rects = rects, isVisible = { true },
-        )
-        // 跨行的 d 被摘掉（它若动，中途必撞 f）。
-        assertThat(deltas).doesNotContainKey("d")
-        // 其余横向让位必须还在 —— 这条防"整批放弃"式偷懒回退。
-        assertThat(deltas.keys).isNotEmpty()
-        assertPairwiseDisjoint(targetsOf(rects, deltas))
-        assertDisjointThroughoutAnimation(rects, deltas)
-    }
 
     @Test
     fun `轨迹重叠判定_直线互换必然相交_同向平移必然不交`() {
@@ -733,47 +723,140 @@ class MenuDragLogicTest {
     }
 
     @Test
-    fun `冲突消解_优先摘跨行格_而不是位移更大的横移格`() {
-        // 定点钉住「摘谁」：A 只是轻微纵向跨行（100px），B 是大幅横移（200px）。
-        // 相撞主因是跨行 —— 摘 A；若按「位移大者」摘 B，则 A 会一路撞着过去。
+    fun `兜底消解_两格互撞时摘位移更大的一方`() {
+        // 兜底路径只处理"两个都在动且真的相交"。这里造一个直接对撞：A 右移 200、B 左移 200。
+        // 位移相同，按实现取 A（mi >= mj）。要点是**不能两格都摘光**——那会让整行失去动画。
         val rects = mapOf(
             "A" to DragRect(0f, 0f, 100f, 60f),
-            "B" to DragRect(0f, 60f, 100f, 120f),
+            "B" to DragRect(200f, 0f, 300f, 60f),
         )
         val deltas = mutableMapOf<String, Pair<Float, Float>>(
-            "A" to (0f to 100f),
-            "B" to (200f to 0f),
+            "A" to (200f to 0f),
+            "B" to (-200f to 0f),
         )
-        val out = MenuDragLogic.resolveTrajectoryConflicts(rects, deltas, draggedId = "__none__", isVisible = { true })
-        // 只摘 A：B 的横移必须保留（若先摘 B，A 随后也会撞上静止的 B 而被摘，最终两个都没了）。
-        assertThat(out.keys).containsExactly("B")
+        val removed = LinkedHashSet<String>()
+        val out = MenuDragLogic.resolveResidualOverlaps(rects, deltas, removed)
+        assertThat(out.keys).hasSize(1)
+        // 被摘的一方必须记进 removed：渲染层靠它淡出（否则"停在原地不淡 + 邻居压过来"）。
+        assertThat(removed).hasSize(1)
+        assertThat((out.keys + removed).toSet()).isEqualTo(setOf("A", "B"))
     }
 
     @Test
-    fun `冲突消解_摘掉一格后必须重判_两处独立冲突都要处理`() {
-        // 两处互不相干的冲突各需摘一格。只做一轮消解会留下第二处，动画照样重叠。
+    fun `位移表为空时谁都不淡_避免无故变暗`() {
+        // 挑刺 M1 后果 A：实测几何不足时位移表为空，但「谁换行」是纯顺序计算、照样非空。
+        // 此时绝不能按跨行集合淡出——那会让一格无故变暗而周围一格没动。
+        val flat = listOf("a", more, "d", "e", "f", "g", "h")
+        // 故意不给任何实测矩形：rowBox 反推不出（<2 格）→ 位移表必空。
+        val plan = MenuDragLogic.planYield(
+            flat = flat, draggedId = "h", hoverIndex = 2, rowSpacing = 20f,
+            rects = emptyMap(), isVisible = { true },
+        )
+        // 前提校验：这个场景确实有格换行（否则用例测不到那条守卫）。
+        assertThat(MenuDragLogic.crossBandIds(flat, "h", 2, isVisible = { true })).isNotEmpty()
+        assertThat(plan.deltas).isEmpty()
+        assertThat(plan.faded).isEmpty()
+    }
+
+    @Test
+    fun `兜底摘多格时_每一个都记进 removed`() {
+        // 挑刺 M2 的数据通道：render 层靠 removed 决定"谁淡出"，漏记一个就等于那一格
+        // 停在原地不淡、被邻居压住。这里造三格相互对撞，逼兜底摘掉不止一个。
         val rects = mapOf(
-            "A1" to DragRect(0f, 0f, 100f, 60f),
-            "B1" to DragRect(0f, 200f, 100f, 260f),
-            "A2" to DragRect(0f, 500f, 100f, 560f),
-            "B2" to DragRect(0f, 700f, 100f, 760f),
+            "A" to DragRect(0f, 0f, 100f, 60f),
+            "B" to DragRect(200f, 0f, 300f, 60f),
+            "C" to DragRect(400f, 0f, 500f, 60f),
         )
         val deltas = mutableMapOf<String, Pair<Float, Float>>(
-            "A1" to (0f to 300f),
-            "A2" to (0f to 300f),
+            "A" to (400f to 0f),
+            "B" to (0f to 0f),
+            "C" to (-400f to 0f),
         )
-        val out = MenuDragLogic.resolveTrajectoryConflicts(rects, deltas, draggedId = "__none__", isVisible = { true })
-        assertThat(out).isEmpty() // 两个跨行格都被摘掉
-        // 复核：结果里任意两格的轨迹都不再相交。
-        val ids = rects.keys.toList()
-        for (i in ids.indices) for (j in i + 1 until ids.size) {
-            assertThat(
-                MenuDragLogic.trajectoriesOverlap(
-                    rects.getValue(ids[i]), out[ids[i]] ?: (0f to 0f),
-                    rects.getValue(ids[j]), out[ids[j]] ?: (0f to 0f),
-                )
-            ).isFalse()
+        val removed = LinkedHashSet<String>()
+        val out = MenuDragLogic.resolveResidualOverlaps(rects, deltas, removed)
+        // 不变量：位移表 + removed 恰好是原来那三格（不丢格、不凭空造格）。
+        assertThat((out.keys + removed).toSet()).isEqualTo(setOf("A", "B", "C"))
+        assertThat(out.keys.intersect(removed)).isEmpty()
+        // 而且确实摘了（否则本用例退化成空转）。
+        assertThat(removed).isNotEmpty()
+        assertThat(out.keys).isNotEmpty()
+    }
+
+    @Test
+    fun `跨行格被排除预演_但仍能被 crossBandIds 精确识别`() {
+        // 跨行格既不能做位移预演（会与目标行的格中途相撞），也不能只是"停着不动"
+        // （同行格会滑进它腾出的坑、末尾叠在它身上）。契约：
+        //  - yieldTranslations 不包含它（不预演）；
+        //  - crossBandIds 精确列出它，渲染层据此淡出。
+        val flat = listOf("a", "b", "c", "d", more, "e", "f", "g", "h")
+        val rects = row(listOf("a", "b", "c", "d", more), List(5) { 100f }, left = 0f, top = 0f) +
+            row(listOf("e", "f", "g", "h"), List(4) { 100f }, left = 0f, top = 120f)
+        // drag e（抽屉首项）→ 底行最前：d 被 clampSentinel 挤出底行、进抽屉。
+        val crossing = MenuDragLogic.crossBandIds(flat, "e", 0, isVisible = { true })
+        assertThat(crossing).containsExactly("d")
+
+        val plan = MenuDragLogic.planYield(
+            flat = flat, draggedId = "e", hoverIndex = 0, rowSpacing = 20f,
+            rects = rects, isVisible = { true },
+        )
+        val deltas = plan.deltas
+        assertThat(deltas.keys).containsNoneIn(crossing)
+        // 关键契约（挑刺 M1/M2）：被摘出预演的格**必须**出现在 faded 里，否则它停在原地不淡、
+        // 邻居滑过来正好压在它身上 = 用户报的"重叠"。位移与淡出必须是同一次解算的产物。
+        assertThat(plan.faded).containsExactly("d")
+    }
+
+    @Test
+    fun `同区内换位不会误判为跨行`() {
+        // 底行内 a→c：底行成员不变，没有任何格跨行 → crossBandIds 必须为空，
+        // 否则会把本来完好的同行让位动画白白淡出掉。
+        val flat = listOf("a", "b", "c", more, "e")
+        assertThat(MenuDragLogic.crossBandIds(flat, "a", 2, isVisible = { true })).isEmpty()
+        // 抽屉内换行（第 1 行 ↔ 第 2 行）算跨行。
+        val flat2 = listOf("a", more, "d", "e", "f", "g", "h")
+        assertThat(MenuDragLogic.crossBandIds(flat2, "h", 2, isVisible = { true })).isNotEmpty()
+    }
+
+    @Test
+    fun `抽屉内换位_只列出真正换行的那一格`() {
+        // 抽屉 5 项（4 列）：d e f g | h。把末位的 h 拖到抽屉最前 → h d e f | g，
+        // 只有原本独占第二行的 g 被挤下行（第 1 行 → 第 2 行）算跨行；d/e/f/h 仍在第 1 行。
+        // 这条钉死两件事：①行带必须按 DRAWER_COLUMNS 分组而不是每项一群（否则全体误判跨行、
+        // 整抽屉都被淡出）；②行带也不能全塌成一行（否则换行识别不出来、该淡出的格硬做纵向位移）。
+        val flat = listOf("a", more, "d", "e", "f", "g", "h")
+        val crossing = MenuDragLogic.crossBandIds(flat, "h", 2, isVisible = { true })
+        assertThat(crossing).containsExactly("g")
+    }
+
+    @Test
+    fun `拖「更多」哨兵本身不产生跨行集合`() {
+        // 「更多」不是真实条目，它移动会破坏分区结构（bandOf 以它为分界）。
+        // 它本身不可拖，任何情况下都不得进入淡出集合。
+        val flat = listOf("a", "b", more, "e", "f")
+        assertThat(MenuDragLogic.crossBandIds(flat, more, 0, isVisible = { true })).isEmpty()
+    }
+
+    @Test
+    fun `跨行挤出的场景_横移格必须保留_不能被连锁摘空`() {
+        // 挑刺抓到的真 bug（"连锁误摘"）：旧实现在摘掉跨行的 d 之后，把 d 当静止障碍，
+        // 于是连续摘掉撞上它的 c、b、a，最终 a/b/c 的横移全被吞 = 该场景零避让动画。
+        // 正确行为：只摘真正跨行的 d，同行的 a/b/c 必须全部保留并横向移动。
+        val flat = listOf("a", "b", "c", "d", more, "e", "f", "g", "h")
+        val rects = row(listOf("a", "b", "c", "d", more), List(5) { 100f }, left = 0f, top = 0f) +
+            row(listOf("e", "f", "g", "h"), List(4) { 100f }, left = 0f, top = 120f)
+        val plan = MenuDragLogic.planYield(
+            flat = flat, draggedId = "e", hoverIndex = 0, rowSpacing = 20f,
+            rects = rects, isVisible = { true },
+        )
+        val deltas = plan.deltas
+        // 跨行的 d 不预演；底行的 a/b/c 必须逐个有非零横移。
+        assertThat(deltas).doesNotContainKey("d")
+        for (id in listOf("a", "b", "c")) {
+            assertThat(deltas).containsKey(id)
+            assertThat(kotlin.math.abs(deltas.getValue(id).first)).isGreaterThan(0.5f)
         }
+        assertPairwiseDisjoint(targetsOf(rects, deltas))
+        assertDisjointThroughoutAnimation(rects, deltas)
     }
 
     @Test
@@ -782,10 +865,11 @@ class MenuDragLogicTest {
         val flat = listOf("a", "b", "c", more, "e")
         val rects = row(listOf("a", "b", "c", more), List(4) { 100f }, left = 0f, top = 0f) +
             row(listOf("e"), listOf(100f), left = 0f, top = 120f)
-        val deltas = MenuDragLogic.yieldTranslations(
+        val plan = MenuDragLogic.planYield(
             flat = flat, draggedId = "a", hoverIndex = 2, rowSpacing = 20f,
             rects = rects, isVisible = { true },
         )
+        val deltas = plan.deltas
         assertThat(deltas).isNotEmpty()
         assertPairwiseDisjoint(targetsOf(rects, deltas))
         assertDisjointThroughoutAnimation(rects, deltas)
@@ -798,10 +882,11 @@ class MenuDragLogicTest {
         val flat = listOf("a", more, "w", "x", "y", "z")
         val rects = row(listOf("a"), listOf(80f), left = 0f, top = 0f) +
             row(listOf("w", "x", "y", "z"), listOf(40f, 120f, 60f, 100f), left = 0f, top = 120f, gap = 10f)
-        val deltas = MenuDragLogic.yieldTranslations(
+        val plan = MenuDragLogic.planYield(
             flat = flat, draggedId = "w", hoverIndex = 3, rowSpacing = 20f,
             rects = rects, isVisible = { true },
         )
+        val deltas = plan.deltas
         // 防空转：空表会让下面几条几何断言退化成恒真。
         assertThat(deltas).isNotEmpty()
         assertPairwiseDisjoint(targetsOf(rects, deltas))
@@ -816,10 +901,11 @@ class MenuDragLogicTest {
         val rects = row(listOf("a"), listOf(100f), left = 0f, top = 0f) +
             row(listOf("d", "e", "f", "g"), List(4) { 100f }, left = 0f, top = 120f) +
             row(listOf("h"), listOf(100f), left = 0f, top = 240f)
-        val deltas = MenuDragLogic.yieldTranslations(
+        val plan = MenuDragLogic.planYield(
             flat = flat, draggedId = "h", hoverIndex = 0, rowSpacing = 20f,
             rects = rects, isVisible = { true },
         )
+        val deltas = plan.deltas
         // 防空转：若这里返回空表，下面两个"两两不相交"断言会遍历空集合而恒真，
         // 用例变成永远绿的空壳（挑刺指出的假绿形态）。
         assertThat(deltas).isNotEmpty()

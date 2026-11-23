@@ -160,23 +160,29 @@ fun SelectionActionGrid(
     // 共用 t 至少排除了这一类错位。
     //
     // 注意：共用 t **并不**自动保证全程不相交——两格互换位置时 t=0.5 精确重合（按轴序取有符号
-    // 间距时符号翻转）。这类"轨迹相交"由 [MenuDragLogic.resolveTrajectoryConflicts] 在**计算目标
-    // 位移时**精确解出并摘掉冲突格，动画层只管在"已保证无交点"的两端之间插值。二者缺一不可，
-    // 删掉任何一半都会让拖动途中叠格。
+    // 间距时符号翻转）。这里的保证来自上游 [MenuDragLogic.yieldTranslations]：只有**同一行内**的
+    // 格参与位移（同行凸组合可证不叠），跨行的格完全不预演，改由 [yieldFade] 淡出。
     //
     // 目标值由落点/实测矩形/可见集驱动；这里只是持有动画状态。
     val yieldScope = rememberCoroutineScope()
     val yieldTransition = remember(flat) { YieldTransition(yieldScope) }
+    // 会换行（底行↔抽屉）的格：不预演位移，改为随进度淡出，落位时由真实布局归位。
+    // 与 yieldTransition 同一节奏（同一次快照、同一个进度），两者不会互相抢视觉。
+    val yieldFade = remember(flat) { YieldFade(yieldScope) }
 
-    // 让位目标流：落点（滞回后）、实测矩形、可见集任何一处变化，都重算一次各格的目标位移，
-    // 交给 [YieldTransition.update] 从**当前实际位置**重新起跳（不回跳起点，指针快速移动时
+    // 让位目标流：落点（滞回后）、实测矩形、可见集任何一处变化，都重算一次让位方案，
+    // 交给 [YieldTransition] 从**当前实际位置**重新起跳（不回跳起点，指针快速移动时
     // 不出现整行闪一下）。拖拽结束（落点归零）时目标变空 → 各格平滑收敛回 0。
-    LaunchedEffect(flat, yieldTransition) {
+    //
+    // 位移与淡出**必须由同一次解算产出**（[MenuDragLogic.planYield] 的 YieldPlan）。早先分两条
+    // effect 各算一遍，出现过两种真缺陷：①矩形不足时位移表为空而跨行集合非空 → 格无故变暗；
+    // ②兜底摘掉的格渲染层不知道 → 它停在原地不淡、邻居滑过来压住它（用户报的"重叠"）。
+    LaunchedEffect(flat, yieldTransition, yieldFade) {
         snapshotFlow {
             val dragId = draggingId
             val hover = hoverTargetIndex.value
             if (dragId != null && hover != Int.MIN_VALUE) {
-                MenuDragLogic.yieldTranslations(
+                MenuDragLogic.planYield(
                     flat = flatState.value,
                     draggedId = dragId,
                     hoverIndex = hover,
@@ -185,9 +191,12 @@ fun SelectionActionGrid(
                     isVisible = { byIdState.value[it]?.visible == true },
                 )
             } else {
-                emptyMap()
+                MenuDragLogic.YieldPlan.EMPTY
             }
-        }.collectLatest { yieldTransition.update(it) }
+        }.collectLatest { plan ->
+            yieldTransition.update(plan.deltas)
+            yieldFade.update(plan.faded)
+        }
     }
 
     /** 由当前扁平顺序 + 实测矩形组装落点候选（「更多」不参与，故永远换不走它）。
@@ -287,22 +296,33 @@ fun SelectionActionGrid(
      *
      * 让位位移的**目标值**由 [MenuDragLogic.yieldTranslations] 解算（落位后的真实几何，不再拿
      * 「目标槽位当前占位格的矩形」硬搬——那样会在空槽/宽度不等时让两格压在一起），
-     * 动画由 [YieldTransition] 用**单一全局进度**驱动：每帧所有让位格按同一个 t 从冻结起点插值到
-     * 新目标。两端的排列都互不相交，凸组合保证动画任意帧也不相交。
+     * 动画由 [YieldTransition] 用**单一全局进度**驱动，只对**同一行内**的格生效
+     * （同行相邻间距是两端非负数的凸组合，可证任意帧不叠）。
+     * 会换行的格不做位移，由 [YieldFade] 随同一进度淡出——它若停在原地，同行格会滑到它身上，
+     * 所以必须让它"看不见"，而不是让它"不动"。
      * 这里只做读取与绘制：每帧重绘不重组，不触碰列表、不触发布局重排。
      */
     @Composable
     fun cell(
         id: String,
         yieldTransition: YieldTransition,
+        yieldFade: YieldFade,
         content: @Composable () -> Unit,
     ) {
         val isDragging = draggingId == id
+        // z 序三级：被拖的最高（浮在手下面）→ 正常 0 → **正在淡出的压到 -1**。
+        // 淡出格最终停在原地、邻居会滑到它身上；把它压到下面后即便 alpha 还有残值，
+        // 也是"邻居盖住它"，而不是两套图标/文字叠加（用户报的"重合"）。
+        val z = when {
+            isDragging -> 1f
+            id in yieldFade.fadedIds -> -1f
+            else -> 0f
+        }
         // 外层 Box 保持「未变换的实测矩形」；跟手位移与放大放在内层 graphicsLayer。
         // 二者若同处一个节点，实测矩形会读到被自身位移污染的坐标，形成自激抖动。
         Box(
             modifier = Modifier
-                .zIndex(if (isDragging) 1f else 0f)
+                .zIndex(z)
                 .onGloballyPositioned { coords ->
                     val b = coords.boundsInWindow()
                     cellRects[id] = MenuDragLogic.DragRect(
@@ -323,12 +343,14 @@ fun SelectionActionGrid(
                         translationY = pointer.value.y - rect.centerY
                         scaleX = DRAG_SCALE
                         scaleY = DRAG_SCALE
+                        alpha = 1f
                     } else {
                         // 让位：朝「落位后本格真实位置」缓动过去。
                         // 在这里（Draw 阶段）读动画状态：只让本图层失效重绘，不触发重组。
                         val offset = yieldTransition.offsets()[id]
                         translationX = offset?.x ?: 0f
                         translationY = offset?.y ?: 0f
+                        alpha = yieldFade.alphaOf(id)
                     }
                 }
             ) {
@@ -590,7 +612,7 @@ fun SelectionActionGrid(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 rowEntries.forEach { entry ->
-                                    cell(entry.id, yieldTransition) {
+                                    cell(entry.id, yieldTransition, yieldFade) {
                                         SelectionActionButton(
                                             icon = entry.icon,
                                             label = entry.label,
@@ -619,7 +641,7 @@ fun SelectionActionGrid(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     outerVisible.forEach { entry ->
-                        cell(entry.id, yieldTransition) {
+                        cell(entry.id, yieldTransition, yieldFade) {
                             SelectionActionButton(
                                 icon = entry.icon,
                                 label = entry.label,
@@ -629,7 +651,7 @@ fun SelectionActionGrid(
                             )
                         }
                     }
-                    cell(MenuOrderLogic.MORE_SENTINEL, yieldTransition) {
+                    cell(MenuOrderLogic.MORE_SENTINEL, yieldTransition, yieldFade) {
                         MoreToggleButton(
                             expanded = expanded,
                             // 拖拽进行中不接受「更多」点击：此时手指一直按着，
@@ -666,10 +688,10 @@ private const val DRAG_SCALE = 1.06f
  * 「有的格已到新位、有的格还在半路」，两格在中间相遇。
  *
  * 但它**不保证**全程不相交：任意时刻位置是两端位置的凸组合，而凸组合不保持"互不相交"这一性质
- * （两格互换时 t=0.5 精确重合；跨行挤出时跨行格会撞进还没让开的目标行）。这类情形的保证在
- * **上游**——[MenuDragLogic.yieldTranslations] 内部用轨迹相交判定把会相撞的格从让位表里摘掉
- * （[MenuDragLogic.resolveTrajectoryConflicts]）。所以本类只需假设"进出两批目标都无交点"，
- * 且不要单独依赖它来防重叠。
+ * （两格互换时 t=0.5 精确重合；跨行挤出时跨行格会撞进还没让开的目标行）。防重叠的保证在
+ * **上游**——[MenuDragLogic.yieldTranslations] 只给**同一行内**的格位移（同行间距两端非负，
+ * 凸组合任意 t 非负，见 `MenuDragLogic.crossBandIds`），会换行的格不进让位表、改由
+ * [YieldFade] 淡出。所以本类只需假设"交给它的位移都已被上游筛过同行"，不要单独依赖它防重叠。
  *
  * 起点是**当前实际位置**而不是上一批的目标：指针快速掠过多个落点时，不会先把上一批飞完
  * 再从终点重新起步（那样表现为整行突然跳一下）。这样每次改目标都是连续加速，无跳变。
@@ -738,6 +760,96 @@ private class YieldTransition(private val scope: CoroutineScope) {
 /** 位移线性插值（两条轴各算一次，不引 Offset 的 lerp 重载以免受 Compose 版本差异影响）。 */
 private fun lerp(start: Offset, goal: Offset, t: Float): Offset =
     Offset(start.x + (goal.x - start.x) * t, start.y + (goal.y - start.y) * t)
+
+/**
+ * 会换行（底行 ↔ 抽屉）的格的**不透明度**：随让位动画淡化到几乎不可见，落位后再由新布局
+ * 以不透明重新出现。
+ *
+ * 为什么必须淡出而不是"让它不动"：被摘掉预演的跨行格停在原地，而同行的格会滑进它腾出的坑，
+ * 动画末尾两格就在旧位置上叠住。淡出把"几何交叠"变成了不可见，配合 Material 的
+ * fade-through 语义，用户看到的是"这一项离开原来的位置"，而不是两个图标压在一起。
+ *
+ * 为什么不到 0：完全透明后如果在落位那一帧有毫秒级时序差，会闪一下"消失又出现"。
+ * 留 [MIN_ALPHA] 让视觉上已经读不出来，同时避免整格被裁剪掉。
+ */
+private class YieldFade(private val scope: CoroutineScope) {
+    /** 本批起点透明度（冻结的屏幕实际值）。 */
+    private val from = HashMap<String, Float>()
+    /** 本批目标透明度：要淡的格 → [MIN_ALPHA]，回到正常的格 → 1f。 */
+    private val to = HashMap<String, Float>()
+    /** 进度 0f→1f；换批时归零重跑。 */
+    private val progress = Animatable(0f)
+    /** 正在推进的那一批动画；换批时先取消。 */
+    private var job: Job? = null
+    /**
+     * 本批是否已开始推进。换批到新批启动之间有一帧空档，此时 [progress] 还是上一批的旧值；
+     * 用 0 代替它（0 = 起点 = 屏幕现状）才不会跳。
+     */
+    private var running = false
+
+    /**
+     * 当前需要淡出的格。**用 State 暴露**是给 z 序用的：淡出格要压到同排邻居下面，
+     * 而 zIndex 只能在组合期读。换批才变一次，不会造成每帧重组。
+     */
+    var fadedIds by mutableStateOf<Set<String>>(emptySet())
+        private set
+
+    /**
+     * 换一批淡出集合。**起点取当前屏幕实际透明度**（与 [YieldTransition] 同法），
+     * 而不是"先跳回不透明再重新淡"——后者会让已在淡出中的格闪回一次，
+     * 正是用户说的"未拖动的按钮闪烁"。
+     */
+    fun update(ids: Set<String>) {
+        if (ids == fadedIds) return
+        // 必须在改 from/to 之前取快照：此时 progress 仍是上一批的真实进度。
+        val snapshot = alphas()
+        job?.cancel()
+        running = false
+        from.clear()
+        to.clear()
+        // 并集：新批要淡的格 + 上一批淡过、这一批该恢复的格。
+        for (id in snapshot.keys + ids) {
+            from[id] = snapshot[id] ?: 1f
+            to[id] = if (id in ids) MIN_ALPHA else 1f
+        }
+        fadedIds = ids
+        // 两批都是空表：没有可插值的对象，running 保持 false 即全 1f，不必动 progress。
+        if (from.isEmpty()) return
+        job = scope.launch {
+            progress.snapTo(0f)
+            running = true
+            progress.animateTo(1f, YIELD_FADE_SPEC)
+        }
+    }
+
+    /** 该格当前应有的 alpha（Draw 阶段读）。不在本批表里恒为 1。 */
+    fun alphaOf(id: String): Float {
+        val start = from[id] ?: return 1f
+        val end = to[id] ?: 1f
+        if (start == end) return end
+        val t = if (running) progress.value.coerceIn(0f, 1f) else 0f
+        return start + (end - start) * t
+    }
+
+    /** 一次性快照整批透明度（换批时冻结起点用）。 */
+    private fun alphas(): Map<String, Float> {
+        val t = if (running) progress.value.coerceIn(0f, 1f) else 0f
+        val out = HashMap<String, Float>(from.size)
+        for ((id, start) in from) {
+            val end = to[id] ?: 1f
+            out[id] = if (start == end) end else start + (end - start) * t
+        }
+        return out
+    }
+
+    private companion object {
+        /** 淡出的终点不透明度：视觉上已读不出来，又不至于被完全裁掉。 */
+        const val MIN_ALPHA = 0.05f
+    }
+}
+
+/** 淡出时长比位移略短：先"看不见"，再让其余格滑过去，避免半透明的格被压着看。 */
+private val YIELD_FADE_SPEC = tween<Float>(durationMillis = 120, easing = FastOutSlowInEasing)
 
 /**
  * 让位动画规格：整批格共用。时长取 160ms：够顺滑，又短于一般移格节奏，

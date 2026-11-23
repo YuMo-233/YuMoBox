@@ -186,6 +186,24 @@ object MenuDragLogic {
     }
 
     /**
+     * 一次让位解算的完整结果：**位移表**与**必须淡出的格**。
+     *
+     * 两者必须由同一次解算成套产出。渲染层若分头各算一遍，就会出现两种可见缺陷：
+     * ①淡了但周围没人动（实测几何不足时位移表为空、跨行集合却非空 → 无故变暗）；
+     * ②被兜底摘掉却没淡（它停在原地、邻居滑过来正好压在它身上 → 用户说的"重叠"）。
+     */
+    data class YieldPlan(
+        /** id → (dx, dy)。表里没有的可见格位移为 0；被拖项自身不在表里（它跟手）。 */
+        val deltas: Map<String, Pair<Float, Float>>,
+        /** 本次放弃位移、必须随动画淡出的格。渲染层据此给 alpha 与降 z 序。 */
+        val faded: Set<String>,
+    ) {
+        companion object {
+            val EMPTY = YieldPlan(emptyMap(), emptySet())
+        }
+    }
+
+    /**
      * 拖拽让位：算出每个**非被拖可见格**要平移多少（dx, dy），松手落位后才正好躺在它的新槽位上。
      *
      * 旧实现拿「目标视觉槽位在当前布局里的占位格矩形」当目标，有两种必然重叠：
@@ -201,22 +219,26 @@ object MenuDragLogic {
      * 抽屉行数变化（被挤入/挤出一项）时行高与行距同样取实测中位数，并以当前抽屉最下沿为锚、
      * 自底向上推每一行的中心线——与 Column「面板贴底、抽屉向上长」的真实布局一致。
      *
-     * 返回 id → (dx, dy)；表里没有的可见格平移量为 0；被拖项自身不返回（它跟手）。
-     * 不变量（[MenuDragLogicTest] 断言）：各目标矩形两两不相交；一个目标槽位只对应一个源格。
+     * 返回 [YieldPlan]：位移表 + **本次被放弃位移的格**（跨行的 + 兜底摘掉的）。
+     * 两者必须由同一次计算产出——渲染层若各算一遍，就会出现「淡了但没人动」或
+     * 「被兜底摘了却没淡」（挑刺抓到的 M1）。被放弃位移的格必须淡出，否则它停在原地、
+     * 邻居滑过来正好压在它身上。
+     *
+     * 不变量（[MenuDragLogicTest] 断言）：位移目标两两不相交；一个目标槽位只对应一个源格。
      */
-    fun yieldTranslations(
+    fun planYield(
         flat: List<String>,
         draggedId: String,
         hoverIndex: Int,
         rowSpacing: Float,
         rects: Map<String, DragRect>,
         isVisible: (String) -> Boolean,
-    ): Map<String, Pair<Float, Float>> {
+    ): YieldPlan {
         val from = flat.indexOf(draggedId)
-        if (from < 0 || hoverIndex !in flat.indices || hoverIndex == from) return emptyMap()
-        if (flat[from] == MenuOrderLogic.MORE_SENTINEL) return emptyMap()
+        if (from < 0 || hoverIndex !in flat.indices || hoverIndex == from) return YieldPlan.EMPTY
+        if (flat[from] == MenuOrderLogic.MORE_SENTINEL) return YieldPlan.EMPTY
         val preview = MenuOrderLogic.reorderOnDrop(flat, from, hoverIndex).flat
-        if (preview == flat) return emptyMap()
+        if (preview == flat) return YieldPlan.EMPTY
 
         val deltas = LinkedHashMap<String, Pair<Float, Float>>()
 
@@ -252,85 +274,132 @@ object MenuDragLogic {
             }
         }
 
-        // ── 动画中途的相交消解 ──
+        // ── 只保留「同一行内」的让位：跨行的格不预演 ──
         //
-        // 「两端不相交 ⇒ 任意帧不相交」**不成立**：两格互换位置时，t=0.5 恰好重合。本面板最典型
-        // 的触发场景：外层满 4 时把抽屉项拖到最前，原外层末项被 clampSentinel 挤进抽屉——它要
-        // 纵向跨过整个行距，而目标行里的格同时横移；跨行格进入目标行时对方还没让开，
-        // t≈0.4~0.6 两格叠在一起（MenuDragLogicTest『跨行挤出的场景_只剔除冲突格』复现）。
+        // 为什么同行内一定是安全的（**可证**，不是抽样）：设某行相邻两格 i、j（i 在 j 左），
+        // 当前布局与目标布局都互不相交 → 间距 `left_j - right_i` 在两端都 ≥ 0；而线性插值下
+        // 该间距 = (1-t)·当前间距 + t·目标间距，是两个非负数的凸组合 → 任意 t ∈ [0,1] 仍 ≥ 0。
+        // 又因为 preview 只是把**一个**元素搬到别处，同行的其余元素相对顺序不变，故上式对每对
+        // 相邻格成立，逐对推出整行不叠。行整体纵向平移（行数变化时各行中心同步移动）不影响该结论。
         //
-        // 处理：**逐对精确解出两格轨迹的交叠时间区间**（矩形沿直线平移，两轴的「重叠」条件都是
-        // t 的线性不等式，求交即可，无需采样）。命中冲突就把该对里更"像跨行"的那一格从让位表里
-        // 摘掉（有纵向位移者优先，其次位移更大者），其余格照常让位，然后重判——摘掉的格静止后
-        // 成了固定障碍，会参与下一轮判定。
+        // 跨行的格则不安全：它要纵穿整个行距，而目标行里的格正横向顺移，进入时对方还没让开
+        // （实测 t≈0.1~0.9 多段重叠）。**只把这一格从让位表摘掉**——它停在原位，落位时由真实
+        // 布局一次性归位。绝不去摘它撞到的那些格：那些格本身轨迹完好，摘了等于让整行失去动画
+        // （早期实现就是逐轮摘，被挑刺抓到"连锁误摘 → 该场景零动画"）。
         //
-        // 为什么不是整批放弃：整批放弃会把「抽屉少一行、下面各行整体上移」这类正常同向让位
-        // 一起吞掉，用户看到的仍是"没有动画"。逐对剔除只牺牲真正会相撞的那一格。
-        //
-        // 被拖项不参与判定：它抬层浮在最上面，与谁重叠都是正常的"拿着卡片划过"。
-        return resolveTrajectoryConflicts(rects, deltas, draggedId, isVisible)
+        // 被拖项不参与：它抬层浮在最上面，与谁重叠都是正常的"拿着卡片划过"。
+        val crossing = crossBandIds(flat, draggedId, hoverIndex, isVisible)
+        deltas.entries.removeAll { (id, _) -> id in crossing }
+
+        val removedByResidual = LinkedHashSet<String>()
+        resolveResidualOverlaps(rects, deltas, removedByResidual)
+
+        // 弃动即淡出：**跨行的**与**兜底被摘的**都要淡，否则它们停在原地、邻居滑过来正好压住
+        // （挑刺 M2：兜底摘掉的那一格以前没有淡出通道，正是"两格叠住"的来源）。
+        // 但若整张位移表本就是空的（实测几何不足，谁都不动），就**什么都不淡**——否则会无缘
+        // 无故把跨行格变暗而周围一格没动（挑刺 M1 后果 A）。
+        val faded: Set<String> = if (deltas.isEmpty()) {
+            emptySet()
+        } else {
+            (crossing + removedByResidual).toSet()
+        }
+        return YieldPlan(deltas, faded)
     }
 
     /**
-     * 反复摘掉「动画中途会相撞」的格，直到没有冲突为止（每轮只摘一个，摘完重判）。
+     * 这次拖拽里哪些格会**换行**（从底行进抽屉、或从抽屉进底行）。
      *
-     * 为什么必须重判：被摘掉的格**从运动变为静止**，等于在它的原位新增了一个障碍物；
-     * 原本擦身而过的另一格可能因此撞上它。只做一轮会漏掉这类连锁冲突。
-     * 摘掉的格从让位表消失 → 渲染层读到默认位移 0 → 停在原位（正确表现：它这一批不动）。
+     * 这些格不能做位移预演：它们要纵穿整个行距，而目标行里的格正横向顺移，进入时对方还没让开
+     * （实测多段重叠）；纯平移不存在能绕开别人的路径（横着走撞同行，竖着走撞目标行的占位者）。
+     *
+     * 只把它们从让位表里摘掉还不够——被摘的格停在原地，而同行的格会滑进它腾出的坑，
+     * 于是「静止的跨行格」和「滑过来的同行格」在动画末尾叠在一起。所以渲染层还要把它们的
+     * alpha 随进度淡出（Material fade-through）：几何上仍有交叠，但那时它已经看不见了。
+     * 松手落位后布局真实重排，它在新位置重新以不透明出现。
      */
-    internal fun resolveTrajectoryConflicts(
+    fun crossBandIds(
+        flat: List<String>,
+        draggedId: String,
+        hoverIndex: Int,
+        isVisible: (String) -> Boolean,
+    ): Set<String> {
+        val from = flat.indexOf(draggedId)
+        if (from < 0 || hoverIndex !in flat.indices || hoverIndex == from) return emptySet()
+        // 「更多」哨兵不可拖：reorderOnDrop 会原样返回 flat，因而 preview == flat → 空集。
+        val preview = MenuOrderLogic.reorderOnDrop(flat, from, hoverIndex).flat
+        if (preview == flat) return emptySet()
+        val cur = bandOf(flat, isVisible)
+        val next = bandOf(preview, isVisible)
+        return cur.keys.filter { id ->
+            id != draggedId && next[id] != null && cur[id] != next[id]
+        }.toSet()
+    }
+
+    /** 底行的分区号。 */
+    private const val BAND_BOTTOM = 0
+
+    /**
+     * 每个可见格当前属于哪一「行带」：底行 = [BAND_BOTTOM]，抽屉第 k 行 = k+1。
+     * 行带是判断"这一格会不会纵穿别的行"的依据（见 [planYield] 的安全证明）。
+     */
+    private fun bandOf(flat: List<String>, isVisible: (String) -> Boolean): Map<String, Int> {
+        val moreIndex = flat.indexOf(MenuOrderLogic.MORE_SENTINEL)
+        val out = HashMap<String, Int>(flat.size)
+        if (moreIndex < 0) return out
+        for (i in 0 until moreIndex) {
+            val id = flat[i]
+            if (isVisible(id)) out[id] = BAND_BOTTOM
+        }
+        var ordinal = 0
+        for (i in moreIndex + 1 until flat.size) {
+            val id = flat[i]
+            if (!isVisible(id)) continue
+            out[id] = 1 + ordinal / MenuOrderLogic.DRAWER_COLUMNS
+            ordinal++
+        }
+        return out
+    }
+
+    /**
+     * 防御性兜底：摘掉「动画中途仍会相交」的**移动中**的格，直到没有冲突。
+     *
+     * 正常情况下 [planYield] 的「跨行格一律不预演 + 同行凸组合可证不相交」已足够，
+     * 本函数一次都不会触发。留着是因为"宁可少动一格，也不能让两格叠在一起"：万一实测几何
+     * 与假设不符（例如布局动画中途测到怪异的行盒），这里能兜住。
+     *
+     * 只摘**移动的**那一方：静止格（不在表里或位移为 0）永不摘——早期版本按"谁更跨行"摘，
+     * 摘下的格变静止障碍，逐轮把同一行横移格连锁摘空，表现为该场景完全没有让位动画。
+     */
+    internal fun resolveResidualOverlaps(
         rects: Map<String, DragRect>,
         deltas: MutableMap<String, Pair<Float, Float>>,
-        draggedId: String,
-        isVisible: (String) -> Boolean,
+        removed: MutableSet<String> = LinkedHashSet(),
     ): Map<String, Pair<Float, Float>> {
-        val participants = rects.keys.filter { it != draggedId && isVisible(it) }
         var guard = 0
-        while (guard++ <= participants.size) {
-            var clashA: String? = null
-            var clashB: String? = null
-            search@ for (i in participants.indices) {
-                for (j in i + 1 until participants.size) {
-                    val ia = participants[i]
-                    val ib = participants[j]
+        while (guard++ <= deltas.size) {
+            val ids = deltas.keys.toList()
+            var victim: String? = null
+            search@ for (i in ids.indices) {
+                for (j in i + 1 until ids.size) {
                     if (trajectoriesOverlap(
-                            rects.getValue(ia), deltas[ia] ?: ZERO_DELTA,
-                            rects.getValue(ib), deltas[ib] ?: ZERO_DELTA,
+                            rects.getValue(ids[i]), deltas.getValue(ids[i]),
+                            rects.getValue(ids[j]), deltas.getValue(ids[j]),
                         )
                     ) {
-                        clashA = ia
-                        clashB = ib
+                        val di = deltas.getValue(ids[i])
+                        val dj = deltas.getValue(ids[j])
+                        val mi = di.first * di.first + di.second * di.second
+                        val mj = dj.first * dj.first + dj.second * dj.second
+                        victim = if (mi >= mj) ids[i] else ids[j]
                         break@search
                     }
                 }
             }
-            val a = clashA ?: break
-            val b = clashB ?: break
-            deltas.remove(pickSuppressed(deltas[a] ?: ZERO_DELTA, deltas[b] ?: ZERO_DELTA, a, b))
+            val v = victim ?: break
+            deltas.remove(v)
+            removed.add(v)
         }
         return deltas
-    }
-
-    /** 零位移常量（"留在原位"的格也参与轨迹判定，它们是运动格的障碍物）。 */
-    private val ZERO_DELTA = 0f to 0f
-
-    /**
-     * 冲突对里该摘掉哪一格：**有纵向位移者优先**（跨行才是相撞主因），其次位移更大者。
-     * 位移为 0 的一方永远保留（它不动，没有可摘的让位）。
-     */
-    private fun pickSuppressed(
-        da: Pair<Float, Float>,
-        db: Pair<Float, Float>,
-        a: String,
-        b: String,
-    ): String {
-        val va = kotlin.math.abs(da.second)
-        val vb = kotlin.math.abs(db.second)
-        if (va > 0.5f && vb <= 0.5f) return a
-        if (vb > 0.5f && va <= 0.5f) return b
-        val ma = da.first * da.first + da.second * da.second
-        val mb = db.first * db.first + db.second * db.second
-        return if (ma >= mb) a else b
     }
 
     /**
