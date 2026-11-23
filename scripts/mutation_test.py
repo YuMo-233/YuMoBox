@@ -1656,6 +1656,27 @@ TARGETS = {
             ("            for (i in 0 until end) {\n                val id = flat[i]\n                if (isVisible(id)) members.add(id)",
              "            for (i in 0 until end) {\n                val id = flat[i]\n                members.add(id)",
              "底行行成员不过滤隐藏项 → 应被『隐藏项不占槽_不产生它的目标』抓住"),
+            # ── 动画中途相交消解（缺陷② 的第二处根因：端点不叠 ≠ 中途不叠）──
+            # 判据失效（恒 false）→ 跨行挤出场景的中途重叠无人剔除。
+            ("        return feasible && lo < hi - 1e-4f",
+             "        return false",
+             "轨迹相交判据恒 false → 应被『轨迹重叠判定_直线互换必然相交』抓住"),
+            # 判据过宽（恒 true）→ 每个格都被摘掉，让位全没。
+            ("        return feasible && lo < hi - 1e-4f",
+             "        return true",
+             "轨迹相交判据恒 true → 应被『同区内跨区但不跨行时_仍然预演且全程不叠』抓住"),
+            # 贴着擦过（间距恰为 0）不应算相交：else 分支要求 d 严格为正。
+            ("            else -> d > 0f",
+             "            else -> d >= 0f",
+             "贴边(间距恰为0)被误判为相交 → 应被『轨迹重叠判定』中的贴着擦过用例抓住"),
+            # 消解循环的「摘谁」：跨行者优先摘是对的，改成「位移大者优先」会摘掉横向让位格而留下跨行格。
+            ("        if (va > 0.5f && vb <= 0.5f) return a\n        if (vb > 0.5f && va <= 0.5f) return b",
+             "        if (false) return a",
+             "冲突对不再优先摘跨行格 → 应被『冲突消解_优先摘跨行格_而不是位移更大的横移格』抓住"),
+            # 消解后必须重判（新障碍出现可能引出新冲突）；只摘一轮会漏掉连锁冲突。
+            ("            val a = clashA ?: break\n            val b = clashB ?: break",
+             "            val a = clashA ?: break\n            val b = clashB ?: break\n            if (guard > 1) break",
+             "冲突消解只做一轮不重判 → 应被『冲突消解_摘掉一格后必须重判_两处独立冲突都要处理』抓住"),
         ],
         "auto": False,
     },
@@ -1732,6 +1753,16 @@ TARGETS = {
             # 「无变化」只比 albumId、不比 index/offset → 同一相册内滚动却不写。
             ("previous.index == next.index && previous.offset == next.offset &&\n", "",
              "无变化判定漏掉下标与偏移 → 应被『同一相册内滚动位置变化要写盘』抓住"),
+            # ── 接线层：判定被执行才是缺陷①真正生效的接缝 ──
+            # 删掉「先记内存」这行 → 滚回顶部退出后仍按磁盘旧值恢复（原样复发）。
+            ("        memory.remember(plan.remember)\n", "",
+             "applySave 漏记会话内存 → 应被『applySave_磁盘拒绝落盘时内存仍记住顶部位置』抓住"),
+            # 内存优先被改成磁盘优先 → 同一会话内回到顶部也会回弹。
+            ("        memory.resolveForRestore(disk)", "        disk",
+             "恢复时丢掉会话内存（改回只读磁盘）→ 应被『resolveRestore_内存优先于磁盘旧底部值』抓住"),
+            # 冷启动不清会话记忆 → 上一会话位置把「冷启动从顶部开始」顶掉。
+            ("        memory.clear()\n        return hadDiskEntry", "        return hadDiskEntry",
+             "冷启动不作废会话记忆 → 应被『prepareClear_冷启动先作废记忆再决定是否写盘』抓住"),
         ],
         "auto": False,
     },

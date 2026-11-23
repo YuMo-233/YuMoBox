@@ -929,14 +929,21 @@ class MainActivity : AppCompatActivity() {
             }
         }
         // 照片/云图删除：删除后立即弹「撤回」条（窗口内可恢复，时长见 NoticeDurations）。
-        // 文案由 pendingDeleteMessage 统一给出：整批纯云图说"云图"，否则说"图片"。
-        // opToken 与 DeleteOperations 里同一批删除的完成提示共用——用户中途主动关掉本撤回条后，
-        // 窗口到期的"已删除 N 张"成功提示会被静默。
-        LaunchedEffect(viewModel.canUndoPhotoDelete, viewModel.pendingDeletePhotoCount, viewModel.pendingDeleteMessage) {
-            if (viewModel.canUndoPhotoDelete && viewModel.pendingDeletePhotoCount > 0) {
+        //
+        // **按批次序号驱动**（缺陷③修复）：旧实现把三个**不可观察的普通 getter** 当 effect 键，
+        // 连续删两批时键值完全相同（true / 1 / "已删除1张图片"）→ 无 State 变更 → effect 不重启
+        // → 第二批「撤回」条永不弹出，用户点不到撤回。现在订阅可观察的 PendingDeleteSnapshot，
+        // 每次 schedule 都推一个自增 batchId，不同批次各弹一次。
+        //
+        // 用 batchId 而不是 opToken 当键：token 是图片 id 的稳定哈希，撤销后再删同一张图会得到
+        // 相同 token；若拿 token 当键，这种情况下 effect 也不会重启（同批图片重复删的回溯路径）。
+        val pendingDeleteSnapshot by viewModel.pendingDeleteSnapshot.collectAsState()
+        LaunchedEffect(pendingDeleteSnapshot?.batchId) {
+            val snapshot = pendingDeleteSnapshot ?: return@LaunchedEffect
+            if (snapshot.count > 0) {
                 AppMessageBus.showAction(
-                    viewModel.pendingDeleteMessage, "撤回",
-                    opToken = viewModel.pendingDeleteOpToken
+                    snapshot.message, "撤回",
+                    opToken = snapshot.opToken
                 ) { viewModel.undoDeletePhotos() }
             }
         }

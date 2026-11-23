@@ -99,10 +99,39 @@ object AppMessageBus {
     private fun shouldDrop(opToken: String?, kind: NoticeKind): Boolean =
         kind == NoticeKind.INFO && opToken != null && isSuppressed(opToken)
 
-    /** 纯文字提示（成功/失败/信息）。默认 INFO 且无 token，历史 100+ 处调用行为不变。 */
-    fun show(message: String, opToken: String? = null, kind: NoticeKind = NoticeKind.INFO) {
+    /**
+     * 当前显示的提示是否是**同一操作链族**（token 冒号前缀相同，如 `del-photos:`）里
+     * **另一批次**的交互提示。
+     *
+     * 用于防止"旧批次的完成提示顶掉新批次的撤回条"：连续删两批图片时，第一批会在第二批
+     * 开始的那一刻被立即落盘（见 PendingDeleteManager），它的完成提示可能在新一批的
+     * 「撤回」条还挂在屏幕上时到达。若直接覆盖，新批次的撤回按钮就没了——用户点不到。
+     * 只在**同族且不同批次**时避让；跨族（如删图完成 vs 删标签撤回）与同族同 token 不避让，
+     * 避免误吞正常提示。
+     */
+    private fun isOtherBatchInteractive(opToken: String?): Boolean {
+        if (opToken == null) return false
+        val current = _notice.value ?: return false
+        if (current.kind != NoticeKind.INTERACTIVE) return false
+        val currentToken = current.opToken ?: return false
+        if (currentToken == opToken) return false
+        return currentToken.substringBefore(':') == opToken.substringBefore(':')
+    }
+
+    /**
+     * 纯文字提示（成功/失败/信息）。默认 INFO 且无 token，历史 100+ 处调用行为不变。
+     * @param yieldToInteractive 为 true 且屏幕上正挂着**另一批次**的同族交互提示（如新一批
+     *   删除的「撤回」条）时，本条 INFO 静默丢弃，绝不替换/清掉那条可操作的提示。
+     */
+    fun show(
+        message: String,
+        opToken: String? = null,
+        kind: NoticeKind = NoticeKind.INFO,
+        yieldToInteractive: Boolean = false
+    ) {
         if (message.isBlank()) return
         if (shouldDrop(opToken, kind)) return
+        if (yieldToInteractive && kind == NoticeKind.INFO && isOtherBatchInteractive(opToken)) return
         pendingAction = null // 覆盖旧提示时，旧的动作按钮必须失效，否则会误触发
         _notice.value = Notice(seq.incrementAndGet(), message, opToken = opToken, kind = kind)
     }

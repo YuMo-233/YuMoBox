@@ -123,9 +123,8 @@ class PendingDeleteManagerTest {
 
     @Test
     fun `schedule携带opToken期间可读 落盘后清空`() = runTest {
-        var committedToken: String? = null
         val mgr = PendingDeleteManager(scope = this, windowMillis = 5_000L)
-        mgr.schedule(listOf(image("1")), opToken = "del-photos:abc") { _ -> committedToken = null }
+        mgr.schedule(listOf(image("1")), opToken = "del-photos:abc") { }
 
         assertEquals("del-photos:abc", mgr.pendingOpToken)
 
@@ -134,6 +133,69 @@ class PendingDeleteManagerTest {
 
         // 落盘后（clear()）token 应被清空，避免泄漏到下一次删除
         assertNull(mgr.pendingOpToken)
+    }
+
+    // ===== 缺陷③：可观察快照 + 提交原因（批次各弹一次撤回条的前提）=====
+
+    @Test
+    fun `连续两批删除产生两个不同token的快照`() = runTest {
+        val mgr = PendingDeleteManager(scope = this, windowMillis = 5_000L)
+        mgr.schedule(listOf(image("1")), opToken = "del-photos:a", message = "已删除1张图片") { }
+        val first = mgr.snapshot.value
+        assertEquals("del-photos:a", first?.opToken)
+        assertEquals(1, first?.count)
+        assertEquals("已删除1张图片", first?.message)
+
+        // 窗口内再删一批：快照应换成第二批的 token（键变化 → UI effect 重启 → 撤回条重弹）
+        mgr.schedule(listOf(image("2")), opToken = "del-photos:b", message = "已删除1张图片") { }
+        val second = mgr.snapshot.value
+        assertEquals("del-photos:b", second?.opToken)
+        assertTrue("两批删除必须给出不同 token，否则 UI 无法区分、第二批撤回条被吞", first?.opToken != second?.opToken)
+    }
+
+    @Test
+    fun `撤销后快照置空`() = runTest {
+        val mgr = PendingDeleteManager(scope = this, windowMillis = 5_000L)
+        mgr.schedule(listOf(image("1")), opToken = "del-photos:a") { }
+        assertTrue(mgr.snapshot.value != null)
+
+        mgr.undo()
+        assertNull("撤销后不得残留快照，否则下次组合又弹一次", mgr.snapshot.value)
+    }
+
+    @Test
+    fun `撤销后重删同一张图 仍产生新的批次序号`() = runTest {
+        val mgr = PendingDeleteManager(scope = this, windowMillis = 5_000L)
+        mgr.schedule(listOf(image("1")), opToken = "del-photos:same") { }
+        val firstBatchId = mgr.snapshot.value!!.batchId
+        mgr.undo()
+
+        // 再删同一张：opToken 与上次完全相同（stable 哈希），只有 batchId 能区分
+        mgr.schedule(listOf(image("1")), opToken = "del-photos:same") { }
+        val second = mgr.snapshot.value!!
+        assertEquals("del-photos:same", second.opToken)
+        assertTrue(
+            "撤销后重删同一张图，批次序号必须变化，否则 UI 的 effect 不重启、撤回条不弹",
+            second.batchId != firstBatchId
+        )
+    }
+
+    @Test
+    fun `被下一批顶掉时快照换成新批 提交的是旧批`() = runTest {
+        val committed = mutableListOf<List<ImageItem>>()
+        val mgr = PendingDeleteManager(scope = this, windowMillis = 5_000L)
+        mgr.schedule(listOf(image("1")), opToken = "del-photos:a") { committed.add(it) }
+        mgr.schedule(listOf(image("2")), opToken = "del-photos:b") { committed.add(it) }
+
+        // 旧批（a）立即落盘；快照此刻必须是新批（b）——UI 靠它弹新撤回条
+        assertEquals(listOf(listOf(image("1"))), committed)
+        assertEquals("del-photos:b", mgr.snapshot.value?.opToken)
+
+        advanceTimeBy(5_001L)
+        advanceUntilIdle()
+        assertEquals(2, committed.size)
+        // 新批落盘后快照清空，避免残留导致 UI 再弹一条已失效的撤回
+        assertNull(mgr.snapshot.value)
     }
 
     @Test

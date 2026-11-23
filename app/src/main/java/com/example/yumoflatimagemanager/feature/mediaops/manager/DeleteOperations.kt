@@ -9,6 +9,7 @@ import com.example.yumoflatimagemanager.ui.MediaOperationStateManager
 import com.example.yumoflatimagemanager.ui.SelectionManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -98,6 +99,13 @@ class DeleteOperations(
      * 整批纯云图说"云图"、否则说"照片/图片"，避免撤回条与完成条两种说法。
      */
     val pendingDeleteMessage: String get() = deletedMessage(pendingDelete.pendingImages)
+
+    /**
+     * 待撤销批次的可观察快照（null = 无）。UI（MainActivity）订阅它按批次序号 [PendingDeleteSnapshot.batchId]
+     * 驱动「撤回」条：连续两批删除时批次序号不同，effect 必然重启，第二批撤回条不会被吞（缺陷③）。
+     */
+    val pendingDeleteSnapshot: StateFlow<PendingDeleteSnapshot?> =
+        pendingDelete.snapshot
 
     /** 撤销上一次照片删除：取消定时任务并把图片放回列表。 */
     fun undoDelete(): Boolean {
@@ -207,7 +215,11 @@ class DeleteOperations(
         // 用户若中途主动关掉撤回条，这条 token 被记入抑制，后继 INFO 完成提示会被静默丢弃。
         // token 只取批次图片 id 的稳定哈希，避免把一长串 id 串进总线。
         val opToken = "del-photos:" + stableBatchToken(selectedImages)
-        pendingDelete.schedule(selectedImages, opToken = opToken) { batch ->
+        pendingDelete.schedule(
+            selectedImages,
+            opToken = opToken,
+            message = deletedMessage(selectedImages)
+        ) { batch ->
             scope.launch(Dispatchers.IO) {
                 try {
                     val cloudBatch = batch.filter { it.isCloudOnly }
@@ -241,10 +253,17 @@ class DeleteOperations(
                             // 成功提示带同一 opToken：若用户已主动关掉撤回条，此处被抑制。
                             // 注意用闭包捕获的局部 opToken：此刻 PendingDeleteManager 已 clear，
                             // pendingOpToken 已置空，不能读属性。
+                            //
+                            // 无条件避让更新的同族「撤回」条：本批完成提示到达时，屏幕上若挂着
+                            // **另一批**删除的撤回条（连续删两批时极常见——旧批被顶掉立即提交，
+                            // 或旧批超时提交恰好压在新批窗口内），覆盖它会让用户点不到撤回。
+                            // 总线只对"同族(del-photos:) 且不同 token 的 INTERACTIVE"避让，
+                            // 跨族/同批不受影响，不会误吞正常提示。
                             AppMessageBus.show(
                                 deletedMessage(batch),
                                 opToken = opToken,
-                                kind = AppMessageBus.NoticeKind.INFO
+                                kind = AppMessageBus.NoticeKind.INFO,
+                                yieldToInteractive = true
                             )
                         }
                     } else {

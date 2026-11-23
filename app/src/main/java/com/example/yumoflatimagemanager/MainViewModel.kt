@@ -462,12 +462,25 @@ class MainViewModel private constructor(
     fun confirmDeleteSelectedImages() = deleteOps.confirmDeleteSelectedImages()
 
     // 照片/云图删除撤销（undo-delete 议题）：延迟真删窗口内可撤销
+    //
+    // 注意：这批**普通 getter** 不可观察，UI 侧不能拿它们当 LaunchedEffect 的键——
+    // 连续两批删除（如都是 1 张本地图）时键值完全相同（true / 1 / "已删除1张图片"），
+    // 没有 State 变更 → effect 不重启 → 第二批「撤回」条永不弹出（缺陷③）。
+    // UI 一律订阅下面的 [pendingDeleteSnapshot]（可观察、按批次序号变化）。
     val canUndoPhotoDelete: Boolean get() = deleteOps.canUndoPhotoDelete
     val pendingDeletePhotoCount: Int get() = deleteOps.pendingDeleteCount
     /** 待删批次操作链标识（toast 同操作链抑制用），弹撤回条时传给 showAction。 */
     val pendingDeleteOpToken: String? get() = deleteOps.pendingDeleteOpToken
     /** 待删批次文案（撤回提示条用，区分"云图"/"照片"）。 */
     val pendingDeleteMessage: String get() = deleteOps.pendingDeleteMessage
+
+    /**
+     * 待撤销批次的**可观察**快照（null = 无待撤销批次）。
+     * 每批 schedule 推一个新快照（含批次序号 / token / 数量 / 文案），撤销与提交时置空。
+     * MainActivity 按 `batchId` 驱动「撤回」条，保证不同批次各弹一次。
+     */
+    val pendingDeleteSnapshot: StateFlow<com.example.yumoflatimagemanager.feature.mediaops.manager.PendingDeleteSnapshot?>
+        get() = deleteOps.pendingDeleteSnapshot
     fun undoDeletePhotos(): Boolean = deleteOps.undoDelete()
     fun deleteSelectedImages() = deleteOps.deleteSelectedImages()
 

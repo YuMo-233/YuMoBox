@@ -650,4 +650,175 @@ class MenuDragLogicTest {
         )
         assertThat(deltas).isEmpty()
     }
+
+    // ── 动画中途帧：用户看到的是**过程**，不只是两端 ──
+    //
+    // YieldTransition 让整批格共用一个进度 t，逐帧位置 = 起点 + t·(目标−起点)。
+    // 代码注释主张「两端各自不相交 ⇒ 任意帧不相交」——但**凸组合并不自动保持不相交**
+    // （两格互换位置时，t=0.5 会精确重合）。这条主张必须被实测钉住，否则拖拽途中照样叠。
+    // 下面把真实计算复刻成逐帧采样，穷举「外层↔抽屉跨区」「宽度不等」「行数增减」三类场景。
+
+    /**
+     * 逐帧断言：所有**非被拖格**在 t ∈ (0,1) 的任意采样点上都两两不相交。
+     * 这是用户真正看到的过程，比只验两端更严格。
+     */
+    private fun assertDisjointThroughoutAnimation(
+        rects: Map<String, DragRect>,
+        deltas: Map<String, Pair<Float, Float>>,
+    ) {
+        val ids = deltas.keys.toList()
+        for (step in 1..19) {
+            val t = step / 20f
+            val at = ids.associateWith { id ->
+                val r = rects.getValue(id)
+                val d = deltas.getValue(id)
+                DragRect(
+                    r.left + d.first * t, r.top + d.second * t,
+                    r.right + d.first * t, r.bottom + d.second * t,
+                )
+            }
+            for (i in ids.indices) {
+                for (j in i + 1 until ids.size) {
+                    val a = at.getValue(ids[i])
+                    val b = at.getValue(ids[j])
+                    val overlapX = a.left < b.right && b.left < a.right
+                    val overlapY = a.top < b.bottom && b.top < a.bottom
+                    assertThat(overlapX && overlapY).isFalse()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `跨行挤出的场景_只剔除冲突格_其余格照常让位且全程不叠`() {
+        // 最凶的跨区场景：外层已满 4，把抽屉首项拖到外层最前 → 原外层末项 d 被 clamp 挤进抽屉，
+        // 它要从底行纵跨到抽屉行；同时抽屉里其它项横向顺移。
+        // 「两端不相交 ⇒ 任意帧不相交」在这里**不成立**（d 进入目标行时 f 还没让开，t≈0.4~0.6 重叠）。
+        // 处理不是整批放弃（那会把正常的同向让位一起吞掉），而是精确解轨迹重叠并摘掉跨行的 d。
+        val flat = listOf("a", "b", "c", "d", more, "e", "f", "g", "h")
+        val rects = row(listOf("a", "b", "c", "d", more), List(5) { 100f }, left = 0f, top = 0f) +
+            row(listOf("e", "f", "g", "h"), List(4) { 100f }, left = 0f, top = 120f)
+        val deltas = MenuDragLogic.yieldTranslations(
+            flat = flat, draggedId = "e", hoverIndex = 0, rowSpacing = 20f,
+            rects = rects, isVisible = { true },
+        )
+        // 跨行的 d 被摘掉（它若动，中途必撞 f）。
+        assertThat(deltas).doesNotContainKey("d")
+        // 其余横向让位必须还在 —— 这条防"整批放弃"式偷懒回退。
+        assertThat(deltas.keys).isNotEmpty()
+        assertPairwiseDisjoint(targetsOf(rects, deltas))
+        assertDisjointThroughoutAnimation(rects, deltas)
+    }
+
+    @Test
+    fun `轨迹重叠判定_直线互换必然相交_同向平移必然不交`() {
+        // 直接对内部判据做单元级钉死：它是"任意帧不叠"的唯一保证。
+        val a = DragRect(0f, 0f, 100f, 60f)
+        val b = DragRect(200f, 0f, 300f, 60f)
+        // 互换：a 右移 200、b 左移 200 → t=0.5 完全重合。
+        assertThat(MenuDragLogic.trajectoriesOverlap(a, 200f to 0f, b, -200f to 0f)).isTrue()
+        // 同向等速平移：相对位置恒定，永不改变相交性（当前不交 → 永不交）。
+        assertThat(MenuDragLogic.trajectoriesOverlap(a, 50f to 0f, b, 50f to 0f)).isFalse()
+        // 纵向错开：a 向下跨行、b 不动 → 交叠区间存在。
+        val c = DragRect(0f, 120f, 100f, 180f)
+        assertThat(MenuDragLogic.trajectoriesOverlap(a, 0f to 120f, c, 0f to 0f)).isTrue()
+        // 贴着擦过（间距恰为 0 边界）：开区间下不算相交。
+        val d = DragRect(100f, 0f, 200f, 60f)
+        assertThat(MenuDragLogic.trajectoriesOverlap(a, 0f to 0f, d, 0f to 0f)).isFalse()
+        // 终点贴边（最真实的一种）：b 从右边滑到 a 右侧紧邻的槽位，纵坐标完全相同。
+        // 运动过程中 x 两轴一直分开，只在 t=1 **恰好**贴住（left == a.right）。
+        // 若判据把「端点贴住」算相交，紧邻让位就会被误判成相撞 → 整格白白不动。
+        val graze = DragRect(200f, 0f, 300f, 60f)
+        assertThat(MenuDragLogic.trajectoriesOverlap(a, 0f to 0f, graze, -100f to 0f)).isFalse()
+    }
+
+    @Test
+    fun `冲突消解_优先摘跨行格_而不是位移更大的横移格`() {
+        // 定点钉住「摘谁」：A 只是轻微纵向跨行（100px），B 是大幅横移（200px）。
+        // 相撞主因是跨行 —— 摘 A；若按「位移大者」摘 B，则 A 会一路撞着过去。
+        val rects = mapOf(
+            "A" to DragRect(0f, 0f, 100f, 60f),
+            "B" to DragRect(0f, 60f, 100f, 120f),
+        )
+        val deltas = mutableMapOf<String, Pair<Float, Float>>(
+            "A" to (0f to 100f),
+            "B" to (200f to 0f),
+        )
+        val out = MenuDragLogic.resolveTrajectoryConflicts(rects, deltas, draggedId = "__none__", isVisible = { true })
+        // 只摘 A：B 的横移必须保留（若先摘 B，A 随后也会撞上静止的 B 而被摘，最终两个都没了）。
+        assertThat(out.keys).containsExactly("B")
+    }
+
+    @Test
+    fun `冲突消解_摘掉一格后必须重判_两处独立冲突都要处理`() {
+        // 两处互不相干的冲突各需摘一格。只做一轮消解会留下第二处，动画照样重叠。
+        val rects = mapOf(
+            "A1" to DragRect(0f, 0f, 100f, 60f),
+            "B1" to DragRect(0f, 200f, 100f, 260f),
+            "A2" to DragRect(0f, 500f, 100f, 560f),
+            "B2" to DragRect(0f, 700f, 100f, 760f),
+        )
+        val deltas = mutableMapOf<String, Pair<Float, Float>>(
+            "A1" to (0f to 300f),
+            "A2" to (0f to 300f),
+        )
+        val out = MenuDragLogic.resolveTrajectoryConflicts(rects, deltas, draggedId = "__none__", isVisible = { true })
+        assertThat(out).isEmpty() // 两个跨行格都被摘掉
+        // 复核：结果里任意两格的轨迹都不再相交。
+        val ids = rects.keys.toList()
+        for (i in ids.indices) for (j in i + 1 until ids.size) {
+            assertThat(
+                MenuDragLogic.trajectoriesOverlap(
+                    rects.getValue(ids[i]), out[ids[i]] ?: (0f to 0f),
+                    rects.getValue(ids[j]), out[ids[j]] ?: (0f to 0f),
+                )
+            ).isFalse()
+        }
+    }
+
+    @Test
+    fun `同区内跨区但不跨行时_仍然预演且全程不叠`() {
+        // 对照组：底行内互换不产生纵向位移，绝不能被上面的「跨行放弃」误伤。
+        val flat = listOf("a", "b", "c", more, "e")
+        val rects = row(listOf("a", "b", "c", more), List(4) { 100f }, left = 0f, top = 0f) +
+            row(listOf("e"), listOf(100f), left = 0f, top = 120f)
+        val deltas = MenuDragLogic.yieldTranslations(
+            flat = flat, draggedId = "a", hoverIndex = 2, rowSpacing = 20f,
+            rects = rects, isVisible = { true },
+        )
+        assertThat(deltas).isNotEmpty()
+        assertPairwiseDisjoint(targetsOf(rects, deltas))
+        assertDisjointThroughoutAnimation(rects, deltas)
+    }
+
+    @Test
+    fun `动画中途_宽度不等的抽屉行也不重叠`() {
+        // 各格宽度差异大（real 布局里按钮文案长短不同），SpaceEvenly 重排后每格位移量不同；
+        // 中心互换的旧实现会首尾相交，这里逐帧钉死。
+        val flat = listOf("a", more, "w", "x", "y", "z")
+        val rects = row(listOf("a"), listOf(80f), left = 0f, top = 0f) +
+            row(listOf("w", "x", "y", "z"), listOf(40f, 120f, 60f, 100f), left = 0f, top = 120f, gap = 10f)
+        val deltas = MenuDragLogic.yieldTranslations(
+            flat = flat, draggedId = "w", hoverIndex = 3, rowSpacing = 20f,
+            rects = rects, isVisible = { true },
+        )
+        assertPairwiseDisjoint(targetsOf(rects, deltas))
+        assertDisjointThroughoutAnimation(rects, deltas)
+        assertUniqueSlots(targetsOf(rects, deltas))
+    }
+
+    @Test
+    fun `动画中途_抽屉行数变化也不重叠`() {
+        // 从抽屉抽出最后一项放回底行 → 抽屉少一行。行中心整体下移、跨行的格还要横移。
+        val flat = listOf("a", more, "d", "e", "f", "g", "h")
+        val rects = row(listOf("a"), listOf(100f), left = 0f, top = 0f) +
+            row(listOf("d", "e", "f", "g"), List(4) { 100f }, left = 0f, top = 120f) +
+            row(listOf("h"), listOf(100f), left = 0f, top = 240f)
+        val deltas = MenuDragLogic.yieldTranslations(
+            flat = flat, draggedId = "h", hoverIndex = 0, rowSpacing = 20f,
+            rects = rects, isVisible = { true },
+        )
+        assertPairwiseDisjoint(targetsOf(rects, deltas))
+        assertDisjointThroughoutAnimation(rects, deltas)
+    }
 }

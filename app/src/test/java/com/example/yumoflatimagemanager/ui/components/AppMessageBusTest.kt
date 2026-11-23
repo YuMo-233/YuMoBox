@@ -182,4 +182,127 @@ class AppMessageBusTest {
         AppMessageBus.showAction("已删除 4 张", "撤回", opToken = "del:1") {}
         assertThat(AppMessageBus.notice.value).isNotNull()
     }
+
+    // ===== 缺陷③：跨批次不串味（点掉 A 的撤回条不得影响 B）=====
+
+    @Test
+    fun `点掉A的撤回条 A的完成提示被抑制 但B的撤回条照常弹`() {
+        AppMessageBus.clock = { now }
+        // 删 a → 撤回条 a（del-photos:aaa）；用户点整条按掉
+        AppMessageBus.showAction("已删除1张图片", "撤回", opToken = "del-photos:aaa") {}
+        AppMessageBus.dismiss(AppMessageBus.DismissReason.USER_CLICK)
+
+        // a 的完成提示（同 token）必须被抑制
+        AppMessageBus.show("已删除1张图片", opToken = "del-photos:aaa", kind = AppMessageBus.NoticeKind.INFO)
+        assertThat(AppMessageBus.notice.value).isNull()
+
+        // 删 b → 撤回条 b（不同批次 token）必须照常弹出，用户能点到撤回
+        AppMessageBus.showAction("已删除1张图片", "撤回", opToken = "del-photos:bbb") {}
+        val b = AppMessageBus.notice.value
+        assertThat(b).isNotNull()
+        assertThat(b!!.opToken).isEqualTo("del-photos:bbb")
+        assertThat(b.actionLabel).isEqualTo("撤回")
+
+        // b 的完成提示不被 a 的抑制波及（抑制只按精确 token 命中）：
+        // 必须真的替换掉 b 的撤回条，而不是被静默丢弃or留在交互条上。
+        AppMessageBus.show("已删除1张图片", opToken = "del-photos:bbb", kind = AppMessageBus.NoticeKind.INFO)
+        val afterB = AppMessageBus.notice.value
+        assertThat(afterB).isNotNull()
+        assertThat(afterB!!.kind).isEqualTo(AppMessageBus.NoticeKind.INFO)
+        assertThat(afterB.actionLabel).isNull()
+    }
+
+    @Test
+    fun `点掉B后 B的完成提示被抑制 但A不受影响`() {
+        AppMessageBus.clock = { now }
+        AppMessageBus.showAction("已删除1张图片", "撤回", opToken = "del-photos:bbb") {}
+        AppMessageBus.dismiss(AppMessageBus.DismissReason.USER_CLICK)
+
+        // B 的完成提示被抑制
+        AppMessageBus.show("已删除1张图片", opToken = "del-photos:bbb", kind = AppMessageBus.NoticeKind.INFO)
+        assertThat(AppMessageBus.notice.value).isNull()
+
+        // B 的抑制不影响 A 批次的完成提示
+        AppMessageBus.show("已删除1张图片", opToken = "del-photos:aaa", kind = AppMessageBus.NoticeKind.INFO)
+        assertThat(AppMessageBus.notice.value).isNotNull()
+    }
+
+    @Test
+    fun `旧批完成提示不顶掉新批撤回条_yieldToInteractive`() {
+        AppMessageBus.clock = { now }
+        // 新一批（b）的撤回条正挂在屏幕上，动作绑定到 b 的撤回
+        var bUndoHits = 0
+        AppMessageBus.showAction("已删除1张图片", "撤回", opToken = "del-photos:bbb") { bUndoHits++ }
+
+        // 旧一批（a）被立即提交之后的完成提示到达：不得覆盖/清掉 b 的撤回条
+        AppMessageBus.show(
+            "已删除1张图片",
+            opToken = "del-photos:aaa",
+            kind = AppMessageBus.NoticeKind.INFO,
+            yieldToInteractive = true
+        )
+        val n = AppMessageBus.notice.value
+        assertThat(n).isNotNull()
+        assertThat(n!!.opToken).isEqualTo("del-photos:bbb")
+        // 被避让后 b 的动作必须仍然有效（show 提前返回，没执行 pendingAction=null）
+        AppMessageBus.invokeAction()
+        assertThat(bUndoHits).isEqualTo(1)
+    }
+
+    @Test
+    fun `被抑制的完成提示到达时 不能替换掉其他批次正在显示的撤回条`() {
+        AppMessageBus.clock = { now }
+        // 用户点掉 b 的撤回条 → b 的完成提示进入抑制
+        AppMessageBus.showAction("已删除1张图片", "撤回", opToken = "del-photos:bbb") {}
+        AppMessageBus.dismiss(AppMessageBus.DismissReason.USER_CLICK)
+
+        // 用户又删了 c：c 的撤回条挂在屏幕上
+        var cUndoHits = 0
+        AppMessageBus.showAction("已删除1张图片", "撤回", opToken = "del-photos:ccc") { cUndoHits++ }
+
+        // b 的完成提示（被抑制）到达：必须静默，且不得清掉/替换 c 的撤回条
+        AppMessageBus.show("已删除1张图片", opToken = "del-photos:bbb", kind = AppMessageBus.NoticeKind.INFO)
+        assertThat(AppMessageBus.notice.value!!.opToken).isEqualTo("del-photos:ccc")
+        AppMessageBus.invokeAction()
+        assertThat(cUndoHits).isEqualTo(1)
+    }
+
+    @Test
+    fun `yieldToInteractive不吞跨族或同批次提示`() {
+        AppMessageBus.clock = { now }
+        // 屏幕上是删标签的撤回条（不同族）
+        AppMessageBus.showAction("已删除 标签X", "撤回", opToken = "del-tag:7") {}
+        AppMessageBus.show(
+            "已删除1张图片",
+            opToken = "del-photos:aaa",
+            kind = AppMessageBus.NoticeKind.INFO,
+            yieldToInteractive = true
+        )
+        assertThat(AppMessageBus.notice.value!!.text).isEqualTo("已删除1张图片")
+
+        // 同批次 token 的完成提示也不避让（历史路径：无 yield 标记时才走抑制判断）
+        AppMessageBus.showAction("已删除1张图片", "撤回", opToken = "del-photos:aaa") {}
+        AppMessageBus.show(
+            "已删除1张图片",
+            opToken = "del-photos:aaa",
+            kind = AppMessageBus.NoticeKind.INFO,
+            yieldToInteractive = true
+        )
+        assertThat(AppMessageBus.notice.value!!.kind).isEqualTo(AppMessageBus.NoticeKind.INFO)
+    }
+
+    @Test
+    fun `yieldToInteractive只避让交互型不避让纯文字`() {
+        AppMessageBus.clock = { now }
+        // 屏幕上是另一批次的完成提示（INFO，无动作）
+        AppMessageBus.show("已删除1张图片", opToken = "del-photos:aaa", kind = AppMessageBus.NoticeKind.INFO)
+        // 新一条 INFO 不该因"同族不同 token"被吞——只有带动作的交互提示才受保护
+        AppMessageBus.show(
+            "已删除2张图片",
+            opToken = "del-photos:bbb",
+            kind = AppMessageBus.NoticeKind.INFO,
+            yieldToInteractive = true
+        )
+        assertThat(AppMessageBus.notice.value!!.text).isEqualTo("已删除2张图片")
+    }
 }

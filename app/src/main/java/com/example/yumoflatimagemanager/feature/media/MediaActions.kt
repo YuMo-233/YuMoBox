@@ -43,6 +43,10 @@ interface MediaActions {
      * [firstIndex]。[topAlbumId] 为空（顶部是标题项或旧调用）时行为与旧实现一致。
      */
     fun saveGridScroll(firstIndex: Int, firstOffset: Int, topAlbumId: String? = null)
+    /**
+     * 恢复用滚动位：**会话内存优先**（本会话记下的位置，含被磁盘守卫拒绝的顶部 (0,0)），
+     * 无记忆（冷启动/进程重建）才回落到磁盘保存值。见 `AlbumsGridScrollMemory`。
+     */
     fun loadGridScroll(): com.example.yumoflatimagemanager.data.ScrollPosition
     fun clearSavedScrollPosition()
     fun clearScrollPositionOnAppRestart()

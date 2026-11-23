@@ -3,6 +3,8 @@ package com.example.yumoflatimagemanager.feature.media.manager
 import android.content.Context
 import android.os.Build
 import com.example.yumoflatimagemanager.data.Album
+import com.example.yumoflatimagemanager.data.AlbumsGridScrollMemory
+import com.example.yumoflatimagemanager.data.AlbumsGridScrollPolicy
 import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.ImageItem
@@ -206,30 +208,40 @@ class MediaActionsImpl(
     }
 
     override fun saveGridScroll(firstIndex: Int, firstOffset: Int, topAlbumId: String?) {
+        val next = ScrollPosition(firstIndex, firstOffset, topAlbumId)
         val albumConfig = ConfigManager.readAlbumConfig()
-        val previous = albumConfig.gridScrollPositions["default"]
-        // **无变化不写盘**：首帧会以 (0,0) 触发一次；若无条件写，会在无配置启动时造出
-        // "默认＋新 mtime" 的 album.json，首轮同步判「本地较新」→ 用空默认覆盖云端配置
-        // （真机实测缺陷，见 ConfigMigrationContent 说明）。
-        // 注意：相册 id 也算进「有无变化」——否则列表位置没动、只是顶部相册换了锚点时会被误判无变化而漏写。
-        if (previous != null && previous.index == firstIndex && previous.offset == firstOffset &&
-            previous.albumId == topAlbumId
-        ) return
-        if (firstIndex == 0 && firstOffset == 0) return
-        albumConfig.gridScrollPositions["default"] = ScrollPosition(firstIndex, firstOffset, topAlbumId)
-        ConfigManager.writeAlbumConfig(albumConfig)
+        // 处置规则全部收敛在 AlbumsGridScrollPolicy（纯 JVM 可测），这里只做「读配置 → 交判定 → 需要时写盘」：
+        //  - 会话内存**无条件**记实时位置（含 (0,0)、不经磁盘守卫）。缺陷 ① 的修复主体：
+        //    从底部快速滚回顶部后立刻进相册，离屏那一刻位置是 (0,0)，磁盘守卫会拒绝落盘；
+        //    没有内存记忆时，退回主页按磁盘旧底部值恢复 → 回弹。见 AlbumsGridScrollMemory。
+        //  - 磁盘写受两道守卫约束（无变化不写 / (0,0) 不写）。这两道是防止「默认值＋新 mtime」
+        //    覆盖云端配置的红线（真机实测缺陷，见 ConfigMigrationContent 说明），语义不变。
+        AlbumsGridScrollPolicy.applySave(
+            memory = AlbumsGridScrollMemory.shared,
+            previous = albumConfig.gridScrollPositions["default"],
+            next = next,
+        ) { toWrite ->
+            albumConfig.gridScrollPositions["default"] = toWrite
+            ConfigManager.writeAlbumConfig(albumConfig)
+        }
     }
 
     override fun loadGridScroll(): ScrollPosition {
         val albumConfig = ConfigManager.readAlbumConfig()
-        return albumConfig.gridScrollPositions["default"] ?: ScrollPosition()
+        // 会话内存优先（能记住磁盘守卫拒绝落盘的顶部 (0,0)）；无记忆（冷启动/进程重建）才用磁盘。
+        return AlbumsGridScrollPolicy.resolveRestore(
+            memory = AlbumsGridScrollMemory.shared,
+            disk = albumConfig.gridScrollPositions["default"] ?: ScrollPosition(),
+        )
     }
 
     override fun clearSavedScrollPosition() {
         val albumConfig = ConfigManager.readAlbumConfig()
-        // **本来就无需清理时绝不写盘**：冷启动每次都会调用它，若无条件写，会在无配置启动时
-        // 造出"默认＋新 mtime"的 album.json 并覆盖云端配置（真机实测缺陷）。
-        if (albumConfig.gridScrollPositions.remove("default") == null) return
+        // 冷启动清盘：先作废会话记忆（否则上一会话的位置会让冷启动"接着旧位置"），
+        // 再按「本来无记录就绝不写盘」的守卫决定是否落盘——无配置启动写盘会造出
+        // "默认＋新 mtime" 的 album.json 并覆盖云端配置（真机实测缺陷）。
+        val hadEntry = albumConfig.gridScrollPositions.remove("default") != null
+        if (!AlbumsGridScrollPolicy.prepareClear(AlbumsGridScrollMemory.shared, hadEntry)) return
         ConfigManager.writeAlbumConfig(albumConfig)
     }
 

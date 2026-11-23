@@ -51,6 +51,9 @@ class DeleteOperationsCloudUndoTest {
 
     @After
     fun tearDown() {
+        // 提交协程可能在用例结束后的收尾排空阶段才把「已删除」提示推上全局总线，
+        // 清一下避免污染其他测试类（dismiss 默认 PROGRAMMATIC，不登记抑制）。
+        com.example.yumoflatimagemanager.ui.components.AppMessageBus.dismiss()
         Dispatchers.resetMain()
     }
 
@@ -356,6 +359,39 @@ class DeleteOperationsCloudUndoTest {
             awaitWhilePumpingUntil(timeoutMs = 5_000L) { order.contains("delete") },
         )
         assertEquals("归档与删文件应各发生一次", listOf("archive", "delete"), order.toList())
+    }
+
+    // ===== 缺陷③：可观察快照按批次驱动撤回条（跨批次不串味）=====
+
+    @Test
+    fun `连续两批删除产生两个不同token的快照`() = runTest(dispatcher) {
+        val selection = SelectionManagerImpl()
+        val ops = newOps(selection, this, onCloudDelete = {})
+
+        selection.selectedImages = listOf(cloud("a", "R1"))
+        ops.confirmDeleteSelectedImages()
+        runCurrent()
+        val first = ops.pendingDeleteSnapshot.value
+        assertTrue("第一批删除后必须给出快照（UI 据此弹撤回条）", first != null)
+        assertEquals(1, first!!.count)
+
+        // 窗口内再删第二批：快照必须换 token（UI 的 effect 键变化 → 第二批撤回条才会弹）
+        selection.selectedImages = listOf(cloud("b", "R2"))
+        ops.confirmDeleteSelectedImages()
+        runCurrent()
+        val second = ops.pendingDeleteSnapshot.value
+        assertTrue("第二批删除后必须给出新快照", second != null)
+        assertTrue(
+            "两批删除的 token 必须不同，否则 UI 无法区分、第二批撤回条被吞（缺陷③）",
+            first.opToken != second!!.opToken
+        )
+        assertEquals(1, second.count)
+
+        // 收尾：撤掉第二批，避免它的到期提交在别的用例里往全局总线推提示；
+        // 第一批已被 SUPERSEDED 立即提交（云端删除回调为空实现，无副作用）。
+        assertTrue(ops.undoDelete())
+        com.example.yumoflatimagemanager.ui.components.AppMessageBus.dismiss()
+        com.example.yumoflatimagemanager.ui.components.AppMessageBus.clearSuppressionsForTest()
     }
 
     // ===== 文案口径：撤回提示条与完成提示用同一函数，避免同一批删除两种说法 =====

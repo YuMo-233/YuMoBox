@@ -252,7 +252,112 @@ object MenuDragLogic {
             }
         }
 
+        // ── 动画中途的相交消解 ──
+        //
+        // 「两端不相交 ⇒ 任意帧不相交」**不成立**：两格互换位置时，t=0.5 恰好重合。本面板最典型
+        // 的触发场景：外层满 4 时把抽屉项拖到最前，原外层末项被 clampSentinel 挤进抽屉——它要
+        // 纵向跨过整个行距，而目标行里的格同时横移；跨行格进入目标行时对方还没让开，
+        // t≈0.4~0.6 两格叠在一起（MenuDragLogicTest『跨行挤出的场景_只剔除冲突格』复现）。
+        //
+        // 处理：**逐对精确解出两格轨迹的交叠时间区间**（矩形沿直线平移，两轴的「重叠」条件都是
+        // t 的线性不等式，求交即可，无需采样）。命中冲突就把该对里更"像跨行"的那一格从让位表里
+        // 摘掉（有纵向位移者优先，其次位移更大者），其余格照常让位，然后重判——摘掉的格静止后
+        // 成了固定障碍，会参与下一轮判定。
+        //
+        // 为什么不是整批放弃：整批放弃会把「抽屉少一行、下面各行整体上移」这类正常同向让位
+        // 一起吞掉，用户看到的仍是"没有动画"。逐对剔除只牺牲真正会相撞的那一格。
+        //
+        // 被拖项不参与判定：它抬层浮在最上面，与谁重叠都是正常的"拿着卡片划过"。
+        return resolveTrajectoryConflicts(rects, deltas, draggedId, isVisible)
+    }
+
+    /**
+     * 反复摘掉「动画中途会相撞」的格，直到没有冲突为止（每轮只摘一个，摘完重判）。
+     *
+     * 为什么必须重判：被摘掉的格**从运动变为静止**，等于在它的原位新增了一个障碍物；
+     * 原本擦身而过的另一格可能因此撞上它。只做一轮会漏掉这类连锁冲突。
+     * 摘掉的格从让位表消失 → 渲染层读到默认位移 0 → 停在原位（正确表现：它这一批不动）。
+     */
+    internal fun resolveTrajectoryConflicts(
+        rects: Map<String, DragRect>,
+        deltas: MutableMap<String, Pair<Float, Float>>,
+        draggedId: String,
+        isVisible: (String) -> Boolean,
+    ): Map<String, Pair<Float, Float>> {
+        val participants = rects.keys.filter { it != draggedId && isVisible(it) }
+        var guard = 0
+        while (guard++ <= participants.size) {
+            var clashA: String? = null
+            var clashB: String? = null
+            search@ for (i in participants.indices) {
+                for (j in i + 1 until participants.size) {
+                    val ia = participants[i]
+                    val ib = participants[j]
+                    if (trajectoriesOverlap(
+                            rects.getValue(ia), deltas[ia] ?: ZERO_DELTA,
+                            rects.getValue(ib), deltas[ib] ?: ZERO_DELTA,
+                        )
+                    ) {
+                        clashA = ia
+                        clashB = ib
+                        break@search
+                    }
+                }
+            }
+            val a = clashA ?: break
+            val b = clashB ?: break
+            deltas.remove(pickSuppressed(deltas[a] ?: ZERO_DELTA, deltas[b] ?: ZERO_DELTA, a, b))
+        }
         return deltas
+    }
+
+    /** 零位移常量（"留在原位"的格也参与轨迹判定，它们是运动格的障碍物）。 */
+    private val ZERO_DELTA = 0f to 0f
+
+    /**
+     * 冲突对里该摘掉哪一格：**有纵向位移者优先**（跨行才是相撞主因），其次位移更大者。
+     * 位移为 0 的一方永远保留（它不动，没有可摘的让位）。
+     */
+    private fun pickSuppressed(
+        da: Pair<Float, Float>,
+        db: Pair<Float, Float>,
+        a: String,
+        b: String,
+    ): String {
+        val va = kotlin.math.abs(da.second)
+        val vb = kotlin.math.abs(db.second)
+        if (va > 0.5f && vb <= 0.5f) return a
+        if (vb > 0.5f && va <= 0.5f) return b
+        val ma = da.first * da.first + da.second * da.second
+        val mb = db.first * db.first + db.second * db.second
+        return if (ma >= mb) a else b
+    }
+
+    /**
+     * 两格沿各自直线轨迹平移时，在 t∈(0,1) 内是否存在某一时刻相交。**精确解，不采样**。
+     *
+     * x 轴重叠 ⟺ `a.left+t·dax < b.right+t·dbx` 且 `b.left+t·dbx < a.right+t·dax`；y 轴同理。
+     * 四条都是 `t·c < d` 的形式 → 各自给出 t 的半轴区间，求交后若仍有正长度即有相交时刻。
+     * t 取开区间：端点 t=0 是当前真实布局（本就不相交），t=1 是目标布局（已验过不相交）。
+     */
+    internal fun trajectoriesOverlap(
+        a: DragRect,
+        da: Pair<Float, Float>,
+        b: DragRect,
+        db: Pair<Float, Float>,
+    ): Boolean {
+        var lo = 0f
+        var hi = 1f
+        fun apply(c: Float, d: Float): Boolean = when {
+            c > 1e-6f -> { hi = minOf(hi, d / c); hi > lo }
+            c < -1e-6f -> { lo = maxOf(lo, d / c); hi > lo }
+            else -> d > 0f
+        }
+        val feasible = apply(da.first - db.first, b.right - a.left) &&
+            apply(db.first - da.first, a.right - b.left) &&
+            apply(da.second - db.second, b.bottom - a.top) &&
+            apply(db.second - da.second, a.bottom - b.top)
+        return feasible && lo < hi - 1e-4f
     }
 
     /**
