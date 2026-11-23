@@ -226,4 +226,152 @@ class MenuDragLogicTest {
     fun `几乎重合不让位`() {
         assertThat(MenuDragLogic.yieldShift(fromCenterX = 100f, toCenterX = 100f)).isEqualTo(0)
     }
+
+    // ==================== 行带判定（底行落点） ====================
+
+    private val rowRect = DragRect(left = 0f, top = 500f, right = 400f, bottom = 560f)
+
+    @Test
+    fun `行带内_中心线上下各半高都算`() {
+        assertThat(MenuDragLogic.isInRowBand(pointerY = 530f, rowRect = rowRect)).isTrue()
+        assertThat(MenuDragLogic.isInRowBand(pointerY = 500f, rowRect = rowRect)).isTrue()
+        assertThat(MenuDragLogic.isInRowBand(pointerY = 560f, rowRect = rowRect)).isTrue()
+    }
+
+    @Test
+    fun `行带外_超出行高一像素即不算`() {
+        assertThat(MenuDragLogic.isInRowBand(pointerY = 499f, rowRect = rowRect)).isFalse()
+        assertThat(MenuDragLogic.isInRowBand(pointerY = 561f, rowRect = rowRect)).isFalse()
+    }
+
+    @Test
+    fun `行带容差_只补行间空隙`() {
+        // 行距一半 = 4px：529..561+4=564 内的外沿仍算底行
+        assertThat(MenuDragLogic.isInRowBand(pointerY = 498f, rowRect = rowRect, extraTolerance = 4f))
+            .isTrue()
+        assertThat(MenuDragLogic.isInRowBand(pointerY = 495f, rowRect = rowRect, extraTolerance = 4f))
+            .isFalse()
+    }
+
+    // ==================== 落点滞回（必修 M1） ====================
+
+    @Test
+    fun `滞回_首次候选无条件接受`() {
+        val h = MenuDragLogic.DragHoverHysteresis()
+        // 起手要立刻有预演，不能因为「还没动够」而没有落点
+        assertThat(h.accept(raw = 3, pointerX = 100f, pointerY = 100f, activationDistance = 40f))
+            .isEqualTo(3)
+    }
+
+    @Test
+    fun `滞回_抖动幅度小于死区时落点不翻面`() {
+        val h = MenuDragLogic.DragHoverHysteresis()
+        h.accept(raw = 3, pointerX = 100f, pointerY = 100f, activationDistance = 40f)
+        // 指针在 ±2px 内来回抖 6 次，原始命中一直在 3 和 4 之间翻面
+        val raws = listOf(4, 3, 4, 3, 4, 3)
+        val jitters = listOf(2f, -2f, 1f, -1f, 2f, -2f)
+        val accepted = raws.zip(jitters).map { (raw, j) ->
+            h.accept(raw = raw, pointerX = 100f + j, pointerY = 100f, activationDistance = 40f)
+        }
+        // 全部保持首次的 3：屏幕上不该有任何东西移动
+        assertThat(accepted).containsExactly(3, 3, 3, 3, 3, 3).inOrder()
+    }
+
+    @Test
+    fun `滞回_真正移动超过死区才接受新落点`() {
+        val h = MenuDragLogic.DragHoverHysteresis()
+        h.accept(raw = 3, pointerX = 100f, pointerY = 100f, activationDistance = 40f)
+        // 移动 41px > 死区 40px → 接受
+        assertThat(h.accept(raw = 4, pointerX = 141f, pointerY = 100f, activationDistance = 40f))
+            .isEqualTo(4)
+        // 之后基准点随之更新，回退 5px 不足以再翻回去
+        assertThat(h.accept(raw = 3, pointerX = 136f, pointerY = 100f, activationDistance = 40f))
+            .isEqualTo(4)
+    }
+
+    @Test
+    fun `滞回_同一落点重复上报永远不触发变更`() {
+        val h = MenuDragLogic.DragHoverHysteresis()
+        h.accept(raw = 2, pointerX = 50f, pointerY = 50f, activationDistance = 40f)
+        // 落点没变，即使指针跑了很远（例如换了一种算法得出同一结果）也保持不动
+        repeat(5) {
+            assertThat(h.accept(raw = 2, pointerX = 500f, pointerY = 500f, activationDistance = 40f))
+                .isEqualTo(2)
+        }
+    }
+
+    @Test
+    fun `滞回_无候选后重新出现候选按首次处理`() {
+        val h = MenuDragLogic.DragHoverHysteresis()
+        h.accept(raw = 1, pointerX = 10f, pointerY = 10f, activationDistance = 40f)
+        // 指针离开面板 → 无候选
+        assertThat(h.accept(raw = MenuDragLogic.NO_TARGET, pointerX = 900f, pointerY = 900f, activationDistance = 40f))
+            .isEqualTo(MenuDragLogic.NO_TARGET)
+        // 重新进入：虽然离上次接受点很远，也应立即接受（否则会出现「拖回来半天没反应」）
+        assertThat(h.accept(raw = 5, pointerX = 20f, pointerY = 20f, activationDistance = 40f))
+            .isEqualTo(5)
+    }
+
+    @Test
+    fun `滞回_reset后回到未起手状态`() {
+        val h = MenuDragLogic.DragHoverHysteresis()
+        h.accept(raw = 7, pointerX = 30f, pointerY = 30f, activationDistance = 40f)
+        h.reset()
+        assertThat(h.index).isEqualTo(MenuDragLogic.NO_TARGET)
+        assertThat(h.accept(raw = 1, pointerX = 31f, pointerY = 30f, activationDistance = 40f))
+            .isEqualTo(1)
+    }
+
+    @Test
+    fun `滞回_位移恰好等于死区时接受_差一点则不动`() {
+        // 边界语义钉死：判定是**严格小于**才保持（`dx²+dy² < threshold²`），
+        // 所以「恰好等于死区」落在**会翻面**的那一侧。把 `<` 改成 `<=` 就会让恰好等于不翻面，
+        // 这条断言必须抓住它——否则边界被悄悄改了单测也不响。
+        val eq = MenuDragLogic.DragHoverHysteresis()
+        eq.accept(raw = 3, pointerX = 100f, pointerY = 100f, activationDistance = 40f)
+        assertThat(eq.accept(raw = 4, pointerX = 140f, pointerY = 100f, activationDistance = 40f))
+            .isEqualTo(4)
+
+        // 差一点点（39.9px < 40px）必须保持不动
+        val below = MenuDragLogic.DragHoverHysteresis()
+        below.accept(raw = 3, pointerX = 100f, pointerY = 100f, activationDistance = 40f)
+        assertThat(below.accept(raw = 4, pointerX = 139.9f, pointerY = 100f, activationDistance = 40f))
+            .isEqualTo(3)
+
+        // 斜向同理：3-4-5 直角三角形，(24,32) 位移模长恰为 40，同样落在「接受」侧
+        val diag = MenuDragLogic.DragHoverHysteresis()
+        diag.accept(raw = 3, pointerX = 100f, pointerY = 100f, activationDistance = 40f)
+        assertThat(diag.accept(raw = 4, pointerX = 124f, pointerY = 132f, activationDistance = 40f))
+            .isEqualTo(4)
+    }
+
+    @Test
+    fun `滞回_落点变更后基准点随之前移`() {
+        val h = MenuDragLogic.DragHoverHysteresis()
+        h.accept(raw = 3, pointerX = 100f, pointerY = 100f, activationDistance = 40f)
+        // 100 → 141：位移 41px 超过死区，接受 4；此时基准点必须前移到 141。
+        assertThat(h.accept(raw = 4, pointerX = 141f, pointerY = 100f, activationDistance = 40f))
+            .isEqualTo(4)
+        // 再回到 raw=3 且 x=145：距**新**基准只有 4px（不足死区）→ 保持 4，不翻回 3。
+        // 若接受新落点时忘了前移基准（仍停在 100），距基准 45px > 40px 就会误翻回 3。
+        assertThat(h.accept(raw = 3, pointerX = 145f, pointerY = 100f, activationDistance = 40f))
+            .isEqualTo(4)
+    }
+
+    @Test
+    fun `滞回_零死区任何位移立即接受_负死区按零处理`() {
+        // 零死区 = 死区判定失效，位移再小也要接受，否则相邻两格永远切不过去。
+        val zero = MenuDragLogic.DragHoverHysteresis()
+        zero.accept(raw = 1, pointerX = 10f, pointerY = 10f, activationDistance = 0f)
+        assertThat(zero.accept(raw = 2, pointerX = 11f, pointerY = 10f, activationDistance = 0f))
+            .isEqualTo(2)
+
+        // 负数必须按零处理（`if (activationDistance > 0f) ... else 0f` 那条分支）。
+        // 若三元退化成直接用 activationDistance，负值平方后变成正的真死区（100），
+        // 1px 的小位移就会被挡住——所以这条用例专门喂负值，否则该分支无人覆盖。
+        val negative = MenuDragLogic.DragHoverHysteresis()
+        negative.accept(raw = 1, pointerX = 10f, pointerY = 10f, activationDistance = -10f)
+        assertThat(negative.accept(raw = 2, pointerX = 11f, pointerY = 10f, activationDistance = -10f))
+            .isEqualTo(2)
+    }
 }

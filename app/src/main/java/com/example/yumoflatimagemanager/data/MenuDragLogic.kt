@@ -173,4 +173,79 @@ object MenuDragLogic {
             else -> 0
         }
     }
+
+    /**
+     * 指针是否落在以 [rowRect] 为基准的「行带」内（纵向中心距 ≤ 半行高 + [extraTolerance]）。
+     *
+     * 用途：底行（含焊死的「更多」）没有可拖落点格时（外层空），仍要能把抽屉项拖回底行；
+     * 判据就是「指针纵向在这条行带里」，不必依赖任何可拖格命中。
+     */
+    fun isInRowBand(pointerY: Float, rowRect: DragRect, extraTolerance: Float = 0f): Boolean {
+        val half = rowRect.height / 2f + extraTolerance
+        return pointerY >= rowRect.centerY - half && pointerY <= rowRect.centerY + half
+    }
+
+    /** 落点「无候选」的哨兵值，与渲染层 `Int.MIN_VALUE` 约定一致。 */
+    const val NO_TARGET = Int.MIN_VALUE
+
+    /**
+     * 拖拽落点的滞回（hysteresis）状态机。
+     *
+     * 为什么需要：落点是每帧按几何实时算出来的纯函数，指针停在两格中线、或底行行带上沿附近
+     * 微抖 1~2dp，原始命中就会在相邻值之间来回翻面；一批非被拖格跟着半格幅度反复预移，
+     * 用户看到的就是「除被拖项外其他元素在闪」。布局层已经不再逐帧重排，这条是剩下的视觉路径。
+     *
+     * 规则：落点**要变**时，指针必须离「上次接受变更的位置」超过 [activationDistance] 才生效；
+     * 抖动幅度远小于该距离，因此永不翻面。首次有候选时无条件接受（起手要立刻有预演）。
+     *
+     * 本类不依赖 Android，读写都在手势协程里，可在 JVM 单测里逐帧推进验证。
+     */
+    class DragHoverHysteresis {
+        /** 当前已接受的落点（扁平下标），[NO_TARGET] = 无。 */
+        var index: Int = NO_TARGET
+            private set
+
+        /** 上次接受变更时的指针坐标；仅当 [index] 有效时才有意义。 */
+        var acceptedX: Float = 0f
+            private set
+        var acceptedY: Float = 0f
+            private set
+
+        /** 新一次拖拽会话开始时清空记忆。 */
+        fun reset() {
+            index = NO_TARGET
+            acceptedX = 0f
+            acceptedY = 0f
+        }
+
+        /**
+         * 输入本帧的原始落点，返回**经过滞回过滤后**应当生效的落点。
+         *
+         * - [raw] == 当前值：不动，直接返回（没有视觉变化，无需任何距离判定）；
+         * - 首次出现候选（当前为 [NO_TARGET]）：立即接受，保证起手就有预演；
+         * - 其余情况：位移不足 [activationDistance] 则保持原值。
+         */
+        fun accept(
+            raw: Int,
+            pointerX: Float,
+            pointerY: Float,
+            activationDistance: Float,
+        ): Int {
+            if (raw == index) return index
+            if (index == NO_TARGET) {
+                index = raw
+                acceptedX = pointerX
+                acceptedY = pointerY
+                return index
+            }
+            val dx = pointerX - acceptedX
+            val dy = pointerY - acceptedY
+            val threshold = if (activationDistance > 0f) activationDistance else 0f
+            if (dx * dx + dy * dy < threshold * threshold) return index
+            index = raw
+            acceptedX = pointerX
+            acceptedY = pointerY
+            return index
+        }
+    }
 }

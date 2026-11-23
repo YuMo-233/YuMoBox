@@ -1490,6 +1490,51 @@ TARGETS = {
             ("        mutable.add(MAX_OUTER, MORE_SENTINEL)",
              "        mutable.add(MAX_OUTER - 1, MORE_SENTINEL)",
              "MORE 夹回时插错位一档 → 应被『MORE 超界_夹回第4位且顺移次序对』抓住"),
+            # reorderOnDrop：松手单次落位。溢出标记依赖「搬完再看 MORE 下标」，
+            # 改到搬之前看就永远 false（提示不弹，外层被挤进抽屉用户不知情）。
+            ("        val overflowed = mutable.indexOf(MORE_SENTINEL) > MAX_OUTER",
+             "        val overflowed = flat.indexOf(MORE_SENTINEL) > MAX_OUTER",
+             "溢出判定用搬移前的下标 → 永远 false，应被『抽屉拖回外层已满_溢出并顺移一项』抓住"),
+            # outerDropTarget：外层内部重排时「删自身左移」补偿。
+            ("            val to = if (insertSlot > from) insertSlot - 1 else insertSlot",
+             "            val to = insertSlot",
+             "外层内部重排不做删自身左移补偿 → 应被『outerDropTarget_外层内部重排』抓住"),
+            # outerDropTarget：外层已满时抽屉拖入占最后槽位，而非末尾追加（追加会被 clamp 挤回）。
+            ("        val to = if (moreIndex < MAX_OUTER) {",
+             "        val to = if (moreIndex <= MAX_OUTER) {",
+             "外层满时仍按追加处理 → 落位后被 clamp 挤回抽屉（白拖），应被『外层已满_抽屉拖入占最后槽位』抓住"),
+            # 外层内部重排的上界必须止于「更多」左侧（moreIndex-1）；
+# 放宽到 moreIndex 会让外层项落到分隔位右侧，等于掉进抽屉。
+            ("            val clamped = to.coerceIn(0, (moreIndex - 1).coerceAtLeast(0))",
+             "            val clamped = to.coerceIn(0, moreIndex)",
+             "外层内部重排上界放宽到分隔位 → 拖到行末的外层项会跳过 MORE 掉进抽屉，应被『越界插入位夹紧』抓住"),
+            # 抽屉拖入的上界是「当前外层格数」（moreIndex），放宽到 MAX_OUTER 会在外层未满时插到 MORE 右侧。
+            ("            insertSlot.coerceIn(0, moreIndex)",
+             "            insertSlot.coerceIn(0, MAX_OUTER)",
+             "抽屉拖入上界不用当前外层格数 → 外层未满时会插到 MORE 右侧(掉进抽屉)，应被『抽屉拖入越界插入位按外层格数夹紧』抓住"),
+            # visualSlot / occupantAtVisualSlot（必修 M2 让位预演口径）：分区判定与「只数可见项」。
+            # 分区判定反了（底行当抽屉）→ 底行项的视觉位次会从「更多」之后开始数，让位预演整体错位。
+            ("        val region = if (moreIndex >= 0 && idx > moreIndex) REGION_DRAWER else REGION_OUTER",
+             "        val region = if (moreIndex >= 0 && idx < moreIndex) REGION_DRAWER else REGION_OUTER",
+             "视觉槽位分区判定反了 → 应被『视觉槽位_外层项与抽屉项分区不同』抓住"),
+            # 位次从 0 起：改成从 1 起，整个抽屉段都会多挪一格，叠到右邻居身上（M2 复发）。
+            # 注意：把抽屉区起点从 moreIndex+1 改成 moreIndex 是**等价变异**（循环里 MORE 哨兵
+            # 本来就被 `cellId != MORE_SENTINEL` 跳过，多走一格不改变 ordinal），所以这里不用它。
+            ("        return region to ordinal",
+             "        return region to ordinal + 1",
+             "视觉位次从 1 起而非 0 → 整段抽屉项让位预演偏一格，应被『视觉槽位_外层项与抽屉项分区不同』抓住"),
+            # 隐藏项不占坑：把可见性过滤去掉，隐藏项会白占一个位次（让位预演整段偏一格）。
+            ("            if (cellId != MORE_SENTINEL && isVisible(cellId)) ordinal++",
+             "            if (cellId != MORE_SENTINEL) ordinal++",
+             "视觉位次把隐藏项也数进去 → 应被『视觉槽位_只数可见项_隐藏项不占坑』抓住"),
+            # 逆查询同样必须跳过隐藏项与「更多」，否则正反查不再互逆。
+            ("            if (cellId == MORE_SENTINEL || !isVisible(cellId)) continue",
+             "            if (cellId == MORE_SENTINEL) continue",
+             "逆查询不跳过隐藏项 → 正反查不再互逆，应被『视觉槽位占位者_正查反查互逆』抓住"),
+            # 逆查询的外层终点是「更多」所在位；放到表尾会让外层越界槽位命中抽屉项。
+            ("        val to = if (region == REGION_OUTER) {\n            if (moreIndex >= 0) moreIndex else flat.size\n        } else {\n            flat.size\n        }",
+             "        val to = flat.size",
+             "逆查询外层区间不截止于 MORE → 外层空槽会命中抽屉项，应被『视觉槽位占位者_正查反查互逆』抓住"),
         ],
         "auto": False,
     },
@@ -1519,6 +1564,29 @@ TARGETS = {
             ("        return basePxPerSecond * (sliceDurationMs / 1000f) * multiplier",
              "        return basePxPerSecond * (sliceDurationMs / 1000f) + multiplier",
              "倍率错成加法 → 应被『切片像素与切片时长成正比』抓住"),
+            # 底行行带：漏 aёextraTolerance 会让行间空隙被判成「不在底行」，抽屉项拖不回常规菜单。
+            ("        val half = rowRect.height / 2f + extraTolerance",
+             "        val half = rowRect.height / 2f",
+             "行带容差被丢弃 → 应被『行带容差_只补行间空隙』抓住"),
+            # 行带用上下沿闭区间：写成开区间会让恰好压在行边沿的手指判不中。
+            ("        return pointerY >= rowRect.centerY - half && pointerY <= rowRect.centerY + half",
+             "        return pointerY > rowRect.centerY - half && pointerY < rowRect.centerY + half",
+             "行带边沿由闭区间改开区间 → 应被『行带内_中心线上下各半高都算』抓住"),
+            # ── 落点滞回层 DragHoverHysteresis（必修 M1）──
+            # 边界语义：严格小于才保持。改 `<` 为 `<=` 会让「位移恰好等于死区」不翻面，
+            # 死区被悄悄放大一点点；必须由「位移恰好等于死区时接受」那条抓住。
+            ("            if (dx * dx + dy * dy < threshold * threshold) return index",
+             "            if (dx * dx + dy * dy <= threshold * threshold) return index",
+             "滞回边界由『小于』放宽成『小于等于』→ 恰好等于死区时不翻面，应被『位移恰好等于死区时接受_差一点则不动』抓住"),
+            # 接受新落点后基准点必须前移。忘了前移会让基准永远停在起手点，
+            # 指针在新位置附近小幅回摆时按「距起手点」判定，误翻回旧落点。
+            ("            index = raw\n            acceptedX = pointerX\n            acceptedY = pointerY\n            return index",
+             "            index = raw\n            return index",
+             "接受新落点后基准点不前移 → 应被『落点变更后基准点随之前移』抓住"),
+            # 死区参数三元的兜底分支：负数/零按零处理（= 任何位移立即接受）。
+            ("            val threshold = if (activationDistance > 0f) activationDistance else 0f",
+             "            val threshold = activationDistance",
+             "死区参数不再对非正值兜底 → 负值平方成真死区，应被『零死区任何位移立即接受_负死区按零处理』抓住"),
         ],
         "auto": False,
     },

@@ -6,6 +6,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +30,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -121,6 +123,14 @@ fun SelectionActionGrid(
     // 每格实测矩形（窗口坐标，单位 px）。不参与 composition，只被手势与绘制读。
     // 起手时用「手指落点」而非格子中心做命中判定，避免落手偏移时跳一下。
     val cellRects = remember { mutableStateMapOf<String, MenuDragLogic.DragRect>() }
+    // 拖拽**预览落点**：当前指针压住的真实扁平下标。只被各格内层 graphicsLayer 在
+    // Draw 阶段读取，**不改真实列表、不触发重组**（避免布局逐帧重排闪烁）。
+    val hoverTargetIndex = remember { mutableStateOf(Int.MIN_VALUE) }
+    // 落点滞回记忆：指针停在两格中线/底行行带上沿附近微抖 1~2dp 时，原始命中会来回翻面，
+    // 一批非被拖格就会以半格幅度反复预移（用户看到的仍是「闪」）。滞回要求「落点要变，
+    // 指针先得动够 [HOVER_DEAD_ZONE_FRACTION]×格宽」，抖动远小于该距离故永不翻面。
+    // 只在手势协程里读写，不参与重组，故用普通对象而非 State。
+    val hoverHysteresis = remember { MenuDragLogic.DragHoverHysteresis() }
 
     // 拖拽会话：谁在被拖、手指相对起点的累计位移（px）、起点在窗口里的位置。
     var draggingId by remember { mutableStateOf<String?>(null) }
@@ -135,7 +145,9 @@ fun SelectionActionGrid(
     // 「已移入更多」提示每次会话只弹一次，避免拖拽过程中反复刷屏。
     val hasShownOverflowHint = remember { mutableStateOf(false) }
 
-    /** 由当前扁平顺序 + 实测矩形组装落点候选（「更多」不参与，故永远换不走它）。 */
+    /** 由当前扁平顺序 + 实测矩形组装落点候选（「更多」不参与，故永远换不走它）。
+     *  重点：返回的 [MenuDragLogic.IndexedCell.index] 是**扁平列表真实下标**（`mapIndexedNotNull`
+     *  保留原下标、只跳过被过滤项），与拖拽松手时 `reorderOnDrop(flat, from, to)` 的下标口径一致。 */
     fun dropCells(): List<MenuDragLogic.IndexedCell> {
         val sentinelAt = flatState.value.indexOf(MenuOrderLogic.MORE_SENTINEL)
         return flatState.value.mapIndexedNotNull { index, id ->
@@ -152,46 +164,88 @@ fun SelectionActionGrid(
     }
 
     /**
-     * 以指针所在位置为落点做一次换位。
+     * 指针下的**预览落点**：当前指针压住的扁平真实下标（松手后落点），无则返回 null。
      *
-     * 下游 index 一律是**扁平顺序里的下标**（[dropCells] 直接带扁平下标），
-     * 所以隐藏项（visible=false，没有矩形）仍留在原位，不会因为拖拽被挪走。
+     * **纯查询、不改任何状态**：拖拽期间不再逐帧写 [flatState]（那样会让列表每帧重排，
+     * 被避让的项跟着布局抖、并且多步拖动时几何错位导致拖不回原位）。换位只在松手时
+     * 由 [MenuOrderLogic.reorderOnDrop] 一次完成；拖拽过程只更新 [hoverTargetIndex] 做视觉预演。
+     *
+     * 判定顺序（Bug 2 的关键）：**先看指针是否落在底行行带**——底行只有外层项 + 锁死的
+     * 「更多」，外层被拖空后行带里一个可拖落点都没有，若直接走 [MenuDragLogic.resolveDropTarget]
+     * 会退化到欧氏最近（必然命中上方抽屉格），抽屉项就再也拖不回底行。行带命中即落「更多」左侧。
      */
-    fun applyDropAtPointer(draggedId: String, pointerPos: Offset): Boolean {
+    fun previewDropTarget(draggedId: String, pointerPos: Offset): Int? {
         val currentFlat = flatState.value
         val draggedIndex = currentFlat.indexOf(draggedId)
-        if (draggedIndex < 0) return false
-        val selfRect = cellRects[draggedId] ?: return false
+        if (draggedIndex < 0) return null
+        val selfRect = cellRects[draggedId] ?: return null
 
-        val halfW = selfRect.width / 2f
-        val halfH = selfRect.height / 2f
-        val target = MenuDragLogic.resolveDropTarget(
-            draggedRect = MenuDragLogic.DragRect(
-                left = pointerPos.x - halfW,
-                top = pointerPos.y - halfH,
-                right = pointerPos.x + halfW,
-                bottom = pointerPos.y + halfH,
-            ),
-            draggingIndex = draggedIndex,
-            cells = dropCells(),
+        val moreIndex = currentFlat.indexOf(MenuOrderLogic.MORE_SENTINEL)
+        // 行带容差只补行间空隙（行距的一半），不做半格放大——否则指针还在抽屉最后一行
+        // 上沿就会被误判成「落在底行」。
+        val moreRect = cellRects[MenuOrderLogic.MORE_SENTINEL]
+        val inBottomRow = moreRect != null && MenuDragLogic.isInRowBand(
+            pointerY = pointerPos.y,
+            rowRect = moreRect,
+            extraTolerance = ROW_SPACING_DP.value * densityState.value / 2f,
         )
-        if (target == null || target == draggedIndex) return false
-        val next = currentFlat.toMutableList()
-        if (!MenuOrderLogic.moveMutable(next, draggedIndex, target)) return false
-        // 落位后「更多」可能被顶到 MAX_OUTER 右侧：此时说明外层满了，
-        // 有项被顺移进抽屉段——这是需要提示用户的「已移入更多」场景。
-        val overflow = next.indexOf(MenuOrderLogic.MORE_SENTINEL) > MenuOrderLogic.MAX_OUTER
-        // 夹紧「更多」：它的左侧最多 MAX_OUTER 项，超出的顺移进抽屉段
-        flatState.value = MenuOrderLogic.clampSentinel(next)
-        return overflow
+
+        val raw: Int = if (inBottomRow && moreIndex >= 0) {
+            // 底行优先：外层无格可落（被拖空）时也不再走欧氏兜底，避免抽屉项拖不回来（Bug 2）。
+            // 插入位按**扁平下标**口径：取「指针左侧最后一个外层可见格」的下标 +1。
+            // 隐藏项（visible=false）没有可信矩形、不能参与几何比较，但它仍占据扁平下标，
+            // 所以不能用「数了几个可见格」当插入位（会差出隐藏项个数）。
+            var insertSlot = 0
+            for (i in 0 until moreIndex) {
+                val cellId = currentFlat[i]
+                if (byIdState.value[cellId]?.visible != true) continue
+                val r = cellRects[cellId] ?: continue
+                if (pointerPos.x > r.centerX) insertSlot = i + 1
+            }
+            MenuOrderLogic.outerDropTarget(currentFlat, draggedIndex, insertSlot) ?: Int.MIN_VALUE
+        } else {
+            val halfW = selfRect.width / 2f
+            val halfH = selfRect.height / 2f
+            MenuDragLogic.resolveDropTarget(
+                draggedRect = MenuDragLogic.DragRect(
+                    left = pointerPos.x - halfW,
+                    top = pointerPos.y - halfH,
+                    right = pointerPos.x + halfW,
+                    bottom = pointerPos.y + halfH,
+                ),
+                draggingIndex = draggedIndex,
+                cells = dropCells(),
+            )?.takeIf { it != draggedIndex } ?: Int.MIN_VALUE
+        }
+
+        // ── 滞回（必修 M1）──
+        // 指针停在两格中线、或底行行带上沿附近微抖 1~2dp 时，原始命中会在相邻值间来回翻面，
+        // 一批非被拖格就跟着半格幅度反复预移——用户看到的仍是「闪」。
+        // 规则：落点只要**变了**，就要先证明指针真的动了（离上次接受变更的位置超过
+        // [HOVER_DEAD_ZONE_FRACTION]×格宽）；抖动幅度远小于该距离，因此永不翻面。
+        // 两个判定入口（格子命中 / 底行行带）共用这一层，行带布尔线也不会抖。
+        val accepted = hoverHysteresis.accept(
+            raw = raw,
+            pointerX = pointerPos.x,
+            pointerY = pointerPos.y,
+            activationDistance = selfRect.width * HOVER_DEAD_ZONE_FRACTION,
+        )
+        return accepted.takeIf { it != Int.MIN_VALUE }
     }
 
     /**
-     * 一格：只负责实测矩形与被拖时的跟手变换。
+     * 一格：只负责实测矩形、被拖时的跟手变换、以及非被拖项的「让位」微移。
      *
      * 手势**不挂在这里**：条目换行（抽屉↔底行）时组合实例会重建，挂在格子上的手势随之被系统取消，
      * 拖到一半就断。拖拽统一由外层容器的一个稳定手势驱动（见下方 [gridGestures]），
      * 起手时用实测矩形做命中判定。
+     *
+     * 让位只在**绘制阶段**（graphicsLayer lambda）读 [hoverTargetIndex] / [cellRects] 计算：
+     * 拖拽期间列表本身不动（只在松手时一次落位），因此布局零重排；这里只是把「松手后会滑向
+     * 哪个槽位」用小比例位移提前示意。判定方式是「试算落位后的顺序，看本格会落到哪个**视觉
+     * 槽位**，朝当前布局里那个槽位的矩形微移」；跨「更多」两侧（换行）同样做预移——按视觉槽位
+     * 比较后，本格会朝对面分区里对应槽位的占位格矩形平移，落点即松手后的真实位置。
+     * 全部是 Draw 阶段状态读取，不触发重组。
      */
     @Composable
     fun cell(
@@ -199,6 +253,8 @@ fun SelectionActionGrid(
         content: @Composable () -> Unit
     ) {
         val isDragging = draggingId == id
+        // 被拖项在扁平表里的起手下标：拖拽期间列表不变，它在整个会话里恒定。
+        val dragFromIndex = draggingId?.let { flat.indexOf(it) } ?: -1
         // 外层 Box 保持「未变换的实测矩形」；跟手位移与放大放在内层 graphicsLayer。
         // 二者若同处一个节点，实测矩形会读到被自身位移污染的坐标，形成自激抖动。
         Box(
@@ -215,20 +271,75 @@ fun SelectionActionGrid(
                 }
         ) {
             Box(
-                modifier = if (isDragging) {
-                    Modifier.graphicsLayer {
-                        val rect = cellRects[id]
-                        if (rect != null) {
-                            translationX = pointer.value.x - rect.centerX
-                            translationY = pointer.value.y - rect.centerY
-                        }
+                modifier = Modifier.graphicsLayer {
+                    val rect = cellRects[id]
+                    if (rect == null) return@graphicsLayer
+                    if (isDragging) {
+                        // 跟手：中心对准指针 + 轻微放大（图层变换，布局位置不动）
+                        translationX = pointer.value.x - rect.centerX
+                        translationY = pointer.value.y - rect.centerY
                         scaleX = DRAG_SCALE
                         scaleY = DRAG_SCALE
+                    } else {
+                        // 让位：算出「松手后本格会落到哪个槽位」，朝那个槽位（当前布局里的
+                        // 占位格矩形）做一个比例预移，给出「它会滑过去」的提示。
+                        // 槽位矩形取的是**布局矩形**——被拖格的外层 Box 不随手指移动，
+                        // 所以整个拖拽期间各槽位几何完全稳定，预移不会来回跳。
+                        // 纯 Draw 阶段读写，不触发重组；跨「更多」两侧（换行）的格也做预移，
+                        // 按视觉槽位取对面分区对应槽位的占位格矩形平移，落点即松手后的真实位置。
+                        val hover = hoverTargetIndex.value
+                        val ownIndex = flat.indexOf(id)
+                        val moreIndex = flat.indexOf(MenuOrderLogic.MORE_SENTINEL)
+                        if (dragFromIndex >= 0 && ownIndex >= 0 && ownIndex != dragFromIndex &&
+                            hover != Int.MIN_VALUE && moreIndex >= 0 &&
+                            id != MenuOrderLogic.MORE_SENTINEL
+                        ) {
+                            val preview = MenuOrderLogic.reorderOnDrop(flat, dragFromIndex, hover).flat
+                            // 让位预演必须按**视觉槽位**（分区 + 区内第几个可见项）比较，
+                            // 不能按扁平下标：跨「更多」边界时扁平下标会整体位移而屏幕位置不动，
+                            // 按下标比会让整段抽屉项一起平移一格叠到右邻居上（M2 叠字根因）。
+                            val visible = { cellId: String -> byIdState.value[cellId]?.visible == true }
+                            val fromSlot = MenuOrderLogic.visualSlot(flat, id, visible)
+                            val toSlot = MenuOrderLogic.visualSlot(preview, id, visible)
+                            if (fromSlot != null && toSlot != null && fromSlot != toSlot) {
+                                val slotId = MenuOrderLogic.occupantAtVisualSlot(
+                                    flat = flat,
+                                    region = toSlot.first,
+                                    ordinal = toSlot.second,
+                                    isVisible = visible,
+                                )
+                                // 槽位当前占位者可能正是被拖项自己（它的布局矩形仍在原槽），
+                                // 也可能没有可信矩形——后者跳过。
+                                val slotRect = if (slotId == id) {
+                                    rect
+                                } else {
+                                    slotId?.let { cellRects[it] }
+                                }
+                                if (slotRect != null) {
+                                    translationX =
+                                        (slotRect.centerX - rect.centerX) * DRAG_YIELD_FRACTION
+                                    translationY =
+                                        (slotRect.centerY - rect.centerY) * DRAG_YIELD_FRACTION
+                                }
+                            }
+                        }
                     }
-                } else {
-                    Modifier
                 }
             ) {
+                // 被拖卡片自身必须不透明：它悬在面板上方移动时会压过其它格子。两档按钮都只有
+                // 图标+文字没有底色，透明叠加就是图标压图标、文字压文字，肉眼即为「双影」(必修 M2)。
+                // 这里用面板底色铺一层 + 投影，语义上就是「这张卡片被拿起来了」。
+                if (isDragging) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .shadow(elevation = 6.dp, shape = RoundedCornerShape(8.dp))
+                            .background(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(8.dp)
+                            )
+                    )
+                }
                 content()
             }
         }
@@ -321,6 +432,11 @@ fun SelectionActionGrid(
                 pointer.value = downWindow
                 dragDelta = Offset.Zero
                 draggingId = hit
+                // 每次拖拽会话重置「已移入更多」提示的去重位：一次会话最多提示一次。
+                hasShownOverflowHint.value = false
+                // 落点滞回也要重置：新会话的第一帧必须按当前指针重新取落点，不能沿用上次记忆。
+                hoverHysteresis.reset()
+                hoverTargetIndex.value = Int.MIN_VALUE
                 // 震动只由 startEdit() 发一次（它是「进入整理态」的唯一入口），这里不再震。
                 menuOrderState.value.startEdit()
 
@@ -352,17 +468,30 @@ fun SelectionActionGrid(
                         if (dragDelta.getDistance() >= dragThresholdPx) started = true
                     }
                     if (started) {
-                        val overflowed = applyDropAtPointer(hit, dragOrigin + dragDelta)
-                        // 外层满 4 被挤走一项进抽屉时轻提示一次（会话内去重，不刷屏）
-                        if (overflowed && !hasShownOverflowHint.value) {
-                            hasShownOverflowHint.value = true
-                            AppMessageBus.show("已移入更多")
-                        }
+                        // 只算「松手会落到哪」做视觉预演，**不改列表**（避免逐帧重排闪烁）。
+                        hoverTargetIndex.value =
+                            previewDropTarget(hit, dragOrigin + dragDelta) ?: Int.MIN_VALUE
+                    }
+                }
+
+                // 松手：把整个拖拽过程收敛成**一次**落位——从起手位置搬到最终指针下的目标，
+                // 再夹紧「更多」并把结果一次性写回 flatState（渲染一帧到位，不逐帧抖）。
+                val startIndex = flatState.value.indexOf(hit)
+                val dropTarget = hoverTargetIndex.value
+                if (started && startIndex >= 0 && dropTarget != Int.MIN_VALUE) {
+                    val result = MenuOrderLogic.reorderOnDrop(flatState.value, startIndex, dropTarget)
+                    if (result.flat !== flatState.value) {
+                        flatState.value = result.flat
+                    }
+                    if (result.overflowed && !hasShownOverflowHint.value) {
+                        hasShownOverflowHint.value = true
+                        AppMessageBus.show("已移入更多")
                     }
                 }
 
                 // 松手/取消统一收尾（MenuOrderRepository 内部 putStringSync/commit）
                 draggingId = null
+                hoverTargetIndex.value = Int.MIN_VALUE
                 menuOrderState.value.finishEdit(
                     MenuOrderLogic.fromFlattened(flatState.value)
                 )
@@ -376,6 +505,28 @@ fun SelectionActionGrid(
     // visible=false 只在这一步被过滤（顺序位保留在 flat 里，下次变可见仍回原位）。
     val outerVisible = outerIds.mapNotNull { byId[it] }.filter { it.visible }
     val drawerVisible = drawerIds.mapNotNull { byId[it] }.filter { it.visible }
+
+    // ── 拖拽期的绘制层级（必修 M2）──
+    // Compose 的 zIndex 只在**同一父节点**的兄弟间生效。旧实现只给 cell 加了 zIndex(1f)，
+    // 而被拖格在抽屉 Row 里、底行按钮在另一个 Row 里，两者是「抽屉 AnimatedVisibility」与
+    // 「底行 Row」这两个兄弟节点下的后代——跨节点 zIndex 不生效，后绘制的底行会把被拖卡片
+    // 压住。两个档位的按钮都没有底色，重叠即图标叠图标、文字叠文字，一眼可见。
+    //
+    // 修法：把升层做在**每一级真正相邻的兄弟**上，而不是只做在 cell 上：
+    //  1) 抽屉内多行之间：把被拖项所在的那个 Row 抬到其它 Row 之上；
+    //  2) 抽屉段与底行之间：被拖项在哪一侧，就把哪一侧抬到另一侧之上。
+    // 同时拖拽期关掉抽屉 AnimatedVisibility 的裁剪，否则被拖卡片移出抽屉边界会被切掉。
+    val moreFlatIndex = flat.indexOf(MenuOrderLogic.MORE_SENTINEL)
+    val draggingFlatIndex = draggingId?.let { flat.indexOf(it) } ?: -1
+    val dragInDrawer = draggingId != null && moreFlatIndex >= 0 && draggingFlatIndex > moreFlatIndex
+    val drawerRowOfDrag = if (dragInDrawer) {
+        // 抽屉可见行按 DRAWER_ROW_SIZE 切块；找到被拖项落在第几行。
+        drawerVisible.indexOfFirst { it.id == draggingId }
+            .takeIf { it >= 0 }
+            ?.div(DRAWER_ROW_SIZE)
+    } else {
+        null
+    }
 
     // 抽屉里已没有可见项时强制收起：否则「更多」置灰、面板却还挂着空抽屉段（C4）。
     // 两个 key 都要带上：只按 isEmpty 来的话，用户在「空抽屉但仍展开」的旧状态下
@@ -407,6 +558,9 @@ fun SelectionActionGrid(
                 // 抽屉段：仅展开时渲染，每行各自 SpaceEvenly 躺满
                 AnimatedVisibility(
                     visible = expanded && drawerVisible.isNotEmpty(),
+                    // 抽屉段整体抬到与底行同级之上：抽屉段与底行 Row 是同一个 Column 的兄弟，
+                    // 只有在这一级做 zIndex 才能跨过「抽屉 Row → 底行 Row」的层级差（M2）。
+                    modifier = if (dragInDrawer) Modifier.zIndex(1f) else Modifier,
                     enter = expandVertically(
                         animationSpec = tween(durationMillis = 250)
                     ) + fadeIn(animationSpec = tween(200)),
@@ -418,11 +572,14 @@ fun SelectionActionGrid(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(ROW_SPACING_DP)
                     ) {
-                        drawerVisible.chunked(DRAWER_ROW_SIZE).forEach { rowEntries ->
+                        drawerVisible.chunked(DRAWER_ROW_SIZE).forEachIndexed { rowIndex, rowEntries ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = DRAWER_ROW_MIN_HEIGHT_DP),
+                                    .heightIn(min = DRAWER_ROW_MIN_HEIGHT_DP)
+                                    // 抽屉内跨行：被拖项所在行抬到其它行之上（zIndex 在同一父节点
+                                    // 的兄弟间生效，这里的兄弟就是这些 Row）。
+                                    .zIndex(if (rowIndex == drawerRowOfDrag) 1f else 0f),
                                 horizontalArrangement = Arrangement.SpaceEvenly,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -447,7 +604,11 @@ fun SelectionActionGrid(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = BOTTOM_ROW_MIN_HEIGHT_DP)
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        // 拖拽的是底行项时，底行整体抬到抽屉段之上（与上面抽屉侧的 zIndex
+                        // 互斥：同一时刻只会抬一侧）。被拖格在上层，就不会被后绘制的同级
+                        // 兄弟盖住(M2 双影)。
+                        .zIndex(if (draggingId != null && !dragInDrawer) 1f else 0f),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -491,6 +652,21 @@ private val BOTTOM_ROW_MIN_HEIGHT_DP = 56.dp
 
 /** 被拖项的放大倍数（比静止态略大，给出「拿起来了」的反馈）。 */
 private const val DRAG_SCALE = 1.06f
+
+/**
+ * 非被拖项让位预移的幅度：取到目标槽位中心距的这个比例。
+ *
+ * 取满格（1.0）而不是半格：落位是一个**排列**，每格的目的槽位彼此不同，整槽位移后各格正好
+ * 占住互不相同的槽位，文字图标不会互相压住。半格位移会让「移动的格」与「还没移动的邻格」
+ * 在半途叠印（实测底行满 4 项时出现「临时展编辑标签」这类叠字），比不动更难看。
+ */
+private const val DRAG_YIELD_FRACTION = 1.0f
+
+/**
+ * 落点滞回距离＝格宽的这个比例。指针位移小于它时不接受落点变更，
+ * 从而关掉「指针在中线/行带上沿微抖 → 一批格子半格来回翻面」的窗口（必修 M1）。
+ */
+private const val HOVER_DEAD_ZONE_FRACTION = 0.25f
 
 /** 长按阈值：按住这么久才进入拖拽整理态（比系统默认 ~500ms 更长，避免误触）。 */
 private const val LONG_PRESS_TIMEOUT_MS = 600L
