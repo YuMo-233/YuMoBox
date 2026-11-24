@@ -1,3 +1,4 @@
+import java.io.File
 import java.util.Properties
 
 plugins {
@@ -23,7 +24,7 @@ android {
     if (keystoreProps != null) {
         signingConfigs {
             create("benchmark") {
-                storeFile = file(keystoreProps.getProperty("storeFile")!!)
+                storeFile = File(keystoreProps.getProperty("storeFile")!!)
                 storePassword = keystoreProps.getProperty("storePassword")!!
                 keyAlias = keystoreProps.getProperty("keyAlias")!!
                 keyPassword = keystoreProps.getProperty("keyPassword")!!
