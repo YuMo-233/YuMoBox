@@ -92,7 +92,9 @@
 **marketplace 目录布局（硬约束）**：CLI 校验 marketplace 里每条 `source` 解析后的真实路径必须落在 marketplace 目录内，且**插件 manifest 的真实路径也不能越界**。曾在 marketplace 下建 `plugins/critic-pipeline` junction 指向 D 盘源码，报
 `Plugin source path refused: ./plugins/critic-pipeline does not stay inside its marketplace directory`，整个插件 `failed to load`——agents / workflows / skills 一个都不注册（现象是"skill 看不到"，很容易误判成 SKILL.md 写错）。
 把内部子目录改成 junction 同样不行，报 `its manifest … resolves to … outside the plugin directory`。
-**正确摆法：让 marketplace 目录本身就是源码仓库**——仓库根放 `.claude-plugin/marketplace.json`（条目 `source` 写 `.`），`known_marketplaces.json` 的 `path`/`installLocation` 都指向该仓库。一份源码、无副本、无链接。
+**正确摆法：让 marketplace 目录本身就是源码仓库**——仓库根放 `.claude-plugin/marketplace.json`（条目 `source` 写 **`./`**，不是 `.`），`known_marketplaces.json` 的 `path`/`installLocation` 都指向该仓库。一份源码、无副本、无链接。
+
+**`source` 必须带 `./` 前缀（硬约束）**：桌面端（cc-haha）用 zod schema 校验 marketplace 清单，条目 `source` 走的是 `const RelativePath = lazySchema(() => z.string().startsWith('./'))`（`src/utils/plugins/schemas.ts:162`），写 `.` 直接校验失败 → 整个 marketplace 解析不出来 → 插件面板报「这个插件没有可用描述」+「`Plugin critic-pipeline not found in marketplace haha-connectors`」，技能/Agents/MCP/Hooks 统计全 0。**要命的是 `claude plugin validate` / `plugin list` / `plugin marketplace update` 对 `.` 一律放行**——CLI 全绿而桌面端全红，两个加载器校验口径不同，别拿 CLI 通过当结论。判据：改完在桌面端插件面板眼见 4 agents + 2 skills 才算数。
 
 ## 代价与已知限制
 
