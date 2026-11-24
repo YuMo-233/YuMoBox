@@ -72,9 +72,13 @@
 
 | 内容 | 位置 | 入库 |
 |---|---|---|
-| 挑刺脚本真源 | `<插件仓库>\workflows\critic-round.js` | 是 |
+| 代码档脚本真源 | `<插件仓库>\workflows\critic-round.js` | 是 |
+| 画面档脚本真源 | `<插件仓库>\workflows\quality-round.js` | 是 |
 | 找茬角色（只读 + 快档） | `<插件仓库>\agents\critic-reader.md` | 是 |
 | 判卷角色（只读 + 强档） | `<插件仓库>\agents\critic-judge.md` | 是 |
+| 视觉挑刺角色（调研/取证/找茬） | `<插件仓库>\agents\critic-vision-reader.md` | 是 |
+| 细节评委角色（假达标/抄袭） | `<插件仓库>\agents\critic-detail-judge.md` | 是 |
+| 零成本干跑 | `<插件仓库>\scripts\dryrun-quality-round.cjs` | 是 |
 | 插件 manifest | `<插件仓库>\plugin.json` + `.claude-plugin/plugin.json` | 是 |
 | 公开 GitHub 仓库 | [YuMo-233/claude-critic-pipeline](https://github.com/YuMo-233/claude-critic-pipeline) | 是 |
 | 本地 marketplace 入口 | `~\.claude\connectors\marketplace\plugins\critic-pipeline` → junction 指向 `<插件仓库>` | — |
@@ -99,7 +103,8 @@
 - 插件签名校验：`claude plugin validate` 通过（`$schema` / `displayName` 运行时认不得，必须删）。
 - 插件安装：`claude plugin install critic-pipeline@haha-connectors` 成功，写进 `~/.claude/settings.json` 的 `enabledPlugins`。
 - **agentType 带前缀解析成功**：`Agent(subagent_type: 'critic-pipeline:critic-reader')` 在 chain_router（无本地 agents）里正常拉起并返回。
-- **workflow 随插件注册成功**：`claude -p "列出 workflow"` 输出含「插件级 workflows: critic-pipeline: critic-round.js」，与官方插件（`claude-security:scan.js`）同等待遇。
+- **CLI 能看到插件 workflow**：`claude -p "列出 workflow"` 输出含「插件级 workflows」，与官方插件（`claude-security:scan.js`）同等待遇。
+  ⚠ 但 Workflow **工具**的 name 表不含插件 workflow（见下方调用通道实测），CLI 能列出 ≠ 工具能按名字调用。
 - 不带插件前缀的裸 agentType（`critic-reader`）只在项目本地 `.claude/agents/` 可见，换仓库即 not found——这就是插件前缀必须写的原因。
 
 **StructuredOutput 故障与修复**（2026-11-24，插件 1.1.1）：
@@ -113,6 +118,23 @@
   `StructuredOutput`，**故障链路已确认恢复**。
 - **尚未跑完整整轮**：分诊→找茬→判卷→返回的端到端整条链还没在真实 diff 上跑过；探针只覆盖「agent 拿回
   StructuredOutput」这最关键的一环，其余环节是脚本内逻辑，未单独验证。
+
+**调用通道实测**（2026-11-25，插件 1.2.1）：
+
+- **args 到达脚本时是 JSON 字符串，不是对象**：直接 `args?.diff` 恒为 undefined，整条流水线只会走缺参早退。
+  两个脚本顶部已统一归一（字符串则 `JSON.parse`，对象原样用），正文一律读归一后的 `A`。调用方传对象或字符串都行。
+- **Workflow 工具按名字调不到插件 workflow**：`Workflow({name:'critic-pipeline:quality-round'})`、带 `.js` 后缀、
+  裸名 `critic-round` 三种写法均报 `Unknown workflow … Available: deep-research`。所以 skill 里写死：
+  先试名字，报 Unknown 就 Glob 到插件目录读 `workflows/*.js` 全文，作为 `script` 内联传给 Workflow 工具。
+- **`scriptPath` 通道会执行但取不回结果**：子代理确实跑了（`subagents/workflows/<runId>/journal.jsonl` 有
+  `started` 与 `result` 记录），但 `TaskOutput` 报 `No task found`，且 journal 不记录脚本最终 `return` 值。
+  结论：非必要不用；要拿完整返回就走内联 `script`。
+- **内联 `script` 通道执行与取回都正常**：探针子代理 `critic-pipeline:critic-vision-reader` 带 schema 成功返回，
+  `TaskOutput` 可拿到 `result`/`logs`/`token`。
+- **读图确认可用**：视觉挑刺角色用 Read 打开真实截图并准确描述出 1080×2340、降采样 738×1600、界面分区、配色与金额/计数文案。
+- **脚本逻辑零成本干跑**：`node scripts/dryrun-quality-round.cjs <case>` 七个用例
+  （normal / plagiarism / converged / stalled / noref / nocapture / lensfail）全部符合设计，含假达标封顶、抄袭阻断、停滞与三种早退。
+- **仍需注意**：插件 agent/skill 定义随会话启动快照，改完必须重启会话才生效；本条的通道结论也需重启后复核一次。
 
 ## 相关
 
