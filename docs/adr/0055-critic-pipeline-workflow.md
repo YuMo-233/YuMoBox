@@ -81,12 +81,18 @@
 | 零成本干跑 | `<插件仓库>\scripts\dryrun-quality-round.cjs` | 是 |
 | 插件 manifest | `<插件仓库>\plugin.json` + `.claude-plugin/plugin.json` | 是 |
 | 公开 GitHub 仓库 | [YuMo-233/claude-critic-pipeline](https://github.com/YuMo-233/claude-critic-pipeline) | 是 |
-| 本地 marketplace 入口 | `~\.claude\connectors\marketplace\plugins\critic-pipeline` → junction 指向 `<插件仓库>` | — |
+| 本地 marketplace 清单 | `<插件仓库>\.claude-plugin\marketplace.json`（`source` 为 `.`，即仓库根就是插件本体） | 是 |
+| marketplace 登记 | `~\.claude\plugins\known_marketplaces.json` 的 `haha-connectors`，`path`/`installLocation` 都指向 `<插件仓库>` | — |
 | 团队台本 | `<项目目录>\.claude\team-kits\standard-kit.json` + `README.md` | 是 |
 
 **插件化：不再靠全局 junction 分发**。一个插件（两个 agent + 一个 workflow）装一次全仓可用，`agentType` 必须带 `critic-pipeline:` 前缀（引擎只在插件目录里按前缀解析，不带前缀的裸名只在项目 `.claude/agents/` 里找，换仓库即报 not found）。
 
 > 注：早期方案用 junction（`~/.claude/workflows` / `~/.claude/agents` → 项目内目录）做全局分发，但实测发现**全局 `workflows` 会被扫描、全局 `agents` 不会**，两目录待遇不一致，换仓库时 workflow 能跑、agent 找不到。插件化是修复方案。junction 免管理员可建（`New-Item -ItemType Junction`），硬链接跨盘失败、符号链接需管理员——但这些已不适用当前架构。
+
+**marketplace 目录布局（硬约束）**：CLI 校验 marketplace 里每条 `source` 解析后的真实路径必须落在 marketplace 目录内，且**插件 manifest 的真实路径也不能越界**。曾在 marketplace 下建 `plugins/critic-pipeline` junction 指向 D 盘源码，报
+`Plugin source path refused: ./plugins/critic-pipeline does not stay inside its marketplace directory`，整个插件 `failed to load`——agents / workflows / skills 一个都不注册（现象是"skill 看不到"，很容易误判成 SKILL.md 写错）。
+把内部子目录改成 junction 同样不行，报 `its manifest … resolves to … outside the plugin directory`。
+**正确摆法：让 marketplace 目录本身就是源码仓库**——仓库根放 `.claude-plugin/marketplace.json`（条目 `source` 写 `.`），`known_marketplaces.json` 的 `path`/`installLocation` 都指向该仓库。一份源码、无副本、无链接。
 
 ## 代价与已知限制
 
@@ -128,6 +134,15 @@
   脚本兜底按设计生效：判卷原始 6 条必修 + 7 条假达标强制转必修 = 13。**两档整链均已打通**。
 - 画面档 8 维目标分由基准 brief 给出（非全部 4）：分辨率 4.5 / 界面 4.5 / 其余 4；本轮达标 3 维（分辨率 5、
   后处理 4.5、粒子 4），低于目标 5 维，最差界面与 HUD 视觉 2.5/4.5。
+
+**插件加载失败与修复**（2026-11-25，插件 1.2.1）：
+
+- 症状：`claude plugin list` 显示 `Status: ✘ failed to load`，两个 skill（代码档 / 画面档）都调不到。
+- 根因：marketplace 下的插件入口是指向 D 盘的 junction，新版 CLI 拒绝越界 source 路径（详见上文「marketplace 目录布局」）。
+- 修复：删 junction 与旧中转目录 `~\.claude\connectors\marketplace`（`cmd /c rmdir` 只删链接、不穿透），
+  仓库根新增 `.claude-plugin/marketplace.json`（`source: "."`），`known_marketplaces.json` 改为指向 `<插件仓库>`。
+- 结果：`claude plugin list` → `Status: ✔ enabled`、`Read from: <插件仓库>`；cache 1.2.1 的 `skills/` 含
+  `critic-round` + `quality-round`；`claude plugin validate` 通过。
 
 **调用通道实测**（2026-11-25，插件 1.2.1）：
 
