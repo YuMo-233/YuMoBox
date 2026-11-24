@@ -1067,8 +1067,8 @@ TARGETS = {
              "        .mapNotNullTo(HashSet()) { (remoteId, loc) -> remoteId }",
              "不看文件存在性直接收录 → 应被『账本条数多于落点文件时只留存在的』抓住"),
             # 存在性判反 → 只有文件已删的才收录（应被『落点文件存在的才算本地已有』抓住）
-            ("remoteId.takeIf { exists(loc) }",
-             "remoteId.takeIf { !exists(loc) }",
+            ("        .mapNotNullTo(HashSet()) { (remoteId, loc) -> remoteId.takeIf { exists(loc) } }\n\n    /**\n     * 并行版",
+             "        .mapNotNullTo(HashSet()) { (remoteId, loc) -> remoteId.takeIf { !exists(loc) } }\n\n    /**\n     * 并行版",
              "存在性判反 → 应被『落点文件存在的才算本地已有』抓住"),
         ],
         "auto": False,
@@ -1693,6 +1693,74 @@ TARGETS = {
             ("        while (guard++ <= deltas.size) {",
              "        while (guard++ < 1) {",
              "兜底只消解一轮就退出_留下第二对重叠 → 应被『兜底摘多格时_每一个都记进 removed』抓住"),
+            # ── 让位动画：无条件读进度 + 标量插值（跨容器落位后"让位静默消失"的回归钉）──
+            # 最关键的一条：把「读进度」挪进 if 分支 = 复刻原缺陷（running=false 时不读快照状态 →
+            # 绘制阶段不登记失效依赖 → 让位静默消失）。带计数器的假进度源会读到 0 次而失败。
+            ("        val raw = readRawProgress()",
+             "        val raw = if (running) readRawProgress() else 0f",
+             "把『无条件读进度』挪进 if 分支(复刻原缺陷) → 应被『每帧进度_无论running真假都必须读一次进度源』抓住"),
+            # running 必须为假时返回 0（停在起点）；改成恒返回原值 = 换批时把旧进度当新批进度用，整行先跳一下。
+            ("        return if (running) raw.coerceIn(0f, 1f) else 0f",
+             "        return raw.coerceIn(0f, 1f)",
+             "running 为假时不再归零(整行先跳一下) → 应被『running为假时归一进度恒为0_停在起点』抓住"),
+            # running 为真时不该吞掉进度：反过来写成恒 0 会让动画永远停在起点、让位完全不可见。
+            ("        return if (running) raw.coerceIn(0f, 1f) else 0f",
+             "        return 0f",
+             "running 为真时恒归零(让位永不出现) → 应被『running时归一进度_夹到0到1』抓住"),
+            # 越界夹取不能少：动画帧偶给略超 1 的插值，不夹会插到终点外。
+            ("        return if (running) raw.coerceIn(0f, 1f) else 0f",
+             "        return if (running) raw else 0f",
+             "归一进度不再夹取越界 → 应被『running时归一进度_夹到0到1』抓住"),
+            # 标量插值两端必须精确：把 t<=0 分支改成走线性，会让静止帧把格子推到起点以外。
+            ("        t <= 0f -> from\n",
+             "        t <= 0f -> from + (to - from) * t\n",
+             "标量插值 t<=0 不再精确取起点(静止帧抖动) → 应被『标量插值_两端精确_中间线性』抓住"),
+            # 标量插值 t>=1 必须取终点。
+            ("        t >= 1f -> to\n",
+             "        t >= 1f -> from + (to - from) * t\n",
+             "标量插值 t>=1 不再精确取终点(过冲) → 应被『标量插值_两端精确_中间线性』抓住"),
+            # 标量插值中间段必须是线性：改成二次会让起手帧透明度跳变（0.25 vs 期望 1）。
+            ("        else -> from + (to - from) * t\n",
+             "        else -> from + (to - from) * t * t\n",
+             "标量插值中间段变二次(透明度/位移曲线错) → 应被『标量插值_两端精确_中间线性』抓住"),
+        ],
+        "auto": False,
+    },
+    "selection_action_yield_draw_order": {
+        "source": f"{PKG}/ui/components/SelectionActionGrid.kt",
+        "test_class": "*SelectionActionGridYieldDrawOrderTest*",
+        "description": "多选菜单让位：绘制阶段必须无条件读动画进度（跨容器落位后让位静默消失的根因守卫）",
+        "mutations": [
+            # 复刻原缺陷：读取被条件包住 → running 置 true 之前那帧不登记依赖。
+            ("    fun touchForDraw() {\n        MenuDragLogic.yieldFrameProgress(running) { progress.value }\n    }\n\n    /** 当前各格的位移",
+             "    fun touchForDraw() {\n        if (running) MenuDragLogic.yieldFrameProgress(running) { progress.value }\n    }\n\n    /** 当前各格的位移",
+             "让位依赖登记被 running 条件包住(原缺陷形态) → 应被『进度只能经无条件读的封装取_不得条件读』抓住"),
+            # 复刻原缺陷的另一种写法：条件读 progress。
+            ("    fun touchForDraw() {\n        MenuDragLogic.yieldFrameProgress(running) { progress.value }\n    }\n\n    /** 当前各格的位移",
+             "    fun touchForDraw() {\n        val t = if (running) progress.value else 0f\n    }\n\n    /** 当前各格的位移",
+             "touchForDraw 退回条件读 progress(原缺陷形态) → 应被『进度只能经无条件读的封装取_不得条件读』抓住"),
+            # 布局未就绪的分支不再登记依赖 → 首帧不重绘。
+            ("                        yieldTransition.touchForDraw()\n                        yieldFade.touchForDraw()\n                    } else if (isDragging) {",
+             "                        \n                    } else if (isDragging) {",
+             "rect 未就绪时不登记让位依赖(首帧不重绘) → 应被『布局未就绪与被拖两条路径都要登记让位依赖』抓住"),
+            # 被拖分支不再登记依赖 → 拖动中其它格让位不重绘。
+            ("                        yieldTransition.touchForDraw()\n                        yieldFade.touchForDraw()\n                        translationX = pointer.value.x - rect.centerX",
+             "                        translationX = pointer.value.x - rect.centerX",
+             "被拖分支不登记让位依赖 → 应被『布局未就绪与被拖两条路径都要登记让位依赖』抓住"),
+            # 恢复到「先取 rect、空则早退」的原结构 → 依赖登记再次被跳过。
+            ("                    val rect = cellRects[id]\n                    if (rect == null) {",
+             "                    val rect = cellRects[id]\n                    if (rect == null) return@graphicsLayer\n                    if (rect == null) {",
+             "绘制阶段恢复提前返回(原缺陷结构性根源) → 应被『绘制阶段不得有提前返回』抓住"),
+            # 只登记依赖却不取用动画值 → 让位永远停在原点。
+            ("                        translationX = yieldOffset?.x ?: 0f",
+             "                        translationX = 0f",
+             "让位分支 x 位移不再取用动画值 → 应被『让位分支必须真的取用动画值』抓住"),
+            ("                        translationY = yieldOffset?.y ?: 0f",
+             "                        translationY = 0f",
+             "让位分支 y 位移不再取用动画值 → 应被『让位分支必须真的取用动画值』抓住"),
+            ("                        val yieldOffset = yieldTransition.offsets()[id]",
+             "                        val yieldOffset = yieldTransition.offsets().values.firstOrNull()",
+             "让位分支不按本格取位移(错拿别人的位置) → 应被『让位分支必须真的取用动画值』抓住"),
         ],
         "auto": False,
     },

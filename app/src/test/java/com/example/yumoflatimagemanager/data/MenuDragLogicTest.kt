@@ -926,4 +926,57 @@ class MenuDragLogicTest {
         assertPairwiseDisjoint(targetsOf(rects, deltas))
         assertDisjointThroughoutAnimation(rects, deltas)
     }
+
+    // ---- 让位动画的归一/插值（跨容器落位后"让位静默消失"的回归钉）----
+
+    /**
+     * 最关键的回归钉：`yieldFrameProgress` **无论 running 真假都必须读一次进度源**。
+     *
+     * 这正是原缺陷的根因——旧实现 `if (running) progress.value else 0f` 在 running=false 时
+     * 根本没读快照状态，绘制阶段就没登记失效依赖，动画每帧推进都不重绘，让位静默消失。
+     * 用一个带计数器的假进度源，断言两个分支的读取次数都是 1；若有人把「读」挪进 if 分支，
+     * running=false 那条会读到 0 次，直接红。
+     */
+    @Test
+    fun `每帧进度_无论running真假都必须读一次进度源`() {
+        var reads = 0
+        val read: () -> Float = { reads++; 0.5f }
+
+        reads = 0
+        MenuDragLogic.yieldFrameProgress(running = true, readRawProgress = read)
+        assertThat(reads).isEqualTo(1)
+
+        reads = 0
+        MenuDragLogic.yieldFrameProgress(running = false, readRawProgress = read)
+        assertThat(reads).isEqualTo(1)
+    }
+
+    @Test
+    fun `running时归一进度_夹到0到1`() {
+        assertThat(MenuDragLogic.yieldFrameProgress(running = true) { 0.5f }).isEqualTo(0.5f)
+        // 越界必须夹住：动画帧偶尔给出略超 1 的插值（缓动反解），不夹会插到终点外。
+        assertThat(MenuDragLogic.yieldFrameProgress(running = true) { 1.7f }).isEqualTo(1f)
+        assertThat(MenuDragLogic.yieldFrameProgress(running = true) { -0.3f }).isEqualTo(0f)
+    }
+
+    @Test
+    fun `running为假时归一进度恒为0_停在起点`() {
+        // 换批到新批启动之间的空档：progress 还是上一批旧值，必须屏蔽成 0（= 本批起点）。
+        // 这是"不跳一格"的关键；若直接返回 rawProgress，会把旧进度当新批进度用，整行先跳一下。
+        assertThat(MenuDragLogic.yieldFrameProgress(running = false) { 0.9f }).isEqualTo(0f)
+        assertThat(MenuDragLogic.yieldFrameProgress(running = false) { 0f }).isEqualTo(0f)
+    }
+
+    @Test
+    fun `标量插值_两端精确_中间线性`() {
+        assertThat(MenuDragLogic.yieldLerpScalar(0.05f, 1f, 0f)).isEqualTo(0.05f)
+        assertThat(MenuDragLogic.yieldLerpScalar(0.05f, 1f, 1f)).isEqualTo(1f)
+        assertThat(MenuDragLogic.yieldLerpScalar(0f, 1f, 0.5f)).isEqualTo(0.5f)
+        assertThat(MenuDragLogic.yieldLerpScalar(0f, 4f, 0.25f)).isEqualTo(1f)
+        // 越界一律贴端，避免浮点残差把格子停在终点外零点几像素。
+        assertThat(MenuDragLogic.yieldLerpScalar(-263f, 0f, -5f)).isEqualTo(-263f)
+        assertThat(MenuDragLogic.yieldLerpScalar(-263f, 0f, 5f)).isEqualTo(0f)
+        assertThat(MenuDragLogic.yieldLerpScalar(1f, 0.05f, -1f)).isEqualTo(1f)
+        assertThat(MenuDragLogic.yieldLerpScalar(1f, 0.05f, 9f)).isEqualTo(0.05f)
+    }
 }

@@ -557,6 +557,45 @@ object MenuDragLogic {
     const val NO_TARGET = Int.MIN_VALUE
 
     /**
+     * 让位动画**每帧读取的归一进度**。
+     *
+     * [readRawProgress] 是「读动画进度快照」的那一步，**必须无条件调用**：只有在绘制阶段真正
+     * 读了快照状态，该图层才会登记失效依赖，动画每帧推进才会触发重绘。若写成
+     * `if (running) progress.value else 0f`，起手那一帧（动画协程还没把 running 置真）根本不读
+     * 状态 → 不登记依赖 → 之后整个动画不再触发任何重绘，让位静默消失（跨容器落位后第二次
+     * 拖拽就是这样）。`running` 只用来屏蔽插值，绝不能用来决定「要不要读状态」。
+     *
+     * 之所以把「读」抽成函数参数、而不在这里直接读某个 State：JVM 单测能注入一个带计数器的
+     * 假进度源，断言 `running=true` 与 `running=false` 两种情况都恰好调用了一次——把「无条件读」
+     * 这条最容易回退的不变量钉住（这正是原缺陷的根因，见 SelectionActionGrid 的 offsets()）。
+     *
+     * **必须是 inline**：调用点在 `graphicsLayer{}` 的 Draw 热路径上（每格每帧两次），那里的
+     * lambda 捕获了各自的 state 对象；非 inline 时每个调用点每帧都要新建一个 Function0，
+     * 分配量比省下的装箱还多。inline 后调用点不产生闭包对象。
+     */
+    inline fun yieldFrameProgress(running: Boolean, readRawProgress: () -> Float): Float {
+        // 无条件读：这一行是「每次绘制都登记依赖」的保证，任何分支都不得跳过它。
+        val raw = readRawProgress()
+        return if (running) raw.coerceIn(0f, 1f) else 0f
+    }
+
+    /**
+     * 标量插值（位移单轴 / 透明度 / 进度共用）：两端精确，中间线性。
+     *
+     * 刻意只做一维标量、不返回 `Pair`：让位动画在 `graphicsLayer{}` 的 Draw 热路径上每帧对每格
+     * 调用多次，`Pair<Float, Float>` 会把两个 Float 装箱再 new 一个 Pair（每次约 3 个临时对象）；
+     * 拆成两个标量则可直接喂给 `Offset` 构造。注意这**不是**全程零分配：结果要放进
+     * `HashMap<String, Offset>`，value class 进泛型容器仍会装箱一次（只在进度值变化、
+     * 重新填表时发生；同一进度值下调用方直接复用上一帧那张表的实例，不再逐格装箱），
+     * 这里省的只是额外的 Float 装箱与 Pair 对象。
+     */
+    fun yieldLerpScalar(from: Float, to: Float, t: Float): Float = when {
+        t <= 0f -> from
+        t >= 1f -> to
+        else -> from + (to - from) * t
+    }
+
+    /**
      * 拖拽落点的滞回（hysteresis）状态机。
      *
      * 为什么需要：落点是每帧按几何实时算出来的纯函数，指针停在两格中线、或底行行带上沿附近

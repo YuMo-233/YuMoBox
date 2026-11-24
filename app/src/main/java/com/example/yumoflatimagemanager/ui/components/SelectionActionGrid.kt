@@ -335,10 +335,21 @@ fun SelectionActionGrid(
         ) {
             Box(
                 modifier = Modifier.graphicsLayer {
+                    // Draw 阶段读让位动画状态：这是本图层登记失效依赖的唯一途径（只失效重绘、
+                    // 不触发重组）。必须放在任何提前 return 之前——首次布局还没量出 rect 时若先
+                    // 早退，动画前几帧本图层不会重绘（瞬态跳变）；同一类「绘制期条件读」正是
+                    // 跨容器落位后让位静默消失的根因。
                     val rect = cellRects[id]
-                    if (rect == null) return@graphicsLayer
-                    if (isDragging) {
-                        // 跟手：中心对准指针 + 轻微放大（图层变换，布局位置不动）
+                    if (rect == null) {
+                        // 布局还没量出本格位置：只登记让位动画的失效依赖，其余保持 identity。
+                        // 不能 return@graphicsLayer——那样本图层就整帧不登记依赖，动画跑完也不重绘。
+                        yieldTransition.touchForDraw()
+                        yieldFade.touchForDraw()
+                    } else if (isDragging) {
+                        // 跟手：中心对准指针 + 轻微放大（图层变换，布局位置不动）。
+                        // 被拖项不在让位表里，它的让位值恒为 identity，这里同样只需登记依赖。
+                        yieldTransition.touchForDraw()
+                        yieldFade.touchForDraw()
                         translationX = pointer.value.x - rect.centerX
                         translationY = pointer.value.y - rect.centerY
                         scaleX = DRAG_SCALE
@@ -346,10 +357,9 @@ fun SelectionActionGrid(
                         alpha = 1f
                     } else {
                         // 让位：朝「落位后本格真实位置」缓动过去。
-                        // 在这里（Draw 阶段）读动画状态：只让本图层失效重绘，不触发重组。
-                        val offset = yieldTransition.offsets()[id]
-                        translationX = offset?.x ?: 0f
-                        translationY = offset?.y ?: 0f
+                        val yieldOffset = yieldTransition.offsets()[id]
+                        translationX = yieldOffset?.x ?: 0f
+                        translationY = yieldOffset?.y ?: 0f
                         alpha = yieldFade.alphaOf(id)
                     }
                 }
@@ -741,25 +751,39 @@ private class YieldTransition(private val scope: CoroutineScope) {
         }
     }
 
+    /** 绘制阶段只登记让位动画的失效依赖，不做任何插值计算。
+     *
+     * 被拖格与布局未就绪的格不需要让位值，但**仍须读一次 progress**：GraphicsLayer 的 Draw
+     * lambda 里读快照状态才会登记失效依赖，否则动画每帧推进不会让本图层重绘，让位静默消失。
+     * 与 [offsets] 是同一条不变量，区别只在于这里不做 O(n) 插值。 */
+    fun touchForDraw() {
+        MenuDragLogic.yieldFrameProgress(running) { progress.value }
+    }
+
     /** 当前各格的位移（Draw 阶段读：只重绘不重组）。 */
     fun offsets(): Map<String, Offset> {
-        // 新批尚未启动：保持屏幕现状（= 本批起点），不做任何插值。
-        val t = if (running) progress.value else 0f
+        // **无条件**读 progress：绘制阶段读快照状态才会登记失效依赖，动画每帧推进才能让读过
+        // 本表的图层重绘。若写成 `if (running) progress.value else 0f`，起手那一帧（job 还没把
+        // running 置 true）根本不读状态 → 不登记依赖 → 之后整个动画不会触发任何重绘，让位
+        // 静默消失（跨容器落位后第二次拖拽就是这样）。running 只用来屏蔽插值，不能用来决定
+        // 是否读状态。归一与「无条件读」抽到 MenuDragLogic.yieldFrameProgress 以便 JVM 单测钉住。
+        val t = MenuDragLogic.yieldFrameProgress(running) { progress.value }
         if (!cacheDirty && t == cachedT) return current
         current.clear()
         for ((id, goal) in to) {
             val start = from[id] ?: Offset.Zero
-            current[id] = if (t <= 0f) start else if (t >= 1f) goal else lerp(start, goal, t)
+            // 两次标量插值再拼 Offset：避免 Pair 与 Float 的额外装箱（进 HashMap 仍会装一次箱，
+            // 但只在进度值变化重新填表时发生，同帧各格直接复用这张表）。
+            current[id] = Offset(
+                MenuDragLogic.yieldLerpScalar(start.x, goal.x, t),
+                MenuDragLogic.yieldLerpScalar(start.y, goal.y, t),
+            )
         }
         cachedT = t
         cacheDirty = false
         return current
     }
 }
-
-/** 位移线性插值（两条轴各算一次，不引 Offset 的 lerp 重载以免受 Compose 版本差异影响）。 */
-private fun lerp(start: Offset, goal: Offset, t: Float): Offset =
-    Offset(start.x + (goal.x - start.x) * t, start.y + (goal.y - start.y) * t)
 
 /**
  * 会换行（底行 ↔ 抽屉）的格的**不透明度**：随让位动画淡化到几乎不可见，落位后再由新布局
@@ -822,22 +846,34 @@ private class YieldFade(private val scope: CoroutineScope) {
         }
     }
 
-    /** 该格当前应有的 alpha（Draw 阶段读）。不在本批表里恒为 1。 */
-    fun alphaOf(id: String): Float {
-        val start = from[id] ?: return 1f
-        val end = to[id] ?: 1f
-        if (start == end) return end
-        val t = if (running) progress.value.coerceIn(0f, 1f) else 0f
-        return start + (end - start) * t
+    /** 绘制阶段只登记淡出动画的失效依赖，不做插值（与 [YieldTransition.touchForDraw] 同义）。 */
+    fun touchForDraw() {
+        MenuDragLogic.yieldFrameProgress(running) { progress.value }
     }
 
-    /** 一次性快照整批透明度（换批时冻结起点用）。 */
+    /** 该格当前应有的 alpha（Draw 阶段读）。不在本批表里恒为 1。 */
+    fun alphaOf(id: String): Float {
+        // **无条件**读 progress：本方法在 Draw 阶段被调用，任何提前 return 都不得跳过这次读，
+        // 否则该分支对应的图层整帧不登记依赖（与 offsets() 同一条不变量，见 yieldFrameProgress）。
+        val t = MenuDragLogic.yieldFrameProgress(running) { progress.value }
+        val start = from[id] ?: return 1f
+        val end = to[id] ?: 1f
+        return MenuDragLogic.yieldLerpScalar(start, end, t)
+    }
+
+    /**
+     * 一次性快照整批透明度（换批时冻结起点用）。
+     *
+     * 注意：本方法只在 [update] 里被调用，而 update 是 LaunchedEffect 协程上下文（**非**绘制阶段）
+     * 触发的，所以这里读 progress 只是为了取到「本批真正的起点值」，**不涉及**绘制依赖登记——
+     * 是否登记只看 [offsets] / [alphaOf]（它们在 graphicsLayer{} 的 Draw lambda 里）。
+     */
     private fun alphas(): Map<String, Float> {
-        val t = if (running) progress.value.coerceIn(0f, 1f) else 0f
+        val t = MenuDragLogic.yieldFrameProgress(running) { progress.value }
         val out = HashMap<String, Float>(from.size)
         for ((id, start) in from) {
             val end = to[id] ?: 1f
-            out[id] = if (start == end) end else start + (end - start) * t
+            out[id] = MenuDragLogic.yieldLerpScalar(start, end, t)
         }
         return out
     }
