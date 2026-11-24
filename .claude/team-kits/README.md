@@ -64,6 +64,7 @@ workflow 内部：四路找茬并行 → 判卷去伪定级 →（高风险则�
 | `intent` | 是 | 这轮想达到什么目的 |
 | `known` | 否 | 前几轮已知未修项，避免重复报 |
 | `lenses` | 否 | 只开某几路：`correctness` / `regression` / `compat` / `perf`，不传=四路全开 |
+| `projectContext` | 否 | 项目上下文：技术栈 / 版本矩阵 / 项目红线 / 领域术语，拼进找茬、发散者、判卷三处 prompt。不传则流水线技术栈无关，任何仓库都能跑 |
 | `diverge` | 否 | 是否启用发散者（第五路），默认 `true`；传 `false` 关闭 |
 | `escalate` | 否 | 是否允许判卷触发升级门，默认允许 |
 | `maxEscalate` | 否 | 升级最多补几路，默认 2 |
