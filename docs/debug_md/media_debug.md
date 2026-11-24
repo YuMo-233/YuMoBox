@@ -150,7 +150,7 @@
 **前置数据**：
 - 云端要**有图**（登录态 + 云端 album 目录非空）。要验"云视频格"，需云端相册里放一个视频文件。
 - 造云端视频：把任意 `.mp4` 拷到 PC 镜像目录
-  `REDACTED_USER\OneDrive\YuMoBox_Debug\album\<相册名>\`，等 OneDrive 上传完成
+  `<用户>\OneDrive\YuMoBox_Debug\album\<相册名>\`，等 OneDrive 上传完成
   （属性变 ReparsePoint 表示已转云端），再重启 App 拉到清单。**用完删除**（别留在云端）。
 - 本地要有**视频**（`DCIM/Camera/*.mp4`，见 §3.8）。
 

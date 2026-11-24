@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.test)
     alias(libs.plugins.kotlin.android)
@@ -12,12 +14,20 @@ android {
 
     // com.android.test 模块默认不带签名配置，安装会报 INSTALL_PARSE_FAILED_NO_CERTIFICATES。
     // 复用 app 的 release keystore 给测量 APK 签名（只影响本测量包，不影响被测 app）。
-    signingConfigs {
-        create("benchmark") {
-            storeFile = file("../app/signature/REDACTED_KEYSTORE_NAME")
-            storePassword = "REDACTED"
-            keyAlias = "yumobox"
-            keyPassword = "REDACTED"
+    // 密钥不入库：真实值在根目录 keystore.properties（已在 .gitignore 排除），
+    // 无该文件时不创建签名配置（测量包无从安装，属预期）。
+    val keystorePropsFile = rootProject.file("keystore.properties")
+    val keystoreProps = if (keystorePropsFile.exists()) {
+        Properties().apply { keystorePropsFile.reader(Charsets.UTF_8).use { load(it) } }
+    } else null
+    if (keystoreProps != null) {
+        signingConfigs {
+            create("benchmark") {
+                storeFile = file(keystoreProps.getProperty("storeFile")!!)
+                storePassword = keystoreProps.getProperty("storePassword")!!
+                keyAlias = keystoreProps.getProperty("keyAlias")!!
+                keyPassword = keystoreProps.getProperty("keyPassword")!!
+            }
         }
     }
 
@@ -40,7 +50,7 @@ android {
     buildTypes {
         create("benchmark") {
             isDebuggable = false
-            signingConfig = signingConfigs.getByName("benchmark")
+            if (keystoreProps != null) signingConfig = signingConfigs.getByName("benchmark")
             // 与被测 App 的 release 变体对齐（App 侧 benchmark 变体用 release 的收缩/签名）。
             matchingFallbacks += listOf("release")
         }

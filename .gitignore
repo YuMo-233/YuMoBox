@@ -30,6 +30,16 @@ build_error.txt
 err.log
 .tmp_scratch/
 docs/debug_shots/
+
+# 密钥与本地敏感配置（不入库）
+keystore.properties
+*.keystore
+*.jks
+.idea/deploymentTargetSelector.xml
+release - 快捷方式.lnk
+.kotlin/
+platform-tools/
+replay_pid*.log
 # 宣传片资料包：文档（*.md）入库；素材图片（体积大、含调试态）不入库
 /docs/promo/**
 !/docs/promo/

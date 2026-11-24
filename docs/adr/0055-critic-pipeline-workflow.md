@@ -71,12 +71,12 @@
 
 | 内容 | 位置 | 入库 |
 |---|---|---|
-| 挑刺脚本真源 | `REDACTED_PLUGIN_DIR\workflows\critic-round.js` | 是 |
-| 找茬角色（只读 + 快档） | `REDACTED_PLUGIN_DIR\agents\critic-reader.md` | 是 |
-| 判卷角色（只读 + 强档） | `REDACTED_PLUGIN_DIR\agents\critic-judge.md` | 是 |
-| 插件 manifest | `REDACTED_PLUGIN_DIR\plugin.json` + `.claude-plugin/plugin.json` | 是 |
+| 挑刺脚本真源 | `<插件仓库>\workflows\critic-round.js` | 是 |
+| 找茬角色（只读 + 快档） | `<插件仓库>\agents\critic-reader.md` | 是 |
+| 判卷角色（只读 + 强档） | `<插件仓库>\agents\critic-judge.md` | 是 |
+| 插件 manifest | `<插件仓库>\plugin.json` + `.claude-plugin/plugin.json` | 是 |
 | 公开 GitHub 仓库 | [YuMo-233/claude-critic-pipeline](https://github.com/YuMo-233/claude-critic-pipeline) | 是 |
-| 本地 marketplace 入口 | `REDACTED_USER\.claude\connectors\marketplace\plugins\critic-pipeline` → junction 指向 `REDACTED_PLUGIN_DIR` | — |
+| 本地 marketplace 入口 | `~\.claude\connectors\marketplace\plugins\critic-pipeline` → junction 指向 `<插件仓库>` | — |
 | 团队台本 | `REDACTED_DIR\.claude\team-kits\standard-kit.json` + `README.md` | 是 |
 
 **插件化：不再靠全局 junction 分发**。一个插件（两个 agent + 一个 workflow）装一次全仓可用，`agentType` 必须带 `critic-pipeline:` 前缀（引擎只在插件目录里按前缀解析，不带前缀的裸名只在项目 `.claude/agents/` 里找，换仓库即报 not found）。
@@ -105,8 +105,8 @@
 
 ## 相关
 
-- `REDACTED_PLUGIN_DIR\workflows\critic-round.js`——挑刺脚本本体（层次、schema、升级门实现）。
-- `REDACTED_PLUGIN_DIR\agents\`——两个只读角色。
+- `<插件仓库>\workflows\critic-round.js`——挑刺脚本本体（层次、schema、升级门实现）。
+- `<插件仓库>\agents\`——两个只读角色。
 - [YuMo-233/claude-critic-pipeline](https://github.com/YuMo-233/claude-critic-pipeline)——公开仓库，插件真源。
 - `.claude/team-kits/standard-kit.json`——团队台本（成员、任务依赖、循环上限）。
 - `.claude/team-kits/README.md`——给人看的中文使用说明。

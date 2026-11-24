@@ -186,18 +186,18 @@
 
 ## S5 收尾（30–34s，120帧）
 
-**画面**：手账从两侧合上，中央露出 YuMoBox logo 和 slogan，下方是 B站/Gitee 链接。
+**画面**：手账从两侧合上，中央露出 YuMoBox logo 和 slogan，下方是 B站/GitHub 链接。
 
 **动效**：
 - 30–31s：手账从两侧合上（ease-in-out）
 - 31–32s：logo 从中央弹入，轻微旋转
 - 32–33s：slogan 逐字出现
-- 33–34s：B站/Gitee 链接淡入
+- 33–34s：B站/GitHub 链接淡入
 
 **文案**：
 - 主标题（等宽粗体，薰衣草紫）："YuMoBox"
 - 副标题（钢笔手写）："让每张参考图，各归其位"
-- 链接（等宽，浅灰）："Bilibili · Gitee"
+- 链接（等宽，浅灰）："Bilibili · GitHub"
 
 **配音**："YuMoBox，让每张参考图，各归其位。"
 

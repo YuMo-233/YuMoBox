@@ -1,6 +1,7 @@
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
@@ -13,13 +14,23 @@ android {
     namespace = "com.example.yumoflatimagemanager"
     compileSdk = 36
 
-    // 配置签名信息
-    signingConfigs {
-        create("release") {
-            storeFile = file("signature/REDACTED_KEYSTORE_NAME")
-            storePassword = "REDACTED"
-            keyAlias = "yumobox"
-            keyPassword = "REDACTED"
+    // 读取签名配置（密钥不入库：真实值在本地 keystore.properties，已在 .gitignore 排除；
+    // 仓库里只留 keystore.properties.example 作为填写模板）
+    val keystorePropsFile = rootProject.file("keystore.properties")
+    val keystoreProps = if (keystorePropsFile.exists()) {
+        Properties().apply { keystorePropsFile.reader(Charsets.UTF_8).use { load(it) } }
+    } else null
+
+    // 仅当本地配置存在时才创建 release 签名配置（release/benchmark/chroma 变体签名失败属预期，
+    // 需要发版时请按 keystore.properties.example 配置本地 keystore.properties）
+    if (keystoreProps != null) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(keystoreProps.getProperty("storeFile")!!)
+                storePassword = keystoreProps.getProperty("storePassword")!!
+                keyAlias = keystoreProps.getProperty("keyAlias")!!
+                keyPassword = keystoreProps.getProperty("keyPassword")!!
+            }
         }
     }
 
@@ -72,7 +83,8 @@ android {
                 getDefaultProguardFile("proguard-android.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("release")
+            // 无本地 keystore.properties 时不签名（见文件上方说明）
+            if (keystoreProps != null) signingConfig = signingConfigs.getByName("release")
             // 使用不同的图标资源
             manifestPlaceholders["appIcon"] = "@mipmap/yumo"
             manifestPlaceholders["appRoundIcon"] = "@mipmap/yumo"
@@ -88,7 +100,8 @@ android {
                 getDefaultProguardFile("proguard-android.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("release")
+            // 无本地 keystore.properties 时不签名（见文件上方说明）
+            if (keystoreProps != null) signingConfig = signingConfigs.getByName("release")
             manifestPlaceholders["appIcon"] = "@mipmap/yumo"
             manifestPlaceholders["appRoundIcon"] = "@mipmap/yumo"
         }
@@ -109,7 +122,8 @@ android {
                 getDefaultProguardFile("proguard-android.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("release")
+            // 无本地 keystore.properties 时不签名（见文件上方说明）
+            if (keystoreProps != null) signingConfig = signingConfigs.getByName("release")
             manifestPlaceholders["appIcon"] = "@mipmap/yumo"
             manifestPlaceholders["appRoundIcon"] = "@mipmap/yumo"
         }

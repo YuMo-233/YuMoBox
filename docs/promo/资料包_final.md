@@ -235,7 +235,7 @@
 ### 4.6 关于页
 
 - 顶栏「关于」+ 返回；居中应用名「YuMoBox」（headlineMedium、加粗、primary 色）+ 副标题「轻量本地图片管理」+「最后更新：构建时间」。
-- 三张卡片：「作者与项目」（Bilibili / Gitee 仓库 / LICENSE 链接）、「简介」、「隐私与数据」。
+- 三张卡片：「作者与项目」（Bilibili / GitHub 仓库 / LICENSE 链接）、「简介」、「隐私与数据」。
 
 ### 4.7 导航关系
 

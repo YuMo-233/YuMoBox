@@ -106,7 +106,7 @@ fun AboutScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
 
                 LinkItem("Bilibili", "https://space.bilibili.com/330802155", uriHandler)
                 Spacer(modifier = Modifier.height(4.dp))
-                LinkItem("Gitee 仓库", "https://github.com/YuMo-233/YuMoBox", uriHandler)
+                LinkItem("GitHub 仓库", "https://github.com/YuMo-233/YuMoBox", uriHandler)
                 Spacer(modifier = Modifier.height(4.dp))
                 LinkItem("LICENSE", "https://github.com/YuMo-233/YuMoBox/blob/main/LICENSE", uriHandler)
             }

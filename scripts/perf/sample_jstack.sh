@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 在 R8 执行期间对 Gradle daemon 做 jcmd Thread.print 采样，供事后统计热点。
 set -u
-JDK="/c/Program Files/Java/jdk-21.0.11/bin"
+JDK="$JAVA_HOME/bin"
 OUT=/tmp/jstack
 rm -rf "$OUT"; mkdir -p "$OUT"
 

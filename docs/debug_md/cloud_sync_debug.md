@@ -81,14 +81,14 @@
    说明原子写 rename 失败（极少数 FUSE 文件系统），内容仍完整、可忽略。
 - **2026-11-13 端到端复现（下载端点 401 的根因已定死）**：OneDrive 个人版 `/content` 会 302 到
   `my.microsoftpersonalcontent.com`。**模拟器的全局代理**（`settings get global http_proxy`，本项目实测
-  `10.0.2.2:REDACTED_PORT`，端口属宿主 agent 代理）会对该内容域做 MITM，返回 **585 字节 HTML 401**
+  `10.0.2.2:<代理端口>`，端口属宿主 agent 代理）会对该内容域做 MITM，返回 **585 字节 HTML 401**
   （`<html>…<body>An unexpected error has occurred.</body>`，`Content-Type: text/html`）——
   **不是** Graph 的 JSON 鉴权错误，也**不是**应用/代码缺陷。
   - 判别口径（决定性）：同一 token 下 `graph.microsoft.com`（列目录/元数据/PATCH/上传/`$batch`）全 200，
     只有内容域 401；且 `/content` **不带** Bearer 时返回的是 Graph 正常 JSON（`InvalidAuthenticationToken`），
     **带** Bearer 才变 HTML → 说明请求已到网关、Bearer 被代理吞掉。
   - **验证/绕开方法**：`adb shell settings put global http_proxy :0` 后下载即恢复
-    （`probeContent` 实测 `/content` 与直链都返回 `200 image/jpeg`）；用完还原为 `10.0.2.2:REDACTED_PORT`。
+    （`probeContent` 实测 `/content` 与直链都返回 `200 image/jpeg`）；用完还原为 `10.0.2.2:<代理端口>`。
   - **诊断探针**：`CloudSyncProbeActivity -e mode probeContent -e album <名>` → 逐行打印
     `/content`（带/不带 Bearer）、item 元数据、直链（带/不带 Bearer）的 code/Content-Type 与响应体前段。
   - 注意：`$select` 里不显式要 `downloadUrl` 时元数据**不带** `@microsoft.graph.downloadUrl`（注解字段）；

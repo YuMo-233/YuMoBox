@@ -145,7 +145,12 @@ set CI=1 && run-tests.bat -Filter FooTest -Summary         :: 失败时直接列
   （见 ADR 0009/0029）。发布前仍需按老流程手动冒烟 release 包。
 
 ### 签名配置
-应用使用 `app/signature/REDACTED_KEYSTORE_NAME` 进行签名配置（仅发布版本需要）。开发调试时使用默认签名。
+签名密钥不入库。需要构建发布/benchmark/chroma 变体时：
+1. 复制根目录 `keystore.properties.example` 为 `keystore.properties`（该文件已在 `.gitignore` 排除）；
+2. 填入密钥库绝对路径（建议放在仓库外的私有目录）、密码与别名；
+3. 缺该配置时仅 debug 变体可用，其余变体产物未签名。
+
+开发调试使用默认 debug 签名，无需任何配置。
 
 ## 模块说明
 
@@ -181,7 +186,7 @@ set CI=1 && run-tests.bat -Filter FooTest -Summary         :: 失败时直接列
 
 ## 贡献指南
 
-欢迎贡献代码或提出建议！请通过 Gitee 的 Issue 或 Pull Request 参与项目。
+欢迎贡献代码或提出建议！请通过 GitHub 的 Issue 或 Pull Request 参与项目。
 
 ## 许可证
 
@@ -198,7 +203,7 @@ set CI=1 && run-tests.bat -Filter FooTest -Summary         :: 失败时直接列
 ## 联系方式
 
 - 项目地址：https://github.com/YuMo-233/YuMoBox
-- 问题反馈：请在 Gitee Issues 中提交
+- 问题反馈：请在 GitHub Issues 中提交
 
 ---
 
