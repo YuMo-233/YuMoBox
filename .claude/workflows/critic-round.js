@@ -40,6 +40,8 @@ export const meta = {
 //   args.intent     字符串 —— 本轮修改意图／需求，必填
 //   args.known      数组   —— 前几轮已知未修项，可选
 //   args.lenses     数组   —— 只挑这几路视角，可选；缺省=四路全开
+//   args.projectContext 字符串 —— 项目上下文（技术栈/版本矩阵/项目红线/领域术语），可选；
+//                                 不传则流水线保持技术栈无关，任何仓库都能跑
 //   args.diverge    布尔   —— 是否启用发散者（默认 true；false 关闭）
 //   args.escalate   布尔   —— 是否允许判卷的触发升级门，默认 true
 //   args.maxEscalate 数    —— 升级补充路数上限，默认 2
@@ -59,12 +61,14 @@ const ALL_LENSES = [
   {
     key: 'compat',
     name: '兼容',
-    prompt: '检查多 Android 版本(8~16)/多机型/权限差异下是否退化，是否有只在某些版本才炸的写法。',
+    prompt:
+      '检查跨运行时版本/跨设备或跨环境/权限与能力差异下是否退化，是否有只在某些版本或某些环境下才炸的写法。若调用方给出了具体的版本矩阵或平台清单，按它逐条对照。',
   },
   {
     key: 'perf',
     name: '性能',
-    prompt: '检查帧/耗时/内存/主线程阻塞：有没有 O(n²)、无谓重算、主线程 IO、频繁重组、大对象驻留。',
+    prompt:
+      '检查耗时/内存/资源占用/主线程或关键路径阻塞：有没有 O(n²)、无谓重算、同步 IO、无谓重建、大对象驻留。',
   },
 ]
 
@@ -74,6 +78,13 @@ const known = Array.isArray(args?.known) ? args.known : []
 const allowEscalate = args?.escalate !== false
 const diverge = args?.diverge !== false // 发散者默认常开，传 false 关闭
 const maxEscalate = Number.isFinite(args?.maxEscalate) ? Math.max(1, args.maxEscalate) : 2
+
+// 项目上下文：技术栈、版本/平台矩阵、项目红线、领域术语等。由调用方传入，
+// 不传则整套流水线保持技术栈无关（可用于任意仓库）。
+const projectContext = String(args?.projectContext ?? '').trim()
+const ctxBlock = projectContext
+  ? `\n【项目上下文（调用方提供，判断时按此对齐）】\n${projectContext}\n`
+  : ''
 
 if (!diff) {
   log('缺 args.diff，无法挑刺。请调度员传入本轮改动。')
@@ -110,7 +121,7 @@ const DIVERGER_PROMPT = `你与其他挑刺者不同：你是发散者，唯一�
 2) 枚举该功能/交互族的【入口路径矩阵】，每条路径必须标注 covered / uncovered / n-a：
    - covered：这次 diff 或已有防线已照顾到
    - uncovered：存在但这次改动没碰、也不确定有没有防线
-   - n-a：本项目里此路径不存在（说明理由）
+   - n-a：当前代码库里此路径不存在（说明理由）
    矩阵至少覆盖：用户可直接触发的全部入口、程序化触发的同类路径（如跨容器/程序更新）、
    配置开关/主题/深色等变体路径。宁多勿漏。
 3) 只针对 uncovered 的路径找缺陷。发现的问题按 bucket 分三类：
@@ -123,7 +134,7 @@ const DIVERGER_PROMPT = `你与其他挑刺者不同：你是发散者，唯一�
 
 【本轮修改意图】
 ${intent || '（调度员未提供，按 diff 自行推断）'}
-
+${ctxBlock}
 【本轮改动】
 ${diff}
 ${knownBlock}
@@ -185,7 +196,7 @@ function briefing(lens) {
 
 【本轮修改意图】
 ${intent || '（调度员未提供，按 diff 自行推断）'}
-
+${ctxBlock}
 【本轮改动】
 ${diff}
 ${knownBlock}
@@ -341,7 +352,7 @@ function judgePrompt(findings, round, divergent) {
 
   return `你是判卷的（主任医师），不是挑刺的人。你的活只有三件：
 1) 把下面 ${findings.length} 条原始 findings 去重、剔除假阳性与"为挑而挑"、给每条定级（must-fix / should-fix / minor）；
-2) 判断是否需要补派新视角再挑一轮（needEscalate）——只有当改动碰了高风险面（权限/并发/安全/数据迁移）或你对现有结论明显没把握时才置 true；
+2) 判断是否需要补派新视角再挑一轮（needEscalate）——只有当改动碰了高风险面（权限/并发/安全/认证/数据迁移/不可逆操作）或你对现有结论明显没把握时才置 true；
 3) 一句话总结。
 
 findings 只报这次改动引起的问题；发散者（fromLens=发散者）的发现是唯一例外，按 bucket 规则归置。
@@ -350,6 +361,7 @@ ${divergeBlock}
 ${diverge ? `\n【入口路径矩阵（校对后原样透传，可修正 status/note）】\n${JSON.stringify(divergerMatrix, null, 2)}\n` : ''}
 【本轮修改意图】
 ${intent}
+${ctxBlock}
 
 【原始 findings（第 ${round} 轮）】
 ${JSON.stringify(findings, null, 2)}
