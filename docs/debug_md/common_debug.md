@@ -87,8 +87,8 @@ $ADB shell am start -W -n $PKG/$ACT
 - **模拟断网/恢复：只用 wifi 开关** `$ADB shell svc wifi disable` / `enable`，**不要用飞行模式命令**（会丢默认路由、wifi 显示已连接却上不了网）。
 - **连通性判据用 TCP 或 DNS，不要用 ping**：模拟器 slirp NAT 本就屏蔽 ICMP。`$ADB shell 'echo | nc -w 5 8.8.8.8 53'` 或 `$ADB shell ping -c1 graph.microsoft.com`（能解析出 IP 即 DNS 通）。
 - **模拟器要访问外网（云端冒烟必读）**：模拟器 slirp NAT 常缺默认路由与 DNS 上游，表现为 `ping 10.0.2.2`（宿主）通、`ping 8.8.8.8` 全丢包。修法走宿主代理：
-  1. 取宿主 HTTP 代理端口（本机 `env | grep -i _proxy` → `http://<宿主>:<代理端口>`；**注意别误用 REDACTED_PORT，那是 Web 控制台不是代理**）。
-  2. `$ADB shell settings put global http_proxy 10.0.2.2:REDACTED_PORT`（`10.0.2.2` 是模拟器里的宿主别名）。
+  1. 取宿主 HTTP 代理端口（本机 `env | grep -i _proxy` → `http://<宿主>:<代理端口>`；**注意别误用 Web 控制台端口，那个不是代理**）。
+  2. `$ADB shell settings put global http_proxy 10.0.2.2:<代理端口>`（`10.0.2.2` 是模拟器里的宿主别名）。
   3. 验证：`curl -x http://<宿主>:<代理端口> -o /dev/null -w '%{http_code}' https://graph.microsoft.com/v1.0/` 应回 200。
   4. 用完 `$ADB shell settings put global http_proxy :0` 清掉。
   - 判据看 App 日志 `MsalAuthManager: 静默获取令牌成功`（出现=网络+登录都通；`前台补跑跳过：未登录`=还不通）。
