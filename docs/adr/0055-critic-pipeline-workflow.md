@@ -116,8 +116,12 @@
 - 注意：**插件 agent 定义在会话启动时快照**，改完必须重启会话/开新会话才生效；cache 目录里改文件对当前会话无效。
 - 验证（2026-11-24，重启后探针）：新会话里 `agentType: 'critic-pipeline:critic-reader'` + schema 的探针调用成功交回
   `StructuredOutput`，**故障链路已确认恢复**。
-- **尚未跑完整整轮**：分诊→找茬→判卷→返回的端到端整条链还没在真实 diff 上跑过；探针只覆盖「agent 拿回
-  StructuredOutput」这最关键的一环，其余环节是脚本内逻辑，未单独验证。
+- 端到端验证（2026-11-25，内联 script 调 `critic-round`，真实 diff = 提交 `41671ee`，传入 `projectContext`）：
+  分诊判 `hotfix` → 四路 + 发散者并行全部交回 StructuredOutput → 判卷 R1 返回完整结构（0 必修 / 1 应修 / 6 小项，
+  驳回 2，老毛病 3，入口路径矩阵 24，用户可达路径 24，`escalateAllowed:false` 时未触发升级门）→ 脚本后处理生成
+  `handoff` 正常。**整条链已确认打通**。挑刺产出质量抽查为真（如 run-tests.bat 的 `GRADLE_JAVA_HOME` 优先级与
+  Gradle 实际行为脱节、`build-release.bat` 新分支存在顺落），说明链路不空转。
+- 画面档 `quality-round` 的「调研→取证→找茬→判卷」整链仍只在干跑用例上验过（零成本），未在真实截图上跑完整轮。
 
 **调用通道实测**（2026-11-25，插件 1.2.1）：
 
