@@ -55,9 +55,10 @@
 ### 3. 硬约束写在代码里，不靠自觉
 
 - **模型分档由 agent 文件承担，脚本不写 model**：找茬的（含发散者、升级补派）一律 `agentType: 'critic-pipeline:critic-reader'`
-  （插件 `agents/critic-reader.md`，`tools: Read, Grep, Glob`，`model: sonnet`）；
-  判卷的一律 `agentType: 'critic-pipeline:critic-judge'`（插件 `agents/critic-judge.md`，`tools: Read, Grep, Glob`，`model: opus`）。
-  两处 `tools` 白名单 = **物理上无写权限**；`model` 用标准别名自动映射，换模型组只改 `.md`、不动脚本。
+  （插件 `agents/critic-reader.md`，`model: sonnet`）；判卷的一律 `agentType: 'critic-pipeline:critic-judge'`（插件 `agents/critic-judge.md`，`model: opus`）。
+  只读隔离用 **`disallowedTools` 禁用表**（Write/Edit/NotebookEdit/Bash/Agent/Workflow/WebFetch… 全禁），**不能**用 `tools` 白名单——
+  实测本机 Claude Code 构建里，agent 一旦写了 `tools` 白名单，workflow 注入的 `StructuredOutput` 就被挡掉，所有带 schema 的子代理必然交不出结果、整轮卡死。
+  不写 `tools` 时 agent 继承父级全部工具（引擎行为：`tools` omitted → inherits all tools from parent），`StructuredOutput` 才在列。`model` 用标准别名自动映射，换模型组只改 `.md`、不动脚本。
   注：本机默认 provider 下 `sonnet` 与 `opus` 别名当前指向同一模型，分档是名义的，换 provider 后自动生效。
 - 带 schema 的子代理 prompt 末尾写死「必须调用 StructuredOutput」，防整条 workflow 中断。
 - critic 不跑命令，改动内容由调度员取好后作为 `diff` 参数传入。
@@ -101,7 +102,14 @@
 - **workflow 随插件注册成功**：`claude -p "列出 workflow"` 输出含「插件级 workflows: critic-pipeline: critic-round.js」，与官方插件（`claude-security:scan.js`）同等待遇。
 - 不带插件前缀的裸 agentType（`critic-reader`）只在项目本地 `.claude/agents/` 可见，换仓库即 not found——这就是插件前缀必须写的原因。
 
-**尚未跑完整一轮**：workflow 内部的 `StructuredOutput` 调用链路（找茬→判卷→返回）还没在真实 diff 上端到端跑过。
+**StructuredOutput 故障与修复**（2026-11-24，插件 1.1.1）：
+
+- 症状：另一会话里 5 路找茬子代理全部「已启动、无产出」，判卷也卡死。
+- 根因（三轮对照实验）：同一 workflow 里，默认子代理能正常调用 `StructuredOutput`，而 `agentType` 指向带 `tools: Read, Grep, Glob` 白名单的插件 agent 时拿不到该工具。
+  白名单里显式补 `StructuredOutput` 也无效；子代理自报可用工具 = 白名单里的 Read/Grep/Glob + ACP 工具，`StructuredOutput` 不在其中。
+- 修复：两个 agent 的 `tools:` 白名单换成 `disallowedTools:` 禁用表（只列写/执行/派生类工具），保留只读隔离的同时让引擎继承父级工具集。版本 1.1.1。
+- 注意：**插件 agent 定义在会话启动时快照**，改完必须重启会话/开新会话才生效；cache 目录里改文件对当前会话无效。
+- 待办：重启后需在真实 diff 上跑一轮端到端（找茬→判卷→返回）确认。
 
 ## 相关
 
