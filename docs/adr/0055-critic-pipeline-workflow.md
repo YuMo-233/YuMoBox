@@ -19,7 +19,7 @@
 | | 载体 | 承担 | 理由 |
 |---|---|---|---|
 | 干活 | 团队（`.claude/team-kits/standard-kit.json` 台本）**或主代理自己** | 探索、施工、验收 | 团队用于需要跨轮记忆与临场协调的活；单干时主代理兼任 |
-| 挑刺 | Workflow（`.claude/workflows/critic-round.js`） | 只找茬，不修 | 需要绝对独立、每轮全新视角、物理只读 |
+| 挑刺 | 插件 Workflow（`critic-pipeline:critic-round`） | 只找茬，不修 | 需要绝对独立、每轮全新视角、物理只读 |
 
 **挑刺 workflow 是独立工具，且与具体项目无关**：只吃 `diff` + `intent`（+ 可选 `projectContext`），不读台本、不感知团队、不假设技术栈。
 主代理自己改完代码、跑完测试，直接调它挑刺，是完整合法流程——**不必为了有资格挑刺而先建团队**。只有用户明确要求组队时才照台本建队。
@@ -54,9 +54,9 @@
 
 ### 3. 硬约束写在代码里，不靠自觉
 
-- **模型分档由 agent 文件承担，脚本不写 model**：找茬的（含发散者、升级补派）一律 `agentType: critic-reader`
-  （`.claude/agents/critic-reader.md`，`tools: Read, Grep, Glob`，`model: sonnet`）；
-  判卷的一律 `agentType: critic-judge`（`.claude/agents/critic-judge.md`，`tools: Read, Grep, Glob`，`model: opus`）。
+- **模型分档由 agent 文件承担，脚本不写 model**：找茬的（含发散者、升级补派）一律 `agentType: 'critic-pipeline:critic-reader'`
+  （插件 `agents/critic-reader.md`，`tools: Read, Grep, Glob`，`model: sonnet`）；
+  判卷的一律 `agentType: 'critic-pipeline:critic-judge'`（插件 `agents/critic-judge.md`，`tools: Read, Grep, Glob`，`model: opus`）。
   两处 `tools` 白名单 = **物理上无写权限**；`model` 用标准别名自动映射，换模型组只改 `.md`、不动脚本。
   注：本机默认 provider 下 `sonnet` 与 `opus` 别名当前指向同一模型，分档是名义的，换 provider 后自动生效。
 - 带 schema 的子代理 prompt 末尾写死「必须调用 StructuredOutput」，防整条 workflow 中断。
@@ -71,19 +71,17 @@
 
 | 内容 | 位置 | 入库 |
 |---|---|---|
-| 挑刺脚本真源 | `REDACTED_DIR\.claude\workflows\critic-round.js` | 是 |
-| 找茬角色（只读 + 快档） | `REDACTED_DIR\.claude\agents\critic-reader.md` | 是 |
-| 判卷角色（只读 + 强档） | `REDACTED_DIR\.claude\agents\critic-judge.md` | 是 |
-| 全局入口 | `REDACTED_USER\.claude\workflows` → 目录联接（junction）指向上行 | — |
+| 挑刺脚本真源 | `REDACTED_PLUGIN_DIR\workflows\critic-round.js` | 是 |
+| 找茬角色（只读 + 快档） | `REDACTED_PLUGIN_DIR\agents\critic-reader.md` | 是 |
+| 判卷角色（只读 + 强档） | `REDACTED_PLUGIN_DIR\agents\critic-judge.md` | 是 |
+| 插件 manifest | `REDACTED_PLUGIN_DIR\plugin.json` + `.claude-plugin/plugin.json` | 是 |
+| 公开 GitHub 仓库 | [YuMo-233/claude-critic-pipeline](https://github.com/YuMo-233/claude-critic-pipeline) | 是 |
+| 本地 marketplace 入口 | `REDACTED_USER\.claude\connectors\marketplace\plugins\critic-pipeline` → junction 指向 `REDACTED_PLUGIN_DIR` | — |
 | 团队台本 | `REDACTED_DIR\.claude\team-kits\standard-kit.json` + `README.md` | 是 |
 
-**为什么用 junction 而不是硬链接/符号链接**（2026-11-24 实测）：
+**插件化：不再靠全局 junction 分发**。一个插件（两个 agent + 一个 workflow）装一次全仓可用，`agentType` 必须带 `critic-pipeline:` 前缀（引擎只在插件目录里按前缀解析，不带前缀的裸名只在项目 `.claude/agents/` 里找，换仓库即报 not found）。
 
-- 硬链接：`ln` 报 `Invalid cross-device link`——C 盘与 D 盘跨卷，硬链接物理不可能。
-- 符号链接：`New-Item -ItemType SymbolicLink` 报「此操作需要管理员权限」。
-- 目录联接（`mklink /J`）：免管理员可用，读写穿透验证通过。
-
-真源放项目内（有 git 版本历史），全局目录做 junction 指回来，两边同一份字节。
+> 注：早期方案用 junction（`~/.claude/workflows` / `~/.claude/agents` → 项目内目录）做全局分发，但实测发现**全局 `workflows` 会被扫描、全局 `agents` 不会**，两目录待遇不一致，换仓库时 workflow 能跑、agent 找不到。插件化是修复方案。junction 免管理员可建（`New-Item -ItemType Junction`），硬链接跨盘失败、符号链接需管理员——但这些已不适用当前架构。
 
 ## 代价与已知限制
 
@@ -92,13 +90,23 @@
 - **发散者只动嘴不越权**：它是唯一能报超 diff 范围问题的挑刺者，但只针对入口路径矩阵中标 `uncovered` 的路径报，且只报不修；`preExisting` 桶的处置权在用户手里。
 - **升级门上限 2 路**：防止高风险判定失控刷 agent。
 - **workflow 需用户显式授权才能运行**（用户说"跑 workflow"/"ultracode"或直接点名）。写好了不等于会自动跑。
-- **未真机运行验证**：本脚本只做了 ESM 语法校验，尚未实际跑过一轮。首次运行时要重点看两处：
-  ① 自定义只读 agent（`critic-reader` / `critic-judge`）能否正常调用 `StructuredOutput`（若不能，会在找茬阶段报"ended without calling StructuredOutput"）；
-  ①b 自定义 agent 名能否被 workflow 的 `agentType` 正确解析（`.claude/agents/*.md` 的 `name` 字段须与引用一致）；
-  ② 重名解析——脚本同时可见于项目 `.claude/workflows/` 与全局 junction `~/.claude/workflows`（同一目录），若按名字调用报重名，删全局 junction 即可。
+
+## 验证记录
+
+**已实测通过**（2026-11-24）：
+
+- 插件签名校验：`claude plugin validate` 通过（`$schema` / `displayName` 运行时认不得，必须删）。
+- 插件安装：`claude plugin install critic-pipeline@haha-connectors` 成功，写进 `~/.claude/settings.json` 的 `enabledPlugins`。
+- **agentType 带前缀解析成功**：`Agent(subagent_type: 'critic-pipeline:critic-reader')` 在 chain_router（无本地 agents）里正常拉起并返回。
+- **workflow 随插件注册成功**：`claude -p "列出 workflow"` 输出含「插件级 workflows: critic-pipeline: critic-round.js」，与官方插件（`claude-security:scan.js`）同等待遇。
+- 不带插件前缀的裸 agentType（`critic-reader`）只在项目本地 `.claude/agents/` 可见，换仓库即 not found——这就是插件前缀必须写的原因。
+
+**尚未跑完整一轮**：workflow 内部的 `StructuredOutput` 调用链路（找茬→判卷→返回）还没在真实 diff 上端到端跑过。
 
 ## 相关
 
-- `.claude/workflows/critic-round.js`——挑刺脚本本体（层次、schema、升级门实现）。
+- `REDACTED_PLUGIN_DIR\workflows\critic-round.js`——挑刺脚本本体（层次、schema、升级门实现）。
+- `REDACTED_PLUGIN_DIR\agents\`——两个只读角色。
+- [YuMo-233/claude-critic-pipeline](https://github.com/YuMo-233/claude-critic-pipeline)——公开仓库，插件真源。
 - `.claude/team-kits/standard-kit.json`——团队台本（成员、任务依赖、循环上限）。
 - `.claude/team-kits/README.md`——给人看的中文使用说明。

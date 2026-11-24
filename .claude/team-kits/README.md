@@ -71,19 +71,19 @@ workflow 内部：四路找茬并行 → 判卷去伪定级 →（高风险则�
 
 返回：`confirmed`（全部确认项）/ `mustFix` / `shouldFix` / `minor` / `preExisting`（发散者报的老毛病，单独交你拍板）/ `pathMatrix`（同族入口路径矩阵）/ `rejectedCount` / `escalate` / `handoff`（可直接贴给施工队的文字清单）。
 
-## 挑刺用的两个只读角色
+## 挑刺用的两个只读角色（已做成插件，装一次全仓可用）
 
-| 角色文件 | 谁用 | 工具白名单 | 模型 |
+| 角色 ID | 谁用 | 工具白名单 | 模型 |
 |---|---|---|---|
-| `.claude/agents/critic-reader.md` | 四路找茬 + 发散者 + 升级补派 | `Read, Grep, Glob` | `sonnet`（快档） |
-| `.claude/agents/critic-judge.md` | 判卷 | `Read, Grep, Glob` | `opus`（强档） |
+| `critic-pipeline:critic-reader` | 四路找茬 + 发散者 + 升级补派 | `Read, Grep, Glob` | `sonnet`（快档） |
+| `critic-pipeline:critic-judge` | 判卷 | `Read, Grep, Glob` | `opus`（强档） |
 
-workflow 里只写 `agentType: 'critic-reader' / 'critic-judge'`，模型与工具自动从 `.md` frontmatter 映射；
-**换模型只改 `.md`，不动脚本**。用的是标准别名，换 provider 也能接。
+workflow 里写 `agentType: 'critic-pipeline:critic-reader' / 'critic-pipeline:critic-judge'`（带插件前缀），模型与工具自动从插件 agents frontmatter 映射；
+**换模型只改插件里的 `.md`，不动脚本**。插件装在 `~/.claude/connectors/marketplace/plugins/critic-pipeline/`（或通过 `gh repo clone YuMo-233/claude-critic-pipeline`）。
 
 ## 几个必须知道的事
 
 - **重型流程只在你明说时才拉起**。日常改错别字、调个文案，我照常自己干，不拉队伍。
-- **挑刺的物理上改不了代码**（`critic-reader.md` / `critic-judge.md` 的 `tools` 只给只读三件）。这是"每轮换新眼睛"的护栏，不靠自觉。
+- **挑刺的物理上改不了代码**（插件里 `critic-reader.md` / `critic-judge.md` 的 `tools` 只给只读三件）。这是"每轮换新眼睛"的护栏，不靠自觉。
 - **验收命令必须前台跑**。后台跑的 gradle 输出恒 0 字节，拿它当"通过"是假绿。
 - **改台本不用重讲规矩**：改 `standard-kit.json` 就行，下次建队自动生效。
