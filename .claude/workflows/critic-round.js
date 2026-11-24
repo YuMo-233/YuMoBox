@@ -4,7 +4,9 @@
 //       本 workflow 只干挑刺这一格，产出一份结构化清单交回主代理（调度员）。
 //
 // 内部层次（正常 2 层，升级门触发则 3 层）：
-//   ① 并行扇出：N 路「找茬的」同时开跑（默认五路：正确性/回归/兼容/性能 + 发散者）
+//   ① 并行扇出：N 路「找茬的」同时开跑
+//      常规四路：正确性与回归 / 兼容 / 性能 / 用户体验（UX 路先枚举用户可达路径矩阵再找缺陷）
+//      外加可选的第五路「发散者」
 //   ② 汇总：一位「判卷的」去伪 + 定级 + 自主判断要不要加派
 //   ③ 可选：判卷的判定高风险 → 再派 1~2 路补充「找茬的」→ 判卷的二次汇总
 //
@@ -49,14 +51,11 @@ export const meta = {
 
 const ALL_LENSES = [
   {
-    key: 'correctness',
-    name: '正确性',
-    prompt: '确认改动是否真的把声称的问题修对了、逻辑有没有写反、边界/空值/并发是否被照顾。',
-  },
-  {
-    key: 'regression',
-    name: '回归',
-    prompt: '找出这次改动新引入的坑：原本正常的行为是否被打破、调用方是否被波及、状态是否残留。',
+    key: 'correctness-regression',
+    name: '正确性与回归',
+    prompt:
+      '两件事都查：①改动本身——是否真的把声称的问题修对了、逻辑有没有写反、边界/空值/并发/异常路径是否被照顾；' +
+      '②影响面——原本正常的行为是否被打破、调用方是否被波及、有无状态残留或旧状态未清理。',
   },
   {
     key: 'compat',
@@ -74,6 +73,26 @@ const ALL_LENSES = [
       '检查耗时/内存/资源占用/关键路径阻塞：有没有 O(n²) 或更差的复杂度、无谓重算、同步 IO、' +
       '无谓重建、大对象驻留、无界缓存或泄漏、无界并发。' +
       '关键路径指本项目里最忌卡顿的那条（UI 线程、事件循环、请求处理主链路等），按项目实际所指判断。',
+  },
+  {
+    key: 'ux',
+    name: '用户体验',
+    prompt:
+      '两个动作都要做：①先枚举用户可达路径（按调用方给出的 projectContext 维度；没有就按状态 × 环境 × 操作交叉，宁可多列），' +
+      '每条路径标 已覆盖/未覆盖/不适用；②再逐条只针对未覆盖路径查体验缺陷。' +
+      '只报能用代码指出来、能证实的体验缺陷（凡纯品味——配色、间距、圆角、字号、动效节奏——一律不报）：' +
+      '①用户可点的操作没有任何反馈（既无提示也无可见状态变化）；' +
+      '②异步/长任务缺加载中、成功、失败、空态；' +
+      '③该禁用时没禁用、不该点时仍可点；' +
+      '④报错把栈信息/英文裸串/内部状态原样抛给用户；' +
+      '⑤流程走死胡同——某步之后没有任何出口或返回路径；' +
+      '⑥触摸目标小于平台规范；' +
+      '⑦文本未处理溢出/截断/换行；' +
+      '⑧颜色、图标、文案硬编码导致深色主题/多主题下不可用；' +
+      '⑨无障碍缺失（关键控件无可访问性标识、缺焦点顺序）；' +
+      '⑩文案与该项目领域术语不一致或明显误导。' +
+      '每条必须给出 文件:行 与「用户实际会碰到什么」。平台阈值与领域术语以调用方提供的 projectContext 为准。' +
+      '路径枚举产物单独放 pathMatrix（path/status/note），不要把路径本身写成 findings——findings 只放真缺陷。',
   },
 ]
 
@@ -191,6 +210,54 @@ const DIVERGER_SCHEMA = {
   },
 }
 
+// UX 视角专用 schema：比常规多一段 pathMatrix，供判卷校对用户可达路径覆盖情况
+const UX_FINDINGS_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['lens', 'pathMatrix', 'findings'],
+  properties: {
+    lens: { type: 'string' },
+    pathMatrix: {
+      type: 'array',
+      description:
+        '用户可达路径矩阵，先于 findings 枚举；与发散者的入口路径矩阵互相独立（这里只枚举用户实际可走到的路径）',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['path', 'status', 'note'],
+        properties: {
+          path: { type: 'string' },
+          status: { type: 'string', enum: ['covered', 'uncovered', 'n-a'] },
+          note: { type: 'string', description: '判为该状态的依据或缺失体验防御说明' },
+        },
+      },
+    },
+    findings: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['location', 'problem', 'severity', 'confidence', 'evidence'],
+        properties: {
+          location: { type: 'string', description: '文件:行，或明确代码位置' },
+          problem: { type: 'string', description: '问题是什么（大白话）' },
+          severity: { type: 'string', enum: ['must-fix', 'should-fix', 'minor'] },
+          confidence: { type: 'number', description: '0~1，越高越确定' },
+          evidence: {
+            type: 'string',
+            description: '支撑证据：代码引用/调用链/复现思路/用户实际会碰到什么',
+          },
+        },
+      },
+    },
+  },
+}
+
+// 分发 schema：UX 路走专用 schema，其余走常规 schema
+function schemaForLens(lens) {
+  return lens.key === 'ux' ? UX_FINDINGS_SCHEMA : FINDINGS_SCHEMA
+}
+
 const divergerBriefing = diverge ? DIVERGER_PROMPT : null
 
 // 公共交接单：每路 critic 都拿到同样的事实底座
@@ -239,7 +306,14 @@ const FINDINGS_SCHEMA = {
 const JUDGE_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['confirmed', 'rejectedCount', 'needEscalate', 'escalateLenses', 'summary'],
+  required: [
+    'confirmed',
+    'userPathMatrix',
+    'rejectedCount',
+    'needEscalate',
+    'escalateLenses',
+    'summary',
+  ],
   properties: {
     confirmed: {
       type: 'array',
@@ -260,6 +334,20 @@ const JUDGE_SCHEMA = {
     pathMatrix: {
       type: 'array',
       description: '发散者的入口路径矩阵原样透传（判卷可修正 status/note），无发散者时空数组',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['path', 'status', 'note'],
+        properties: {
+          path: { type: 'string' },
+          status: { type: 'string', enum: ['covered', 'uncovered', 'n-a'] },
+          note: { type: 'string' },
+        },
+      },
+    },
+    userPathMatrix: {
+      type: 'array',
+      description: '用户体验路的用户可达路径矩阵（校对后透传），无 UX 路时为空数组',
       items: {
         type: 'object',
         additionalProperties: false,
@@ -306,7 +394,7 @@ const thunks = lenses.map((lens) => () =>
     label: `找茬:${lens.name}`,
     phase: '找茬',
     agentType: 'critic-reader',
-    schema: FINDINGS_SCHEMA,
+    schema: schemaForLens(lens),
   }).then((r) => (r ? { ...r, lens: r.lens || lens.name } : null))
 )
 
@@ -328,6 +416,9 @@ const perLens = (diverge ? raw.slice(0, -1) : raw).filter(Boolean)
 const allFindings = perLens.flatMap((r) =>
   (r.findings || []).map((f) => ({ ...f, fromLens: r.lens }))
 )
+
+// UX 路的用户可达路径矩阵（本路独有），单独留着透传给判卷校对
+const uxMatrix = perLens.find((r) => r.lens === '用户体验')?.pathMatrix ?? []
 
 // 发散者的发现也送判卷归置（带 bucket 标记），路径矩阵单独留着透传
 const divergerMatrix = Array.isArray(divergerRaw?.pathMatrix) ? divergerRaw.pathMatrix : []
@@ -364,6 +455,7 @@ findings 只报这次改动引起的问题；发散者（fromLens=发散者）�
 不要自己新增 findings；你发现的疑点只能体现在 needEscalate/escalateLenses 里，交给下一轮独立 critic 核实。
 ${divergeBlock}
 ${diverge ? `\n【入口路径矩阵（校对后原样透传，可修正 status/note）】\n${JSON.stringify(divergerMatrix, null, 2)}\n` : ''}
+${uxMatrix.length ? `\n【用户体验路的用户可达路径矩阵（核对 status 是否站得住，可修正；这份放 userPathMatrix，不要和上面的入口路径矩阵混）】\n${JSON.stringify(uxMatrix, null, 2)}\n` : ''}
 【本轮修改意图】
 ${intent}
 ${ctxBlock}
@@ -384,6 +476,7 @@ const round1 = await agent(judgePrompt(allFindings, 1, divergentFindings), {
 let finalConfirmed = round1?.confirmed ?? []
 let finalPreExisting = round1?.preExisting ?? []
 let finalPathMatrix = round1?.pathMatrix ?? []
+let finalUserPathMatrix = round1?.userPathMatrix?.length ? round1.userPathMatrix : uxMatrix
 let rejected = round1?.rejectedCount ?? 0
 let escalateInfo = null
 
@@ -440,7 +533,8 @@ const minor = finalConfirmed.filter((f) => f.severity === 'minor')
 
 log(
   `终裁完成：必修 ${mustFix.length} / 建议 ${shouldFix.length} / 可忽略 ${minor.length}（驳回 ${rejected}）` +
-    (diverge ? `；发散：老毛病 ${finalPreExisting.length} 条 / 路径矩阵 ${finalPathMatrix.length} 条` : '')
+    (diverge ? `；发散：老毛病 ${finalPreExisting.length} 条 / 入口路径矩阵 ${finalPathMatrix.length} 条` : '') +
+    `；用户可达路径矩阵 ${finalUserPathMatrix.length} 条`
 )
 
 return {
@@ -452,9 +546,11 @@ return {
   mustFix,
   shouldFix,
   minor,
-  // 发散者专属：老毛病单列（交用户拍板，不进 handoff），路径矩阵透传
+  // 发散者专属：老毛病单列（交用户拍板，不进 handoff），入口路径矩阵透传
   preExisting: finalPreExisting,
   pathMatrix: finalPathMatrix,
+  // UX 路专属：用户可达路径矩阵（判卷校对后）
+  userPathMatrix: finalUserPathMatrix,
   rejectedCount: rejected,
   escalate: escalateInfo,
   summary: round1?.summary ?? '',
