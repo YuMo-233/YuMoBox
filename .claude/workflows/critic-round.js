@@ -4,9 +4,17 @@
 //       本 workflow 只干挑刺这一格，产出一份结构化清单交回主代理（调度员）。
 //
 // 内部层次（正常 2 层，升级门触发则 3 层）：
-//   ① 并行扇出：N 路「找茬的」同时开跑（默认四路：正确性/回归/兼容/性能）
+//   ① 并行扇出：N 路「找茬的」同时开跑（默认五路：正确性/回归/兼容/性能 + 发散者）
 //   ② 汇总：一位「判卷的」去伪 + 定级 + 自主判断要不要加派
 //   ③ 可选：判卷的判定高风险 → 再派 1~2 路补充「找茬的」→ 判卷的二次汇总
+//
+// 「发散者」是唯一被允许看超本 diff 范围的找茬者：它枚举同功能/同交互族的
+// 所有入口路径（拖拽→扫拖拽的全部入口，而非只盯 diff 那几行），专抓"改了这
+// 条路径、漏了同族其它路径"这种同类缺陷（比如改了拖拽起手、漏了跨容器更新后
+// 的避让重算）。它产出的发现分三类，由判卷归置：
+//   repairIncomplete  本次改动没修完的部分  → 进主清单
+//   preExisting       同场景的既有老缺陷    → 单列，交用户拍板，不混入本次必修
+//   adjacentRisk      相邻风险、低置信        → 进 escalate / minor
 //
 // 硬约束（写在代码里，不靠自觉）：
 //   - 找茬的一律 agentType: 'Explore'（物理只读，碰不了代码）
@@ -15,10 +23,10 @@
 
 export const meta = {
   name: 'critic-round',
-  description: '一轮多视角挑刺：并行 N 路只读找茬 → 判卷去伪定级 →（可选）升级补充 → 返回结构化 findings',
+  description: '一轮多视角挑刺：并行 N 路只读找茬（含发散者）→ 判卷去伪定级 →（可选）升级补充 → 返回结构化 findings',
   phases: [
-    { title: '找茬', detail: 'N 路只读 critic 并行，各看一个视角' },
-    { title: '判卷', detail: '去伪存真 + 定级 + 判断是否需升级' },
+    { title: '找茬', detail: 'N 路只读 critic 并行，各看一个视角（发散者枚举同族入口路径）' },
+    { title: '判卷', detail: '去伪存真 + 定级 + 判断是否需升级；发散发现归三类桶' },
     { title: '升级', detail: '仅在判卷判定高风险时，补派 1~2 路新视角' },
     { title: '终裁', detail: '汇总最终清单' },
   ],
@@ -30,6 +38,7 @@ export const meta = {
 //   args.intent     字符串 —— 本轮修改意图／需求，必填
 //   args.known      数组   —— 前几轮已知未修项，可选
 //   args.lenses     数组   —— 只挑这几路视角，可选；缺省=四路全开
+//   args.diverge    布尔   —— 是否启用发散者（默认 true；false 关闭）
 //   args.escalate   布尔   —— 是否允许判卷的触发升级门，默认 true
 //   args.maxEscalate 数    —— 升级补充路数上限，默认 2
 // ─────────────────────────────────────────────────────────────
@@ -61,6 +70,7 @@ const diff = String(args?.diff ?? '').trim()
 const intent = String(args?.intent ?? '').trim()
 const known = Array.isArray(args?.known) ? args.known : []
 const allowEscalate = args?.escalate !== false
+const diverge = args?.diverge !== false // 发散者默认常开，传 false 关闭
 const maxEscalate = Number.isFinite(args?.maxEscalate) ? Math.max(1, args.maxEscalate) : 2
 
 if (!diff) {
@@ -81,6 +91,89 @@ const knownBlock = known.length
       .map((k, i) => `${i + 1}. ${typeof k === 'string' ? k : JSON.stringify(k)}`)
       .join('\n')}\n`
   : ''
+
+// ── 发散者：唯一被允许看超 diff 范围的找茬者 ──
+// 规则：先强制枚举同功能/同交互族的入口路径矩阵（每条标 已覆盖/未覆盖/不适用），
+//       再只针对「未覆盖」的路径报缺陷。产出分三类：
+//       repairIncomplete（本次改动没修完，进主清单）
+//       preExisting（同场景老毛病，单列给用户拍板）
+//       adjacentRisk（相邻风险，低置信，进 escalate/minor）
+const DIVERGER_PROMPT = `你与其他挑刺者不同：你是发散者，唯一被允许超出本轮 diff 范围找茬的人。
+
+本轮改动聚焦在某个功能/交互上。你的任务不是再审一遍 diff，而是回答：
+「同一功能/交互族里，还有哪些入口路径没被这次改动覆盖到？」
+
+硬性步骤（必须先做第一步，不许跳到报 bug）：
+1) 从 diff 与意图推断本次触碰的功能/交互族（例：动了拖拽起手 → 扫遍拖拽的全部入口路径）。
+2) 枚举该功能/交互族的【入口路径矩阵】，每条路径必须标注 covered / uncovered / n-a：
+   - covered：这次 diff 或已有防线已照顾到
+   - uncovered：存在但这次改动没碰、也不确定有没有防线
+   - n-a：本项目里此路径不存在（说明理由）
+   矩阵至少覆盖：用户可直接触发的全部入口、程序化触发的同类路径（如跨容器/程序更新）、
+   配置开关/主题/深色等变体路径。宁多勿漏。
+3) 只针对 uncovered 的路径找缺陷。发现的问题按 bucket 分三类：
+   - repairIncomplete：这次改动本来就该修到但没修完（属本次改动缺陷，最值钱）
+   - preExisting：与本次改动无关、同场景里早就存在的老毛病
+   - adjacentRisk：沾边的风险、把握不大
+
+证据要求与其他挑刺者相同：每条必须带 文件:行 或具体代码引用，报不出证据就不报。
+禁止自由联想：矩阵里标不了 covered/uncovered/n-a 的路径不许报。
+
+【本轮修改意图】
+${intent || '（调度员未提供，按 diff 自行推断）'}
+
+【本轮改动】
+${diff}
+${knownBlock}
+【输出要求】
+- pathMatrix 每条含 path / status / note；status 只能是 covered / uncovered / n-a。
+- findings 只允许来自 uncovered 路径；每条必须带 bucket 与 文件:行 证据。
+- 没有发现时 findings 返回空数组，pathMatrix 照常给全。
+- 严格按下面的 schema 输出，**必须调用 StructuredOutput，否则整条流程会中断**。`
+
+const DIVERGER_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['pathMatrix', 'findings'],
+  properties: {
+    pathMatrix: {
+      type: 'array',
+      description: '同功能/同交互族的入口路径矩阵，先于 findings 枚举',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['path', 'status', 'note'],
+        properties: {
+          path: { type: 'string', description: '一条入口路径（用户可触发/程序化触发/变体）' },
+          status: { type: 'string', enum: ['covered', 'uncovered', 'n-a'] },
+          note: { type: 'string', description: '判为该状态的依据或缺失防线说明' },
+        },
+      },
+    },
+    findings: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['location', 'problem', 'bucket', 'severity', 'confidence', 'evidence'],
+        properties: {
+          location: { type: 'string' },
+          problem: { type: 'string' },
+          bucket: {
+            type: 'string',
+            enum: ['repairIncomplete', 'preExisting', 'adjacentRisk'],
+            description: '三类桶：没修完/老毛病/相邻风险',
+          },
+          severity: { type: 'string', enum: ['must-fix', 'should-fix', 'minor'] },
+          confidence: { type: 'number', description: '0~1，越高越确定' },
+          evidence: { type: 'string' },
+        },
+      },
+    },
+  },
+}
+
+const divergerBriefing = diverge ? DIVERGER_PROMPT : null
 
 // 公共交接单：每路 critic 都拿到同样的事实底座
 function briefing(lens) {
@@ -145,6 +238,36 @@ const JUDGE_SCHEMA = {
         },
       },
     },
+    // 发散者发现在判卷后的归置结果（无发散者时为空数组）
+    pathMatrix: {
+      type: 'array',
+      description: '发散者的入口路径矩阵原样透传（判卷可修正 status/note），无发散者时空数组',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['path', 'status', 'note'],
+        properties: {
+          path: { type: 'string' },
+          status: { type: 'string', enum: ['covered', 'uncovered', 'n-a'] },
+          note: { type: 'string' },
+        },
+      },
+    },
+    preExisting: {
+      type: 'array',
+      description: '发散者确认的老毛病（bucket=preExisting），单列给用户拍板，绝不混入 confirmed',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['location', 'problem', 'severity', 'evidence'],
+        properties: {
+          location: { type: 'string' },
+          problem: { type: 'string' },
+          severity: { type: 'string', enum: ['must-fix', 'should-fix', 'minor'] },
+          evidence: { type: 'string' },
+        },
+      },
+    },
     rejectedCount: { type: 'number', description: '被驳掉的假阳性条数' },
     needEscalate: { type: 'boolean', description: '是否需要补派新视角再挑一轮' },
     escalateLenses: {
@@ -156,38 +279,73 @@ const JUDGE_SCHEMA = {
   },
 }
 
-// ── ① 并行扇出：N 路找茬同时开跑 ──
+// ── ① 并行扇出：N 路找茬同时开跑（发散者算一路，但用独立 schema） ──
 phase('找茬')
-log(`开 ${lenses.length} 路：${lenses.map((l) => l.name).join(' / ')}`)
+log(`开 ${lenses.length} 路 + ${diverge ? 1 : 0} 路发散者：${lenses.map((l) => l.name).join(' / ')}`)
 
-const raw = await parallel(
-  lenses.map((lens) => () =>
-    agent(briefing(lens), {
-      label: `找茬:${lens.name}`,
-      phase: '找茬',
-      agentType: 'Explore',
-      schema: FINDINGS_SCHEMA,
-    }).then((r) => (r ? { ...r, lens: r.lens || lens.name } : null))
-  )
+const thunks = lenses.map((lens) => () =>
+  agent(briefing(lens), {
+    label: `找茬:${lens.name}`,
+    phase: '找茬',
+    agentType: 'Explore',
+    schema: FINDINGS_SCHEMA,
+  }).then((r) => (r ? { ...r, lens: r.lens || lens.name } : null))
 )
 
-const perLens = raw.filter(Boolean)
+if (divergerBriefing) {
+  thunks.push(() =>
+    agent(divergerBriefing, {
+      label: '找茬:发散者',
+      phase: '找茬',
+      agentType: 'Explore',
+      schema: DIVERGER_SCHEMA,
+    })
+  )
+}
+
+const raw = await parallel(thunks)
+
+const divergerRaw = diverge ? (raw[raw.length - 1] ?? null) : null
+const perLens = (diverge ? raw.slice(0, -1) : raw).filter(Boolean)
 const allFindings = perLens.flatMap((r) =>
   (r.findings || []).map((f) => ({ ...f, fromLens: r.lens }))
 )
-log(`收到 ${allFindings.length} 条原始 findings（去伪前）`)
 
-// ── ② 判卷：去伪 + 定级 + 判断是否升级 ──
+// 发散者的发现也送判卷归置（带 bucket 标记），路径矩阵单独留着透传
+const divergerMatrix = Array.isArray(divergerRaw?.pathMatrix) ? divergerRaw.pathMatrix : []
+const divergentFindings = (divergerRaw?.findings || []).map((f) => ({
+  ...f,
+  fromLens: '发散者',
+}))
+
+log(
+  `收到 ${allFindings.length} 条原始 findings（去伪前）` +
+    (diverge ? ` + 发散者 ${divergentFindings.length} 条 / 路径矩阵 ${divergerMatrix.length} 条` : '')
+)
+
+// ── ② 判卷：去伪 + 定级 + 判断是否升级（发散发现归三桶） ──
 phase('判卷')
 
-function judgePrompt(findings, round) {
+function judgePrompt(findings, round, divergent) {
+  const divergeBlock =
+    diverge && divergent.length
+      ? `\n【发散者发现（带 bucket 标记，必须按下述规则归置）】\n${JSON.stringify(divergent, null, 2)}\n
+发散者发现归置规则：
+- bucket=repairIncomplete：属本次改动没修完，归入 confirmed（照常定级）。
+- bucket=preExisting：同场景老毛病，与本次改动无关——归入 preExisting，绝不混入 confirmed。
+- bucket=adjacentRisk：相邻风险。置信够就归 confirmed 定 minor；把握不足则体现在 needEscalate/escalateLenses 里。
+- 发散者的 location/problem 一样要过证据关：证据站不住的直接驳掉（计进 rejectedCount）。`
+      : ''
+
   return `你是判卷的（主任医师），不是挑刺的人。你的活只有三件：
 1) 把下面 ${findings.length} 条原始 findings 去重、剔除假阳性与"为挑而挑"、给每条定级（must-fix / should-fix / minor）；
 2) 判断是否需要补派新视角再挑一轮（needEscalate）——只有当改动碰了高风险面（权限/并发/安全/数据迁移）或你对现有结论明显没把握时才置 true；
 3) 一句话总结。
 
+findings 只报这次改动引起的问题；发散者（fromLens=发散者）的发现是唯一例外，按 bucket 规则归置。
 不要自己新增 findings；你发现的疑点只能体现在 needEscalate/escalateLenses 里，交给下一轮独立 critic 核实。
-
+${divergeBlock}
+${diverge ? `\n【入口路径矩阵（校对后原样透传，可修正 status/note）】\n${JSON.stringify(divergerMatrix, null, 2)}\n` : ''}
 【本轮修改意图】
 ${intent}
 
@@ -197,13 +355,15 @@ ${JSON.stringify(findings, null, 2)}
 严格按 schema 输出，**必须调用 StructuredOutput，否则整条流程会中断**。`
 }
 
-const round1 = await agent(judgePrompt(allFindings, 1), {
+const round1 = await agent(judgePrompt(allFindings, 1, divergentFindings), {
   label: '判卷:R1',
   phase: '判卷',
   schema: JUDGE_SCHEMA,
 })
 
 let finalConfirmed = round1?.confirmed ?? []
+let finalPreExisting = round1?.preExisting ?? []
+let finalPathMatrix = round1?.pathMatrix ?? []
 let rejected = round1?.rejectedCount ?? 0
 let escalateInfo = null
 
@@ -229,7 +389,7 @@ if (allowEscalate && round1?.needEscalate && (round1.escalateLenses?.length ?? 0
 
   if (extraFindings.length) {
     phase('终裁')
-    const round2 = await agent(judgePrompt(extraFindings, 2), {
+    const round2 = await agent(judgePrompt(extraFindings, 2, []), {
       label: '判卷:R2',
       phase: '终裁',
       schema: JUDGE_SCHEMA,
@@ -258,17 +418,22 @@ const shouldFix = finalConfirmed.filter((f) => f.severity === 'should-fix')
 const minor = finalConfirmed.filter((f) => f.severity === 'minor')
 
 log(
-  `终裁完成：必修 ${mustFix.length} / 建议 ${shouldFix.length} / 可忽略 ${minor.length}（驳回 ${rejected}）`
+  `终裁完成：必修 ${mustFix.length} / 建议 ${shouldFix.length} / 可忽略 ${minor.length}（驳回 ${rejected}）` +
+    (diverge ? `；发散：老毛病 ${finalPreExisting.length} 条 / 路径矩阵 ${finalPathMatrix.length} 条` : '')
 )
 
 return {
   round: 1,
   intent,
   lenses: lenses.map((l) => l.name),
+  diverge,
   confirmed: finalConfirmed,
   mustFix,
   shouldFix,
   minor,
+  // 发散者专属：老毛病单列（交用户拍板，不进 handoff），路径矩阵透传
+  preExisting: finalPreExisting,
+  pathMatrix: finalPathMatrix,
   rejectedCount: rejected,
   escalate: escalateInfo,
   summary: round1?.summary ?? '',
