@@ -1,5 +1,24 @@
 # scripts/
 
+## 目录结构
+
+```
+scripts/
+├── debug/            # 本地调试辅助脚本（不参与构建/CI）
+├── chroma/           # chroma 变体相关脚本
+├── perf/             # 性能测量脚本
+├── mutation_test.py
+├── measure_blank_ratio.py
+└── migrate_toast.py
+```
+
+### debug/ — 本地调试工具
+
+放开发调试用的辅助脚本，不参与构建和 CI，供本机手动使用。
+
+- `无线调试配对.bat` — ADB 无线调试二维码配对（需手机与电脑同一 WiFi）
+- `重启adb.bat` — 重置 ADB 服务（优先用 PATH 中的 adb，回退脚本同级的 `adb/adb.exe`）
+
 ## mutation_test.py — 变异测试（体检单测强度）
 
 **它回答的问题**：`CI=1 ./run-tests.bat` 绿了，那些断言真的能抓住回归吗？
