@@ -1689,6 +1689,10 @@ TARGETS = {
             ("        val faded: Set<String> = if (deltas.isEmpty()) {",
              "        val faded: Set<String> = if (false) {",
              "位移表为空时仍按跨行集合淡出 → 应被『位移表为空时谁都不淡_避免无故变暗』抓住"),
+            # 兜底消解必须逐轮重判，直到无冲突为止。只跑一轮就退出 = 第二对冲突留下来没人摘。
+            ("        while (guard++ <= deltas.size) {",
+             "        while (guard++ < 1) {",
+             "兜底只消解一轮就退出_留下第二对重叠 → 应被『兜底摘多格时_每一个都记进 removed』抓住"),
         ],
         "auto": False,
     },

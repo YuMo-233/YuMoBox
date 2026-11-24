@@ -777,16 +777,30 @@ class MenuDragLogicTest {
         // 不变量：位移表 + removed 恰好是原来那三格（不丢格、不凭空造格）。
         assertThat((out.keys + removed).toSet()).isEqualTo(setOf("A", "B", "C"))
         assertThat(out.keys.intersect(removed)).isEmpty()
-        // 而且确实摘了（否则本用例退化成空转）。
-        assertThat(removed).isNotEmpty()
-        assertThat(out.keys).isNotEmpty()
+        // 这个场景 A↔C 相交、A↔B 与 B↔C 也都穿过静止的 B，所以必须摘掉 A、C 两格，
+        // 只剩 B。若退回"摘一个就早退"，剩下的一方仍与被打回原位的一方相撞 → 这里会红。
+        assertThat(removed.toSet()).isEqualTo(setOf("A", "C"))
+        assertThat(out.keys).containsExactly("B")
+        // 复检：幸存轨迹之间必须真的全程不相交（防止"摘了但还剩一对叠着"）。
+        val ids = out.keys.toList()
+        for (i in ids.indices) {
+            for (j in i + 1 until ids.size) {
+                val a = ids[i]
+                val b = ids[j]
+                assertThat(
+                    MenuDragLogic.trajectoriesOverlap(
+                        rects.getValue(a), out.getValue(a), rects.getValue(b), out.getValue(b),
+                    ),
+                ).isFalse()
+            }
+        }
     }
 
     @Test
     fun `跨行格被排除预演_但仍能被 crossBandIds 精确识别`() {
         // 跨行格既不能做位移预演（会与目标行的格中途相撞），也不能只是"停着不动"
         // （同行格会滑进它腾出的坑、末尾叠在它身上）。契约：
-        //  - yieldTranslations 不包含它（不预演）；
+        //  - planYield 不包含它（不预演）；
         //  - crossBandIds 精确列出它，渲染层据此淡出。
         val flat = listOf("a", "b", "c", "d", more, "e", "f", "g", "h")
         val rects = row(listOf("a", "b", "c", "d", more), List(5) { 100f }, left = 0f, top = 0f) +
