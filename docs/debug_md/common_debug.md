@@ -73,7 +73,7 @@ $ADB shell am start -W -n $PKG/$ACT
   - GPU：AVD 里 `hw.gpu.enabled=yes` + `hw.gpu.mode=host`，并在宿主注册表
     `HKCU\Software\Microsoft\DirectX\UserGpuPreferences` 给 `emulator.exe`/`qemu*.exe` 设 `GpuPreference=2;`
     （不加这条会出现"模拟器自行退出/黑屏"）。验证：`dumpsys SurfaceFlinger` 里出现 `GLES: Google (NVIDIA …)`。
-    **软件渲染（`-gpu swiftshader_indirect`，即旧快捷方式 `REDACTED_SHORTCUT`）下的帧时间读数会把
+    **软件渲染（`-gpu swiftshader_indirect`，即早期用桌面快捷方式启动模拟器时使用的软渲染参数）下的帧时间读数会把
     纯绘制开销算成 25~32ms/帧，比 GPU 加速高数倍，拿它当"应用能达到的帧率"会得出完全错误的结论。**
     只有 GPU 起不来时才退回软渲染，且此时只能做功能验证，不能测帧率/启动耗时。
   - 动画倍率设 0 会让 `ValueAnimator` 时长压成 0，进度层淡出、转场这类指标会记下几毫秒的假值。

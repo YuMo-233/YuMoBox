@@ -94,8 +94,9 @@ app/src/main/java/com/example/yumoflatimagemanager/
 ### 环境要求
 - Android Studio Hedgehog (2023.1.1) 或更高版本
 - JDK 21（编译目标仍是 Java 11，但单元测试用的 Robolectric 跑 Android SDK 36 需要 JDK 21；
-  路径写在 `gradle.properties` 的 `org.gradle.java.home`，换机器时按需修改）
-- Android SDK 26+ (目标 SDK 34)
+  在用户级 `~/.gradle/gradle.properties` 里配置 `org.gradle.java.home` 指向你的 JDK 21 安装目录，
+  或直接用 `JAVA_HOME` 指向 JDK 21；仓库内的 `gradle.properties` 不保存本机路径）
+- Android SDK 26+ (compileSdk / targetSdk 36)
 - Gradle 8.4+
 
 ### 构建项目

@@ -15,13 +15,25 @@ if /i "%CI%"=="true" set CI_MODE=1
 
 rem ===== JDK check =====
 rem Robolectric runs Android 16 (SDK 36), which needs JDK 21 to run the tests.
-rem The authoritative JDK is the one Gradle uses: org.gradle.java.home in gradle.properties.
-rem Fall back to GRADLE_JAVA_HOME, then to whatever java is on PATH.
+rem The authoritative JDK is the one Gradle uses. Gradle reads org.gradle.java.home
+rem from the user-level gradle.properties (living in GRADLE_USER_HOME, which
+rem defaults to %USERPROFILE%\.gradle) FIRST, then from the project gradle.properties
+rem (the project file intentionally no longer hardcodes a machine-specific JDK path).
+rem Fall back to GRADLE_JAVA_HOME, then JAVA_HOME, then whatever java is on PATH.
+set GRADLE_USER_DIR=%GRADLE_USER_HOME%
+if not defined GRADLE_USER_DIR set GRADLE_USER_DIR=%USERPROFILE%\.gradle
+
 set JH=
-for /f "tokens=1,* delims==" %%a in ('findstr /b /c:"org.gradle.java.home" gradle.properties') do set JH=%%b
+if exist "%GRADLE_USER_DIR%\gradle.properties" (
+    for /f "tokens=1,* delims==" %%a in ('findstr /b /c:"org.gradle.java.home" "%GRADLE_USER_DIR%\gradle.properties" 2^>nul') do set JH=%%b
+)
+if not defined JH (
+    for /f "tokens=1,* delims==" %%a in ('findstr /b /c:"org.gradle.java.home" gradle.properties 2^>nul') do set JH=%%b
+)
 set JAVA_BIN=java
 if defined JH set JAVA_BIN=%JH%\bin\java
 if not defined JH if defined GRADLE_JAVA_HOME set JAVA_BIN=%GRADLE_JAVA_HOME%\bin\java
+if not defined JH if not defined GRADLE_JAVA_HOME if defined JAVA_HOME set JAVA_BIN=%JAVA_HOME%\bin\java
 set VF=%TEMP%\yumo_java_ver.txt
 "%JAVA_BIN%" -version > "%VF%" 2>&1
 for /f "tokens=3" %%v in ('findstr /i "version" "%VF%"') do set JAVA_VER=%%v
@@ -71,13 +83,15 @@ exit /b 1
 
 :JDK_UNKNOWN
 echo [ERROR] Could not detect the Java version.
-echo [ERROR] Robolectric tests need JDK 21+. Set GRADLE_JAVA_HOME to a JDK 21 install.
+echo [ERROR] Robolectric tests need JDK 21+. Point JAVA_HOME, GRADLE_JAVA_HOME,
+echo [ERROR] or org.gradle.java.home in %GRADLE_USER_DIR%\gradle.properties at a JDK 21 install.
 if not defined CI_MODE pause
 exit /b 1
 
 :JDK_TOO_OLD
 echo [ERROR] Detected Java %JAVA_MAJOR%, but Robolectric needs JDK 21+ (to run Android SDK 36).
-echo [ERROR] Fix: install JDK 21 and point GRADLE_JAVA_HOME at it, or update org.gradle.java.home in gradle.properties.
+echo [ERROR] Fix: install JDK 21 and point JAVA_HOME or GRADLE_JAVA_HOME at it, or set
+echo [ERROR] org.gradle.java.home in %GRADLE_USER_DIR%\gradle.properties.
 if not defined CI_MODE pause
 exit /b 1
 

@@ -40,7 +40,7 @@ Robolectric 把这块的性价比抬起来了：跑在 JVM、无设备、进 `te
 ### 2. 仅切运行时 JDK 21，编译目标仍是 11
 
 Robolectric 4.17 跑 Android 16（SDK 36）要求运行测试的 JVM 是 JDK 21（SDK 36 的框架 jar 由 JDK 21 编译）。
-`gradle.properties` 设 `org.gradle.java.home` 指向 JDK 21，一处生效覆盖 Gradle daemon / Kotlin daemon / KSP / 测试 JVM。
+在**用户级** `~/.gradle/gradle.properties` 设 `org.gradle.java.home` 指向 JDK 21，一处生效覆盖 Gradle daemon / Kotlin daemon / KSP / 测试 JVM（不写进仓库的 `gradle.properties`：本机路径不入库）。
 
 **不改** `compileOptions`（JavaVersion.VERSION_11）与 `kotlinOptions.jvmTarget = "11"`：
 JDK 是「用谁编译」，jvmTarget 是「产出什么字节码」。已实测切 JDK 21 后 class 仍为 major 55、APK 大小不变。
@@ -109,8 +109,9 @@ Robolectric 跑在 JVM、不走 R8，因此测不到「R8 收缩/混淆导致的
 
 ## Consequences
 
-- 构建机需安装 JDK 21（路径写在 `gradle.properties` 并注释）。若换机/CI 上路径不同，改该行，
-  或改用 `tasks.withType<Test> { javaLauncher(21) }` 只作用于测试（备选方案，见本 ADR 第 2 条）。
+- 构建机需安装 JDK 21，并在用户级 `~/.gradle/gradle.properties` 配置 `org.gradle.java.home`
+  （或设 `JAVA_HOME`）。仓库内的 `gradle.properties` 不含本机路径。
+  备选：改用 `tasks.withType<Test> { javaLauncher(21) }` 只作用于测试（见本 ADR 第 2 条）。
 - 首次跑 Robolectric 测试会下载 android-all（一次性，走阿里云镜像）。
 - 测试套件比纯 JVM 慢（Robolectric 需起模拟框架）；用 `--tests` 过滤单类可缩短反馈。
 - `resetForTest()` 需随新增内存缓存字段同步维护，否则跨用例串味会以偶发失败的形式出现。

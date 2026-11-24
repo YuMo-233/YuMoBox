@@ -78,7 +78,7 @@
 | 插件 manifest | `<插件仓库>\plugin.json` + `.claude-plugin/plugin.json` | 是 |
 | 公开 GitHub 仓库 | [YuMo-233/claude-critic-pipeline](https://github.com/YuMo-233/claude-critic-pipeline) | 是 |
 | 本地 marketplace 入口 | `~\.claude\connectors\marketplace\plugins\critic-pipeline` → junction 指向 `<插件仓库>` | — |
-| 团队台本 | `REDACTED_DIR\.claude\team-kits\standard-kit.json` + `README.md` | 是 |
+| 团队台本 | `<项目目录>\.claude\team-kits\standard-kit.json` + `README.md` | 是 |
 
 **插件化：不再靠全局 junction 分发**。一个插件（两个 agent + 一个 workflow）装一次全仓可用，`agentType` 必须带 `critic-pipeline:` 前缀（引擎只在插件目录里按前缀解析，不带前缀的裸名只在项目 `.claude/agents/` 里找，换仓库即报 not found）。
 
@@ -109,7 +109,10 @@
   白名单里显式补 `StructuredOutput` 也无效；子代理自报可用工具 = 白名单里的 Read/Grep/Glob + ACP 工具，`StructuredOutput` 不在其中。
 - 修复：两个 agent 的 `tools:` 白名单换成 `disallowedTools:` 禁用表（只列写/执行/派生类工具），保留只读隔离的同时让引擎继承父级工具集。版本 1.1.1。
 - 注意：**插件 agent 定义在会话启动时快照**，改完必须重启会话/开新会话才生效；cache 目录里改文件对当前会话无效。
-- 待办：重启后需在真实 diff 上跑一轮端到端（找茬→判卷→返回）确认。
+- 验证（2026-11-24，重启后探针）：新会话里 `agentType: 'critic-pipeline:critic-reader'` + schema 的探针调用成功交回
+  `StructuredOutput`，**故障链路已确认恢复**。
+- **尚未跑完整整轮**：分诊→找茬→判卷→返回的端到端整条链还没在真实 diff 上跑过；探针只覆盖「agent 拿回
+  StructuredOutput」这最关键的一环，其余环节是脚本内逻辑，未单独验证。
 
 ## 相关
 

@@ -21,6 +21,18 @@ android {
     val keystoreProps = if (keystorePropsFile.exists()) {
         Properties().apply { keystorePropsFile.reader(Charsets.UTF_8).use { load(it) } }
     } else null
+    // 必填项校验：缺键/空值立刻报错并指向模板，避免裸 NPE（与 app/build.gradle.kts 同一口径）
+    keystoreProps?.let { p ->
+        val missing = listOf("storeFile", "storePassword", "keyPassword", "keyAlias")
+            .filter { p.getProperty(it).isNullOrBlank() }
+        if (missing.isNotEmpty()) {
+            throw GradleException(
+                "keystore.properties 缺必填项：${missing.joinToString(", ")}；" +
+                    "请按 keystore.properties.example 补全" +
+                    "（不要删除该文件：measurement 模块缺签名配置时将无法安装）"
+            )
+        }
+    }
     if (keystoreProps != null) {
         signingConfigs {
             create("benchmark") {

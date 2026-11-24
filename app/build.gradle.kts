@@ -21,8 +21,20 @@ android {
         Properties().apply { keystorePropsFile.reader(Charsets.UTF_8).use { load(it) } }
     } else null
 
-    // 仅当本地配置存在时才创建 release 签名配置（release/benchmark/chroma 变体签名失败属预期，
-    // 需要发版时请按 keystore.properties.example 配置本地 keystore.properties）
+    // 必填项校验：文件存在但缺键/空值时立刻报错并指向模板，避免裸 NPE。
+    // （文件本身不存在不算错：release/benchmark/chroma 不签名属预期，发版入口 build-release.bat 会明确提示）
+    keystoreProps?.let { p ->
+        val missing = listOf("storeFile", "storePassword", "keyPassword", "keyAlias")
+            .filter { p.getProperty(it).isNullOrBlank() }
+        if (missing.isNotEmpty()) {
+            throw GradleException(
+                "keystore.properties 缺必填项：${missing.joinToString(", ")}；" +
+                    "请按 keystore.properties.example 补全，或删除该文件以构建未签名变体"
+            )
+        }
+    }
+
+    // 仅当本地配置存在时才创建 release 签名配置
     if (keystoreProps != null) {
         signingConfigs {
             create("release") {
