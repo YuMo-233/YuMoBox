@@ -44,13 +44,17 @@
   - `preExisting`（同场景老毛病，与本次改动无关）→ 单列 `preExisting` 数组返回，**交用户拍板，绝不混入必修清单**；
   - `adjacentRisk`（相邻风险、把握不足）→ 定 minor 或体现在 `needEscalate` 里。
 - 判卷规则同步放宽：常规 findings 仍只报"这次改动引起的"，发散者发现（fromLens=发散者）是唯一例外，按 bucket 规则归置，一样要过证据关。
-- 发散者与其余四路一样 `agentType: Explore` 物理只读、独立一次性子代理。
+- 发散者与其余四路一样 `agentType: critic-reader`（只读工具白名单 + 快档模型）、独立一次性子代理。
 
 每轮每路都是**全新一次性子代理**，无记忆；跨轮状态由调度员通过 `known` 参数显式传递。修复循环在 workflow 之外，由调度员回派施工队，最多 3 轮，收敛条件是 must-fix 与 should-fix 均为空。
 
 ### 3. 硬约束写在代码里，不靠自觉
 
-- critic 的 `agentType` 固定为 `Explore`——**物理上无写权限**。
+- **模型分档由 agent 文件承担，脚本不写 model**：找茬的（含发散者、升级补派）一律 `agentType: critic-reader`
+  （`.claude/agents/critic-reader.md`，`tools: Read, Grep, Glob`，`model: sonnet`）；
+  判卷的一律 `agentType: critic-judge`（`.claude/agents/critic-judge.md`，`tools: Read, Grep, Glob`，`model: opus`）。
+  两处 `tools` 白名单 = **物理上无写权限**；`model` 用标准别名自动映射，换模型组只改 `.md`、不动脚本。
+  注：本机默认 provider 下 `sonnet` 与 `opus` 别名当前指向同一模型，分档是名义的，换 provider 后自动生效。
 - 带 schema 的子代理 prompt 末尾写死「必须调用 StructuredOutput」，防整条 workflow 中断。
 - critic 不跑命令，改动内容由调度员取好后作为 `diff` 参数传入。
 - 修复判定独占于团队里的 `verifier`；施工队禁止向验收员/挑刺者询问"修好没"。
@@ -64,6 +68,8 @@
 | 内容 | 位置 | 入库 |
 |---|---|---|
 | 挑刺脚本真源 | `REDACTED_DIR\.claude\workflows\critic-round.js` | 是 |
+| 找茬角色（只读 + 快档） | `REDACTED_DIR\.claude\agents\critic-reader.md` | 是 |
+| 判卷角色（只读 + 强档） | `REDACTED_DIR\.claude\agents\critic-judge.md` | 是 |
 | 全局入口 | `REDACTED_USER\.claude\workflows` → 目录联接（junction）指向上行 | — |
 | 团队台本 | `REDACTED_DIR\.claude\team-kits\standard-kit.json` + `README.md` | 是 |
 
@@ -83,7 +89,8 @@
 - **升级门上限 2 路**：防止高风险判定失控刷 agent。
 - **workflow 需用户显式授权才能运行**（用户说"跑 workflow"/"ultracode"或直接点名）。写好了不等于会自动跑。
 - **未真机运行验证**：本脚本只做了 ESM 语法校验，尚未实际跑过一轮。首次运行时要重点看两处：
-  ① 只读的 `Explore` 子代理能否正常调用 `StructuredOutput`（若不能，会在找茬阶段报"ended without calling StructuredOutput"）；
+  ① 自定义只读 agent（`critic-reader` / `critic-judge`）能否正常调用 `StructuredOutput`（若不能，会在找茬阶段报"ended without calling StructuredOutput"）；
+  ①b 自定义 agent 名能否被 workflow 的 `agentType` 正确解析（`.claude/agents/*.md` 的 `name` 字段须与引用一致）；
   ② 重名解析——脚本同时可见于项目 `.claude/workflows/` 与全局 junction `~/.claude/workflows`（同一目录），若按名字调用报重名，删全局 junction 即可。
 
 ## 相关

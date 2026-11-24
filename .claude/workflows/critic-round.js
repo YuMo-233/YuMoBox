@@ -17,7 +17,9 @@
 //   adjacentRisk      相邻风险、低置信        → 进 escalate / minor
 //
 // 硬约束（写在代码里，不靠自觉）：
-//   - 找茬的一律 agentType: 'Explore'（物理只读，碰不了代码）
+//   - 找茬的一律 agentType: 'critic-reader'（.claude/agents/critic-reader.md，只读工具 + 快档模型）
+//   - 判卷的一律 agentType: 'critic-judge'（.claude/agents/critic-judge.md，只读工具 + 强档模型）
+//   - 模型写死在 agent 文件 frontmatter（model:），脚本不再逐个传 model，换档只改 .md
 //   - 每轮都是全新的一次性子代理，无记忆 —— 天然满足"换人挑刺"
 //   - 所有带 schema 的子代理，prompt 末尾写死"必须调用 StructuredOutput，否则流程中断"
 
@@ -287,7 +289,7 @@ const thunks = lenses.map((lens) => () =>
   agent(briefing(lens), {
     label: `找茬:${lens.name}`,
     phase: '找茬',
-    agentType: 'Explore',
+    agentType: 'critic-reader',
     schema: FINDINGS_SCHEMA,
   }).then((r) => (r ? { ...r, lens: r.lens || lens.name } : null))
 )
@@ -297,7 +299,7 @@ if (divergerBriefing) {
     agent(divergerBriefing, {
       label: '找茬:发散者',
       phase: '找茬',
-      agentType: 'Explore',
+      agentType: 'critic-reader',
       schema: DIVERGER_SCHEMA,
     })
   )
@@ -358,6 +360,7 @@ ${JSON.stringify(findings, null, 2)}
 const round1 = await agent(judgePrompt(allFindings, 1, divergentFindings), {
   label: '判卷:R1',
   phase: '判卷',
+  agentType: 'critic-judge',
   schema: JUDGE_SCHEMA,
 })
 
@@ -378,7 +381,7 @@ if (allowEscalate && round1?.needEscalate && (round1.escalateLenses?.length ?? 0
       agent(briefing({ name: `升级-${i + 1}`, prompt: lensDesc }), {
         label: `找茬:升级${i + 1}`,
         phase: '升级',
-        agentType: 'Explore',
+        agentType: 'critic-reader',
         schema: FINDINGS_SCHEMA,
       }).then((r) => (r ? { ...r, lens: r.lens || `升级-${i + 1}` } : null))
     )
@@ -392,6 +395,7 @@ if (allowEscalate && round1?.needEscalate && (round1.escalateLenses?.length ?? 0
     const round2 = await agent(judgePrompt(extraFindings, 2, []), {
       label: '判卷:R2',
       phase: '终裁',
+      agentType: 'critic-judge',
       schema: JUDGE_SCHEMA,
     })
     // 二次汇总：合并两轮确认项（按 location+problem 粗去重）
