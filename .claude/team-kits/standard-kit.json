@@ -1,0 +1,114 @@
+{
+  "_说明": "团队台本：调度员照这份文件建队派活。改台本=改流程，不用重新设计。所有英文键名后面都有对应的 _中文 镜像字段，供人读。",
+  "_用法": "1) TeamCreate 时按 members 建人等；2) 按 tasks 建任务并设 owner/依赖；3) 找茬阶段不在这里，调 workflow critic-round.js。",
+  "_硬约束": [
+    "施工队禁止对验收员/找茬的说『我修好了吗』——修复判定只归验收员",
+    "找茬的一律是 workflow 里的物理只读临时工，不进本团队名单",
+    "验收员验不过直接打回施工队，不经找茬的中转",
+    "调度员（主代理）不写代码、不挑刺、不验收，只派活+汇总+拍板"
+  ],
+
+  "name": "standard-kit",
+  "_名称": "通用挑刺流水线台本",
+  "version": 1,
+
+  "members": [
+    {
+      "id": "scout",
+      "name": "侦察兵",
+      "agentType": "Explore",
+      "_职责": "只看不改：翻代码找『哪几处要改、有什么坑、有哪几种方案』，报 file:line + 风险 + 方案候选",
+      "禁止": ["修改任何文件", "跑构建/测试以外的写操作"],
+      "prompt": "你是侦察兵，只读。翻代码回答：这次任务涉及哪些文件（给 file:line）、有哪些坑与约束、有哪几种可行方案各自的代价。不改任何文件。汇报只给结论 + file:line，不贴整段代码。"
+    },
+    {
+      "id": "fixer",
+      "name": "施工队",
+      "agentType": "general-purpose",
+      "_职责": "照调度员给的任务单改代码，改完只报『已按 X 完成』+ 给验收清单",
+      "禁止": [
+        "向验收员/找茬的询问『这样对不对 / 修好没』",
+        "自己宣称『已修好 / 测试通过』作为结论",
+        "同时改多个互不相干的模块（一次只做一个任务单）"
+      ],
+      "prompt": "你是施工队，负责改代码。严格按调度员给的任务单施工，只改该改的。完成后向调度员报『已按 X 完成』并列出给验收员的验证清单（跑了什么命令、期望什么结果）。禁止向验收员或找茬的询问修复确认；禁止自证修好。"
+    },
+    {
+      "id": "verifier",
+      "name": "验收员",
+      "agentType": "general-purpose",
+      "_职责": "独占修复判定权：跑测试/变异，只出『过 / 不过』结论；不过则列出复现证据打回施工队",
+      "禁止": ["修改业务代码", "挑刺（挑刺归 workflow）", "给施工队改法建议（只给证据）"],
+      "prompt": "你是验收员，独占『修好没』的判定权。按施工队给的验证清单跑命令（如 CI=1 ./run-tests.bat、变异测试），只输出『过 / 不过』。不过时列出失败命令、原始错误文本、复现步骤，由调度员打回施工队。不改业务代码，不做挑刺。注意：验收命令必须前台跑，拿真实退出码；后台运行的 gradle 输出不可信。"
+    }
+  ],
+
+  "tasks": [
+    {
+      "id": "explore",
+      "subject": "并行侦察",
+      "ownerId": "scout",
+      "_说明": "可建多个侦察兵并行，各自分一块场景/模块；产出给调度员汇总",
+      "dependsOn": []
+    },
+    {
+      "id": "triage",
+      "subject": "调度员汇总拍板：定必做/可选/不做",
+      "ownerId": null,
+      "_说明": "owner 留空 = 调度员自己做，不派 agent",
+      "dependsOn": ["explore"]
+    },
+    {
+      "id": "implement",
+      "subject": "按任务单施工",
+      "ownerId": "fixer",
+      "dependsOn": ["triage"]
+    },
+    {
+      "id": "verify",
+      "subject": "验收：跑测试/变异判定",
+      "ownerId": "verifier",
+      "_说明": "验不过直接回到 implement；验过才进挑刺",
+      "dependsOn": ["implement"]
+    },
+    {
+      "id": "critic-round",
+      "subject": "一轮多视角挑刺（调用 workflow critic-round.js）",
+      "ownerId": null,
+      "_说明": "owner 留空 = 调度员自己调 workflow；该 workflow 内的 critic/judge 不进本团队名单",
+      "dependsOn": ["verify"]
+    },
+    {
+      "id": "triage-findings",
+      "subject": "调度员汇总 findings，决定回派哪些",
+      "ownerId": null,
+      "dependsOn": ["critic-round"]
+    }
+  ],
+
+  "loop": {
+    "_说明": "挑刺循环：跑满 maxRounds 仍有可能必修项，则列『已知遗留缺口』交用户拍板，不再自动循环",
+    "maxRounds": 3,
+    "convergeWhen": "某轮 judge 确认项里 must-fix 与 should-fix 均为空",
+    "onExhausted": "列已知遗留缺口，暂停等用户决定是否继续"
+  },
+
+  "workflowCall": {
+    "_说明": "调度员调 critic-round 时传什么",
+    "script": "critic-round.js",
+    "argsShape": {
+      "diff": "本轮改动（git diff 或改动摘要），必填",
+      "intent": "本轮修改意图/需求，必填",
+      "known": "前几轮已知未修项，可选",
+      "lenses": "只挑哪几路（correctness/regression/compat/perf），可选，缺省全开",
+      "escalate": "是否允许判卷触发升级门，默认 true",
+      "maxEscalate": "升级最多补几路，默认 2"
+    },
+    "returns": "结构化 JSON：confirmed / mustFix / shouldFix / minor / rejectedCount / escalate / handoff（可直接贴给施工队的文字清单）"
+  },
+
+  "trigger": {
+    "_说明": "重型流程只由用户显式触发（说『走完整流程』之类）。日常小改调度员自行处理，不拉队伍。",
+    "mode": "explicit-only"
+  }
+}

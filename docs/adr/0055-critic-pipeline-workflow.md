@@ -1,0 +1,77 @@
+# 0055: 挑刺流水线——团队台本管干活，workflow 只挑刺
+
+**Status: accepted**
+
+## 背景
+
+多代理任务里反复出同一类事故：**挑刺环节没有独立视角**。
+
+- 让 explorer 复审自己的发现、让 fixer 自证"修好了"、让 judge 一人分饰三路终审——三种都踩过（见团队协作记忆）。
+- 人为约束（"每轮必须重新派 critic"）在实践中会漏：judge 空闲、critic 闲置，活就滑到同一个人头上。
+- 团队体系里所有成员权限相同，**没有任何机制阻止"挑刺的顺手改代码"**。
+
+因此需要把"谁写、谁挑、谁验、谁签字"从**口头规矩**升级为**可执行的结构**。
+
+## 决定
+
+### 1. 两套系统分工，不合并
+
+| | 载体 | 承担 | 理由 |
+|---|---|---|---|
+| 干活 | 团队（`.claude/team-kits/standard-kit.json` 台本） | 探索、施工、验收 | 需要跨轮记忆、需要调度员临场协调 |
+| 挑刺 | Workflow（`.claude/workflows/critic-round.js`） | 只找茬，不修 | 需要绝对独立、每轮全新视角、物理只读 |
+
+**调度员（主代理）是唯一枢纽**。队友不得自行调用 Workflow（完成通知只回调用方会话，会双线分裂）；Workflow 内部的 agent 不感知团队存在，只对传入的快照负责。
+
+### 2. 挑刺 workflow 内部结构
+
+一次调用 = 一轮多视角挑刺：
+
+1. **并行扇出**：默认四路只读 critic（正确性 / 回归 / 兼容 / 性能），可用 `lenses` 参数裁剪。
+2. **汇总**：一位 judge 去重、剔假阳性、定级（must-fix / should-fix / minor）。
+3. **升级门**（可选）：judge 判定高风险（权限/并发/安全/数据迁移）可要求补派 1~2 路新视角 → 二次汇总。
+
+每轮每路都是**全新一次性子代理**，无记忆；跨轮状态由调度员通过 `known` 参数显式传递。修复循环在 workflow 之外，由调度员回派施工队，最多 3 轮，收敛条件是 must-fix 与 should-fix 均为空。
+
+### 3. 硬约束写在代码里，不靠自觉
+
+- critic 的 `agentType` 固定为 `Explore`——**物理上无写权限**。
+- 带 schema 的子代理 prompt 末尾写死「必须调用 StructuredOutput」，防整条 workflow 中断。
+- critic 不跑命令，改动内容由调度员取好后作为 `diff` 参数传入。
+- 修复判定独占于团队里的 `verifier`；施工队禁止向验收员/挑刺者询问"修好没"。
+
+### 4. 触发方式：显式
+
+重型流程（建队 + 多轮挑刺）**只在用户明确要求时启动**；日常小改由调度员自行处理。避免"改个错别字也开四路挑刺"。
+
+## 落盘位置与同步
+
+| 内容 | 位置 | 入库 |
+|---|---|---|
+| 挑刺脚本真源 | `REDACTED_DIR\.claude\workflows\critic-round.js` | 是 |
+| 全局入口 | `REDACTED_USER\.claude\workflows` → 目录联接（junction）指向上行 | — |
+| 团队台本 | `REDACTED_DIR\.claude\team-kits\standard-kit.json` + `README.md` | 是 |
+
+**为什么用 junction 而不是硬链接/符号链接**（2026-11-24 实测）：
+
+- 硬链接：`ln` 报 `Invalid cross-device link`——C 盘与 D 盘跨卷，硬链接物理不可能。
+- 符号链接：`New-Item -ItemType SymbolicLink` 报「此操作需要管理员权限」。
+- 目录联接（`mklink /J`）：免管理员可用，读写穿透验证通过。
+
+真源放项目内（有 git 版本历史），全局目录做 junction 指回来，两边同一份字节。
+
+## 代价与已知限制
+
+- **不是全自动闭环**：workflow 结果回不到队友，必须经调度员每轮手动转。这是"团队管干活 + workflow 管挑刺"组合的固有代价，换取挑刺环节的绝对独立性。
+- **judge 不新增 findings**：它发现的疑点只能体现在 `needEscalate` 里，交给下一轮独立 critic 核实——防止 judge 在汇总环节变成第二个挑刺者。
+- **升级门上限 2 路**：防止高风险判定失控刷 agent。
+- **workflow 需用户显式授权才能运行**（用户说"跑 workflow"/"ultracode"或直接点名）。写好了不等于会自动跑。
+- **未真机运行验证**：本脚本只做了 ESM 语法校验，尚未实际跑过一轮。首次运行时要重点看两处：
+  ① 只读的 `Explore` 子代理能否正常调用 `StructuredOutput`（若不能，会在找茬阶段报"ended without calling StructuredOutput"）；
+  ② 重名解析——脚本同时可见于项目 `.claude/workflows/` 与全局 junction `~/.claude/workflows`（同一目录），若按名字调用报重名，删全局 junction 即可。
+
+## 相关
+
+- `.claude/workflows/critic-round.js`——挑刺脚本本体（层次、schema、升级门实现）。
+- `.claude/team-kits/standard-kit.json`——团队台本（成员、任务依赖、循环上限）。
+- `.claude/team-kits/README.md`——给人看的中文使用说明。
