@@ -67,9 +67,9 @@ android {
             resValue("string", "app_name", "YuMoBox Debug")
             isMinifyEnabled = false
             isShrinkResources = false
-            // 使用不同的图标资源
-            manifestPlaceholders["appIcon"] = "@mipmap/debug_icon"
-            manifestPlaceholders["appRoundIcon"] = "@mipmap/debug_icon"
+            // 使用正式图标资源（原来指向隐私相册照片生成的 debug_icon，已删除）
+            manifestPlaceholders["appIcon"] = "@mipmap/yumo"
+            manifestPlaceholders["appRoundIcon"] = "@mipmap/yumo"
         }
         release {
             resValue("string", "app_name", "YuMoBox")
