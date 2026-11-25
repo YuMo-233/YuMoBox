@@ -56,14 +56,19 @@
 
 审游戏设计本身。趣味性主观、AI 不能真玩一局，因此本档**不评判"好不好玩"**，只查能落到配置或代码的结构代理指标；沿用画面档的扣分表（5 分制）与双闸门收敛。
 
-- **七维**：数值平衡 / 经济与成长曲线 / 趣味性结构代理 / 合作性 / 合作趣味 / 突发意外趣味 / 玩家反馈的心理机制。后三维 `minPlayers: 2`，单人局自动关；`dimensions` 白名单可手动越闸。
+- **维度库 11 维**（1.6.0 起，原 7 维）：数值平衡 / 经济与成长曲线 / 地图与关卡结构 / 收集与分支结构 / Boss 与敌人机制多样性 / 趣味性结构代理 / 合作性 / 合作趣味 / 双人差分与对等 / 突发意外趣味 / 玩家反馈的心理机制。后四维 `minPlayers: 2`，单人局自动关；`dimensions` 白名单可手动越闸。
+- **分诊层（1.6.0）**：`goal` 往往是大方向，固定维度装不下会静默吞掉。每轮先派只读分诊员判任务类型（`TYPE_PROFILES` 五类：balance-tuning / level-content / boss-encounter / coop-experience / full-mixed）与维度集，并把 goal 逐条归位。显式传 `type` 或 `dimensions` 时跳过分诊（显式优先）；分诊结果无效则兜底 full-mixed 且标 `triageFallback`。
+- **目标未覆盖**：归不进去的进 `uncoveredGoals`（存进 `progressRecord` 持续跟账），拦住收敛（停因 `goal-uncovered`，排在 converged 之后）；调用方补证据 / 加维，或传 `acceptUncovered: true` 才放行。
+- **逐轮模式（1.6.0）**：`history` 空 → `explore`（全量挖），否则 → `verify`。verify 由只读核对员把旧账逐条判 fixed / still-present / worsened / untestable，并把 `changes` 映射到受影响维度；只对涉改维与旧账所在维重打分 + 定向回归镜头，其余沿用上轮分数（`carried`）。旧账没清完不算收敛。
+- **不适用维度**：项目根本不存在该设计面时标 `not-applicable`，不计分、不进 unassessed / belowTarget、不阻塞收敛，单列返回并写清理由。
 - **玩家反馈必须两级落锚**：先映射心理学机制（自我决定论三需求 / 心流 / 损失厌恶 / 变比率强化 / 沉没成本 / 峰终），再落到数值:行 / 模拟输出 / 代码位置 / 参考口径。落不了锚的进 `unverifiedFeedback`，**不计分、不阻塞收敛**。
 - **anchorKind 枚举物理禁止 feedback**（只有 numeric-config / sim-output / code / benchmark）：玩家原话在结构上不可能被当成证据，这是本档可信度的地基，不靠模型自觉。
 - **证据造假硬阻断**：细节评委抽查锚点与真实配置是否对得上；用情绪冒充结构证据、锚点指向不存在的行、编造玩家没说过的话 → `evidenceIntegrity.blocked=true`，本轮不算达标。
 - **取证四类入口**（`simPlan.run` / `simPlan.checks` / `simPlan.codePaths` / `feedback` / `benchmarkRefs`）至少给一个，否则早退。
-- **三个新只读角色**：`critic-design-analyst`（调研/取证/逐维找茬/心理机制解析，保留执行模拟命令的能力）、`critic-design-detail-judge`（假达标/证据造假/阈值漂移）、`critic-design-judge`（分片判卷 + 汇流判卷）。同样用 `disallowedTools` 而不用 `tools` 白名单。
-- **快/全两档**：`quick`（默认）七维并五路镜头（数值与经济 / 趣味结构 / 反馈心理 / 多人协作 / 突发意外），`full` 一维一路；合并只改并行粒度，不改判据。
-- **停因优先级**：`converged` → `evidence-blocked` → `max-rounds` → `stalled` → `insufficient-evidence`；`continue` 表示证据还不够判但无造假。
+- **五个只读角色**：`critic-design-triager`（分诊：类型 + 维度 + 目标归位 + 不适用维度；最多读 12 文件 × 每文件 200 行，禁 Bash/联网）、`critic-design-analyst`（调研/取证/逐维找茬/心理机制解析，保留执行模拟命令的能力）、`critic-design-verifier`（复检核对；禁写工具但**保留 Bash** 以便重跑上轮模拟复测）、`critic-design-detail-judge`（假达标/证据造假/阈值漂移）、`critic-design-judge`（分片判卷 + 汇流判卷）。同样用 `disallowedTools` 而不用 `tools` 白名单。
+- **快/全两档与默认深度（1.6.0）**：设计档 `full` 逐维一路、`quick` 并六路（数值与经济 / 地图与内容结构 / 趣味结构 / 反馈心理 / 多人协作 / 突发意外）。**默认深度随模式走**：explore 默认 full、verify 默认 quick（涉改维少，合并跑够用）；显式传 `depth` 覆盖。合并只改并行粒度，不改判据。
+- **体量闸门（1.6.0）**：每维 findings ≤ 8、每片 items ≤ 24、汇流 digest ≤ 80 条、取证序列化 ≤ 60K 字符，超出按严重度截断并标丢弃数。判卷输出撞过上游上限（见 §3b），输入侧同样可能撑爆，闸门是硬约束。
+- **停因优先级（1.6.0 定稿）**：`converged` → `goal-uncovered` → `evidence-blocked` → `max-rounds` → `stalled` → `insufficient-evidence`；`continue` 表示证据还不够判但无造假。
 
 ### 3. 硬约束写在代码里，不靠自觉
 
@@ -154,6 +159,8 @@
 | 视觉挑刺角色（调研/取证/找茬） | `<插件仓库>\agents\critic-vision-reader.md` | 是 |
 | 细节评委角色（假达标/抄袭） | `<插件仓库>\agents\critic-detail-judge.md` | 是 |
 | 基准 brief 落盘（项目本地） | `<项目>\.critic\benchmark-quality.json` / `benchmark-design.json` | 否 |
+| 设计分诊员（类型/维度/目标归位/不适用维） | `<插件仓库>\agents\critic-design-triager.md` | 是 |
+| 设计核对员（复检旧账四态 + 改动映射） | `<插件仓库>\agents\critic-design-verifier.md` | 是 |
 | 设计分析师（调研/取证/找茬/心理机制） | `<插件仓库>\agents\critic-design-analyst.md` | 是 |
 | 设计细节评委（假达标/证据造假/阈值漂移） | `<插件仓库>\agents\critic-design-detail-judge.md` | 是 |
 | 设计判卷角色（分片判卷 / 汇流判卷） | `<插件仓库>\agents\critic-design-judge.md` | 是 |
@@ -297,3 +304,25 @@
   fresh（首研 revision=1）、reuse（复用不重研）、stale-refs / stale-version（两种过期触发重研）、
   fallback（占位重研）、partial（缺维补齐为占位）、briefrevised（修订号变更触发停因）、oldhistory（旧条目兼容）。
 - **未做**：真实文件读写在真实基准上端到端复跑（读写动作在调度员侧，本轮仅经干跑 mock 验证脚本分支）。
+
+**设计档分层适配**（2026-11-26，插件 1.6.0）：
+
+- 起因：调用方给的 `goal` 偏宽泛（如「地图要做视觉诱饵与视线盲区」「Boss 机制要多样」「双人要有差分对等」），
+  原固定七维没有对应科室 → 静默吞掉；单轮 16 个子代理、取证全量入 prompt，也临近上游长度上限。
+- 三层治法：①新增只读分诊员（`critic-design-triager`，禁 Bash/联网，最多读 12 文件 × 每文件 200 行）判任务类型与维度集并把 goal 逐条归位；
+  ②维度库 7 → 11（新增 level-topology / content-branching / boss-variety / coop-differentiation，各带 `minPlayers` 闸，
+  prompt 写死「不报什么、交给谁」的边界）；③逐轮模式 `mode`——`history` 空为 explore、否则为 verify。
+- verify 由只读核对员（`critic-design-verifier`，禁写工具但**保留 Bash** 可重跑上轮模拟复测）逐条判旧账
+  four-state（fixed / still-present / worsened / untestable），并把 `changes` 映射到受影响维度；只重打涉改维与旧账所在维，
+  其余沿用上轮分数（`carriedDims`），另跑定向回归镜头查新引入问题。收敛要求旧账无未修项。
+- 目标覆盖：归不进维度的目标进 `uncoveredGoals`，拦住收敛（新停因 `goal-uncovered`，排在 `converged` 之后），
+  可 `acceptUncovered: true` 放行；跨轮存在 `progressRecord.uncoveredGoals` 持续跟账。
+- 新增参数：`type` / `scope`（切片聚焦）/ `mode` / `changes` / `prevMustFix` / `acceptUncovered`；
+  返回新增 `type` / `triage` / `goalCoverage` / `uncoveredGoals` / `mode` / `verifier` / `touchedDims` / `carriedDims` / `notApplicable` 等。
+- 分诊兜底：分诊未返回或非法 → `full-mixed` 全维 + `triageFallback=true`，贵但不漏；显式 `type`/`dimensions` 完全跳过分诊（跨轮回传防维度漂移）。
+- 体量闸门：每维 findings ≤ 8、每片 items ≤ 24、digest ≤ 80、取证序列化 ≤ 60K（统一走 `boundedEvidence`）。
+- 维度状态新增 `not-applicable`（项目没有该设计面）：不计分、不阻塞收敛、单列返回。
+- 零成本干跑：设计档扩至 28 用例全过（新增 triage-map / triage-fallback / goal-uncovered / accept-uncovered / scope /
+  not-applicable / cap-findings / verify-fixed / verify-still / verify-fallback）；画面档 16、代码档 6 回归通过。
+- **未做**：新角色随会话启动快照，重启后需角色探针确认真实 StructuredOutput，再拿 toy fixture 跑一轮真实端到端；
+  本轮全部仅经干跑验证。
