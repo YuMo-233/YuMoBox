@@ -52,6 +52,19 @@
 
 每轮每路都是**全新一次性子代理**，无记忆；跨轮状态由调度员通过 `known` 参数显式传递。修复循环在 workflow 之外，由调度员回派施工队，最多 3 轮，收敛条件是 must-fix 与 should-fix 均为空。
 
+### 2b. 设计档（design-round）：只查结构代理，玩家原话不许当证据
+
+审游戏设计本身。趣味性主观、AI 不能真玩一局，因此本档**不评判"好不好玩"**，只查能落到配置或代码的结构代理指标；沿用画面档的扣分表（5 分制）与双闸门收敛。
+
+- **七维**：数值平衡 / 经济与成长曲线 / 趣味性结构代理 / 合作性 / 合作趣味 / 突发意外趣味 / 玩家反馈的心理机制。后三维 `minPlayers: 2`，单人局自动关；`dimensions` 白名单可手动越闸。
+- **玩家反馈必须两级落锚**：先映射心理学机制（自我决定论三需求 / 心流 / 损失厌恶 / 变比率强化 / 沉没成本 / 峰终），再落到数值:行 / 模拟输出 / 代码位置 / 参考口径。落不了锚的进 `unverifiedFeedback`，**不计分、不阻塞收敛**。
+- **anchorKind 枚举物理禁止 feedback**（只有 numeric-config / sim-output / code / benchmark）：玩家原话在结构上不可能被当成证据，这是本档可信度的地基，不靠模型自觉。
+- **证据造假硬阻断**：细节评委抽查锚点与真实配置是否对得上；用情绪冒充结构证据、锚点指向不存在的行、编造玩家没说过的话 → `evidenceIntegrity.blocked=true`，本轮不算达标。
+- **取证四类入口**（`simPlan.run` / `simPlan.checks` / `simPlan.codePaths` / `feedback` / `benchmarkRefs`）至少给一个，否则早退。
+- **三个新只读角色**：`critic-design-analyst`（调研/取证/逐维找茬/心理机制解析，保留执行模拟命令的能力）、`critic-design-detail-judge`（假达标/证据造假/阈值漂移）、`critic-design-judge`（主判卷 + 证据完整性守门）。同样用 `disallowedTools` 而不用 `tools` 白名单。
+- **快/全两档**：`quick`（默认）七维并五路镜头（数值与经济 / 趣味结构 / 反馈心理 / 多人协作 / 突发意外），`full` 一维一路；合并只改并行粒度，不改判据。
+- **停因优先级**：`converged` → `evidence-blocked` → `max-rounds` → `stalled` → `insufficient-evidence`；`continue` 表示证据还不够判但无造假。
+
 ### 3. 硬约束写在代码里，不靠自觉
 
 - **模型分档由 agent 文件承担，脚本不写 model**：找茬的（含发散者、升级补派）一律 `agentType: 'critic-pipeline:critic-reader'`
@@ -74,18 +87,22 @@
 |---|---|---|
 | 代码档脚本真源 | `<插件仓库>\workflows\critic-round.js` | 是 |
 | 画面档脚本真源 | `<插件仓库>\workflows\quality-round.js` | 是 |
+| 设计档脚本真源 | `<插件仓库>\workflows\design-round.js` | 是 |
 | 找茬角色（只读 + 快档） | `<插件仓库>\agents\critic-reader.md` | 是 |
 | 判卷角色（只读 + 强档） | `<插件仓库>\agents\critic-judge.md` | 是 |
 | 视觉挑刺角色（调研/取证/找茬） | `<插件仓库>\agents\critic-vision-reader.md` | 是 |
 | 细节评委角色（假达标/抄袭） | `<插件仓库>\agents\critic-detail-judge.md` | 是 |
-| 零成本干跑 | `<插件仓库>\scripts\dryrun-quality-round.cjs` | 是 |
+| 设计分析师（调研/取证/找茬/心理机制） | `<插件仓库>\agents\critic-design-analyst.md` | 是 |
+| 设计细节评委（假达标/证据造假/阈值漂移） | `<插件仓库>\agents\critic-design-detail-judge.md` | 是 |
+| 设计主判卷 | `<插件仓库>\agents\critic-design-judge.md` | 是 |
+| 零成本干跑 | `<插件仓库>\scripts\dryrun-quality-round.cjs`、`scripts\dryrun-design-round.cjs` | 是 |
 | 插件 manifest | `<插件仓库>\plugin.json` + `.claude-plugin/plugin.json` | 是 |
 | 公开 GitHub 仓库 | [YuMo-233/claude-critic-pipeline](https://github.com/YuMo-233/claude-critic-pipeline) | 是 |
-| 本地 marketplace 清单 | `<插件仓库>\.claude-plugin\marketplace.json`（`source` 为 `.`，即仓库根就是插件本体） | 是 |
+| 本地 marketplace 清单 | `<插件仓库>\.claude-plugin\marketplace.json`（`source` 为 `./`，即仓库根就是插件本体） | 是 |
 | marketplace 登记 | `~\.claude\plugins\known_marketplaces.json` 的 `haha-connectors`，`path`/`installLocation` 都指向 `<插件仓库>` | — |
 | 团队台本 | `<项目目录>\.claude\team-kits\standard-kit.json` + `README.md` | 是 |
 
-**插件化：不再靠全局 junction 分发**。一个插件（两个 agent + 一个 workflow）装一次全仓可用，`agentType` 必须带 `critic-pipeline:` 前缀（引擎只在插件目录里按前缀解析，不带前缀的裸名只在项目 `.claude/agents/` 里找，换仓库即报 not found）。
+**插件化：不再靠全局 junction 分发**。一个插件（七个 agent + 三个 workflow + 三个 skill）装一次全仓可用，`agentType` 必须带 `critic-pipeline:` 前缀（引擎只在插件目录里按前缀解析，不带前缀的裸名只在项目 `.claude/agents/` 里找，换仓库即报 not found）。
 
 > 注：早期方案用 junction（`~/.claude/workflows` / `~/.claude/agents` → 项目内目录）做全局分发，但实测发现**全局 `workflows` 会被扫描、全局 `agents` 不会**，两目录待遇不一致，换仓库时 workflow 能跑、agent 找不到。插件化是修复方案。junction 免管理员可建（`New-Item -ItemType Junction`），硬链接跨盘失败、符号链接需管理员——但这些已不适用当前架构。
 
@@ -163,10 +180,23 @@
   （normal / plagiarism / converged / stalled / noref / nocapture / lensfail）全部符合设计，含假达标封顶、抄袭阻断、停滞与三种早退。
 - **仍需注意**：插件 agent/skill 定义随会话启动快照，改完必须重启会话才生效；本条的通道结论也需重启后复核一次。
 
+**设计档落地**（2026-11-25，插件 1.3.0）：
+
+- 脚本逻辑零成本干跑：`node scripts/dryrun-design-round.cjs <case>` 11 个用例全过——
+  normal（7 维 / 5 镜头 + 细节评委 / 假达标封顶）、solo-nofeedback（3 维 / 2 镜头 / 反馈维自动关）、
+  forced-dim（白名单越闸只跑 surprise-fun）、nogoal / noevidence（两条早退）、
+  simfail（模拟失败 → 依赖维 no-evidence、不判 blocked）、thresholddrift（假达标封顶到 3）、
+  evidenceblocked（证据造假硬阻断）、converged / stalled（收敛与停滞）、
+  psych-unverified（纯情绪反馈进 unverified、豁免且不阻塞收敛）。
+- `claude plugin validate` 通过；`claude plugin update` 1.2.1 → 1.3.0 成功，cache 的 `skills/` 三档齐、
+  `agents/` 七个、`workflows/` 三个。
+- **整链真实端到端未跑**：三个设计角色是新增 agent，需重启会话后才注册（agent 定义随会话启动快照）。
+  重启后先做角色探针（`critic-design-analyst` / `critic-design-judge` + 最小 schema），再用真实数值表跑一轮。
+
 ## 相关
 
-- `<插件仓库>\workflows\critic-round.js`——挑刺脚本本体（层次、schema、升级门实现）。
-- `<插件仓库>\agents\`——两个只读角色。
+- `<插件仓库>\workflows\`——三档脚本本体（代码 / 画面 / 设计）。
+- `<插件仓库>\agents\`——七个只读角色。
 - [YuMo-233/claude-critic-pipeline](https://github.com/YuMo-233/claude-critic-pipeline)——公开仓库，插件真源。
 - `.claude/team-kits/standard-kit.json`——团队台本（成员、任务依赖、循环上限）。
 - `.claude/team-kits/README.md`——给人看的中文使用说明。
