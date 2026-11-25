@@ -115,6 +115,29 @@
   脚本识别后整段跳过，末尾显式写「本轮无有效基准 brief，未附参考做法」，不许把假优点当研究结论贴出去。
 - 画面档另加一行铭文：参考做法仅供技法层借鉴，禁止照搬具体构图、素材、界面布局。
 
+### 3d. 基准 brief 必须落盘：调研成果跨轮、跨会话复用
+
+基准调研是两档里最贵的一步（画面档要查参考作品的公开技术拆解，设计档要查攻略与开发者分享），
+但此前只活在单次调用的返回值里——多轮迭代换个会话就从头再研，前面的成果全丢，且每次口径可能略有差异，
+导致分数在"基准换了"和"真的改进了"之间分不清。
+
+落盘约定（两档同构）：
+
+- **读写人是调度员，脚本不碰磁盘**。workflow 脚本在沙箱里没有文件权限；找茬角色又全部只读，
+  让 agent 写盘会破坏独立性红线。脚本只做「校验 + 打标」，读写写进各档 SKILL.md 的固定步骤。
+- **一档一份**：`.critic/benchmark-quality.json` 与 `.critic/benchmark-design.json`。两档维度完全不同，不混存。
+- **四个元数据**：`revision`（修订号）/ `fetchedAt`（调研日期）/ `appliesTo`（适用项目版本）/ `origin`（research / fallback）。
+  后三个由调研 agent 或脚本补，`revision` 由脚本机械递增。
+- **过期只认变更**：参考作品集合变了，或 `args.projectRef` 与 `appliesTo` 不一致才重研；
+  时间不触发（参考作品不会随时间变化，硬设天数只会白跑调研）。
+- **写回只发生在重研后**：复用轮不动文件、不递增 `revision`。否则修订号逐轮上涨，
+  「口径是否真的变过」这个凭据就失效了。
+- **跨版本不比分数**：`revision` 变了即停因 `brief-revised`，排在 `converged` 之后、硬阻断之前。
+  口径换了要明说换了，不让"基准更换"伪装成"停滞"。旧进度记录缺该字段视为版本不明，不参与判定。
+- **占位兜底不落盘**：调研失败的 `origin=fallback` 一律重研，写回状态记 `unused`；
+  JSON 损坏时由调度员报错并提示人工备份，不静默当无文件重来。
+- 基准文件是本机调研产物，`.critic/` 由调度员在首次落盘前加进项目 `.gitignore`。
+
 ### 4. 触发方式：显式
 
 重型流程（建队 + 多轮挑刺）**只在用户明确要求时启动**；日常小改由调度员自行处理。避免"改个错别字也开四路挑刺"。
@@ -130,6 +153,7 @@
 | 判卷角色（只读 + 强档；分片判卷与汇流判卷共用） | `<插件仓库>\agents\critic-judge.md` | 是 |
 | 视觉挑刺角色（调研/取证/找茬） | `<插件仓库>\agents\critic-vision-reader.md` | 是 |
 | 细节评委角色（假达标/抄袭） | `<插件仓库>\agents\critic-detail-judge.md` | 是 |
+| 基准 brief 落盘（项目本地） | `<项目>\.critic\benchmark-quality.json` / `benchmark-design.json` | 否 |
 | 设计分析师（调研/取证/找茬/心理机制） | `<插件仓库>\agents\critic-design-analyst.md` | 是 |
 | 设计细节评委（假达标/证据造假/阈值漂移） | `<插件仓库>\agents\critic-design-detail-judge.md` | 是 |
 | 设计判卷角色（分片判卷 / 汇流判卷） | `<插件仓库>\agents\critic-design-judge.md` | 是 |
@@ -262,3 +286,14 @@
     cleanup→2 路不开发散不升级、explicit-lenses→仅 UX 1 路、nodiff→missing args.diff、escalate→补派 1 路并入并去重、
     dropall→confirmed 0 / rejected 6。
 - **未做**：真实子代理端到端复跑（分片判卷 + 汇流判卷的全链路仅经干跑 mock 验证）。需重启会话后拿真实 diff/截图再跑一轮。
+
+**基准 brief 落盘固化**（2026-11-25，插件 1.5.0）：
+
+- 两档脚本已落地：`BRIEF_PATH` / `refsKey` / `normalizeBrief` / `stampBrief`，新鲜度只认参考作品集合与 `projectRef` 变更，
+  `origin=fallback` 一律重研，调研失败置 `briefStatus=unused` 不写回。
+- 新增停因 `brief-revised`（`converged` 之后、硬阻断之前），`progressRecord` 带 `briefRevision`，旧条目缺字段不参与判定。
+- 返回新增 `briefStatus` / `briefPath` / `briefRevision`；两个 SKILL.md 的 4.1 节写死读写步骤与 `.critic/` 忽略约定。
+- 零成本干跑：画面档 16 用例、设计档 20 用例全过。新增 8 类固化用例：
+  fresh（首研 revision=1）、reuse（复用不重研）、stale-refs / stale-version（两种过期触发重研）、
+  fallback（占位重研）、partial（缺维补齐为占位）、briefrevised（修订号变更触发停因）、oldhistory（旧条目兼容）。
+- **未做**：真实文件读写在真实基准上端到端复跑（读写动作在调度员侧，本轮仅经干跑 mock 验证脚本分支）。
