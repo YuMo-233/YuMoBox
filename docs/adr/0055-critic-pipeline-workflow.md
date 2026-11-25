@@ -61,14 +61,14 @@
 - **anchorKind 枚举物理禁止 feedback**（只有 numeric-config / sim-output / code / benchmark）：玩家原话在结构上不可能被当成证据，这是本档可信度的地基，不靠模型自觉。
 - **证据造假硬阻断**：细节评委抽查锚点与真实配置是否对得上；用情绪冒充结构证据、锚点指向不存在的行、编造玩家没说过的话 → `evidenceIntegrity.blocked=true`，本轮不算达标。
 - **取证四类入口**（`simPlan.run` / `simPlan.checks` / `simPlan.codePaths` / `feedback` / `benchmarkRefs`）至少给一个，否则早退。
-- **三个新只读角色**：`critic-design-analyst`（调研/取证/逐维找茬/心理机制解析，保留执行模拟命令的能力）、`critic-design-detail-judge`（假达标/证据造假/阈值漂移）、`critic-design-judge`（主判卷 + 证据完整性守门）。同样用 `disallowedTools` 而不用 `tools` 白名单。
+- **三个新只读角色**：`critic-design-analyst`（调研/取证/逐维找茬/心理机制解析，保留执行模拟命令的能力）、`critic-design-detail-judge`（假达标/证据造假/阈值漂移）、`critic-design-judge`（分片判卷 + 汇流判卷）。同样用 `disallowedTools` 而不用 `tools` 白名单。
 - **快/全两档**：`quick`（默认）七维并五路镜头（数值与经济 / 趣味结构 / 反馈心理 / 多人协作 / 突发意外），`full` 一维一路；合并只改并行粒度，不改判据。
 - **停因优先级**：`converged` → `evidence-blocked` → `max-rounds` → `stalled` → `insufficient-evidence`；`continue` 表示证据还不够判但无造假。
 
 ### 3. 硬约束写在代码里，不靠自觉
 
 - **模型分档由 agent 文件承担，脚本不写 model**：找茬的（含发散者、升级补派）一律 `agentType: 'critic-pipeline:critic-reader'`
-  （插件 `agents/critic-reader.md`，`model: sonnet`）；判卷的一律 `agentType: 'critic-pipeline:critic-judge'`（插件 `agents/critic-judge.md`，`model: opus`）。
+  （插件 `agents/critic-reader.md`，`model: sonnet`）；判卷的一律 `agentType` 指向 `critic-pipeline:critic-judge`（代码/画面档）或 `critic-pipeline:critic-design-judge`（设计档），`model: opus`。
   只读隔离用 **`disallowedTools` 禁用表**（Write/Edit/NotebookEdit/Bash/Agent/Workflow/WebFetch… 全禁），**不能**用 `tools` 白名单——
   实测本机 Claude Code 构建里，agent 一旦写了 `tools` 白名单，workflow 注入的 `StructuredOutput` 就被挡掉，所有带 schema 的子代理必然交不出结果、整轮卡死。
   不写 `tools` 时 agent 继承父级全部工具（引擎行为：`tools` omitted → inherits all tools from parent），`StructuredOutput` 才在列。`model` 用标准别名自动映射，换模型组只改 `.md`、不动脚本。
@@ -76,6 +76,29 @@
 - 带 schema 的子代理 prompt 末尾写死「必须调用 StructuredOutput」，防整条 workflow 中断。
 - critic 不跑命令，改动内容由调度员取好后作为 `diff` 参数传入。
 - 修复判定独占于团队里的 `verifier`；施工队禁止向验收员/挑刺者询问"修好没"。
+
+### 3b. 判卷必须分片：单次输出上限是硬墙
+
+判卷曾把全部镜头结果一次性拼进 prompt、一次性吐出全部终裁。镜头一多就撞上游单次输出上限（`error: max_output_tokens`：
+`The model's tool call was truncated at an upstream length limit...`），子代理全程 thinking 却一次 tool_use 都没发起，
+整轮报废。实测触发案例：8 路镜头时判卷 prompt 段 10.4 万字符、thinking 累计 16.7 万字符；同为 4 路时判卷输出 2.7 万字符可正常完成
+——**是规模相关，不是必现**，所以不能靠"这次跑通了"当验证。
+
+三档统一改为两层：
+
+1. **分片判卷**：每一路找茬配一个判卷，只审该路自己报的 findings。**引用式输出**——只回编号 + `keep|drop` + 定级
+   （设计档可改判 `anchorKind`、代码档发散者片可改判 `bucket`），缺陷正文/位置/证据由脚本从原始 findings 回填。
+   prompt 里仍带裁剪后的取证材料供核对证据，但明写「不要从中另找新缺陷」，防分片自行扩张。
+2. **汇流判卷**：只读各片小结论（维度分数摘要 + 保留项紧凑清单，位置/问题各自截到 120/160 字），做跨片去重
+   （`mergeClusters` 用编号给合并组，脚本只留每组第一条）、统一严重度（`severityOverrides`）、校对路径矩阵与升级判断。
+   保留项为空时跳过，不白跑一路。
+
+配套口径：
+
+- **分片失败降级**：某片没交回结果时，该片 findings 原样保留并计数，不拖垮整轮。
+- **扣分项一律沿用镜头原文**：分片只能改分数与理由，保证「5 − 扣分合计」可核验；汇流不再改扣分项。
+- **硬阻断移回脚本层**：抄袭/证据造假由细节评委结论直接触发，不再依赖判卷转述，防洗白。
+- **代码档升级补派**同样走分片判卷并入，不回到全量判卷。
 
 ### 4. 触发方式：显式
 
@@ -89,13 +112,13 @@
 | 画面档脚本真源 | `<插件仓库>\workflows\quality-round.js` | 是 |
 | 设计档脚本真源 | `<插件仓库>\workflows\design-round.js` | 是 |
 | 找茬角色（只读 + 快档） | `<插件仓库>\agents\critic-reader.md` | 是 |
-| 判卷角色（只读 + 强档） | `<插件仓库>\agents\critic-judge.md` | 是 |
+| 判卷角色（只读 + 强档；分片判卷与汇流判卷共用） | `<插件仓库>\agents\critic-judge.md` | 是 |
 | 视觉挑刺角色（调研/取证/找茬） | `<插件仓库>\agents\critic-vision-reader.md` | 是 |
 | 细节评委角色（假达标/抄袭） | `<插件仓库>\agents\critic-detail-judge.md` | 是 |
 | 设计分析师（调研/取证/找茬/心理机制） | `<插件仓库>\agents\critic-design-analyst.md` | 是 |
 | 设计细节评委（假达标/证据造假/阈值漂移） | `<插件仓库>\agents\critic-design-detail-judge.md` | 是 |
-| 设计主判卷 | `<插件仓库>\agents\critic-design-judge.md` | 是 |
-| 零成本干跑 | `<插件仓库>\scripts\dryrun-quality-round.cjs`、`scripts\dryrun-design-round.cjs` | 是 |
+| 设计判卷角色（分片判卷 / 汇流判卷） | `<插件仓库>\agents\critic-design-judge.md` | 是 |
+| 零成本干跑 | `<插件仓库>\scripts\dryrun-quality-round.cjs`、`scripts\dryrun-design-round.cjs`、`scripts\dryrun-critic-round.cjs` | 是 |
 | 插件 manifest | `<插件仓库>\plugin.json` + `.claude-plugin/plugin.json` | 是 |
 | 公开 GitHub 仓库 | [YuMo-233/claude-critic-pipeline](https://github.com/YuMo-233/claude-critic-pipeline) | 是 |
 | 本地 marketplace 清单 | `<插件仓库>\.claude-plugin\marketplace.json`（`source` 为 `./`，即仓库根就是插件本体） | 是 |
@@ -116,7 +139,8 @@
 ## 代价与已知限制
 
 - **不是全自动闭环**：workflow 结果回不到队友，必须经调度员每轮手动转。这是"团队管干活 + workflow 管挑刺"组合的固有代价，换取挑刺环节的绝对独立性。
-- **judge 不新增 findings**：它发现的疑点只能体现在 `needEscalate` 里，交给下一轮独立 critic 核实——防止 judge 在汇总环节变成第二个挑刺者。
+- **judge 不新增 findings**：分片判卷 schema 里物理上没有新增缺陷的字段；汇流判卷发现的疑点只能体现在 `needEscalate` 里，交给下一轮独立 critic 核实——防止判卷在汇总环节变成第二个挑刺者。
+- **汇流可能漏合并**：跨片重复只由汇流判卷按编号归组、脚本机械保留每组第一条，不做语义判断（否则汇流又会变成大输出）。宁可留下少量重复条目，也不冒撞输出上限的风险。
 - **发散者只动嘴不越权**：它是唯一能报超 diff 范围问题的挑刺者，但只针对入口路径矩阵中标 `uncovered` 的路径报，且只报不修；`preExisting` 桶的处置权在用户手里。
 - **升级门上限 2 路**：防止高风险判定失控刷 agent。
 - **workflow 需用户显式授权才能运行**（用户说"跑 workflow"/"ultracode"或直接点名）。写好了不等于会自动跑。
@@ -200,3 +224,20 @@
 - [YuMo-233/claude-critic-pipeline](https://github.com/YuMo-233/claude-critic-pipeline)——公开仓库，插件真源。
 - `.claude/team-kits/standard-kit.json`——团队台本（成员、任务依赖、循环上限）。
 - `.claude/team-kits/README.md`——给人看的中文使用说明。
+
+**判卷分片与汇流改造**（2026-11-25，插件 1.4.0）：
+
+- 触发缺陷实证：会话 `d133c3a1-5dca-4ec6-a856-3814a3482203` 的运行 `wf_85ba1a9b-cc6`，判卷 agent transcript 末尾为
+  `API Error: The model's tool call was truncated at an upstream length limit`，`error: "max_output_tokens"`，
+  全程零 tool_use；同运行 8 路镜头各吐 5~9 条 findings。对照成功的 4 路运行（判卷输出 2.7 万字符）→ 规模相关。
+- 三档均已改造并语法通过（`node --check` 包裹 meta 后检查）。
+- 零成本干跑全绿：
+  - 画面档七用例：normal→continue（驳回 3）、plagiarism→plagiarism-blocked、converged→converged、stalled→stalled、
+    noref→missing args.benchmarkRefs、nocapture→missing capture evidence、lensfail→all lenses failed + insufficient-evidence。
+  - 设计档十一用例：normal→continue（驳回 4 / 必修 2）、solo-nofeedback→converged、forced-dim→converged、
+    nogoal→missing args.goal、noevidence→missing evidence、simfail→insufficient-evidence、thresholddrift→continue、
+    evidenceblocked→evidence-blocked、converged→converged、stalled→stalled、psych-unverified→converged。
+  - 代码档六用例（新增 `dryrun-critic-round.cjs`）：normal→confirmed 2 / preExisting 1（4 条同问题跨片合并成 1）、
+    cleanup→2 路不开发散不升级、explicit-lenses→仅 UX 1 路、nodiff→missing args.diff、escalate→补派 1 路并入并去重、
+    dropall→confirmed 0 / rejected 6。
+- **未做**：真实子代理端到端复跑（分片判卷 + 汇流判卷的全链路仅经干跑 mock 验证）。需重启会话后拿真实 diff/截图再跑一轮。
