@@ -143,6 +143,21 @@
   JSON 损坏时由调度员报错并提示人工备份，不静默当无文件重来。
 - 基准文件是本机调研产物，`.critic/` 由调度员在首次落盘前加进项目 `.gitignore`。
 
+### 3e. 取证移出 workflow：证据包 + 受限取数口子（设计档）
+
+单轮 design-round 实测 42 个子代理、input 12,650,780 + cache 68,013,974 tokens、thinking 4,472,110 字符。浪费的大头不是模型多想，而是**同一份取证材料被序列化进每个镜头与判卷的 prompt**（`boundedEvidence` 硬切 60K 字符），再乘以镜头数与轮次；其次是子代理自由满项目翻代码（单镜头 150 次 `grep/sed/awk`）、脚本 96KB 内联永久占主会话历史。
+
+决定：
+
+- **取证在 workflow 之前**：调度员先调插件自带 MCP server `critic-evidence` 的 `prepare_evidence`，跑 `run`/`checks` 命令、读 `codePaths`，把结果拍平成带标签的条目，落盘 `<项目>/.critic/evidence/<label>/`（`index.json` + `entries.jsonl` + `raw/`），只返回索引表与 `evidenceDir`。workflow 只收 `args.evidenceDir`；缺了就明确早退 `missing args.evidenceDir`，不静默降级。
+- **prompt 只带目录与关键词**：删掉内置取证员 agent 与 `EVIDENCE_SCHEMA`/`EVIDENCE_PROMPT`/`boundedEvidence`，各角色 prompt 统一换成 evidenceBlock（evidenceDir + 建议关键词 + 取法）。角色按需 `get_evidence_slice({evidenceDir, query})` 取切片，缺什么写 `coverageGaps` 交调度员补。
+- **机械核对先行**：`verify_anchors` 批量核 `path` + `line±window` + `expectText|expectNumber`，全过只抽样，失败项才逐条深看——把细节评委从上百轮逐条读文件压到个位数调用。
+- **工具面板收口**：设计档角色不用 `tools` 白名单（本机构建下声明 `tools` 会过滤掉引擎注入的 `StructuredOutput`，见 §3），改用 `disallowedTools` 禁掉 Read/Grep/Glob/Bash/PowerShell/WebFetch/WebSearch、全部子代理与团队/会话工具、free-search 全部工具、`computer-use`、`serena`——`serena_repl` 是能读写还能跑 shell 的万能口子，禁内部工具做不到，只能整条禁。`prepare_evidence` 只给调度员（它等于任意命令执行）；`run_task` 只留给复检核对员重跑上轮命令。
+- **基准调研独立成角色**：`critic-design-researcher`，只拿 free-search 工具，不碰项目源码。
+- **脚本传法改 `scriptPath`**：不再把 90KB 脚本内联进 Workflow，改 `Workflow({scriptPath})`；结果随 task-notification 返回（含完整 `result`），不必读 journal、不必轮询 TaskOutput。
+
+验证：`node scripts/selftest-mcp.mjs` 25 条断言全过；`node scripts/dryrun-design-round.cjs <case>` 30 用例全绿；`claude plugin validate` 通过。真实端到端由用户重启后自跑，对比基线 = 42 子代理 / input 12.65M / output 1.54M。
+
 ### 4. 触发方式：显式
 
 重型流程（建队 + 多轮挑刺）**只在用户明确要求时启动**；日常小改由调度员自行处理。避免"改个错别字也开四路挑刺"。
@@ -161,17 +176,21 @@
 | 基准 brief 落盘（项目本地） | `<项目>\.critic\benchmark-quality.json` / `benchmark-design.json` | 否 |
 | 设计分诊员（类型/维度/目标归位/不适用维） | `<插件仓库>\agents\critic-design-triager.md` | 是 |
 | 设计核对员（复检旧账四态 + 改动映射） | `<插件仓库>\agents\critic-design-verifier.md` | 是 |
-| 设计分析师（调研/取证/找茬/心理机制） | `<插件仓库>\agents\critic-design-analyst.md` | 是 |
+| 设计基准调研员（只查公开资料） | `<插件仓库>\agents\critic-design-researcher.md` | 是 |
+| 设计分析师（逐维找茬/心理机制） | `<插件仓库>\agents\critic-design-analyst.md` | 是 |
+| 证据 MCP server（prepare_evidence / get_evidence_slice / code_query / verify_anchors / run_task） | `<插件仓库>\mcp\evidence-server.mjs` + `.mcp.json` | 是 |
+| 证据包（项目本地） | `<项目>\.critic\evidence\<label>\`（index.json + entries.jsonl + raw/） | 否 |
 | 设计细节评委（假达标/证据造假/阈值漂移） | `<插件仓库>\agents\critic-design-detail-judge.md` | 是 |
 | 设计判卷角色（分片判卷 / 汇流判卷） | `<插件仓库>\agents\critic-design-judge.md` | 是 |
 | 零成本干跑 | `<插件仓库>\scripts\dryrun-quality-round.cjs`、`scripts\dryrun-design-round.cjs`、`scripts\dryrun-critic-round.cjs` | 是 |
+| MCP 自测 | `<插件仓库>\scripts\selftest-mcp.mjs`（25 条断言，起 stdio server 全链路） | 是 |
 | 插件 manifest | `<插件仓库>\plugin.json` + `.claude-plugin/plugin.json` | 是 |
 | 公开 GitHub 仓库 | [YuMo-233/claude-critic-pipeline](https://github.com/YuMo-233/claude-critic-pipeline) | 是 |
 | 本地 marketplace 清单 | `<插件仓库>\.claude-plugin\marketplace.json`（`source` 为 `./`，即仓库根就是插件本体） | 是 |
 | marketplace 登记 | `~\.claude\plugins\known_marketplaces.json` 的 `haha-connectors`，`path`/`installLocation` 都指向 `<插件仓库>` | — |
 | 团队台本 | `<项目目录>\.claude\team-kits\standard-kit.json` + `README.md` | 是 |
 
-**插件化：不再靠全局 junction 分发**。一个插件（七个 agent + 三个 workflow + 三个 skill）装一次全仓可用，`agentType` 必须带 `critic-pipeline:` 前缀（引擎只在插件目录里按前缀解析，不带前缀的裸名只在项目 `.claude/agents/` 里找，换仓库即报 not found）。
+**插件化：不再靠全局 junction 分发**。一个插件（十个 agent + 三个 workflow + 三个 skill + 一个证据 MCP server）装一次全仓可用，`agentType` 必须带 `critic-pipeline:` 前缀（引擎只在插件目录里按前缀解析，不带前缀的裸名只在项目 `.claude/agents/` 里找，换仓库即报 not found）。
 
 > 注：早期方案用 junction（`~/.claude/workflows` / `~/.claude/agents` → 项目内目录）做全局分发，但实测发现**全局 `workflows` 会被扫描、全局 `agents` 不会**，两目录待遇不一致，换仓库时 workflow 能跑、agent 找不到。插件化是修复方案。junction 免管理员可建（`New-Item -ItemType Junction`），硬链接跨盘失败、符号链接需管理员——但这些已不适用当前架构。
 
@@ -240,9 +259,11 @@
 - **Workflow 工具按名字调不到插件 workflow**：`Workflow({name:'critic-pipeline:quality-round'})`、带 `.js` 后缀、
   裸名 `critic-round` 三种写法均报 `Unknown workflow … Available: deep-research`。所以 skill 里写死：
   先试名字，报 Unknown 就 Glob 到插件目录读 `workflows/*.js` 全文，作为 `script` 内联传给 Workflow 工具。
-- **`scriptPath` 通道会执行但取不回结果**：子代理确实跑了（`subagents/workflows/<runId>/journal.jsonl` 有
-  `started` 与 `result` 记录），但 `TaskOutput` 报 `No task found`，且 journal 不记录脚本最终 `return` 值。
-  结论：非必要不用；要拿完整返回就走内联 `script`。
+- **`scriptPath` 通道会执行且能取回结果**（2026-11-26 更正）：早前结论「取不回结果」是取值方式用错。
+  `Workflow({scriptPath})` 异步启动后，**task-notification 里带完整 `result`**，并附 `outputFile`
+  （`…/tasks/<taskId>.output`，内含 `{summary, workflowName, agentCount, logs[], result, workflowProgress}`）。
+  `journal.jsonl` 只有 `started`/`result` 两类行、不含脚本最终返回值，但不是必需通道。
+  结论：**优先走 `scriptPath`**（内联 90KB 脚本会永久占主会话历史），结果等 task-notification，不轮询 TaskOutput。
 - **内联 `script` 通道执行与取回都正常**：探针子代理 `critic-pipeline:critic-vision-reader` 带 schema 成功返回，
   `TaskOutput` 可拿到 `result`/`logs`/`token`。
 - **读图确认可用**：视觉挑刺角色用 Read 打开真实截图并准确描述出 1080×2340、降采样 738×1600、界面分区、配色与金额/计数文案。
@@ -269,10 +290,23 @@
 - 断言覆盖两条：参考做法只出现在未达标维（数量与低于目标维数相等）；handoff 必含可核验口径与出处。
 - 本节尚未在真实基准 brief 上端到端跑过，实际措辞长度以真实 brief 为准。
 
+**设计档降 token 改造**（2026-11-26，插件 1.7.0）：
+
+- 新增 `critic-evidence` MCP server（零依赖 Node stdio，五工具）：`node scripts/selftest-mcp.mjs` 25 条断言全过
+  （initialize 握手 / tools list / prepare_evidence 落盘与失败命令退出码 / 切片命中与无命中回清单 / 证据包缺失明确报错 /
+  code_query 四种 mode / verify_anchors 通过与逐条报因 / run_task 成功与失败 / 未知工具不崩）。
+- 设计档干跑 30 用例全绿（`noevidence` 断言改为 `missing args.evidenceDir`；新增「workflow 内不得出现取证 agent」
+  与「镜头 prompt 必带 evidenceDir + get_evidence_slice」两条断言）。
+- `claude plugin validate` 通过；`claude plugin update` 1.6.0 → 1.7.0 成功，cache `1.7.0` 含 `.mcp.json` +
+  `mcp/evidence-server.mjs` + `critic-design-researcher.md`；从 cache 路径直起 server，`tools/list` 五工具齐全。
+- **MCP server 是新配置，必须重启会话才注册**；agent 定义同样随启动快照。
+- 真实端到端未跑，由用户重启后自跑（基线：42 子代理 / input 12,650,780 / cache 68,013,974 / output 1,535,374 /
+  thinking 4,472,110 字符）。
+
 ## 相关
 
 - `<插件仓库>\workflows\`——三档脚本本体（代码 / 画面 / 设计）。
-- `<插件仓库>\agents\`——七个只读角色。
+- `<插件仓库>\agents\`——十个只读角色；`<插件仓库>\mcp\`——证据 server。
 - [YuMo-233/claude-critic-pipeline](https://github.com/YuMo-233/claude-critic-pipeline)——公开仓库，插件真源。
 - `.claude/team-kits/standard-kit.json`——团队台本（成员、任务依赖、循环上限）。
 - `.claude/team-kits/README.md`——给人看的中文使用说明。
