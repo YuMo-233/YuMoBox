@@ -158,6 +158,20 @@
 
 验证：`node scripts/selftest-mcp.mjs` 25 条断言全过；`node scripts/dryrun-design-round.cjs <case>` 30 用例全绿；`claude plugin validate` 通过。真实端到端由用户重启后自跑，对比基线 = 42 子代理 / input 12.65M / output 1.54M。
 
+### 3f. 调研员的取数分两级：免费搜索优先，被反爬拦住才开真浏览器
+
+反爬不是「国外站点被墙」这一类问题——`calamitymod.wiki.gg`、`terraria.wiki.gg`、GitHub 在本机 curl 直连都是 200，但 free-search 的 fetch 走的是无头抓取，会被 Cloudflare 判成机器人，返回 `Just a moment... Verification successful` 这种 103 token 的验证页壳。
+
+决定：
+
+- **优先级固定**：先 free-search（毫秒到秒级），只有返回验证页 / 403 / 空壳 / 明显不完整时才降到 `browse_fetch`。写进 `critic-design-researcher` 硬约束，不靠角色自觉。
+- **新增 `critic-browse` MCP**（`mcp/browse-server.mjs`）：零依赖 stdio，只暴露一个 `browse_fetch({url, maxChars, start, timeoutMs, challengeWaitMs, contentSelector, includeLinks})`。每次调用 spawn 一个 `ego-browser nodejs` 子进程，用真实 Chromium（带用户配置）打开页面，自动识别验证页并等它放行，返回标题 + 正文纯文本 + 页面内链接（不含登录类链接）。
+- **工具面只开一个**：不加 click、不加 search。调研员要下一页就从返回的链接清单里挑，避免把 MCP 做成半个浏览器自动化。
+- **谁能用**：只给 `critic-design-researcher`；其余 9 个 agent 的 `disallowedTools` 全禁。镜头仍只能用证据包 + `code_query`。
+- **代价如实记**：每页约 2 秒 + 一个浏览器进程，只当兜底；依赖本机装有 ego-browser，路径可用环境变量 `EGO_BROWSER_BIN` 覆盖，脚本按「真 exe → PATH 命令名」顺序发现，找不到时明确报错。
+
+验证：`node scripts/selftest-browse.mjs` 11 条断言全过（真实抓 `calamitymod.wiki.gg` 拿到 2535 字符正文，1.2 秒）。实测对比：同一 URL 下 free-search 返回 103 token 验证页壳，`browse_fetch` 返回 4800 字符真实正文（含 `Class setups / Lore / Mod progression / Items` 等导航）。批量 2 页 2.2 秒。
+
 ### 4. 触发方式：显式
 
 重型流程（建队 + 多轮挑刺）**只在用户明确要求时启动**；日常小改由调度员自行处理。避免"改个错别字也开四路挑刺"。
@@ -179,6 +193,7 @@
 | 设计基准调研员（只查公开资料） | `<插件仓库>\agents\critic-design-researcher.md` | 是 |
 | 设计分析师（逐维找茬/心理机制） | `<插件仓库>\agents\critic-design-analyst.md` | 是 |
 | 证据 MCP server（prepare_evidence / get_evidence_slice / code_query / verify_anchors / run_task） | `<插件仓库>\mcp\evidence-server.mjs` + `.mcp.json` | 是 |
+| 真浏览器 MCP server（browse_fetch；只给基准调研员） | `<插件仓库>\mcp\browse-server.mjs` + `.mcp.json` | 是 |
 | 证据包（项目本地） | `<项目>\.critic\evidence\<label>\`（index.json + entries.jsonl + raw/） | 否 |
 | 设计细节评委（假达标/证据造假/阈值漂移） | `<插件仓库>\agents\critic-design-detail-judge.md` | 是 |
 | 设计判卷角色（分片判卷 / 汇流判卷） | `<插件仓库>\agents\critic-design-judge.md` | 是 |
@@ -360,3 +375,10 @@
   not-applicable / cap-findings / verify-fixed / verify-still / verify-fallback）；画面档 16、代码档 6 回归通过。
 - **未做**：新角色随会话启动快照，重启后需角色探针确认真实 StructuredOutput，再拿 toy fixture 跑一轮真实端到端；
   本轮全部仅经干跑验证。
+
+**调研取数加真浏览器兜底**（2026-11-26，插件 1.8.0）：
+
+- 起因：free-search 的 fetch 走无头抓取，被 Cloudflare 判成机器人。实测 `calamitymod.wiki.gg` 返回 103 token 的验证页壳，而本机 curl 直连 200、`browse_fetch` 1.2 秒拿到 2535 字符正文。
+- 落地：新增 `critic-browse` MCP（只暴露 `browse_fetch`），`critic-design-researcher` 取数改两级（free-search 优先、被拦才降级），其余 9 个 agent 全禁该工具。
+- 实测：`node scripts/selftest-browse.mjs` 11 条断言全过；批量 2 页 2.2 秒。三档干跑回归全绿（设计 30 / 画面 14 / 代码 5）；`claude plugin validate` 通过；已推送并 `claude plugin update` 到 1.8.0（需重启会话注册新 MCP）。
+- **未做**：真实调研轮端到端（等用户重启后跑）。
