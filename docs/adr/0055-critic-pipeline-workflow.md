@@ -172,6 +172,19 @@
 
 验证：`node scripts/selftest-browse.mjs` 11 条断言全过（真实抓 `calamitymod.wiki.gg` 拿到 2535 字符正文，1.2 秒）。实测对比：同一 URL 下 free-search 返回 103 token 验证页壳，`browse_fetch` 返回 4800 字符真实正文（含 `Class setups / Lore / Mod progression / Items` 等导航）。批量 2 页 2.2 秒。
 
+### 3g. 加参考作品走增量补维，不整份重研
+
+往参考名单里**追加**新作品时，旧口径不该被白扔一遍：旧维还没达标、旧分还得当基线。
+
+决定（用户拍板两条）：
+
+- **增量轮不停轮**：只标 `briefAffectedDims`（被新参考改写的维），其余维仍可比，本轮照常判收敛。停因 `brief-revised` 收窄为「整套尺子换了」——参考被移除、`projectRef` 变了、旧文件是占位兜底，才拦成校准轮。
+- **patch 可改旧维，但必须写 `changeReason`**：空理由的改动当漂移处理（宁可不动），重写维清单与理由进 `benchmarkBrief.changes`（最近 20 条），可查可回退。
+- **失败可回退**：增量调研没产出时沿用旧 brief（`briefMode='unchanged'`、`briefPatchFailed=true`），修订号不 bump，下轮再试；不静默把半成品口径落盘。
+- **底稿不重抄**：patch prompt 给出旧口径全文作为底稿，只列要改的维；没列的维等于保留。
+
+验证：设计档干跑 32 用例全绿（新增 `patch-refs` / `patch-fail`）；画面档 14、代码档 5 不受影响。
+
 ### 4. 触发方式：显式
 
 重型流程（建队 + 多轮挑刺）**只在用户明确要求时启动**；日常小改由调度员自行处理。避免"改个错别字也开四路挑刺"。
