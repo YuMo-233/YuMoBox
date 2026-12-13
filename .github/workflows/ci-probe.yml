@@ -3,6 +3,8 @@
 name: ci-probe
 
 on:
+  push:
+    branches: [itm263-ci-probe]
   workflow_dispatch:
 
 jobs:
