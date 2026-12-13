@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="664" height="38" viewBox="0 0 664 38" role="img" aria-labelledby="title">
+  <title id="title">Kotlin · Android · Gradle · Jetpack Compose</title>
+  <g font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700">
+    <rect x=".5" y=".5" width="150" height="37" rx="8" fill="#241f36" stroke="#635c93"/>
+    <path d="M22 12h9l-6 11 6 11h-9l-5-8.5z" fill="none" stroke="#cbb8ff" stroke-width="2" stroke-linejoin="round"/>
+    <text x="44" y="24" fill="#f0edff">Kotlin</text>
+
+    <rect x="160.5" y=".5" width="156" height="37" rx="8" fill="#1d2936" stroke="#475e7b"/>
+    <path d="M185 11v13m0 0h-6a4 4 0 0 0 0 8h6m-6-17h-7l-4 4v8m25 3v5m0 0-3-3m3 3h-5" fill="none" stroke="#add3ff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="207" y="24" fill="#eaf3ff">Android SDK</text>
+
+    <rect x="326.5" y=".5" width="132" height="37" rx="8" fill="#23201a" stroke="#7a6c4e"/>
+    <path d="M351 14h12l-10 11zM357 14l-8 11M371 14l-4 11" fill="none" stroke="#f2dca6" stroke-width="1.8" stroke-linejoin="round"/>
+    <text x="368" y="24" fill="#fbf3e2">Gradle</text>
+
+    <rect x="468.5" y=".5" width="196" height="37" rx="8" fill="#1d2c33" stroke="#4a6f7b"/>
+    <path d="M488 19a9 9 0 1 1 0-12m-5-5 5 5m0 0 5-5" fill="none" stroke="#9fd8e6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="512" y="24" fill="#e8f6fa">Jetpack Compose</text>
+  </g>
+</svg>
