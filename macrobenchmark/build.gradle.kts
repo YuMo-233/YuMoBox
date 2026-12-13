@@ -15,8 +15,8 @@ android {
 
     // com.android.test 模块默认不带签名配置，安装会报 INSTALL_PARSE_FAILED_NO_CERTIFICATES。
     // 复用 app 的 release keystore 给测量 APK 签名（只影响本测量包，不影响被测 app）。
-    // 密钥不入库：真实值在根目录 keystore.properties（已在 .gitignore 排除），
-    // 无该文件时不创建签名配置（测量包无从安装，属预期）。
+    // 密钥放仓库内 .secrets/ 目录，由 .gitignore 的 /.secrets/ 排除，不入库；真实值在根目录
+    // keystore.properties（同样不入库），无该文件时不创建签名配置（测量包无从安装，属预期）。
     val keystorePropsFile = rootProject.file("keystore.properties")
     val keystoreProps = if (keystorePropsFile.exists()) {
         Properties().apply { keystorePropsFile.reader(Charsets.UTF_8).use { load(it) } }
@@ -36,7 +36,7 @@ android {
     if (keystoreProps != null) {
         signingConfigs {
             create("benchmark") {
-                storeFile = File(keystoreProps.getProperty("storeFile")!!)
+                storeFile = rootProject.file(keystoreProps.getProperty("storeFile")!!)
                 storePassword = keystoreProps.getProperty("storePassword")!!
                 keyAlias = keystoreProps.getProperty("keyAlias")!!
                 keyPassword = keystoreProps.getProperty("keyPassword")!!

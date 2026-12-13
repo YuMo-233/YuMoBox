@@ -14,8 +14,8 @@ android {
     namespace = "com.example.yumoflatimagemanager"
     compileSdk = 36
 
-    // 读取签名配置（密钥不入库：真实值在本地 keystore.properties，已在 .gitignore 排除；
-    // 仓库里只留 keystore.properties.example 作为填写模板）
+    // 读取签名配置（密钥放仓库内 .secrets/ 目录，由 .gitignore 的 /.secrets/ 排除，不入库；
+    // 真实值在根目录 keystore.properties，同样不入库；仓库里只留 keystore.properties.example 作为填写模板）
     val keystorePropsFile = rootProject.file("keystore.properties")
     val keystoreProps = if (keystorePropsFile.exists()) {
         Properties().apply { keystorePropsFile.reader(Charsets.UTF_8).use { load(it) } }
@@ -38,7 +38,7 @@ android {
     if (keystoreProps != null) {
         signingConfigs {
             create("release") {
-                storeFile = File(keystoreProps.getProperty("storeFile")!!)
+                storeFile = rootProject.file(keystoreProps.getProperty("storeFile")!!)
                 storePassword = keystoreProps.getProperty("storePassword")!!
                 keyAlias = keystoreProps.getProperty("keyAlias")!!
                 keyPassword = keystoreProps.getProperty("keyPassword")!!
