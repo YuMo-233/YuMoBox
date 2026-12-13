@@ -105,20 +105,23 @@ CI 只跑 `assembleDebug` + `testDebugUnitTest` + `lintDebug`，不跑 `build`�
 
 ```text
 YuMoBox/
-├── app/                         主应用模块
+├── app/                                        主应用模块
 │   └── src/main/java/com/example/yumoflatimagemanager/
-│       ├── data/                数据库、仓库、文件读写
-│       ├── domain/              用例与模型
-│       ├── feature/             按功能切分的界面与逻辑
+│       ├── data/                               数据库、仓库、配置与媒体读写
+│       ├── domain/                             用例与模型
+│       ├── feature/                            按功能切分的界面与逻辑
 │       │   ├── album/  cloud/  filter/  media/  mediaops/  nav/
-│       │   ├── secure/  selection/  share/  tag/  viewer/  watermark/
-│       ├── ui/                  通用 Compose 组件与主题
-│       ├── utils/               工具类
-│       └── test/                测试基建
-├── macrobenchmark/              启动与滚动性能基准
-├── docs/                        文档与 ADR（56 篇）
-├── scripts/                     辅助脚本
-└── gradle/libs.versions.toml    依赖版本集中管理
+│       │   └── secure/  selection/  share/  tag/  viewer/  watermark/
+│       ├── ui/                                 通用 Compose 组件与主题
+│       ├── utils/                              工具类
+│       ├── media/  mediaops/  sync/  graph/    媒体处理、同步与云盘
+│       ├── permissions/  secure/  startup/     权限、隐私与启动
+│       ├── common/  composition/  debug/  temp/  auth/
+│       └── test/                               测试基建
+├── macrobenchmark/                             启动与滚动性能基准
+├── docs/                                       文档与 ADR（56 篇）
+├── scripts/                                    辅助脚本
+└── gradle/libs.versions.toml                   依赖版本集中管理
 ```
 
 ## 配置说明
