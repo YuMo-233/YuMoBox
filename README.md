@@ -1,211 +1,139 @@
+# YuMoBox
 
+<p align="center">
+  <a href="https://github.com/YuMo-233/YuMoBox/actions/workflows/build.yml">
+    <img src="https://github.com/YuMo-233/YuMoBox/actions/workflows/build.yml/badge.svg" alt="CI">
+  </a>
+  <img src="docs/images/badges.svg" width="430" alt="Kotlin · Android SDK · Gradle · Jetpack Compose">
+  <a href="LICENSE"><img src="docs/images/license.svg" width="120" alt="Apache-2.0"></a>
+</p>
 
-# YuMoBox - 智能图片与视频管理应用
+**手机里几千张图，找一张要翻半天，想批量打水印还得装电脑软件？YuMoBox 把这些事放回手机本地做完。**
 
-## 项目简介
+一个纯本地的 Android 相册应用：相册浏览、多级标签、批量水印、隐私加密，全部在设备上完成，图片不上传任何服务器。Kotlin + Jetpack Compose 写的原生应用，最低支持 Android 8.0（API 26）。
 
-YuMoBox (原名 YuMoFlatImageManager) 是一款功能强大的 Android 图片与视频管理应用，采用现代 Kotlin 语言和 Jetpack Compose 框架开发。应用提供了丰富的图片组织、标签管理、水印添加、安全隐私等功能，帮助用户高效管理手机中的媒体文件。
+![YuMoBox 概览：相册管理、标签系统、水印与隐私](docs/images/overview.svg)
 
-## 主要功能
-
-### 📁 相册管理
-- **智能相册分类**：自动扫描设备中的图片和视频，按文件夹组织
-- **自定义相册**：支持创建、重命名、删除自定义相册
-- **多种排序方式**：按拍摄时间、修改时间、创建时间、名称、大小等排序
-- **网格布局自定义**：支持调整网格列数，适应不同屏幕
-- **批量操作**：移动、复制、删除批量媒体文件
-
-### 🏷️ 标签系统
-- **层级标签管理**：支持创建多级嵌套标签结构
-- **标签引用**：允许一个标签引用其他标签，实现灵活的分类体系
-- **标签过滤**：通过标签筛选图片，支持正向过滤和排除过滤
-- **标签排序**：自定义标签排序，支持拖拽排序
-- **标签组管理**：将标签分组管理，如"未分组"、"旅行"等
-- **批量标签操作**：批量为图片添加或移除标签
-
-### 🔒 隐私安全
-- **私密相册**：将相册标记为私密，通过 `.nomedia` 文件保护
-- **安全模式**：一键切换安全模式，保护隐私内容
-- **权限管理**：细粒度的存储权限管理
-
-### 🎨 水印功能
-- **文字水印**：添加自定义文字水印，支持字体大小、颜色、透明度
-- **图片水印**：添加图片水印，支持缩放和定位
-- **预设管理**：保存和加载水印预设，提高效率
-- **位置调整**：通过锚点系统精确定位水印位置
-- **批量水印**：批量为多张图片添加水印
-
-### 🖼️ 图片查看
-- **高清图片浏览**：支持双指缩放、平移、长图显示
-- **视频播放**：内置视频播放器，支持小窗和全屏
-- **GIF 支持**：流畅播放 GIF 动画
-- **图片预览**：快速预览图片信息
-
-### ✨ 高级功能
-- **拖拽选择**：支持滑动选择多张图片
-- **时间元数据**：查看和修改图片的拍摄时间、修改时间
-- **磁盘缓存**：智能图片预加载和缓存
-- **配置迁移**：从旧版本平滑迁移配置
-
-## 技术架构
-
-### 核心技术栈
-- **语言**：Kotlin
-- **UI 框架**：Jetpack Compose
-- **架构模式**：MVVM + Clean Architecture
-- **异步处理**：Kotlin Coroutines + Flow
-- **本地存储**：Room Database
-- **依赖注入**：手动管理（轻量级）
-
-### 项目结构
-
-```
-app/src/main/java/com/example/yumoflatimagemanager/
-├── data/                    # 数据层
-│   ├── local/              # Room 数据库相关
-│   ├── model/              # 数据模型
-│   ├── repo/               # 数据仓库
-│   ├── paging/             # 分页加载
-│   └── ConfigModels.kt     # 配置模型
-├── domain/                  # 领域层
-│   └── usecase/            # 用例
-├── feature/                # 功能模块
-│   └── tag/               # 标签功能
-├── media/                  # 媒体处理
-│   ├── MediaManager.kt    # 媒体扫描
-│   ├── MediaContentManager.kt  # 媒体内容管理
-│   ├── FileOperationManager.kt # 文件操作
-│   └── WatermarkUtils.kt  # 水印工具
-├── ui/                     # 界面层
-│   ├── components/        # 可组合组件
-│   ├── screens/           # 屏幕组件
-│   ├── drawer/            # 侧边栏
-│   ├── selection/         # 选择处理
-│   ├── theme/             # 主题
-│   └── performance/       # 性能优化
-├── secure/                 # 安全模块
-├── permissions/            # 权限管理
-├── startup/                # 启动配置
-└── common/                 # 公共工具
-```
+<p align="center">
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#界面">界面</a> ·
+  <a href="#主要功能">主要功能</a> ·
+  <a href="#测试与持续集成">测试与持续集成</a> ·
+  <a href="#项目结构">项目结构</a> ·
+  <a href="#许可证">许可证</a>
+</p>
 
 ## 快速开始
 
 ### 环境要求
+
 - Android Studio Hedgehog (2023.1.1) 或更高版本
-- JDK 21（编译目标仍是 Java 11，但单元测试用的 Robolectric 跑 Android SDK 36 需要 JDK 21；
-  在用户级 `~/.gradle/gradle.properties` 里配置 `org.gradle.java.home` 指向你的 JDK 21 安装目录，
-  或直接用 `JAVA_HOME` 指向 JDK 21；仓库内的 `gradle.properties` 不保存本机路径）
-- Android SDK 26+ (compileSdk / targetSdk 36)
-- Gradle 8.4+
+- JDK 21（编译目标是 Java 11，但单元测试用 Robolectric 跑 Android SDK 36 需要 JDK 21；在用户级 ~/.gradle/gradle.properties 里配 org.gradle.java.home 指向 JDK 21，或直接用 JAVA_HOME 指向 JDK 21。仓库里的 gradle.properties 不保存本机路径）
+- Android SDK 26+（compileSdk / targetSdk 36）
+- Gradle 8.13（用仓库自带的 wrapper 即可，不用另装）
 
-### 构建项目
+### 构建
 
-1. 克隆项目：
 ```bash
 git clone https://github.com/YuMo-233/YuMoBox.git
 cd YuMoBox
-```
 
-2. 使用 Gradle 构建：
-```bash
-# Linux/macOS
+# Linux / macOS
 ./gradlew assembleDebug
 
 # Windows
 gradlew.bat assembleDebug
 ```
 
-3. 运行应用：
-将生成的 APK 文件安装到 Android 设备上运行。
-
-### 运行测试
-
-项目有三层测试（见 ADR 0029）：纯 JVM 单测、Robolectric 宿主测试（Room/文件/MediaStore/Compose）、
-以及 Roborazzi 回归基线截图。统一用一条命令跑（Windows）：
-
-```bat
-run-tests.bat                                              :: 跑全部单元测试（手动双击用，结束有响铃+弹窗）
-run-tests.bat -Filter TagFileManagerTest                   :: 只跑匹配的测试类
-set ROBORAZZI_RECORD=true && run-tests.bat                 :: 录制/更新截图基线
-set CI=1 && run-tests.bat                                  :: 无头模式（AI / CI 用，无响铃弹窗、直接退出）
-set CI=1 && run-tests.bat -Filter FooTest -Summary         :: 失败时直接列出挂掉的用例
-```
-
-或直接用 Gradle：
+### 跑单元测试
 
 ```bash
-./gradlew :app:testDebugUnitTest
+./gradlew testDebugUnitTest
+
+# 或者用仓库里的脚本（会打印用例摘要）
+run-tests.bat
 ```
 
-说明：
-- 首次运行会下载 Robolectric 的 Android 框架包（约 100MB，走阿里云镜像），之后走缓存。
-- 测试报告在 `app/build/reports/tests/testDebugUnitTest/index.html`。
-- 截图基线在 `app/src/test/roborazzi-baselines/`（目录名不可改为 screenshots/，会被 `.gitignore` 吞掉）。
-- **Robolectric 不能替代 release 冒烟**：它跑在 JVM、不走 R8，抓不到 R8 收缩/混淆导致的行为差异
-  （见 ADR 0009/0029）。发布前仍需按老流程手动冒烟 release 包。
+测试报告在 `app/build/reports/tests/testDebugUnitTest/index.html`。
 
-### 签名配置
-签名密钥不入库。需要构建发布/benchmark/chroma 变体时：
-1. 复制根目录 `keystore.properties.example` 为 `keystore.properties`（该文件已在 `.gitignore` 排除）；
-2. 填入密钥库绝对路径（建议放在仓库外的私有目录）、密码与别名；
-3. 缺该配置时仅 debug 变体可用，其余变体产物未签名。
+> **签名配置**
+> 没配 `keystore.properties` 时只能出 debug 包（`assembleRelease` 会因为没有签名配置失败）。
+> 需要 release 包时把 `keystore.properties.example` 复制成 `keystore.properties` 再填。
 
-开发调试使用默认 debug 签名，无需任何配置。
+## 界面
 
-## 模块说明
+<p align="center">
+  <img src="docs/images/01-grid.webp" width="230" alt="相册网格">
+  <img src="docs/images/02-viewer.webp" width="230" alt="图片查看页">
+  <img src="docs/images/06-tags.webp" width="230" alt="标签抽屉">
+</p>
 
-### 媒体管理模块 (`media/`)
-负责扫描和管理设备中的图片和视频文件，支持实时监听媒体库变化。
+<p align="center">相册网格 · 图片查看 · 标签抽屉</p>
 
-### 标签模块 (`feature/tag/`)
-提供完整的标签 CRUD 操作，支持标签引用、过滤、排序等功能。
+## 主要功能
 
-### 水印模块 (`media/WatermarkUtils.kt`, `feature/watermark/`)
-实现水印的添加、预览和批量处理功能。
+| 功能 | 能做什么 |
+| --- | --- |
+| 📁 相册管理 | 按目录 / 时间浏览，缩略图网格，多选批量操作 |
+| 🏷️ 标签系统 | 多级标签、批量打标、按标签筛图 |
+| 🖼️ 图片查看 | 手势缩放、左右滑动、EXIF 信息 |
+| 🎨 水印功能 | 批量加文字 / 图片水印，位置与透明度可调 |
+| 🔒 隐私安全 | 加密相册、应用内验证，文件不出设备 |
+| ✨ 高级功能 | 主题切换、搜索、云盘目录读取 |
 
-### 安全模块 (`secure/`)
-处理私密相册和安全模式的切换，保护用户隐私。
+## 测试与持续集成
 
-### UI 模块 (`ui/`)
-包含所有 Jetpack Compose 界面组件，采用 Material 3 设计规范。
+**所有编译、单元测试、变异测试都在 GitHub Actions 上跑，本地不需要装模拟器。**
+
+- 纯 JVM 单元测试：数据层、工具类逻辑。
+- Robolectric 宿主测试：Room 数据库、文件与 MediaStore、Compose 界面（跑在 JVM 上，不用真机）。
+- Roborazzi 截图测试：Compose 界面的基线截图比对，基线放在 `app/src/test/roborazzi-baselines/`。
+
+`app/src/test` 下 127 个测试文件、1050 个 `@Test` 用例。
+
+```bash
+./gradlew testDebugUnitTest
+```
+
+CI 只跑 `assembleDebug` + `testDebugUnitTest` + `lintDebug`，不跑 `build`（`build` 会拉 `assembleRelease`，CI 上没有签名配置）。
+
+变异测试（PIT）单独触发，不跟着每次 push 跑。
+
+测试分层设计的来龙去脉见 [docs/adr/0029-testing-layers-robolectric-host-tests.md](docs/adr/0029-testing-layers-robolectric-host-tests.md)。
+
+## 项目结构
+
+```text
+YuMoBox/
+├── app/                         主应用模块
+│   └── src/main/java/com/example/yumoflatimagemanager/
+│       ├── data/                数据库、仓库、文件读写
+│       ├── domain/              用例与模型
+│       ├── feature/             按功能切分的界面与逻辑
+│       │   ├── album/  cloud/  filter/  media/  mediaops/  nav/
+│       │   ├── secure/  selection/  share/  tag/  viewer/  watermark/
+│       ├── ui/                  通用 Compose 组件与主题
+│       ├── utils/               工具类
+│       └── test/                测试基建
+├── macrobenchmark/              启动与滚动性能基准
+├── docs/                        文档与 ADR（56 篇）
+├── scripts/                     辅助脚本
+└── gradle/libs.versions.toml    依赖版本集中管理
+```
 
 ## 配置说明
 
-### 存储权限
-应用需要以下权限：
-- `READ_EXTERNAL_STORAGE`：读取媒体文件
-- `WRITE_EXTERNAL_STORAGE`（Android 10 以下）：写入媒体文件
-- `READ_MEDIA_IMAGES`：读取图片（Android 13+）
-- `READ_MEDIA_VIDEO`：读取视频（Android 13+）
-- `MANAGE_EXTERNAL_STORAGE`：管理所有文件（Android 11+ 需要）
+> **密钥与本地配置**
+> `keystore.properties` 已被 `.gitignore` 忽略，绝不入库。
+> 模板见 `keystore.properties.example`。
 
-### 数据存储
-- **数据库**：Room 数据库存储标签、标签引用、媒体关联等信息
-- **配置**：JSON 格式的配置文件存储应用设置
-- **缓存**：启动缓存和图片缓存提升性能
+## 贡献
 
-## 贡献指南
-
-欢迎贡献代码或提出建议！请通过 GitHub 的 Issue 或 Pull Request 参与项目。
+- 提 Issue 说清复现步骤与机型。
+- PR 提到 `master` 分支，提交前请确认 CI 绿。
 
 ## 许可证
 
-本项目采用 Apache License 2.0 许可证。
+本项目采用 Apache License 2.0 许可证，详见 [LICENSE](LICENSE)。第三方依赖与随包分发的组件说明见 [docs/THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md)。
 
-## 更新日志
-
-### 最新版本
-- 优化图片加载性能
-- 改进标签系统的响应式更新
-- 新增批量水印功能
-- 修复已知问题
-
-## 联系方式
-
-- 项目地址：https://github.com/YuMo-233/YuMoBox
-- 问题反馈：请在 GitHub Issues 中提交
-
----
-
-*YuMoBox - 让图片管理更智能、更安全*
+问题与建议请提到 [Issues](https://github.com/YuMo-233/YuMoBox/issues)，版本更新见 [Releases](https://github.com/YuMo-233/YuMoBox/releases)。
