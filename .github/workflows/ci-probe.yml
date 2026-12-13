@@ -1,5 +1,3 @@
-# 临时探针：只为验证云端能否构建/跑单测/跑变异测试，不是正式流水线。
-# 探针分支 itm263-ci-probe 专用，不合并、不开 PR。
 name: ci-probe
 
 on:
@@ -8,29 +6,36 @@ on:
   workflow_dispatch:
 
 jobs:
-  # A: JDK 21 + 腾讯镜像不 sed + 单测。Q5 镜像可达性 / Q7 分钟数 / Q3 测试栈
+  z-net-probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: probe-repo-http
+        run: |
+          P="com/google/devtools/ksp/com.google.devtools.ksp.gradle.plugin/2.0.21-1.0.28/com.google.devtools.ksp.gradle.plugin-2.0.21-1.0.28.pom"
+          for R in https://maven.aliyun.com/repository/central https://maven.aliyun.com/repository/google https://maven.aliyun.com/repository/gradle-plugin https://maven.aliyun.com/repository/public https://jitpack.io https://plugins.gradle.org/m2 https://dl.google.com/dl/android/maven2 https://repo.maven.apache.org/maven2 ; do
+            code=$(curl -sS -o /dev/null -m 20 -w '%{http_code}' "$R/$P" 2>/dev/null || echo ERR)
+            echo "$code  $R"
+          done
+      - name: probe-general-net
+        run: |
+          for H in https://maven.aliyun.com https://repo.maven.apache.org/maven2 https://services.gradle.org ; do
+            code=$(curl -sS -o /dev/null -m 20 -w '%{http_code}' "$H" 2>/dev/null || echo ERR)
+            echo "$code  $H"
+          done
   a-tencent-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
-      - name: diag
-        run: |
-          java -version
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          echo "--- platforms ---"; ls "$ANDROID_HOME/platforms" || true
-          echo "--- build-tools ---"; ls "$ANDROID_HOME/build-tools" || true
-          echo "--- cmdline-tools ---"; ls "$ANDROID_HOME/cmdline-tools" || true
-          echo "--- wrapper ---"; grep distributionUrl gradle/wrapper/gradle-wrapper.properties
-          echo "--- local jar dep ---"; ls -l app/libs/ || true
       - run: chmod +x gradlew
-      - name: testDebugUnitTest-tencent-mirror
-        run: ./gradlew testDebugUnitTest --console=plain
-      - name: upload-reports
+      - name: testDebugUnitTest
+        continue-on-error: true
+        run: ./gradlew testDebugUnitTest --console=plain 2>&1 | tail -80
+      - name: upload-tests
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -40,11 +45,46 @@ jobs:
             app/build/reports/tests/
             app/build/test-results/
           if-no-files-found: warn
-
-  # B: JDK 17 + 官方 distributionUrl + assembleDebug。Q2 JDK 版本要求
-  b-jdk17-assemble:
+  a2-official-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: chmod +x gradlew
+      - name: sed-wrapper-to-official
+        run: |
+          sed -i 's#https://mirrors.cloud.tencent.com/gradle/gradle-8.13-all.zip#https://services.gradle.org/distributions/gradle-8.13-bin.zip#' gradle/wrapper/gradle-wrapper.properties
+          grep distributionUrl gradle/wrapper/gradle-wrapper.properties
+      - name: prefer-official-repos
+        run: |
+          python3 - <<'PY'
+          p='settings.gradle.kts'
+          s=open(p,encoding='utf-8').read()
+          add='        gradlePluginPortal()\n        google()\n        mavenCentral()\n'
+          s=s.replace('repositories {\n','repositories {\n'+add)
+          open(p,'w',encoding='utf-8').write(s)
+          print('occurrences of gradlePluginPortal:', s.count('gradlePluginPortal()'))
+          PY
+          head -20 settings.gradle.kts
+      - name: testDebugUnitTest
+        run: ./gradlew testDebugUnitTest --console=plain 2>&1 | tail -80
+      - name: upload-tests
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a2-tests
+          retention-days: 3
+          path: |
+            app/build/reports/tests/
+            app/build/test-results/
+          if-no-files-found: warn
+  b2-jdk17-official-assemble:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -56,94 +96,98 @@ jobs:
         run: |
           sed -i 's#https://mirrors.cloud.tencent.com/gradle/gradle-8.13-all.zip#https://services.gradle.org/distributions/gradle-8.13-bin.zip#' gradle/wrapper/gradle-wrapper.properties
           grep distributionUrl gradle/wrapper/gradle-wrapper.properties
-      - name: assembleDebug-jdk17
-        run: ./gradlew assembleDebug --console=plain
+      - name: prefer-official-repos
+        run: |
+          python3 - <<'PY'
+          p='settings.gradle.kts'
+          s=open(p,encoding='utf-8').read()
+          add='        gradlePluginPortal()\n        google()\n        mavenCentral()\n'
+          s=s.replace('repositories {\n','repositories {\n'+add)
+          open(p,'w',encoding='utf-8').write(s)
+          print('occurrences of gradlePluginPortal:', s.count('gradlePluginPortal()'))
+          PY
+          head -20 settings.gradle.kts
+      - name: assembleDebug
+        run: ./gradlew assembleDebug --console=plain 2>&1 | tail -60
       - name: upload-apk
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: b-apk
+          name: b2-apk
           retention-days: 3
           path: app/build/outputs/apk/debug/
           if-no-files-found: warn
-
-  # C: JDK 21 + 官方 distributionUrl + assembleDebug，不装 SDK。Q6 runner 是否预装 android-36
-  c-nosdk-assemble:
+  c2-nosdk-official-assemble:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
-      - name: diag
+      - run: chmod +x gradlew
+      - name: drop-android-sdk
         run: |
-          java -version
+          echo "ANDROID_HOME=$ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          sudo rm -rf /usr/local/lib/android/sdk || true
+          echo 'ANDROID_HOME=' >> $GITHUB_ENV
+          echo 'ANDROID_SDK_ROOT=' >> $GITHUB_ENV
+      - name: sed-wrapper-to-official
+        run: |
+          sed -i 's#https://mirrors.cloud.tencent.com/gradle/gradle-8.13-all.zip#https://services.gradle.org/distributions/gradle-8.13-bin.zip#' gradle/wrapper/gradle-wrapper.properties
+          grep distributionUrl gradle/wrapper/gradle-wrapper.properties
+      - name: prefer-official-repos
+        run: |
+          python3 - <<'PY'
+          p='settings.gradle.kts'
+          s=open(p,encoding='utf-8').read()
+          add='        gradlePluginPortal()\n        google()\n        mavenCentral()\n'
+          s=s.replace('repositories {\n','repositories {\n'+add)
+          open(p,'w',encoding='utf-8').write(s)
+          print('occurrences of gradlePluginPortal:', s.count('gradlePluginPortal()'))
+          PY
+          head -20 settings.gradle.kts
+      - name: assembleDebug
+        continue-on-error: true
+        run: ./gradlew assembleDebug --console=plain 2>&1 | tail -60
+  d-runnersdk-direct-assemble:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: chmod +x gradlew
+      - name: runnersdk-diag
+        run: |
           echo "ANDROID_HOME=$ANDROID_HOME"
-          echo "--- platforms ---"; ls "$ANDROID_HOME/platforms" || true
-          echo "--- build-tools ---"; ls "$ANDROID_HOME/build-tools" || true
-          echo "--- cmdline-tools ---"; ls "$ANDROID_HOME/cmdline-tools" || true
-          echo "--- wrapper ---"; grep distributionUrl gradle/wrapper/gradle-wrapper.properties
-          echo "--- local jar dep ---"; ls -l app/libs/ || true
-      - run: chmod +x gradlew
+          ls -d /usr/local/lib/android/sdk/cmdline-tools/* 2>/dev/null || echo 'no cmdline-tools'
+          ls /usr/local/lib/android/sdk/platforms 2>/dev/null || echo 'no platforms'
+          ls /usr/local/lib/android/sdk/build-tools 2>/dev/null || echo 'no build-tools'
       - name: sed-wrapper-to-official
         run: |
           sed -i 's#https://mirrors.cloud.tencent.com/gradle/gradle-8.13-all.zip#https://services.gradle.org/distributions/gradle-8.13-bin.zip#' gradle/wrapper/gradle-wrapper.properties
           grep distributionUrl gradle/wrapper/gradle-wrapper.properties
-      - name: assembleDebug-no-sdk-setup
-        run: ./gradlew assembleDebug --console=plain
-      - name: upload-apk
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: c-apk
-          retention-days: 3
-          path: app/build/outputs/apk/debug/
-          if-no-files-found: warn
-
-  # D: JDK 21 + setup-android + assembleDebug。Q6 可用配方
-  d-sdksetup-assemble:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: android-actions/setup-android@v3
-      - name: install-android-36
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0" 2>&1 | tail -5
-      - name: diag
+      - name: prefer-official-repos
         run: |
-          java -version
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          echo "--- platforms ---"; ls "$ANDROID_HOME/platforms" || true
-          echo "--- build-tools ---"; ls "$ANDROID_HOME/build-tools" || true
-          echo "--- cmdline-tools ---"; ls "$ANDROID_HOME/cmdline-tools" || true
-          echo "--- wrapper ---"; grep distributionUrl gradle/wrapper/gradle-wrapper.properties
-          echo "--- local jar dep ---"; ls -l app/libs/ || true
-      - run: chmod +x gradlew
-      - name: sed-wrapper-to-official
-        run: |
-          sed -i 's#https://mirrors.cloud.tencent.com/gradle/gradle-8.13-all.zip#https://services.gradle.org/distributions/gradle-8.13-bin.zip#' gradle/wrapper/gradle-wrapper.properties
-          grep distributionUrl gradle/wrapper/gradle-wrapper.properties
-      - name: assembleDebug-with-sdk-setup
-        run: ./gradlew assembleDebug --console=plain
-      - name: upload-apk
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: d-apk
-          retention-days: 3
-          path: app/build/outputs/apk/debug/
-          if-no-files-found: warn
-
-  # E: assembleRelease 探针。Q1/Q8 实测：无 keystore 时 release 会怎样
-  e-release-probe:
+          python3 - <<'PY'
+          p='settings.gradle.kts'
+          s=open(p,encoding='utf-8').read()
+          add='        gradlePluginPortal()\n        google()\n        mavenCentral()\n'
+          s=s.replace('repositories {\n','repositories {\n'+add)
+          open(p,'w',encoding='utf-8').write(s)
+          print('occurrences of gradlePluginPortal:', s.count('gradlePluginPortal()'))
+          PY
+          head -20 settings.gradle.kts
+      - name: assembleDebug
+        continue-on-error: true
+        run: ./gradlew assembleDebug --console=plain 2>&1 | tail -60
+  e-release-no-keystore:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -155,19 +199,33 @@ jobs:
         run: |
           sed -i 's#https://mirrors.cloud.tencent.com/gradle/gradle-8.13-all.zip#https://services.gradle.org/distributions/gradle-8.13-bin.zip#' gradle/wrapper/gradle-wrapper.properties
           grep distributionUrl gradle/wrapper/gradle-wrapper.properties
+      - name: prefer-official-repos
+        run: |
+          python3 - <<'PY'
+          p='settings.gradle.kts'
+          s=open(p,encoding='utf-8').read()
+          add='        gradlePluginPortal()\n        google()\n        mavenCentral()\n'
+          s=s.replace('repositories {\n','repositories {\n'+add)
+          open(p,'w',encoding='utf-8').write(s)
+          print('occurrences of gradlePluginPortal:', s.count('gradlePluginPortal()'))
+          PY
+          head -20 settings.gradle.kts
       - name: assembleRelease-no-keystore
         continue-on-error: true
-        run: ./gradlew assembleRelease --console=plain
-      - name: upload-release-output
+        run: ./gradlew assembleRelease --console=plain 2>&1 | tail -60
+      - name: list-release-apk
+        if: always()
+        run: |
+          ls -l app/build/outputs/apk/release/ 2>/dev/null || echo 'no release apk dir'
+          find app/build/outputs/apk/release -name '*.apk' 2>/dev/null | head -5
+      - name: upload-release
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: e-release
           retention-days: 3
           path: app/build/outputs/apk/release/
-          if-no-files-found: warn
 
-  # F: 变异测试探针（Q9）。PIT 靶向 3 个包，20 分钟硬超时
   f-pit-mutation:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -177,22 +235,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - run: chmod +x gradlew
-      - name: sed-wrapper-to-official
-        run: |
-          sed -i 's#https://mirrors.cloud.tencent.com/gradle/gradle-8.13-all.zip#https://services.gradle.org/distributions/gradle-8.13-bin.zip#' gradle/wrapper/gradle-wrapper.properties
-          grep distributionUrl gradle/wrapper/gradle-wrapper.properties
-      - name: probe-repo-harness
-        run: |
-          git log --oneline -3
-          echo "--- scripts ---"; ls scripts/ | head -30
-          echo "--- existing mutation harness head ---"; head -40 scripts/mutation_test.py 2>/dev/null || echo none
       - name: inject-pitest
         run: |
-          cat >> app/build.gradle.kts <<'PITEOF'
-          cat >> app/build.gradle.kts <<'PITEOF'
-          // 探针专用：PIT 变异测试，仅 CI 内联注入，不入主干
-          plugins.apply("info.solidsoft.pitest")
+          python3 - <<'PY'
+          block = '''plugins.apply("info.solidsoft.pitest")
           pitest {
               pitestVersion.set("1.15.8")
               junit5PluginVersion.set("1.2.1")
@@ -210,13 +256,26 @@ jobs:
               timestampedReports.set(false)
               verbose.set(true)
           }
-          PITEOF
-          sed -i '0,/^plugins {/s#^plugins {#plugins {\n    id("info.solidsoft.pitest") version "1.15.0" apply false#' app/build.gradle.kts
-          head -12 app/build.gradle.kts
+          '''
+          p = 'app/build.gradle.kts'
+          s = open(p, encoding='utf-8').read()
+          if 'info.solidsoft.pitest' not in s:
+              s = s.replace('plugins {', 'plugins {\n    id("info.solidsoft.pitest") version "1.15.0" apply false', 1)
+              s = s + '\n' + block
+              open(p, 'w', encoding='utf-8').write(s)
+          print('--- plugins block ---')
+          print('\n'.join(s.split('\n')[:14]))
+          PY
+      - name: probe-harness
+        run: |
+          sed -i 's#https://mirrors.cloud.tencent.com/gradle/gradle-8.13-all.zip#https://services.gradle.org/distributions/gradle-8.13-bin.zip#' gradle/wrapper/gradle-wrapper.properties
+          grep distributionUrl gradle/wrapper/gradle-wrapper.properties
+          ls scripts/ | head -20
+          wc -l scripts/mutation_test.py 2>/dev/null || echo 'no mutation_test.py'
       - name: run-pitest
         continue-on-error: true
         run: ./gradlew pitest --console=plain --stacktrace 2>&1 | tail -150
-      - name: upload-pitest-report
+      - name: upload-pitest
         if: always()
         uses: actions/upload-artifact@v4
         with:
