@@ -1,0 +1,145 @@
+# 临时探针：只为验证云端能否构建/跑单测，不是正式流水线。
+# 探针分支 itm263-ci-probe 专用，不合并、不开 PR。
+name: ci-probe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  # A：JDK 21 + 腾讯镜像（不 sed）+ 单测。回答 Q5（镜像能不能通）、Q7（分钟数）
+  a-jdk21-tencent-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: diag
+        run: |
+          java -version
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "--- platforms ---"; ls "$ANDROID_HOME/platforms" || true
+          echo "--- build-tools ---"; ls "$ANDROID_HOME/build-tools" || true
+          echo "--- wrapper ---"; grep distributionUrl gradle/wrapper/gradle-wrapper.properties
+      - run: chmod +x gradlew
+      - name: testDebugUnitTest (tencent mirror, no sed)
+        run: ./gradlew testDebugUnitTest --console=plain
+      - name: upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a-tests
+          retention-days: 3
+          path: |
+            app/build/reports/tests/
+            app/build/test-results/
+          if-no-files-found: warn
+
+  # B：JDK 17 + 官方 distributionUrl + assembleDebug。回答「JDK 17 跟 AGP 8.13.2 稳不稳」
+  b-jdk17-official-assemble:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: diag
+        run: |
+          java -version
+          echo "ANDROID_HOME=$ANDROID_HOME"; ls "$ANDROID_HOME/platforms" || true
+      - run: chmod +x gradlew
+      - name: sed wrapper -> official (CI-only, not committed)
+        run: sed -i 's#https://mirrors.cloud.tencent.com/gradle/gradle-8.13-all.zip#https://services.gradle.org/distributions/gradle-8.13-bin.zip#' gradle/wrapper/gradle-wrapper.properties && grep distributionUrl gradle/wrapper/gradle-wrapper.properties
+      - name: assembleDebug (jdk17)
+        run: ./gradlew assembleDebug --console=plain
+      - name: upload apk
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: b-apk
+          retention-days: 3
+          path: app/build/outputs/apk/debug/
+          if-no-files-found: warn
+
+  # C：JDK 21 + 官方 distributionUrl + assembleDebug，不装 SDK。回答 Q6 的前半（runner 自带 android-36 吗）
+  c-jdk21-official-assemble-nosdksetup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: diag
+        run: |
+          java -version
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "--- platforms ---"; ls "$ANDROID_HOME/platforms" || true
+          echo "--- build-tools ---"; ls "$ANDROID_HOME/build-tools" || true
+          echo "--- cmdline-tools ---"; ls "$ANDROID_HOME/cmdline-tools" || true
+      - run: chmod +x gradlew
+      - name: sed wrapper -> official
+        run: sed -i 's#https://mirrors.cloud.tencent.com/gradle/gradle-8.13-all.zip#https://services.gradle.org/distributions/gradle-8.13-bin.zip#' gradle/wrapper/gradle-wrapper.properties && grep distributionUrl gradle/wrapper/gradle-wrapper.properties
+      - name: assembleDebug (no android-actions/setup-android)
+        run: ./gradlew assembleDebug --console=plain
+      - name: upload apk
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: c-apk
+          retention-days: 3
+          path: app/build/outputs/apk/debug/
+          if-no-files-found: warn
+
+  # D：JDK 21 + 官方 distributionUrl + android-actions/setup-android 装 android-36。回答 Q6 的后半（跑通的写法）
+  d-jdk21-official-assemble-sdksetup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: install android-36
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0" 2>&1 | tail -5
+      - name: diag
+        run: |
+          java -version
+          echo "ANDROID_HOME=$ANDROID_HOME"; ls "$ANDROID_HOME/platforms" || true; ls "$ANDROID_HOME/build-tools" || true
+      - run: chmod +x gradlew
+      - name: sed wrapper -> official
+        run: sed -i 's#https://mirrors.cloud.tencent.com/gradle/gradle-8.13-all.zip#https://services.gradle.org/distributions/gradle-8.13-bin.zip#' gradle/wrapper/gradle-wrapper.properties && grep distributionUrl gradle/wrapper/gradle-wrapper.properties
+      - name: assembleDebug (with setup-android)
+        run: ./gradlew assembleDebug --console=plain
+      - name: upload apk
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d-apk
+          retention-days: 3
+          path: app/build/outputs/apk/debug/
+          if-no-files-found: warn
+
+  # E：assembleRelease 探针。Q1/Q8 的实测证据（预期红，continue-on-error 以便读日志）
+  e-jdk21-official-release-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: chmod +x gradlew
+      - name: sed wrapper -> official
+        run: sed -i 's#https://mirrors.cloud.tencent.com/gradle/gradle-8.13-all.zip#https://services.gradle.org/distributions/gradle-8.13-bin.zip#' gradle/wrapper/gradle-wrapper.properties && grep distributionUrl gradle/wrapper/gradle-wrapper.properties
+      - name: assembleRelease (expected to fail: no keystore)
+        continue-on-error: true
+        run: ./gradlew assembleRelease --console=plain
