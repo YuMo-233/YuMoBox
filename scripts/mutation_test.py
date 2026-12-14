@@ -2824,17 +2824,14 @@ def main():
                          "persist under .mutation_worktrees/ so repeat runs stay "
                          "warm (cold first run ~130s, then ~90s).")
     ap.add_argument("--clean", action="store_true",
-                    help="remove the persistent .mutation_worktrees/ pool and exit")
+                    help="drop the persistent .mutation_worktrees/ pool once this "
+                         "run is finished (cleaning used to return before the run, "
+                         "so a --json path was never written)")
     args = ap.parse_args()
 
     if args.workers <= 0:
         cpu = os.cpu_count() or 4
         args.workers = max(1, min(3, cpu // 6))
-
-    if args.clean:
-        remove_worktrees()
-        print("[clean] removed .mutation_worktrees/")
-        return 0
 
     if args.selfcheck:
         return run_selfcheck()
@@ -2927,6 +2924,10 @@ def main():
         print(f"[mode] quick: covered {len(keys)} of {len(TARGETS)} target(s); "
               f"the remaining {len(TARGETS) - len(keys)} were not inspected "
               f"in this run")
+    if args.clean:
+        # Drop the persistent pool only now, with the report already on disk.
+        remove_worktrees()
+        print("[clean] removed .mutation_worktrees/")
     return ret
 
 
