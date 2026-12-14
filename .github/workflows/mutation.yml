@@ -42,7 +42,18 @@ jobs:
         run: |
           echo "mutation outcome=${{ steps.mutation.outcome }}"
           echo "（漏网变异体是报告内容，不判工作流失败；只有环境/用法错误才会让这一步红）"
-          test -f build/reports/mutation.json && python3 -c "import json;d=json.load(open('build/reports/mutation.json'));print(d.get('summary') or d)"
+          test -f build/reports/mutation.json
+          python3 - <<'PY'
+          import json
+          d = json.load(open('build/reports/mutation.json', encoding='utf-8'))
+          # 报告顶层有两种形态：list（每个 target 一条）是常态，dict 是旧格式。
+          if isinstance(d, list):
+              print({"targets": len(d),
+                     "killed": sum(t.get('killed', 0) for t in d),
+                     "survived": sum(t.get('survived', 0) for t in d)})
+          else:
+              print(d.get('summary') or d)
+          PY
 
       - uses: actions/upload-artifact@v4
         if: always()
