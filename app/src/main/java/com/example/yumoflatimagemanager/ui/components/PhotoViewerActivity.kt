@@ -2235,8 +2235,9 @@ class PhotoViewerActivity : AppCompatActivity() {
                     inScaled = !isPixelArt(minOf(imageInfo.width, imageInfo.height))
                 }
                 
-                val bitmap = BitmapFactory.decodeStream(inputStream, null, options)
-                inputStream?.close()
+                // ?.use{} 保证异常路径（HEIF 不支持的参数、解码中途 IOException 等）也会关流，
+                // 快速翻页时不会攒下未关闭的文件句柄。
+                val bitmap = inputStream?.use { BitmapFactory.decodeStream(it, null, options) }
                 
                 // 记录加载信息
                 if (bitmap != null) {
