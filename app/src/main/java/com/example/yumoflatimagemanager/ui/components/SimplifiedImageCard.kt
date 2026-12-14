@@ -80,6 +80,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import com.example.yumoflatimagemanager.utils.VibrationHelper
 import com.example.yumoflatimagemanager.ui.performance.ScrollLoadMode
+import com.example.yumoflatimagemanager.utils.TagFlashTiming
 
 // 从极快档(HOLD)恢复 LOAD 时的交错铺满参数：格子按(窗口内序号×步长)延迟启动，避免整屏同时弹出
 private const val HOLD_RELEASE_WINDOW = 32
@@ -276,12 +277,12 @@ fun SimplifiedImageCard(
         label = "selScale"
     )
 
-    // 边框闪烁动画：亮起后约 4 秒淡出
+    // 边框闪烁动画：亮起后约 10 秒淡出（历史 4 秒的 2.5 倍，见 TagFlashTiming）
     val flashAlpha = remember { Animatable(0f) }
     LaunchedEffect(flashColor) {
         if (flashColor != null) {
             flashAlpha.snapTo(1f)
-            flashAlpha.animateTo(0f, animationSpec = tween(4000))
+            flashAlpha.animateTo(0f, animationSpec = tween(TagFlashTiming.DISPLAY_MILLIS.toInt()))
         } else {
             flashAlpha.snapTo(0f)
         }

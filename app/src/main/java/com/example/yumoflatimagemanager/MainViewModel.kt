@@ -713,7 +713,9 @@ class MainViewModel private constructor(
                 onApplyTagFlash = { green, red -> ref.vm.applyTagFlashState(green, red) },
                 onInvalidateFilterCache = { ref.vm.filterEngine.clearFilterCache() },
                 onRemoveTagCover = { tagId -> ref.vm.removeTagCoverPersistence(tagId) },
-                onTagGroupSwitch = { tagId, hasRefs -> ref.vm.handleTagGroupSwitch(tagId, hasRefs) }
+                onTagGroupSwitch = { tagId, hasRefs -> ref.vm.handleTagGroupSwitch(tagId, hasRefs) },
+                // 打标签 / 移除标签确认后退出多选（幂等：内部自判是否在多选）
+                onExitMultiSelect = { ref.vm.selectionManager.exitSelectionMode() }
             )
             val mediaActions = com.example.yumoflatimagemanager.feature.media.manager.MediaActionsImpl(
                 contextProvider = { ref.vm.context },

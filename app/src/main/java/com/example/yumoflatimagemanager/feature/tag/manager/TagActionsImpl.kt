@@ -10,6 +10,7 @@ import com.example.yumoflatimagemanager.data.repo.TagRepository
 import com.example.yumoflatimagemanager.feature.tag.TagActions
 import com.example.yumoflatimagemanager.feature.tag.TagViewModelNew
 import com.example.yumoflatimagemanager.media.MediaContentManager
+import com.example.yumoflatimagemanager.utils.TagFlashTiming
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -39,7 +40,8 @@ class TagActionsImpl(
     private val onApplyTagFlash: (green: Set<String>, red: Set<String>) -> Unit,
     private val onInvalidateFilterCache: () -> Unit,
     private val onRemoveTagCover: (tagId: Long) -> Unit,
-    private val onTagGroupSwitch: (tagId: Long, hasReferences: Boolean) -> Unit
+    private val onTagGroupSwitch: (tagId: Long, hasReferences: Boolean) -> Unit,
+    private val onExitMultiSelect: () -> Unit
 ) : TagActions {
 
     private val tagVm get() = tagViewModelProvider()
@@ -93,11 +95,11 @@ class TagActionsImpl(
             }
             tagVm.clearTagSelection()
             tagVm.hideTagSelectionDialog()
-            // 编辑标签后**不退出多选**：只关标签选择弹层、清标签选择态，保留选中图片与多选模式，
-            // 便于用户连续给同一批图做后续操作（用户要求）。须在清选中**之前**不做 exitSelection。
-            // 4.2 秒后清除边框闪烁（比淡出时长 4 秒稍长，保证动画播完）
+            // 打标签结束即退出多选：先退出，再让边框闪烁自己播完（闪烁在非多选列表里照常渲染）
+            onExitMultiSelect()
+            // 等闪烁淡出播完再清（时长见 TagFlashTiming，是历史 4 秒的 2.5 倍）
             launch {
-                delay(4200)
+                delay(TagFlashTiming.CLEAR_AFTER_MILLIS)
                 clearTagFlash()
             }
         }
@@ -113,6 +115,8 @@ class TagActionsImpl(
             }
             tagVm.clearTagSelection()
             tagVm.hideTagSelectionDialog()
+            // 移除标签结束，退出多选
+            onExitMultiSelect()
         }
     }
 
