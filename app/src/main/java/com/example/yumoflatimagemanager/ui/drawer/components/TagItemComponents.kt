@@ -53,7 +53,8 @@ fun TagItem(
     onClickOutside: (() -> Unit)? = null,
     useReferencedTagExpansion: Boolean = false,
     reorderableScope: Any? = null,  // 支持 ReorderableCollectionItemScope 或 ReorderableListItemScope
-    onOpenSubTagAlbum: ((Long) -> Unit)? = null
+    onOpenSubTagAlbum: ((Long) -> Unit)? = null,
+    onOpenTagAlbum: ((Long) -> Unit)? = null
 ) {
     
     val tag = tagWithChildren.tag
@@ -110,17 +111,21 @@ fun TagItem(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f)
             ) {
-                // 子标签相册网格按钮（有子标签且可打开时才显示）
-                if (hasChildren && onOpenSubTagAlbum != null) {
+                // 网格入口按钮（任意标签都可打开：有子标签进入子标签相册，无引用标签直接打开标签虚拟相册）
+                if (onOpenSubTagAlbum != null) {
                     IconButton(
                         onClick = {
-                            onOpenSubTagAlbum?.invoke(tag.id)
+                            if (hasChildren) {
+                                onOpenSubTagAlbum?.invoke(tag.id)
+                            } else {
+                                onOpenTagAlbum?.invoke(tag.id)
+                            }
                         },
                         modifier = Modifier.size(20.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.GridView,
-                            contentDescription = "子标签相册",
+                            contentDescription = if (hasChildren) "子标签相册" else "标签相册",
                             modifier = Modifier.size(16.dp),
                             tint = MaterialTheme.colorScheme.primary
                         )
@@ -333,7 +338,8 @@ fun TagItem(
                                     level = level + 1,
                                     useReferencedTagExpansion = true,
                                     reorderableScope = this@ReorderableItem,
-                                    onOpenSubTagAlbum = onOpenSubTagAlbum
+                                    onOpenSubTagAlbum = onOpenSubTagAlbum,
+                                    onOpenTagAlbum = onOpenTagAlbum
                                 )
                             }
                         }
@@ -376,7 +382,8 @@ fun ReferencedTagTreeItem(
     level: Int,
     useReferencedTagExpansion: Boolean = false,
     reorderableScope: ReorderableListItemScope? = null,
-    onOpenSubTagAlbum: ((Long) -> Unit)? = null
+    onOpenSubTagAlbum: ((Long) -> Unit)? = null,
+    onOpenTagAlbum: ((Long) -> Unit)? = null
 ) {
     var childWithChildren by remember(childTagId) { mutableStateOf<TagWithChildren?>(null) }
     // 监听标签引用刷新触发器，当添加或移除引用时重新加载数据
@@ -415,7 +422,8 @@ fun ReferencedTagTreeItem(
         viewModel = viewModel,
         useReferencedTagExpansion = useReferencedTagExpansion,
         reorderableScope = reorderableScope,
-        onOpenSubTagAlbum = onOpenSubTagAlbum
+        onOpenSubTagAlbum = onOpenSubTagAlbum,
+        onOpenTagAlbum = onOpenTagAlbum
     )
 }
 
@@ -427,7 +435,8 @@ fun SwipeToRemoveReferenceItem(
     viewModel: MainViewModel,
     useReferencedTagExpansion: Boolean = false,
     reorderableScope: ReorderableListItemScope? = null,
-    onOpenSubTagAlbum: ((Long) -> Unit)? = null
+    onOpenSubTagAlbum: ((Long) -> Unit)? = null,
+    onOpenTagAlbum: ((Long) -> Unit)? = null
 ) {
     var offsetX by remember { mutableStateOf(0f) }
     var isReveal by remember { mutableStateOf(false) }
@@ -494,7 +503,8 @@ fun SwipeToRemoveReferenceItem(
                 level = 1,
                 useReferencedTagExpansion = useReferencedTagExpansion,
                 reorderableScope = reorderableScope,
-                onOpenSubTagAlbum = onOpenSubTagAlbum
+                onOpenSubTagAlbum = onOpenSubTagAlbum,
+                onOpenTagAlbum = onOpenTagAlbum
             )
         }
     }

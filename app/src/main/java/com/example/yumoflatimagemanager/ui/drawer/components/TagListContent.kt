@@ -33,7 +33,8 @@ fun TagListContent(
     filteredTags: List<TagWithChildren>,
     modifier: Modifier = Modifier,
     searchActive: Boolean = false,
-    onOpenSubTagAlbum: ((Long) -> Unit)? = null
+    onOpenSubTagAlbum: ((Long) -> Unit)? = null,
+    onOpenTagAlbum: ((Long) -> Unit)? = null
 ) {
     // 搜索态：结果是相似度排名，与"有引用/无引用"分区无关，也不允许拖拽（拖拽会改写持久化排序）
     if (searchActive) {
@@ -41,7 +42,8 @@ fun TagListContent(
             viewModel = viewModel,
             tags = filteredTags,
             modifier = modifier,
-            onOpenSubTagAlbum = onOpenSubTagAlbum
+            onOpenSubTagAlbum = onOpenSubTagAlbum,
+            onOpenTagAlbum = onOpenTagAlbum
         )
         return
     }
@@ -60,7 +62,8 @@ fun TagListContent(
         modifier = modifier,
         tagsWithReferences = tagsWithReferences,
         tagsWithoutReferences = tagsWithoutReferences,
-        onOpenSubTagAlbum = onOpenSubTagAlbum
+        onOpenSubTagAlbum = onOpenSubTagAlbum,
+        onOpenTagAlbum = onOpenTagAlbum
     )
 }
 
@@ -73,7 +76,8 @@ private fun SearchResultTagList(
     viewModel: MainViewModel,
     tags: List<TagWithChildren>,
     modifier: Modifier = Modifier,
-    onOpenSubTagAlbum: ((Long) -> Unit)? = null
+    onOpenSubTagAlbum: ((Long) -> Unit)? = null,
+    onOpenTagAlbum: ((Long) -> Unit)? = null
 ) {
     if (tags.isEmpty()) {
         Text(
@@ -101,7 +105,8 @@ private fun SearchResultTagList(
                     useReferencedTagExpansion = false,
                     isDragging = false,
                     reorderableScope = null,
-                    onOpenSubTagAlbum = onOpenSubTagAlbum
+                    onOpenSubTagAlbum = onOpenSubTagAlbum,
+                    onOpenTagAlbum = onOpenTagAlbum
                 )
             }
         }
@@ -115,7 +120,8 @@ private fun ReorderableSectionedTagList(
     modifier: Modifier = Modifier,
     tagsWithReferences: List<TagWithChildren>,
     tagsWithoutReferences: List<TagWithChildren>,
-    onOpenSubTagAlbum: ((Long) -> Unit)? = null
+    onOpenSubTagAlbum: ((Long) -> Unit)? = null,
+    onOpenTagAlbum: ((Long) -> Unit)? = null
 ) {
     // 独立的本地状态，避免拖拽时外部流更新导致抖动
     var localWithRefs by remember(tagsWithReferences) { mutableStateOf(tagsWithReferences) }
@@ -260,7 +266,8 @@ private fun ReorderableSectionedTagList(
                         useReferencedTagExpansion = false,
                         isDragging = isDragging,
                         reorderableScope = this,
-                        onOpenSubTagAlbum = onOpenSubTagAlbum
+                        onOpenSubTagAlbum = onOpenSubTagAlbum,
+                        onOpenTagAlbum = onOpenTagAlbum
                     )
                 }
             }
@@ -297,7 +304,8 @@ private fun ReorderableSectionedTagList(
                         useReferencedTagExpansion = false,
                         isDragging = isDragging,
                         reorderableScope = this,
-                        onOpenSubTagAlbum = onOpenSubTagAlbum
+                        onOpenSubTagAlbum = onOpenSubTagAlbum,
+                        onOpenTagAlbum = onOpenTagAlbum
                     )
                 }
             }

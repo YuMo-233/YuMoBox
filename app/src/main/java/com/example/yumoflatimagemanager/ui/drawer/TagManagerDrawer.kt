@@ -356,6 +356,10 @@ private fun TagManagerContent(
                 onOpenSubTagAlbum = if (showSubTagAlbumButton) { { tagId ->
                     val tagName = findTagNameRecursive(tags, tagId)
                     drawerController.openSubTagAlbum(tagId, tagName ?: "标签相册")
+                } } else null,
+                onOpenTagAlbum = if (showSubTagAlbumButton) { { tagId ->
+                    val tagName = findTagNameRecursive(tags, tagId)
+                    drawerController.openVirtualAlbum(tagId, tagName ?: "标签相册")
                 } } else null
             )
             
