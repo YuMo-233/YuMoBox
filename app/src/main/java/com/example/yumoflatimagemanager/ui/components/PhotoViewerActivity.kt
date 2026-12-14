@@ -2133,16 +2133,21 @@ class PhotoViewerActivity : AppCompatActivity() {
                             setupPhotoViewScaling(photoView)
                         }, 100)
 
-                        if (shouldLoadHighRes) {
-                            loadHighResolutionVersion(photoView, uri, imageInfo, holder)
-                        } else {
-                            android.util.Log.d("PhotoViewer", "Skipping high resolution load due to memory constraints")
-                        }
                     },
                     onError = { _, _ ->
                         android.util.Log.e("PhotoViewer", "Failed to load preview image: $uri")
                     }
                 )
+            }
+
+            if (shouldLoadHighRes) {
+                // 与上面的预览解码并行开跑：整幅高清解码是本方法里最长的任务，它的结果
+                // 不依赖 Coil 预览是否已落地（只用到 photoView / uri / imageInfo / holder），
+                // 挂在预览的 onSuccess 里只会白等一整个预览解码时长。
+                // 内存判定 shouldLoadHighRes 仍在发起前算好，落地仍走 swapBitmapKeepViewport + 交叉淡入。
+                loadHighResolutionVersion(photoView, uri, imageInfo, holder)
+            } else {
+                android.util.Log.d("PhotoViewer", "Skipping high resolution load due to memory constraints")
             }
         }
         
