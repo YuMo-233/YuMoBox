@@ -1,0 +1,43 @@
+name: Release APK
+
+on:
+  workflow_dispatch:
+  push:
+    tags: [ 'v*' ]
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: prefer-official-repos
+        run: |
+          python3 - <<'PY'
+          p='settings.gradle.kts'
+          s=open(p,encoding='utf-8').read()
+          add='        gradlePluginPortal()\n        google()\n        mavenCentral()\n'
+          s=s.replace('repositories {\n','repositories {\n'+add)
+          open(p,'w',encoding='utf-8').write(s)
+          print('occurrences of gradlePluginPortal:', s.count('gradlePluginPortal()'))
+          PY
+
+      - run: chmod +x gradlew
+
+      - name: assemble-release
+        run: ./gradlew assembleRelease --console=plain
+
+      - name: list-apks
+        run: ls -l app/build/outputs/apk/release/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-apk
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
