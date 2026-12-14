@@ -436,6 +436,7 @@ class TagViewModelNew(
                     failureCount++
                     failedPaths.add(uri)
                     println("ERROR: 添加标签失败 - 图片: ${image.uri}, 标签ID: $tagId, 错误: ${e.message}")
+                }
             }
         }
         
