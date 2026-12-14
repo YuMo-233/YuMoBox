@@ -421,6 +421,7 @@ class TagViewModelNew(
     private suspend fun batchAddTagToMedia(images: List<ImageItem>, tagId: Long): TagBatchAddResult {
         val addedPaths = mutableListOf<String>()
         val skippedPaths = mutableListOf<String>()
+        val failedPaths = mutableListOf<String>()
         var failureCount = 0
         val batchSize = 20
         val batches = images.chunked(batchSize)
@@ -433,12 +434,13 @@ class TagViewModelNew(
                     if (added) addedPaths.add(uri) else skippedPaths.add(uri)
                 } catch (e: Exception) {
                     failureCount++
+                    failedPaths.add(uri)
                     println("ERROR: 添加标签失败 - 图片: ${image.uri}, 标签ID: $tagId, 错误: ${e.message}")
                 }
             }
         }
         
-        return TagBatchAddResult(addedPaths, skippedPaths, failureCount)
+        return TagBatchAddResult(addedPaths, skippedPaths, failedPaths, failureCount)
     }
 
     /**
@@ -461,6 +463,8 @@ class TagViewModelNew(
             val result = batchAddTagToMedia(localTargets, tagId)
             greenUris.addAll(result.addedMediaPaths)
             redUris.addAll(result.skippedMediaPaths)
+            // 真正抛异常失败的图也打红光，否则这些图既不绿也不红、毫无反馈
+            redUris.addAll(result.failedMediaPaths)
             failureCount += result.failureCount
             // 统计刷新由 tagChanges 事件驱动（ADR 0014），无需手动失效
             tagNames.add(tagName)
