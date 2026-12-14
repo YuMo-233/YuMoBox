@@ -34,7 +34,8 @@ fun SwipeToDeleteTagItem(
     useReferencedTagExpansion: Boolean = false,
     isDragging: Boolean = false,
     reorderableScope: ReorderableCollectionItemScope? = null,
-    onOpenSubTagAlbum: ((Long) -> Unit)? = null
+    onOpenSubTagAlbum: ((Long) -> Unit)? = null,
+    onOpenTagAlbum: ((Long) -> Unit)? = null
 ) {
     var offsetX by remember { mutableStateOf(0f) }
     var isDeleteRevealed by remember { mutableStateOf(false) }
@@ -121,7 +122,8 @@ fun SwipeToDeleteTagItem(
                 },
                 useReferencedTagExpansion = useReferencedTagExpansion,
                 reorderableScope = reorderableScope,
-                onOpenSubTagAlbum = onOpenSubTagAlbum
+                onOpenSubTagAlbum = onOpenSubTagAlbum,
+                onOpenTagAlbum = onOpenTagAlbum
             )
         }
     }
