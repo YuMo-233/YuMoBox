@@ -68,7 +68,9 @@ class MediaCloudDownloader(
         }
         val targetIds = fresh.mapNotNull { it.remoteId }.toSet()
         val total = fresh.size
-        AppMessageBus.show("正在下载 $total 张云图…")
+        // 操作链 token：本条「正在下载…」与本批的结果提示共享（每批唯一，并发批次互不干扰）。
+        val opToken = "dl:" + targetIds.hashCode().toUInt().toString(16) + "@" + System.nanoTime().toString(16)
+        AppMessageBus.show("正在下载 $total 张云图…", opToken = opToken)
         // 登记本批（各自独立一条，互不覆盖）。
         val batch = DownloadBatch(targets = targetIds, done = 0, total = total)
         _downloads.value = _downloads.value + batch
@@ -168,7 +170,8 @@ class MediaCloudDownloader(
                     ok == 0 -> "下载失败 $fail 张"
                     else -> "下载完成 $ok 张，失败 $fail 张"
                 }
-                AppMessageBus.show(msg)
+                // 纯成功才带 token（用户点掉进行中就不再被结果打扰）；有失败必弹，不受抑制。
+                AppMessageBus.show(msg, opToken = if (fail == 0) opToken else null)
                 if (ok > 0) onDone()
             }
           } catch (e: Exception) {

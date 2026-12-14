@@ -188,6 +188,8 @@ class MediaCloudActions(
             AppMessageBus.show("选中的图片本机没有文件可释放")
             return
         }
+        // 操作链 token：本条「正在上传 N 张后释放…」与它的结果提示共享，用户点掉前者后者不再出现。
+        val opToken = "release-img:" + releaseBatchToken(locals, "img")
         scope.launch(Dispatchers.IO) {
             // **先建"本次要清的 remoteId 集合"，再删文件**——顺序不能反：
             // deleteLocal 会移除 MediaStore 记录，之后 `pathKeyOf(content://…)` 反查不到路径，
@@ -217,7 +219,7 @@ class MediaCloudActions(
                 ReleasePartition(initialReleasable, emptyList())
             } else {
                 withContext(Dispatchers.Main) {
-                    AppMessageBus.showIndeterminate("正在上传 ${notUploaded.size} 张后释放…")
+                    AppMessageBus.showIndeterminate("正在上传 ${notUploaded.size} 张后释放…", opToken = opToken)
                 }
                 val token = MsalAuthManager.acquireTokenSilentSuspend()
                 val uploaded = try {
@@ -268,7 +270,7 @@ class MediaCloudActions(
                 // 同 releaseSpace：立即从内存摘掉刚释放的图，避免 applyCached 的 localKeys
                 // 仍认为本地有而过滤掉云占位（释放后图片暂时消失、需手动刷新）。
                 mediaContentManager.removeImages(releasable.map { it.id }.toSet())
-                AppMessageBus.show(buildString {
+                AppMessageBus.show(opToken = if (skipped == 0) opToken else null, message = buildString {
                     append("已释放 $deleted 张图片的本地文件（云端保留）")
                     if (uploadedNow > 0) append("；$uploadedNow 张先上传后释放")
                     if (skipped > 0) append("；$skipped 张上传失败，已保留")
@@ -282,12 +284,14 @@ class MediaCloudActions(
     /**
      * 释放空间（相册级）：删除该相册的**本地文件**，云端保留，并标记相册 RELEASED。
      */
-    fun releaseSpace(album: Album, localImages: List<ImageItem>, onDone: () -> Unit) {
+    fun releaseSpace(album: Album, localImages: List<ImageItem>, chainToken: String? = null, onDone: () -> Unit) {
         val locals = localImages.filterNot { it.isCloudOnly }
         if (locals.isEmpty()) {
             AppMessageBus.show("该相册没有本地文件可释放")
             return
         }
+        // 操作链 token：本条「正在上传 N 张后释放…」与它的结果提示共享（与图片级各自独立）。
+        val opToken = chainToken ?: ("release-album:" + releaseBatchToken(locals, album.name))
         scope.launch(Dispatchers.IO) {
             // 同 releaseImages：**先反查 remoteId 再删文件**（删文件后 MediaStore 记录消失、
             // pathKeyOf 反查失败，会漏清 downloadedIds → 云占位不显示）。
@@ -307,7 +311,7 @@ class MediaCloudActions(
                 initial
             } else {
                 withContext(Dispatchers.Main) {
-                    AppMessageBus.showIndeterminate("正在上传 ${initial.notUploaded.size} 张后释放…")
+                    AppMessageBus.showIndeterminate("正在上传 ${initial.notUploaded.size} 张后释放…", opToken = opToken)
                 }
                 val token = MsalAuthManager.acquireTokenSilentSuspend()
                 val uploaded = try {
@@ -360,7 +364,7 @@ class MediaCloudActions(
                 // 认为"本地还有"而过滤掉云占位 → 释放后相册暂时空/消失，得手动刷新才回来（真机反馈）。
                 // 只摘**真删掉**的那些，未上传的仍留在本地、不该摘。
                 mediaContentManager.removeImages(releasable.map { it.id }.toSet())
-                AppMessageBus.show(buildString {
+                AppMessageBus.show(opToken = if (skipped == 0) opToken else null, message = buildString {
                     append("已释放 $deleted 个本地文件（云端保留）")
                     if (uploadedNow > 0) append("；$uploadedNow 张先上传后释放")
                     if (skipped > 0) append("；$skipped 张上传失败，已保留")
@@ -381,19 +385,19 @@ class MediaCloudActions(
      * 与"释放空间"的区别：**不删本地文件**——只解除"持续保留 + 自动下拉"的意图，已下载的文件留着。
      * 想同时腾空间，用户可再点"释放空间"。
      */
-    fun unpinAlbum(album: Album, onDone: () -> Unit) {
+    fun unpinAlbum(album: Album, opToken: String? = null, onDone: () -> Unit) {
         scope.launch(Dispatchers.IO) {
             val key = album.name
             ConfigManager.updateMediaSyncState { st -> st.localCloudState.remove(key) }
             withContext(Dispatchers.Main) {
-                AppMessageBus.show("已取消固定（本地文件保留）")
+                AppMessageBus.show("已取消固定（本地文件保留）", opToken = opToken)
                 onDone()
             }
             Log.i(TAG, "取消固定：相册=${album.name}")
         }
     }
 
-    fun pinAlbum(album: Album, onPinned: () -> Unit = {}, onDone: () -> Unit) {
+    fun pinAlbum(album: Album, onPinned: () -> Unit = {}, opToken: String? = null, onDone: () -> Unit) {
         scope.launch(Dispatchers.IO) {
             val token = MsalAuthManager.acquireTokenSilentSuspend()
             if (token == null) {
@@ -470,7 +474,7 @@ class MediaCloudActions(
             }
             val okN = ok.get()
             withContext(Dispatchers.Main) {
-                AppMessageBus.show("已固定到本机，下载 $okN 张云图")
+                AppMessageBus.show("已固定到本机，下载 $okN 张云图", opToken = opToken)
                 onDone()
             }
             Log.i(TAG, "固定到本机：相册=${album.name} 下载=$okN")
@@ -481,7 +485,7 @@ class MediaCloudActions(
      * 删除云端（取消接入）：删除该相册的**云端目录**（含其内全部文件），本地保留。
      * 用于设置页云空间面板。
      */
-    fun deleteCloudAlbum(album: Album, onDone: () -> Unit) {
+    fun deleteCloudAlbum(album: Album, onDone: () -> Unit, opToken: String? = null) {
         scope.launch(Dispatchers.IO) {
             val token = MsalAuthManager.acquireTokenSilentSuspend()
             if (token == null) {
@@ -500,7 +504,12 @@ class MediaCloudActions(
                 }
             }
             withContext(Dispatchers.Main) {
-                AppMessageBus.show(if (ok) "已删除云端备份（本地保留）" else "删除云端失败")
+                // 成功提示与上游「正在删除…的云端备份…」共享 token：用户点掉进行中，结果不再出现。
+                // 失败提示永不被抑制，故不带 token。
+                AppMessageBus.show(
+                    if (ok) "已删除云端备份（本地保留）" else "删除云端失败",
+                    opToken = if (ok) opToken else null
+                )
                 // **失败也要回调**：调用方靠 onDone 清掉"删除中…"态，否则按钮永久卡住。
                 onDone()
             }
@@ -674,5 +683,19 @@ class MediaCloudActions(
             Log.w(TAG, "删除本地失败 ${img.uri}: ${e.message}")
             false
         }
+    }
+
+    /**
+     * 释放链路的批次标识：图片 id 排序哈希 + 前缀 + 时间戳。
+     * 不同批次（哪怕图与相册完全相同）绝不重复，用户的"点掉一次"不会误伤下一次操作。
+     */
+    private fun releaseBatchToken(images: List<ImageItem>, label: String): String {
+        val ids = images.map { it.id }.sorted().joinToString(",")
+        var hash = -0x340d631b7bdddcdbL
+        for (ch in "${images.size}:$ids:$label") {
+            hash = hash xor ch.code.toLong()
+            hash *= 0x100000001b3L
+        }
+        return hash.toULong().toString(16) + "@" + System.nanoTime().toString(16)
     }
 }

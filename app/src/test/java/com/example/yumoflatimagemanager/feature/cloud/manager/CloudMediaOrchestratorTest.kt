@@ -66,6 +66,7 @@ class CloudMediaOrchestratorTest {
             refreshMedia = {},
             loadAlbumData = {},
             notify = { tracker.calls.add("notify") },
+            notifyOp = { _, _ -> tracker.calls.add("notify") },
             attachRunner = { _, onDone ->
                 tracker.calls.add("attach")
                 onDone()
@@ -80,7 +81,7 @@ class CloudMediaOrchestratorTest {
                 tracker.calls.add("cancel:${names.sorted()}")
                 emptyList()
             },
-            deleteBackupRunner = { a, onDone ->
+            deleteBackupRunner = { a, _, onDone ->
                 tracker.calls.add("deleteBackup:${a.name}")
                 onDone()
             },
