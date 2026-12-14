@@ -270,7 +270,7 @@ class MediaCloudActions(
                 // 同 releaseSpace：立即从内存摘掉刚释放的图，避免 applyCached 的 localKeys
                 // 仍认为本地有而过滤掉云占位（释放后图片暂时消失、需手动刷新）。
                 mediaContentManager.removeImages(releasable.map { it.id }.toSet())
-                AppMessageBus.show(opToken = opToken, message = buildString {
+                AppMessageBus.show(opToken = if (skipped == 0) opToken else null, message = buildString {
                     append("已释放 $deleted 张图片的本地文件（云端保留）")
                     if (uploadedNow > 0) append("；$uploadedNow 张先上传后释放")
                     if (skipped > 0) append("；$skipped 张上传失败，已保留")
@@ -364,7 +364,7 @@ class MediaCloudActions(
                 // 认为"本地还有"而过滤掉云占位 → 释放后相册暂时空/消失，得手动刷新才回来（真机反馈）。
                 // 只摘**真删掉**的那些，未上传的仍留在本地、不该摘。
                 mediaContentManager.removeImages(releasable.map { it.id }.toSet())
-                AppMessageBus.show(opToken = opToken, message = buildString {
+                AppMessageBus.show(opToken = if (skipped == 0) opToken else null, message = buildString {
                     append("已释放 $deleted 个本地文件（云端保留）")
                     if (uploadedNow > 0) append("；$uploadedNow 张先上传后释放")
                     if (skipped > 0) append("；$skipped 张上传失败，已保留")

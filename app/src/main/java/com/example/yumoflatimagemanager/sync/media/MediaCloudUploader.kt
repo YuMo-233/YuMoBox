@@ -271,8 +271,8 @@ class MediaCloudUploader(
                     append("接入完成：上传 ${uploaded.get()}，跳过 ${skipped.get()}，失败 ${failed.get()}")
                     if (pf > 0) append("，拍摄时间回写失败 $pf（排序可能受影响）")
                 }
-                // 纯成功才带 token；有失败必弹。
-                AppMessageBus.show(msg, opToken = if (failed.get() == 0) opToken else null)
+                // 全成功（无失败、无跳过）才带 token；有告警必弹，不受抑制影响。
+                AppMessageBus.show(msg, opToken = if (failed.get() == 0 && skipped.get() == 0) opToken else null)
                 onDone()
             }
           } catch (e: CancellationException) {

@@ -322,7 +322,7 @@ class CopyMoveOperations(
                         if (leavingIds.isNotEmpty()) onRemovePendingOperationImageIds(leavingIds)
                         if (inPlaceIds.isNotEmpty()) onRemoveMovingInPlaceImageIds(inPlaceIds)
                         onRefreshMedia(null)
-                        AppMessageBus.show("已移动${snapshotImages.size}张图片到${targetAlbum.name}$directCloudNote", opToken = opToken)
+                        AppMessageBus.show("已移动${snapshotImages.size}张图片到${targetAlbum.name}$directCloudNote", opToken = if (directCloudNote.isEmpty()) opToken else null)
                     }
                     return@launch
                 }
@@ -381,7 +381,7 @@ class CopyMoveOperations(
                         if (leavingIds.isNotEmpty()) onRemovePendingOperationImageIds(leavingIds)
                         if (inPlaceIds.isNotEmpty()) onRemoveMovingInPlaceImageIds(inPlaceIds)
                         onRefreshMedia(null)
-                        AppMessageBus.show("已移动${snapshotImages.size}张图片到${targetAlbum.name}$directCloudNote$cloudNote", opToken = opToken)
+                        AppMessageBus.show("已移动${snapshotImages.size}张图片到${targetAlbum.name}$directCloudNote$cloudNote", opToken = if (directCloudNote.isEmpty() && cloudNote.isEmpty()) opToken else null)
                     } else {
                         if (leavingIds.isNotEmpty()) onRemovePendingOperationImageIds(leavingIds)
                         if (inPlaceIds.isNotEmpty()) onRemoveMovingInPlaceImageIds(inPlaceIds)
