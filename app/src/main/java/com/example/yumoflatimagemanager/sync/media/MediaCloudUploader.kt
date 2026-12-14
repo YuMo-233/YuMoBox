@@ -81,6 +81,9 @@ class MediaCloudUploader(
         val ackdKeys = fresh.keys.toList()
         val total = fresh.values.sumOf { it.size }
         Log.i(TAG, "接入开始：${fresh.size} 个相册，共 $total 张（跳过已在接入的 ${albums.size - fresh.size} 个）")
+        // 操作链 token：本条「正在接入…」与本次接入的结果提示共享（每批唯一）。
+        val opToken = "attach:" + fresh.keys.sorted().hashCode().toUInt().toString(16) + "@" +
+            System.nanoTime().toString(16)
         // 私密相册接入 = 明文上云（用户已决策，放宽 UploadTargets 的"绝不传私密"红线），明告。
         val hasPrivate = fresh.keys.any { name ->
             com.example.yumoflatimagemanager.secure.SecureModeManager.getPrivateAlbumIds(context)
@@ -90,7 +93,8 @@ class MediaCloudUploader(
         // 不能先发"正在接入"再发"私密…"——单条提示新覆盖旧，会把"开始了"这条顶掉（用户看不到）。
         AppMessageBus.show(
             "正在接入 ${fresh.size} 个相册（共 $total 张）…" +
-                if (hasPrivate) "（注意：私密相册将明文上传到 OneDrive，云端可读）" else ""
+                if (hasPrivate) "（注意：私密相册将明文上传到 OneDrive，云端可读）" else "",
+            opToken = opToken
         )
         // 媒体活动：设置页进度条据此显示"接入 X/Y"（按相册名逐路登记，各相册独立互不覆盖）。
         fresh.keys.forEach { name ->
@@ -267,7 +271,8 @@ class MediaCloudUploader(
                     append("接入完成：上传 ${uploaded.get()}，跳过 ${skipped.get()}，失败 ${failed.get()}")
                     if (pf > 0) append("，拍摄时间回写失败 $pf（排序可能受影响）")
                 }
-                AppMessageBus.show(msg)
+                // 纯成功才带 token；有失败必弹。
+                AppMessageBus.show(msg, opToken = if (failed.get() == 0) opToken else null)
                 onDone()
             }
           } catch (e: CancellationException) {

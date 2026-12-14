@@ -60,11 +60,15 @@ class CopyMoveOperations(
      * 下载云图并给出进度反馈（不确定进度条），下载完成/失败后清掉。
      * 返回落地后的本地项列表（云图被替换；下载失败的云图被剔除）。
      */
-    private suspend fun downloadCloudItems(items: List<ImageItem>, action: String): List<ImageItem> {
+    private suspend fun downloadCloudItems(
+        items: List<ImageItem>,
+        action: String,
+        opToken: String? = null
+    ): List<ImageItem> {
         if (items.none { it.isCloudOnly }) return items
         val downloader = cloudDownloaderProvider?.invoke()
         if (downloader == null) return CloudGuard.localOnly(context, items, action)
-        withContext(Dispatchers.Main) { AppMessageBus.showIndeterminate("正在下载云图…") }
+        withContext(Dispatchers.Main) { AppMessageBus.showIndeterminate("正在下载云图…", opToken = opToken) }
         return try {
             downloader.ensureLocal(items)
         } finally {
@@ -245,11 +249,17 @@ class CopyMoveOperations(
         }
 
         val isQueued = operationInProgress.get() && operationQueue.isNotEmpty()
-        AppMessageBus.show(if (isQueued) "已排队移动${snapshotImages.size}张图片到${targetAlbum.name}…"
-            else "正在移动${snapshotImages.size}张图片到${targetAlbum.name}…")
+        // 操作链 token：进行中提示与它的**结果提示**共享，用户点掉进行中提示后结果不再出现。
+        // 每批唯一（图片 id + 目标相册 + 时间戳），不会串到别的批次。
+        val opToken = "move:" + batchToken(snapshotImages, targetAlbum.name)
+        AppMessageBus.show(
+            if (isQueued) "已排队移动${snapshotImages.size}张图片到${targetAlbum.name}…"
+            else "正在移动${snapshotImages.size}张图片到${targetAlbum.name}…",
+            opToken = opToken
+        )
 
         enqueueOperation {
-            executeMoveOperation(targetAlbum, snapshotImages, leavingIds, inPlaceIds)
+            executeMoveOperation(targetAlbum, snapshotImages, leavingIds, inPlaceIds, opToken)
         }
     }
 
@@ -257,7 +267,8 @@ class CopyMoveOperations(
         targetAlbum: Album,
         snapshotImages: List<ImageItem>,
         leavingIds: Set<String>,
-        inPlaceIds: Set<String>
+        inPlaceIds: Set<String>,
+    opToken: String? = null,
     ) {
         currentOperationJob?.cancel()
         currentOperationJob = scope.launch(Dispatchers.IO) {
@@ -311,13 +322,13 @@ class CopyMoveOperations(
                         if (leavingIds.isNotEmpty()) onRemovePendingOperationImageIds(leavingIds)
                         if (inPlaceIds.isNotEmpty()) onRemoveMovingInPlaceImageIds(inPlaceIds)
                         onRefreshMedia(null)
-                        AppMessageBus.show("已移动${snapshotImages.size}张图片到${targetAlbum.name}$directCloudNote")
+                        AppMessageBus.show("已移动${snapshotImages.size}张图片到${targetAlbum.name}$directCloudNote", opToken = opToken)
                     }
                     return@launch
                 }
 
                 // ① 云图先落地（IO 协程内挂起等待，主线程空闲，不会死锁）。
-                val localImages = downloadCloudItems(imagesToMoveLocally, "移动")
+                val localImages = downloadCloudItems(imagesToMoveLocally, "移动", opToken = opToken)
                 if (localImages.isEmpty()) {
                     withContext(Dispatchers.Main) {
                         if (leavingIds.isNotEmpty()) onRemovePendingOperationImageIds(leavingIds)
@@ -370,7 +381,7 @@ class CopyMoveOperations(
                         if (leavingIds.isNotEmpty()) onRemovePendingOperationImageIds(leavingIds)
                         if (inPlaceIds.isNotEmpty()) onRemoveMovingInPlaceImageIds(inPlaceIds)
                         onRefreshMedia(null)
-                        AppMessageBus.show("已移动${snapshotImages.size}张图片到${targetAlbum.name}$directCloudNote$cloudNote")
+                        AppMessageBus.show("已移动${snapshotImages.size}张图片到${targetAlbum.name}$directCloudNote$cloudNote", opToken = opToken)
                     } else {
                         if (leavingIds.isNotEmpty()) onRemovePendingOperationImageIds(leavingIds)
                         if (inPlaceIds.isNotEmpty()) onRemoveMovingInPlaceImageIds(inPlaceIds)
@@ -411,22 +422,28 @@ class CopyMoveOperations(
         // ★ 乐观更新：立即反馈，不等文件处理完（排队时也立即生效）
         selectionManager.toggleSelectionMode()
         val isQueued = operationInProgress.get() && operationQueue.isNotEmpty()
-        AppMessageBus.show(if (isQueued) "已排队复制${snapshotImages.size}张图片到${targetAlbum.name}…"
-            else "正在复制${snapshotImages.size}张图片到${targetAlbum.name}…")
+        // 操作链 token：进行中提示与结果提示共享（每批唯一）。
+        val opToken = "copy:" + batchToken(snapshotImages, targetAlbum.name)
+        AppMessageBus.show(
+            if (isQueued) "已排队复制${snapshotImages.size}张图片到${targetAlbum.name}…"
+            else "正在复制${snapshotImages.size}张图片到${targetAlbum.name}…",
+            opToken = opToken
+        )
 
         enqueueOperation {
-            executeCopyOperation(targetAlbum, snapshotImages)
+            executeCopyOperation(targetAlbum, snapshotImages, opToken)
         }
     }
 
     private fun executeCopyOperation(
         targetAlbum: Album,
-        snapshotImages: List<ImageItem>
+        snapshotImages: List<ImageItem>,
+    opToken: String? = null,
     ) {
         currentOperationJob?.cancel()
         currentOperationJob = scope.launch(Dispatchers.IO) {
             try {
-                val localImages = downloadCloudItems(snapshotImages, "复制")
+                val localImages = downloadCloudItems(snapshotImages, "复制", opToken = opToken)
                 if (localImages.isEmpty()) {
                     withContext(Dispatchers.Main) { AppMessageBus.show("云图下载失败，已取消复制") }
                     return@launch
@@ -447,8 +464,9 @@ class CopyMoveOperations(
                 withContext(Dispatchers.Main) {
                     if (result.success) {
                         onRefreshMedia(null)
-                        AppMessageBus.show("已复制${snapshotImages.size}张图片到${targetAlbum.name}")
+                        AppMessageBus.show("已复制${snapshotImages.size}张图片到${targetAlbum.name}", opToken = opToken)
                     } else {
+                        // 失败提示不带 token：错误必须看得见，不受抑制影响。
                         AppMessageBus.show("复制操作失败: ${result.message}")
                     }
                 }
@@ -470,5 +488,19 @@ class CopyMoveOperations(
     fun cancelCurrentOperation() {
         currentOperationJob?.cancel()
         mediaOpState.finishProgress()
+    }
+    /**
+     * 批次稳定标识：图片 id 排序后哈希 + 目标相册名 + 时间戳。
+     * 同一批（无论选中顺序）得到同一串，不同批次（哪怕图片与相册完全相同）也绝不重复，
+     * 这样用户的"点掉一次"不会误伤下一次操作。
+     */
+    private fun batchToken(images: List<ImageItem>, targetAlbumName: String): String {
+        val ids = images.map { it.id }.sorted().joinToString(",")
+        var hash = -0x340d631b7bdddcdbL // FNV-1a 64 offset basis
+        for (ch in "${images.size}:$ids:$targetAlbumName") {
+            hash = hash xor ch.code.toLong()
+            hash *= 0x100000001b3L
+        }
+        return hash.toULong().toString(16) + "@" + System.nanoTime().toString(16)
     }
 }

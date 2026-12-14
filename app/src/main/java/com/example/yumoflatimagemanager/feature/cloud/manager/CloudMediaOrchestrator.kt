@@ -50,6 +50,13 @@ class CloudMediaOrchestrator(
     private val loadAlbumData: () -> Unit,
     /** 用户提示文案。 */
     private val notify: (String) -> Unit,
+    /**
+     * 带操作链 token 的提示：进行中与结果共用同一个 token，用户点掉进行中提示后结果不再出现。
+     * 默认直接走全局提示条；只关心文案的宿主继续用 [notify] 即可。
+     */
+    private val notifyOp: (String, String?) -> Unit = { text, opToken ->
+        com.example.yumoflatimagemanager.ui.components.AppMessageBus.show(text, opToken = opToken)
+    },
     /** 接入上传：默认走 [MediaCloudUploader.attachAlbums]；测试可注入假实现并立即回调完成。 */
     private val attachRunner: (Map<String, List<ImageItem>>, () -> Unit) -> Unit = { albums, onDone ->
         mediaCloudUploader.attachAlbums(albums, onDone)
@@ -73,8 +80,8 @@ class CloudMediaOrchestrator(
         mediaCloudUploader.cancelAttach(names)
     },
     /** 设置页"删除云端备份"：默认走 [MediaCloudActions.deleteCloudAlbum]。测试可注入假实现。 */
-    private val deleteBackupRunner: (Album, () -> Unit) -> Unit = { album, onDone ->
-        mediaCloudActions.deleteCloudAlbum(album, onDone)
+    private val deleteBackupRunner: (Album, String?, () -> Unit) -> Unit = { album, opToken, onDone ->
+        mediaCloudActions.deleteCloudAlbum(album, onDone, opToken)
     },
     /**
      * 取消接入后清理选择态。默认与旧行为一致：清空选择并切一次选择模式。
@@ -174,10 +181,10 @@ class CloudMediaOrchestrator(
     }
 
     /** 释放空间（相册级）：删本地文件、云端保留。 */
-    fun releaseSpaceForAlbum(album: Album) {
+    fun releaseSpaceForAlbum(album: Album, opToken: String? = null) {
         selectionManager.exitSelectionMode()
         val locals = mediaContentManager.getImagesByAlbumId(album.id, SortConfig()).filterNot { it.isCloudOnly }
-        mediaCloudActions.releaseSpace(album, locals) {
+        mediaCloudActions.releaseSpace(album, locals, opToken) {
             refreshCloudAlbumState() // 意图状态变了，让角标实时变"已释放"
             refreshCloudInventory()
             loadAlbumData()
@@ -193,8 +200,10 @@ class CloudMediaOrchestrator(
         }
         selectionManager.exitSelectionMode()
         // 即时反馈：整册下载较多时，先告诉用户"开始了"，按钮随后变"取消固定"。
-        notify("正在固定 ${targets.size} 个相册到本机…")
-        targets.forEach { pinAlbumToDevice(it) }
+        // 操作链 token：本条「正在固定…」与各相册的固定结果共享。
+        val opToken = "pin:" + batchOpTokenOf(targets.joinToString(",") { it.name })
+        notifyOp("正在固定 ${targets.size} 个相册到本机…", opToken)
+        targets.forEach { pinAlbumToDevice(it, opToken) }
     }
 
     /** 主页相册多选：把选中的已固定相册逐个**取消固定**（保留本地文件、停止自动回拉）。 */
@@ -205,9 +214,11 @@ class CloudMediaOrchestrator(
             return
         }
         selectionManager.exitSelectionMode()
-        notify("正在取消固定 ${targets.size} 个相册…")
+        // 操作链 token：本条「正在取消固定…」与各相册的结果共享。
+        val opToken = "unpin:" + batchOpTokenOf(targets.joinToString(",") { it.name })
+        notifyOp("正在取消固定 ${targets.size} 个相册…", opToken)
         targets.forEach { album ->
-            mediaCloudActions.unpinAlbum(album) {
+            mediaCloudActions.unpinAlbum(album, opToken) {
                 refreshCloudAlbumState()
                 loadAlbumData()
             }
@@ -222,8 +233,10 @@ class CloudMediaOrchestrator(
             return
         }
         selectionManager.exitSelectionMode()
-        notify("正在释放 ${targets.size} 个相册的本地空间…")
-        targets.forEach { releaseSpaceForAlbum(it) }
+        // 操作链 token：本条「正在释放…」与各相册的释放结果共享。
+        val opToken = "release-batch:" + batchOpTokenOf(targets.joinToString(",") { it.name })
+        notifyOp("正在释放 ${targets.size} 个相册的本地空间…", opToken)
+        targets.forEach { releaseSpaceForAlbum(it, opToken) }
     }
 
     /**
@@ -251,8 +264,10 @@ class CloudMediaOrchestrator(
     fun deleteCloudBackup(album: Album) {
         // 立即反馈：按钮"删除中…" + 提示条（否则点了确认后界面毫无变化 —— 真机反馈）。
         _deletingBackups.value = _deletingBackups.value + album.name
-        notify("正在删除「${album.name}」的云端备份…")
-        deleteBackupRunner(album) {
+        // 操作链 token：本条「正在删除…的云端备份…」与 [MediaCloudActions] 的结果提示共享。
+        val opToken = "del-cloud:" + batchOpTokenOf(album.name)
+        notifyOp("正在删除「${album.name}」的云端备份…", opToken)
+        deleteBackupRunner(album, opToken) {
             scope.launch(Dispatchers.IO) {
                 // **重建内存云清单**：deleteCloudAlbum 只清了磁盘状态，设置页读的是内存
                 // `cloudAlbums`/`cloudAlbumNames`，不 refresh 就会一直显示旧卡（真机 bug：重启才消失）。
@@ -268,10 +283,10 @@ class CloudMediaOrchestrator(
     }
 
     /** 固定到本机（相册级）：下载云端内容并持续保持。 */
-    fun pinAlbumToDevice(album: Album) {
+    fun pinAlbumToDevice(album: Album, opToken: String? = null) {
         // onPinned：写盘 PINNED 后**立即**触发（下载开始前），让按钮当场变"取消固定"；
         // 否则下载整册期间文案仍停在"固定到设备"（真机反馈）。
-        mediaCloudActions.pinAlbum(album, onPinned = { refreshCloudAlbumState() }) {
+        mediaCloudActions.pinAlbum(album, onPinned = { refreshCloudAlbumState() }, opToken = opToken) {
             refreshCloudAlbumState() // 下载完再刷一次（角标/计数）
             refreshMedia(); loadAlbumData()
         }
@@ -391,7 +406,9 @@ class CloudMediaOrchestrator(
 
     /** 手动/自动触发一次云媒体同步：先双向 reconcile（上/下/冲突），再刷新清单到 UI。 */
     fun refreshCloudMedia() {
-        notify("正在同步云媒体…")
+        // 操作链 token：本条「正在同步云媒体…」与它的结果提示共享。
+        val opToken = "sync:" + batchOpTokenOf("reconcile")
+        notifyOp("正在同步云媒体…", opToken)
         // 一路媒体活动（设置页进度条据此显示"同步中"）。总量未知 → 用不定长进度。
         val activityId = "reconcile"
         com.example.yumoflatimagemanager.sync.media.MediaActivityTracker.begin(
@@ -408,10 +425,11 @@ class CloudMediaOrchestrator(
                 context, mediaContentManager
             ).refresh()
             withContext(Dispatchers.Main) {
-                notify(
+                notifyOp(
                     if (r == null) "云媒体同步失败"
                     else if (r.first == 0 && r.second == 0) "云媒体已是最新"
-                    else "云媒体同步完成：上传 ${r.first}，下载 ${r.second}"
+                    else "云媒体同步完成：上传 ${r.first}，下载 ${r.second}",
+                    if (r == null) null else opToken
                 )
                 loadAlbumData()
             }
@@ -463,7 +481,9 @@ class CloudMediaOrchestrator(
         if (names.isEmpty()) return
         // **立即**给反馈：按钮变"取消中…" + 提示条，别让用户以为没点上（真机反馈）。
         _cancellingAlbums.value = _cancellingAlbums.value + names.toSet()
-        notify("正在取消接入…")
+        // 操作链 token：本条「正在取消接入…」与它的结果提示共享。
+        val opToken = "cancel-attach:" + batchOpTokenOf(names.joinToString(","))
+        notifyOp("正在取消接入…", opToken)
         val jobs = cancelAttachRunner(names)
         scope.launch(Dispatchers.IO) {
             // 最多等 10 秒：阻塞 IO 请求不响应取消，只能等其返回；卡太久也不能无限转圈。
@@ -475,9 +495,10 @@ class CloudMediaOrchestrator(
             refreshCloudAlbumState()
             withContext(Dispatchers.Main) {
                 _cancellingAlbums.value = _cancellingAlbums.value - names.toSet()
-                notify(
+                notifyOp(
                     if (finished) "已取消接入（已上传的保留，可继续接入）"
-                    else "已停止后续上传（剩余的正在收尾，已上传的保留）"
+                    else "已停止后续上传（剩余的正在收尾，已上传的保留）",
+                    if (finished) opToken else null
                 )
                 loadAlbumData()
             }
@@ -518,4 +539,7 @@ class CloudMediaOrchestrator(
             }
         }
     }
+    /** 操作链 token：标签哈希 + 时间戳，保证每批唯一，用户的"点掉一次"不误伤下一次操作。 */
+    private fun batchOpTokenOf(label: String): String =
+        label.hashCode().toUInt().toString(16) + "@" + System.nanoTime().toString(16)
 }
