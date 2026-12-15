@@ -1,9 +1,18 @@
 name: Mutation
 
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      # 手动触发作用域跑时必填的基准 ref（PR 用 base sha，手动用分支/sha）。
+      # 取不到就明确报错，绝不悄悄退回 HEAD 造成假作用域。
+      base_ref:
+        description: 'Scoped base ref（PR base sha 或任意 commit/分支）'
+        required: false
+        type: string
   schedule:
     - cron: '0 19 * * 1'      # 每周一 19:00 UTC（北京时间凌晨 3 点），避开白天
+  pull_request:
+    branches: [ master ]
 
 jobs:
   mutation:
@@ -11,6 +20,9 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with:
+          # 作用域要 diff 到 base sha，必须取全量历史，否则 base 对象不存在。
+          fetch-depth: 0
 
       - uses: actions/setup-java@v4
         with:
@@ -33,26 +45,74 @@ jobs:
       - name: ensure-report-dir
         run: mkdir -p build/reports
 
-      - name: run-mutation
+      - name: resolve-scoped-base
+        id: base
+        if: github.event_name != 'schedule'
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="${{ github.event.pull_request.base.sha }}"
+          else
+            BASE="${{ inputs.base_ref }}"
+          fi
+          if [ -z "$BASE" ]; then
+            echo "::error::作用域跑需要基准 ref（PR base sha，或 workflow_dispatch 的 base_ref 输入）。取不到就明确失败，不退回 HEAD。"
+            exit 1
+          fi
+          if ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
+            echo "::error::基准 ref 在仓库里不存在：$BASE"
+            exit 1
+          fi
+          echo "base=$BASE" >> "$GITHUB_OUTPUT"
+
+      - name: run-mutation-scoped
         id: mutation
-        continue-on-error: true
+        if: github.event_name != 'schedule'
+        run: |
+          ./gradlew assembleDebug --console=plain
+          python3 scripts/mutation_test.py --changed --base-ref "${{ steps.base.outputs.base }}" --json build/reports/mutation.json --clean
+          rc=$?
+          if [ $rc -ne 0 ]; then exit $rc; fi
+          if [ ! -f build/reports/mutation.json ]; then
+            # 作用域内没有触及任何 target：脚本 noop 退出 0、不落报告。
+            # 补一份显式空报告，让 verdict 明确判绿，而不是靠“没文件”猜。
+            echo '{"noop": true, "targets": 0, "killed": 0, "survived": 0}' > build/reports/mutation.json
+          fi
+
+      - name: run-mutation-full
+        id: mutation-full
+        if: github.event_name == 'schedule'
         run: ./gradlew assembleDebug --console=plain && python3 scripts/mutation_test.py --target all --json build/reports/mutation.json --clean
 
       - name: verdict
+        if: always()
         run: |
-          echo "mutation outcome=${{ steps.mutation.outcome }}"
-          echo "（漏网变异体是报告内容，不判工作流失败；只有环境/用法错误才会让这一步红）"
+          echo "mutation outcome=scoped=${{ steps.mutation.outcome }} full=${{ steps.mutation-full.outcome }}"
           test -f build/reports/mutation.json
           python3 - <<'PY'
-          import json
+          import json, sys
           d = json.load(open('build/reports/mutation.json', encoding='utf-8'))
-          # 报告顶层有两种形态：list（每个 target 一条）是常态，dict 是旧格式。
           if isinstance(d, list):
-              print({"targets": len(d),
-                     "killed": sum(t.get('killed', 0) for t in d),
-                     "survived": sum(t.get('survived', 0) for t in d)})
+              targets = len(d)
+              killed = sum(t.get('killed', 0) for t in d)
+              survived = sum(t.get('survived', 0) for t in d)
+              invalid = sum(t.get('invalid', 0) for t in d)
+              rejected = sum(t.get('rejected', 0) for t in d)
+              skipped = sum(t.get('skipped', 0) for t in d)
+          elif isinstance(d, dict) and d.get('noop'):
+              targets = 0
+              killed = survived = invalid = rejected = skipped = 0
           else:
               print(d.get('summary') or d)
+              targets = survived = 0
+              raise SystemExit(0)
+          print(f"targets={targets} killed={killed} survived={survived} invalid={invalid} rejected={rejected} skipped={skipped}")
+          if survived > 0:
+              print("::error::存在存活变异体，变异检查失败")
+              sys.exit(1)
+          if invalid > 0 or rejected > 0:
+              print("::error::变异体 invalid/rejected，变异检查失败")
+              sys.exit(1)
+          print("变异检查通过：作用域内无存活变异体")
           PY
 
       - uses: actions/upload-artifact@v4
