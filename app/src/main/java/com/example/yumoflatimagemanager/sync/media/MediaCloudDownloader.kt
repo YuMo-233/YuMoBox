@@ -5,14 +5,12 @@ import android.net.Uri
 import android.util.Log
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
 import com.example.yumoflatimagemanager.ui.components.AppMessageBus
+import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.ImageItem
-import com.example.yumoflatimagemanager.graph.GraphClientManager
-import com.example.yumoflatimagemanager.graph.GraphResult
 import com.example.yumoflatimagemanager.media.MediaContentManager
 import com.example.yumoflatimagemanager.media.TimeMetadataUpdater
 import com.example.yumoflatimagemanager.sync.SyncConcurrency
 import com.example.yumoflatimagemanager.sync.mapConcurrent
-import com.example.yumoflatimagemanager.utils.SyncRoot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
@@ -89,21 +87,9 @@ class MediaCloudDownloader(
                 }
                 return@launch
             }
-            // 相册 → 该相册云端子项。**并行下不能用 getOrPut**：循环前对相册去重后一次性预取成只读 Map。
-            val albumNames = fresh.map { it.albumId }.distinct()
-            val listed = albumNames.mapConcurrent(SyncConcurrency.LIST_PREFETCH) { albumName ->
-                val r = GraphClientManager.listChildrenExpanded(
-                    token, "${SyncRoot.ROOT_NAME}/album/$albumName"
-                )
-                val byId = when (r) {
-                    is GraphResult.Ok -> r.value.associateBy { it.id ?: "" }
-                    is GraphResult.Err -> {
-                        Log.w(TAG, "列相册失败 $albumName: ${r.code} ${r.message}")
-                        emptyMap()
-                    }
-                }
-                albumName to byId
-            }.toMap()
+            // 下载目标只由「条目自带的 remoteId + 本地缓存清单」解析：**不列云端目录**
+            // （旧实现按相册名重列 album/ 再按 id 反查，任何偏差就整批判失败；见 CloudDownloadPlan）。
+            val cachedById = CloudDownloadPlan.index(ConfigManager.readMediaSyncState().albums)
 
             // 落点收集（并发安全）：循环后一次批量写盘，取代每张 2 次整份 JSON 读写。
             val locations = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -112,17 +98,10 @@ class MediaCloudDownloader(
 
             fresh.mapConcurrent(SyncConcurrency.MEDIA_DOWNLOAD) { item ->
                 val remoteId = item.remoteId!!
-                val albumName = item.albumId
-                val byId = listed[albumName] ?: emptyMap()
-                val dto = byId[remoteId]
-                if (dto == null) {
-                    Log.w(TAG, "云端找不到 $remoteId（$albumName）")
-                    failCount.incrementAndGet()
-                    bumpProgress(targetIds, processed.incrementAndGet(), total)
-                    return@mapConcurrent
-                }
-                val fileName = dto.name ?: "cloud_$remoteId"
-                val hint = CloudMediaDownloadCore.hintOf(dto)
+                val plan = CloudDownloadPlan.of(item, remoteId, cachedById[remoteId])
+                val albumName = plan.albumName
+                val fileName = plan.fileName
+                val hint = plan.hint
 
                 val (albumDir, isPrivate) = CloudMediaDownloadCore.albumDir(context, albumName)
                 // 按需下载：**遇重名加序号另存**，绝不覆盖本地已有文件。
@@ -202,15 +181,9 @@ class MediaCloudDownloader(
      */
     suspend fun ensureLocal(orderedItems: List<ImageItem>): List<ImageItem> = withContext(Dispatchers.IO) {
         val token = MsalAuthManager.acquireTokenSilentSuspend() ?: return@withContext orderedItems.filterNot { it.isCloudOnly }
-        // 相册去重后并行预取（只读 Map），避免并行下 getOrPut 竞态。
-        val albumNames = orderedItems.filter { it.isCloudOnly }.map { it.albumId }.distinct()
-        val listed = albumNames.mapConcurrent(SyncConcurrency.LIST_PREFETCH) { albumName ->
-            val byId = when (val r = GraphClientManager.listChildrenExpanded(token, "${SyncRoot.ROOT_NAME}/album/$albumName")) {
-                is GraphResult.Ok -> r.value.associateBy { it.id ?: "" }
-                is GraphResult.Err -> emptyMap()
-            }
-            albumName to byId
-        }.toMap()
+        // 同 downloadSelected：目标由 remoteId + 缓存清单解析，不列云端目录（旧实现列失败/找不到
+        // 直接静默丢弃这项 → 分享/复制少图，且页面上没有任何提示）。
+        val cachedById = CloudDownloadPlan.index(ConfigManager.readMediaSyncState().albums)
 
         val locations = java.util.concurrent.ConcurrentHashMap<String, String>()
         val removedIds = java.util.concurrent.ConcurrentLinkedQueue<String>()
@@ -218,11 +191,15 @@ class MediaCloudDownloader(
         // mapConcurrent 返回与输入同序；云图成功项替换为本地项、失败项编码为 null，最后剔除 null。
         val mapped: List<ImageItem?> = orderedItems.mapConcurrent(SyncConcurrency.MEDIA_DOWNLOAD) { item ->
             if (!item.isCloudOnly) return@mapConcurrent item
-            val remoteId = item.remoteId ?: return@mapConcurrent null
-            val albumName = item.albumId
-            val dto = listed[albumName]?.get(remoteId) ?: return@mapConcurrent null
-            val fileName = dto.name ?: "cloud_$remoteId"
-            val hint = CloudMediaDownloadCore.hintOf(dto)
+            if (item.remoteId == null) {
+                Log.w(TAG, "云图占位缺少 remoteId，跳过（${item.albumId}/${item.name}）")
+                return@mapConcurrent null
+            }
+            val remoteId = item.remoteId
+            val plan = CloudDownloadPlan.of(item, remoteId, cachedById[remoteId])
+            val albumName = plan.albumName
+            val fileName = plan.fileName
+            val hint = plan.hint
             val (dir, isPrivate) = CloudMediaDownloadCore.albumDir(context, albumName)
             // 按需下载：遇重名加序号另存，绝不覆盖本地已有文件。
             when (val r = CloudMediaDownloadCore.downloadOne(

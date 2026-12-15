@@ -1870,6 +1870,26 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "cloud_download_plan": {
+        "source": f"{PKG}/sync/media/CloudDownloadPlan.kt",
+        "test_class": "*CloudDownloadPlanTest*",
+        "description": "云图按需下载的目标解析：只吃条目自带的 remoteId + 缓存清单，不列云端目录",
+        "mutations": [
+            ("if (img.remoteId.isNotBlank()) out[img.remoteId] = album.name to img",
+             "if (false) out[img.remoteId] = album.name to img",
+             "缓存索引全丢 → 应被『index 跨相册按 remoteId 建索引』抓住"),
+            ("cached?.first?.takeIf { it.isNotBlank() } ?: item.albumId",
+             "item.albumId",
+             "落点相册名不用缓存清单的真名 → 应被『有缓存条目时 用缓存里的相册真名 与 可信拍摄时间』抓住"),
+            ("img?.name?.takeIf { it.isNotBlank() } ?: item.name?.takeIf { it.isNotBlank() }",
+             "item.name?.takeIf { it.isNotBlank() }",
+             "忽略缓存里的文件名 → 应被『有缓存条目时 用缓存里的相册真名 与 可信拍摄时间』抓住"),
+            ("if (img != null) CloudMediaDownloadCore.hintOf(img)\n        else CloudMediaDownloadCore.hintOf(item)",
+             "CloudMediaDownloadCore.hintOf(item)",
+             "有缓存也用条目兜底 hint（丢可信拍摄时间）→ 应被『有缓存条目时 …可信拍摄时间』抓住"),
+        ],
+        "auto": False,
+    },
 }
 
 

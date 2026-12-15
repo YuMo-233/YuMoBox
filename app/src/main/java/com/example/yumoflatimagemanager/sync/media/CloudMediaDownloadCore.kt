@@ -3,6 +3,8 @@ package com.example.yumoflatimagemanager.sync.media
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import com.example.yumoflatimagemanager.data.CachedCloudImage
+import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.graph.DriveItemDto
 import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.GraphResult
@@ -72,6 +74,30 @@ object CloudMediaDownloadCore {
             isVideo = dto.file?.mimeType?.startsWith("video/") == true
         )
     }
+
+    /**
+     * 由缓存清单条目构造 hint（与 [hintOf] 同口径，只是数据来源换成 `media_sync_state.json`）。
+     * 按需下载不再列云端目录，时间线索从缓存清单取（见 [CloudDownloadPlan]）。
+     */
+    fun hintOf(cached: CachedCloudImage): TimeMetadataUpdater.CloudTimeHint =
+        TimeMetadataUpdater.CloudTimeHint(
+            takenMillis = cached.captureMillis,
+            takenTrusted = cached.captureTrusted,
+            modifiedMillis = cached.lastModifiedMillis,
+            isVideo = cached.isVideo
+        )
+
+    /**
+     * 由云图占位条目构造 hint：缓存清单里查不到同 id 条目时用它（`takenTrusted` 只能保守取 false——
+     * 占位时间绝不可写进 EXIF，见 [TimeMetadataUpdater.finalizeDownloadedTime]）。
+     */
+    fun hintOf(item: ImageItem): TimeMetadataUpdater.CloudTimeHint =
+        TimeMetadataUpdater.CloudTimeHint(
+            takenMillis = item.captureTime,
+            takenTrusted = false,
+            modifiedMillis = item.modifyTime,
+            isVideo = item.isVideo
+        )
 
     /**
      * 把 [remoteId] 的内容下到 [dir]，按 [policy] 命名，成功后写回时间。
