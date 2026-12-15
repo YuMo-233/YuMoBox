@@ -179,8 +179,16 @@ class MediaCloudDownloader(
      * 确保列表中所有云图都落到本地（分享/复制等的"先下载再走原流程"）。
      * @return 原始顺序的列表，云图项替换为下载后的本地 file:// 项；下载失败的云图项被**剔除**。
      */
-    suspend fun ensureLocal(orderedItems: List<ImageItem>): List<ImageItem> = withContext(Dispatchers.IO) {
-        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: return@withContext orderedItems.filterNot { it.isCloudOnly }
+    suspend fun ensureLocal(
+        orderedItems: List<ImageItem>,
+        /** 无登录态时的回调（调用方据此提示「请先登录云账号」，而不是误报「云图下载失败」）。 */
+        onNotLoggedIn: (() -> Unit)? = null
+    ): List<ImageItem> = withContext(Dispatchers.IO) {
+        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
+            Log.w(TAG, "未登录：云图无法下载（${orderedItems.count { it.isCloudOnly }} 张）")
+            onNotLoggedIn?.invoke()
+            return@withContext orderedItems.filterNot { it.isCloudOnly }
+        }
         // 同 downloadSelected：目标由 remoteId + 缓存清单解析，不列云端目录（旧实现列失败/找不到
         // 直接静默丢弃这项 → 分享/复制少图，且页面上没有任何提示）。
         val cachedById = CloudDownloadPlan.index(ConfigManager.readMediaSyncState().albums)

@@ -29,8 +29,17 @@ object CloudMediaMover {
 
     private const val TAG = "CloudMediaMover"
 
-    /** 云端侧移动/删除的结果。 */
-    data class Outcome(val moved: Int, val deleted: Int, val failed: Int) {
+    /**
+     * 云端侧移动/删除的结果。
+     * @param unresolved 拿不到云端句柄（remoteId / 落点表都命中不了）、因此**没有动云端**的项数：
+     *        源云端保持原样，提示里要如实说明，绝不能算成已删。
+     */
+    data class Outcome(
+        val moved: Int,
+        val deleted: Int,
+        val failed: Int,
+        val unresolved: Int = 0
+    ) {
         val touched: Int get() = moved + deleted
     }
 
@@ -51,21 +60,24 @@ object CloudMediaMover {
         targetCloudLinked: Boolean
     ): Outcome = withContext(Dispatchers.IO) {
         val token = MsalAuthManager.acquireTokenSilentSuspend()
-            ?: return@withContext Outcome(0, 0, snapshot.size)
+            ?: return@withContext Outcome(0, 0, snapshot.size, 0)
         val state = ConfigManager.readMediaSyncState()
         val keyToRemote = state.downloadedLocations.entries.associate { (rid, loc) ->
             CloudTagLinker.pathKeyOf(context, loc) to rid
         }
-        // 只按**源相册**的云端清单按名回查，避免同名文件跨相册误配。
-        val remoteByName = state.albums.values
-            .filter { it.name in sourceAlbumNames }
-            .flatMap { it.images }
-            .mapNotNull { im -> im.name?.let { it to im.remoteId } }
-            .toMap()
-        val resolved = resolveCloudItems(snapshot, { CloudTagLinker.pathKeyOf(context, it) }, keyToRemote, remoteByName)
+        // 云端定位**只认两级**：图自带 remoteId、落点表按磁盘路径精确命中。
+        // 曾经的第三级「按源相册云端清单里的文件名回查」已删除：remoteId 缺失时它会命中同名文件
+        // 而删/移错图（remoteByName 还是 toMap()，同名多个只留一个），违反「remoteId 缺失绝不猜着删」。
+        // 私密相册不需要特殊映射：ImageItem.albumId / CachedCloudAlbum.name 本来就是**不带点**的相册名，
+        // `.名` 只用于本地落点目录；这里全程不拼目录，故绝不会碰 `album/.名`。
+        val resolved = resolveCloudItems(snapshot, { CloudTagLinker.pathKeyOf(context, it) }, keyToRemote)
+        val unresolved = snapshot.size - resolved.size
+        if (unresolved > 0) {
+            Log.w(TAG, "移动：$unresolved 张未定位到云端对应项，不动云端（共 ${snapshot.size} 张）")
+        }
         if (resolved.isEmpty()) {
             Log.i(TAG, "移动：选中项在云端不存在，无需处理云端（${snapshot.size} 张）")
-            return@withContext Outcome(0, 0, 0)
+            return@withContext Outcome(0, 0, 0, unresolved)
         }
 
         var moved = 0
@@ -77,7 +89,7 @@ object CloudMediaMover {
             val targetFolderId = GraphClientManager.ensureAlbumFolderId(token, targetAlbumName)
             if (targetFolderId == null) {
                 Log.w(TAG, "无法解析/创建目标云端目录 $targetAlbumName，云端移动全失败")
-                return@withContext Outcome(0, 0, resolved.size)
+                return@withContext Outcome(0, 0, resolved.size, unresolved)
             }
             val taken = state.albums.values.firstOrNull { it.name == targetAlbumName }
                 ?.images?.mapNotNull { it.name }?.toMutableSet() ?: mutableSetOf()
@@ -124,8 +136,12 @@ object CloudMediaMover {
             runCatching { MediaCloudInventory.refresh(context) }
             runCatching { MediaCloudRepository(context, mediaContentManager).refresh() }
         }
-        Log.i(TAG, "云端侧完成：移动 $moved，删除 $deleted，失败 $failed（目标 $targetAlbumName，linked=$targetCloudLinked）")
-        Outcome(moved, deleted, failed)
+        Log.i(
+            TAG,
+            "云端侧完成：移动 $moved，删除 $deleted，失败 $failed，未定位 $unresolved" +
+                "（目标 $targetAlbumName，linked=$targetCloudLinked）"
+        )
+        Outcome(moved, deleted, failed, unresolved)
     }
 
     // ── 纯函数（单测/变异测试） ─────────────────────────────────────────
@@ -172,17 +188,19 @@ object CloudMediaMover {
 
     /**
      * 把 [images] 里能定位到云端 remoteId 的挑出来，附 remoteId。
-     * 顺序：图自带 remoteId → 落点表（按磁盘路径键）→ 云端清单按文件名回查。都对不上则跳过。
+     * 顺序：图自带非空 remoteId → 落点表（按磁盘路径键精确命中）。都对不上则跳过。
+     *
+     * **没有第三级「按文件名回查云端清单」**：那是猜——remoteId 缺失时同名文件会被认成同一张，
+     * 移动的删源分支据此会删掉别的图（且 remoteByName 用 toMap() 建表，同名只留一个）。
+     * 宁可少删（源云端多留一份，用户看得见、能再操作），也不能删错。
      */
     internal fun resolveCloudItems(
         images: List<ImageItem>,
         keyOf: (String) -> String,
-        keyToRemote: Map<String, String>,
-        remoteByName: Map<String, String>
+        keyToRemote: Map<String, String>
     ): List<Pair<ImageItem, String>> = images.mapNotNull { img ->
-        val rid = img.remoteId
+        val rid = img.remoteId?.takeIf { it.isNotBlank() }
             ?: keyToRemote[keyOf(img.uri.toString())]
-            ?: img.name?.let { remoteByName[it] }
         rid?.let { img to it }
     }
 
