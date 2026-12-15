@@ -76,6 +76,8 @@ fun TagItem(
 ) {
     
     val tag = tagWithChildren.tag
+    // CompositionLocal 必须在 composable 作用域读取；clickable 等普通 lambda 里只能用这个值
+    val virtualAlbumScope = LocalVirtualAlbumTagFilterScope.current
     val isExpanded = if (useReferencedTagExpansion) {
         viewModel.tagViewModel.expandedReferencedTagIds.contains(tag.id)
     } else {
@@ -107,7 +109,7 @@ fun TagItem(
                     val isDoubleClick = currentTime - lastClickTime < 300 // 300ms内为双击
                     lastClickTime = currentTime
                     
-                    val scope = LocalVirtualAlbumTagFilterScope.current
+                    val scope = virtualAlbumScope
                     val isExcluded = scope?.excludedTagIds?.contains(tag.id)
                         ?: viewModel.tagViewModel.excludedTagIds.contains(tag.id)
                     val isActive = scope?.activeTagIds?.contains(tag.id)
@@ -284,7 +286,7 @@ fun TagItem(
                     }
                 
                 // 激活状态图标
-                val scope = LocalVirtualAlbumTagFilterScope.current
+                val scope = virtualAlbumScope
                 val isActive = scope?.activeTagIds?.contains(tag.id)
                     ?: viewModel.tagViewModel.activeTagFilterIds.contains(tag.id)
                 val isExcluded = scope?.excludedTagIds?.contains(tag.id)

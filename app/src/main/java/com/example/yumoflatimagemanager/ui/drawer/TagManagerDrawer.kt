@@ -1,8 +1,6 @@
 package com.example.yumoflatimagemanager.ui.drawer
 
-import androidx.compose.runtime.CompositionLocalProvider
 import com.example.yumoflatimagemanager.ui.drawer.components.LocalVirtualAlbumTagFilterScope
-import com.example.yumoflatimagemanager.ui.drawer.components.VirtualAlbumTagFilterScope
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -321,10 +319,12 @@ private fun TagManagerContent(
                 )
             }
         ) {
+            // CompositionLocal 必须在 composable 作用域读取；onResetClick 回调里只能用这个值
+            val virtualAlbumScope = LocalVirtualAlbumTagFilterScope.current
             // 标题栏
             TagManagerHeader(
                 onResetClick = {
-                    val scope = LocalVirtualAlbumTagFilterScope.current
+                    val scope = virtualAlbumScope
                     if (scope != null) {
                         // 虚拟相册抽屉里：只清临时集合，不碰外部 activeTagFilterIds，也不折叠全局标签树
                         scope.onClearAll()

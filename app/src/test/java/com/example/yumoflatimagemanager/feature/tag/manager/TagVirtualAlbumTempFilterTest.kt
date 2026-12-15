@@ -224,7 +224,7 @@ class TagVirtualAlbumTempFilterTest {
     @Test
     fun `临时集合变化后再次取图反映最新选择`() = runBlocking {
         var virtualActive: Set<Long> = setOf(extraTagId)
-        val provider = buildProvider { virtualActive }
+        val provider = buildProvider(virtualActive = { virtualActive })
 
         // 临时启用 8 → 1、2
         assertThat(provider.getTagAlbumImages(albumTagId).map { it.id }).containsExactly("2", "1")
