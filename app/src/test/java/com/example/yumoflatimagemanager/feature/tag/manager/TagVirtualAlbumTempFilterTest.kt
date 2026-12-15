@@ -251,7 +251,7 @@ class TagVirtualAlbumTempFilterTest {
 
         state.beginVirtualAlbumTagSelection()
 
-        assertThat(state.virtualAlbumActiveTagFilterIds).containsExactly(albumTagId)
+        assertThat(state.virtualAlbumActiveTagIds).containsExactly(albumTagId)
         assertThat(state.virtualAlbumExcludedTagIds).isEmpty()
         assertThat(state.activeTagFilterIds).containsExactly(albumTagId) // 外部原样
     }
@@ -264,7 +264,7 @@ class TagVirtualAlbumTempFilterTest {
 
         state.toggleVirtualAlbumTagFilter(extraTagId)
 
-        assertThat(state.virtualAlbumActiveTagFilterIds).containsExactly(albumTagId, extraTagId)
+        assertThat(state.virtualAlbumActiveTagIds).containsExactly(albumTagId, extraTagId)
         assertThat(state.activeTagFilterIds).containsExactly(albumTagId) // 外部仍是 7，没被带进 8
     }
 
@@ -277,7 +277,7 @@ class TagVirtualAlbumTempFilterTest {
 
         state.clearVirtualAlbumTagSelection()
 
-        assertThat(state.virtualAlbumActiveTagFilterIds).isEmpty()
+        assertThat(state.virtualAlbumActiveTagIds).isEmpty()
         assertThat(state.virtualAlbumExcludedTagIds).isEmpty()
         assertThat(state.activeTagFilterIds).containsExactly(albumTagId) // 外部选择完好保留
     }
@@ -291,7 +291,7 @@ class TagVirtualAlbumTempFilterTest {
 
         state.clearVirtualAlbumTagFilters()
 
-        assertThat(state.virtualAlbumActiveTagFilterIds).isEmpty()
+        assertThat(state.virtualAlbumActiveTagIds).isEmpty()
         assertThat(state.activeTagFilterIds).containsExactly(albumTagId)
     }
 
@@ -304,7 +304,7 @@ class TagVirtualAlbumTempFilterTest {
         state.toggleVirtualAlbumTagExclusion(albumTagId)
 
         assertThat(state.virtualAlbumExcludedTagIds).containsExactly(albumTagId)
-        assertThat(state.virtualAlbumActiveTagFilterIds).isEmpty() // 排除即取消激活
+        assertThat(state.virtualAlbumActiveTagIds).isEmpty() // 排除即取消激活
         assertThat(state.activeTagFilterIds).containsExactly(albumTagId) // 外部不受影响
     }
 }
