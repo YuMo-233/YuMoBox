@@ -335,8 +335,7 @@ fun AlbumDetailScreen(
                                     )
                                 )
                             },
-                            tagFlashGreen = viewModel.tagFlashGreen,
-                            tagFlashRed = viewModel.tagFlashRed,
+                            tagFlashBatches = viewModel.tagFlashBatches,
                             sortType = viewModel.selectedAlbum?.sortConfig?.type
                         )
 

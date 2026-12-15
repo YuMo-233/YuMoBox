@@ -84,8 +84,9 @@ fun AlbumDetailGrid(
     onShowResetConfirmation: () -> Unit = {}, // 显示重置确认对话框回调
     movedImageNames: Set<String> = emptySet(), // 已移动图片的文件名集合
     movingInPlaceImageIds: Set<String> = emptySet(), // 原地移动中的图片 id（显示旋转圈）
-    tagFlashGreen: Set<String> = emptySet(), // 绿闪（新增）
-    tagFlashRed: Set<String> = emptySet(), // 红闪（已存在重复）
+    // item334：辉光状态改成带批次号的批次列表（每批一个批次号）。
+    // 每格的「颜色」由所属批次决定，「是否重播」由批次号决定 —— 同一张图同色连打两次也能重播。
+    tagFlashBatches: List<com.example.yumoflatimagemanager.feature.tag.model.TagFlashBatch> = emptyList(),
     cloudBadgeProvider: (ImageItem) -> com.example.yumoflatimagemanager.ui.components.MediaCloudBadge? = { null },
     // 当前相册排序类型：打开大图查看器时传下去，供信息面板"时间"行跟随排序口径显示
     sortType: com.example.yumoflatimagemanager.data.SortType? = null
@@ -276,6 +277,7 @@ fun AlbumDetailGrid(
                 val isSelected by remember(image.id, selectionManager) {
                     derivedStateOf { selectionManager.isImageSelected(image) }
                 }
+                val flashBatch = flashBatchFor(tagFlashBatches, image.uri.toString())
                 SimplifiedImageCard(
                     image = image,
                     onImageClick = {
@@ -314,10 +316,11 @@ fun AlbumDetailGrid(
                     showMovingSpinner = movingInPlaceImageIds.contains(image.id),
                     cloudBadge = cloudBadgeProvider(image),
                     flashColor = when {
-                        tagFlashGreen.contains(image.uri.toString()) -> StatusColors.Success
-                        tagFlashRed.contains(image.uri.toString()) -> StatusColors.Danger
+                        flashBatch?.green?.contains(image.uri.toString()) == true -> StatusColors.Success
+                        flashBatch?.red?.contains(image.uri.toString()) == true -> StatusColors.Danger
                         else -> null
                     },
+                    flashBatchId = flashBatch?.id,
                     modifier = Modifier
                         .animateItem()
                 )
@@ -356,6 +359,7 @@ fun AlbumDetailGrid(
             val isSelected by remember(image.id, selectionManager) {
                 derivedStateOf { selectionManager.isImageSelected(image) }
             }
+            val flashBatch = flashBatchFor(tagFlashBatches, image.uri.toString())
             SimplifiedImageCard(
                 image = image,
                 onImageClick = {
@@ -400,10 +404,11 @@ fun AlbumDetailGrid(
                 showMovingSpinner = movingInPlaceImageIds.contains(image.id),
                 cloudBadge = cloudBadgeProvider(image),
                 flashColor = when {
-                    tagFlashGreen.contains(image.uri.toString()) -> StatusColors.Success
-                    tagFlashRed.contains(image.uri.toString()) -> StatusColors.Danger
+                    flashBatch?.green?.contains(image.uri.toString()) == true -> StatusColors.Success
+                    flashBatch?.red?.contains(image.uri.toString()) == true -> StatusColors.Danger
                     else -> null
                 },
+                flashBatchId = flashBatch?.id,
                 modifier = Modifier
                     .animateItem()
             )
@@ -413,6 +418,16 @@ fun AlbumDetailGrid(
         }
     }
 }
+
+/**
+ * 取这张图当前所属的辉光批次（取最新那批；不属于任何活着的批次返回 null，即不闪）。
+ * item334：返回的批次号是卡片「要不要重播」的钥匙，颜色只是显示用。
+ */
+private fun flashBatchFor(
+    batches: List<com.example.yumoflatimagemanager.feature.tag.model.TagFlashBatch>,
+    uri: String
+): com.example.yumoflatimagemanager.feature.tag.model.TagFlashBatch? =
+    batches.lastOrNull { it.green.contains(uri) || it.red.contains(uri) }
 
 /**
  * 在指定位置查找对应的网格项

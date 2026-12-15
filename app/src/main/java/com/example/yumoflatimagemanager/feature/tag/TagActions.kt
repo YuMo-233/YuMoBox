@@ -49,6 +49,9 @@ interface TagActions {
     ): List<TagWithChildren>
 
     // ── 打标签后的边框闪烁（绿=新增，红=已存在）────────────────────
-    fun setTagFlash(green: Set<String>, red: Set<String>)
-    fun clearTagFlash()
+    // item334：辉光改成「带批次号」下发 + 按批次号清理。
+    //   · setTagFlash 返回本批批次号（空批返回 null），交给清理定时器；
+    //   · clearTagFlash(batchId) 只清自己那批 —— 先到的定时器不会抹掉后一批。
+    fun setTagFlash(green: Set<String>, red: Set<String>): Long?
+    fun clearTagFlash(batchId: Long)
 }
