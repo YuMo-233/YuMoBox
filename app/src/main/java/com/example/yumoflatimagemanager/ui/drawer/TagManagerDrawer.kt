@@ -83,8 +83,15 @@ import com.example.yumoflatimagemanager.utils.PinyinUtils
 
 /**
  * 在标签树中递归查找标签名称
+ *
+ * [lookupTagName] 用于引用标签：引用节点只存 childTagId，名称按已有入口
+ * TagRepository.getTagById 查询，查不到时由调用方回退到默认文案。
  */
-private fun findTagNameRecursive(tags: List<TagWithChildren>, tagId: Long): String? {
+internal suspend fun findTagNameRecursive(
+    tags: List<TagWithChildren>,
+    tagId: Long,
+    lookupTagName: suspend (Long) -> String?
+): String? {
     for (tagWithChildren in tags) {
         if (tagWithChildren.tag.id == tagId) return tagWithChildren.tag.name
         for (child in tagWithChildren.children) {
@@ -92,10 +99,8 @@ private fun findTagNameRecursive(tags: List<TagWithChildren>, tagId: Long): Stri
         }
         for (ref in tagWithChildren.referencedTags) {
             if (ref.childTagId == tagId) {
-                // 从标签引用中无法直接获取名称，延迟到下一级递归
-                // 但递归查 childTagId 等于 tagId 的引用标签需要查询 tagRepo
-                // 对于引用标签，我们跳过深层递归以避免复杂度，使用默认回退
-                return null
+                // 引用标签不在标签树节点中，复用已有查询按 id 取名称
+                return lookupTagName(tagId)
             }
         }
     }
@@ -354,12 +359,20 @@ private fun TagManagerContent(
                 modifier = Modifier.weight(1f),
                 searchActive = searchQuery.isNotBlank(),
                 onOpenSubTagAlbum = if (showSubTagAlbumButton) { { tagId ->
-                    val tagName = findTagNameRecursive(tags, tagId)
-                    drawerController.openSubTagAlbum(tagId, tagName ?: "标签相册")
+                    coroutineScope.launch {
+                        val tagName = findTagNameRecursive(tags, tagId) {
+                            viewModel.tagRepo.getTagById(it)?.name
+                        }
+                        drawerController.openSubTagAlbum(tagId, tagName ?: "标签相册")
+                    }
                 } } else null,
                 onOpenTagAlbum = if (showSubTagAlbumButton) { { tagId ->
-                    val tagName = findTagNameRecursive(tags, tagId)
-                    drawerController.openVirtualAlbum(tagId, tagName ?: "标签相册")
+                    coroutineScope.launch {
+                        val tagName = findTagNameRecursive(tags, tagId) {
+                            viewModel.tagRepo.getTagById(it)?.name
+                        }
+                        drawerController.openVirtualAlbum(tagId, tagName ?: "标签相册")
+                    }
                 } } else null
             )
             
