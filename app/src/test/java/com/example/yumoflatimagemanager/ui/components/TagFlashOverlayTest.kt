@@ -78,6 +78,19 @@ class TagFlashOverlayTest {
         assertEquals(1f, TagFlashOverlay.borderAlpha(elapsed), 1e-6f)
     }
 
+    /**
+     * 缓动必须是先快后慢（FastOutSlowIn），不能退化成线性：
+     * 半程（250ms）时圆的半径已经走过一半以上——线性只有 0.5，匀速扩散看不出「收束」的劲。
+     */
+    @Test
+    fun sweepEasesInFastThenSettles() {
+        val half = TagFlashOverlay.sweepFraction(TagFlashTiming.SWEEP_MILLIS / 2L)
+        assertEquals(0.777f, half, 5e-3f)
+        assertTrue("半程进度只有 $half，不像先快后慢", half > 0.6f)
+        // 收束段结束之后就钉在 1，不会继续涨。
+        assertEquals(1f, TagFlashOverlay.sweepFraction(TagFlashTiming.SWEEP_MILLIS * 2), 1e-6f)
+    }
+
     /** 半径随时间单调不减（缓动只改变快慢，不许出现回缩的抖动）。 */
     @Test
     fun radiusNeverShrinks() {
