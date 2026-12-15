@@ -45,8 +45,8 @@ class CloudDownloadPlanTest {
         isVideo: Boolean = false
     ) = CachedCloudImage(
         remoteId = remoteId, name = name, captureMillis = captureMillis,
-        captureTrusted = captureTrusted, lastModifiedMillis = lastModifiedMillis, isVideo = isVideo
-    )
+        captureTrusted = captureTrusted, lastModifiedMillis = lastModifiedMillis
+    ).apply { this.isVideo = isVideo }
 
     // ── 无缓存条目：只靠条目自带的 remoteId / name / 时间即可解析（旧实现这里要先列目录） ──
 
