@@ -212,3 +212,4 @@ fun CloudStatusBadge(
         }
     }
 }
+// 反证用探针：仅缩进行，语义无改动，用于让 badge target 进入作用域。
