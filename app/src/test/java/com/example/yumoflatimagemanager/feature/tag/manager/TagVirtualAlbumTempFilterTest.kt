@@ -32,7 +32,7 @@ import java.lang.reflect.Proxy
  *
  * 覆盖两件事：
  * 1. 虚拟相册内启用标签**真的过滤**（走 provider 的交集取图，不是只测集合数据结构）；
- * 2. 临时集合与外部集合**互不影响**（打开复制一份、中途改动不回流、退出清空只清临时）。
+ * 2. 临时集合与外部集合**互不影响**（进入即清空、主页筛选不串入、中途改动不回流、退出清空只清临时）。
  */
 @RunWith(RobolectricTestRunner::class)
 class TagVirtualAlbumTempFilterTest {
@@ -245,13 +245,14 @@ class TagVirtualAlbumTempFilterTest {
     private fun newState(): TagState = TagState()
 
     @Test
-    fun `打开虚拟相册时临时集合复制一份外部当前选择`() {
+    fun `打开虚拟相册时临时集合清空且外部选择不串入`() {
         val state = newState()
         state.addActiveTagFilterId(albumTagId)
 
         state.beginVirtualAlbumTagSelection()
 
-        assertThat(state.virtualAlbumActiveTagIds).containsExactly(albumTagId)
+        // 主页筛选绝不复制进虚拟页：临时集合为空，虚拟页只按自身 tagId 取图
+        assertThat(state.virtualAlbumActiveTagIds).isEmpty()
         assertThat(state.virtualAlbumExcludedTagIds).isEmpty()
         assertThat(state.activeTagFilterIds).containsExactly(albumTagId) // 外部原样
     }
@@ -264,7 +265,7 @@ class TagVirtualAlbumTempFilterTest {
 
         state.toggleVirtualAlbumTagFilter(extraTagId)
 
-        assertThat(state.virtualAlbumActiveTagIds).containsExactly(albumTagId, extraTagId)
+        assertThat(state.virtualAlbumActiveTagIds).containsExactly(extraTagId) // 只含本次勾选的 8
         assertThat(state.activeTagFilterIds).containsExactly(albumTagId) // 外部仍是 7，没被带进 8
     }
 
@@ -306,5 +307,58 @@ class TagVirtualAlbumTempFilterTest {
         assertThat(state.virtualAlbumExcludedTagIds).containsExactly(albumTagId)
         assertThat(state.virtualAlbumActiveTagIds).isEmpty() // 排除即取消激活
         assertThat(state.activeTagFilterIds).containsExactly(albumTagId) // 外部不受影响
+    }
+
+    // ==================== ③ 外部主页筛选/排除不串入虚拟页取图（Item 336 报告主因） ====================
+
+    @Test
+    fun `主页激活筛选不进入虚拟相册虚拟页仍按自身 tagId 取全量`() = runBlocking<Unit> {
+        val state = newState()
+        state.addActiveTagFilterId(extraTagId) // 主页只筛标签 8
+        state.beginVirtualAlbumTagSelection()   // 进入标签 7 的虚拟相册
+
+        val provider = buildProvider(
+            virtualActive = { state.virtualAlbumActiveTagIds },
+            virtualExcluded = { state.virtualAlbumExcludedTagIds }
+        )
+
+        // 外部筛选未参与：标签 7 的虚拟页仍是全量 3、2、1
+        assertThat(provider.getTagAlbumImages(albumTagId).map { it.id })
+            .containsExactly("3", "2", "1")
+        assertThat(state.activeTagFilterIds).containsExactly(extraTagId) // 外部原样
+    }
+
+    @Test
+    fun `主页排除也不进入虚拟相册被排除标签的图照常显示`() = runBlocking<Unit> {
+        val state = newState()
+        state.addExcludedTagId(extraTagId) // 主页排除标签 8
+        state.beginVirtualAlbumTagSelection()
+
+        val provider = buildProvider(
+            virtualActive = { state.virtualAlbumActiveTagIds },
+            virtualExcluded = { state.virtualAlbumExcludedTagIds }
+        )
+
+        assertThat(provider.getTagAlbumImages(albumTagId).map { it.id })
+            .containsExactly("3", "2", "1")
+        assertThat(state.excludedTagIds).containsExactly(extraTagId) // 外部原样
+    }
+
+    @Test
+    fun `虚拟页内再勾选标签仍按自身状态交集过滤`() = runBlocking<Unit> {
+        val state = newState()
+        state.addActiveTagFilterId(extraTagId)
+        state.beginVirtualAlbumTagSelection()
+
+        val provider = buildProvider(
+            virtualActive = { state.virtualAlbumActiveTagIds },
+            virtualExcluded = { state.virtualAlbumExcludedTagIds }
+        )
+
+        // 虚拟页内勾选标签 8 → 只有 8 覆盖的图（1、2）参与显示
+        state.toggleVirtualAlbumTagFilter(extraTagId)
+        assertThat(provider.getTagAlbumImages(albumTagId).map { it.id })
+            .containsExactly("2", "1")
+        assertThat(state.activeTagFilterIds).containsExactly(extraTagId) // 外部仍是主页那套，没被改写
     }
 }
