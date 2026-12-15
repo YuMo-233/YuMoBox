@@ -152,7 +152,7 @@ class TagFlashClearGuardTest {
 
         advanceTimeBy(1L)                          // t=10700：第 1 批到期，不得牵连第 2 批
         runCurrent()
-        assertEquals("第 1 批该清就清", null, flashState.markFor("uri-a"))
+        assertNull("第 1 批该清就清", flashState.markFor("uri-a"))
         assertNotNull("第 2 批必须还在", flashState.markFor("uri-b"))
         assertEquals(2L, flashState.markFor("uri-b")!!.id)
 

@@ -726,7 +726,8 @@ class MainViewModel private constructor(
                 mediaContentManagerProvider = { ref.vm.mediaContentManager },
                 onApplyTagFlash = { green, red -> ref.vm.applyTagFlashState(green, red) },
                 // item334：定时器到期按批次号清自己那批（别的批次原样保留），互不牵连
-                onApplyTagFlashClear = { batchId -> ref.vm.clearTagFlashBatch(batchId) },                onInvalidateFilterCache = { ref.vm.filterEngine.clearFilterCache() },
+                onApplyTagFlashClear = { batchId -> ref.vm.clearTagFlashBatch(batchId) },
+                onInvalidateFilterCache = { ref.vm.filterEngine.clearFilterCache() },
                 onRemoveTagCover = { tagId -> ref.vm.removeTagCoverPersistence(tagId) },
                 onTagGroupSwitch = { tagId, hasRefs -> ref.vm.handleTagGroupSwitch(tagId, hasRefs) },
                 // 打标签 / 移除标签确认后退出多选（幂等：内部自判是否在多选）

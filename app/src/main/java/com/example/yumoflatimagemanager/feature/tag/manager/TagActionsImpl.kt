@@ -81,7 +81,7 @@ class TagActionsImpl(
             // item334：辉光按「批次号」下发。setTagFlash 返回本批批次号（空批返回 null）；
             // 定时器带着这个号到期，只清自己那批，重叠的下一批不受影响。
             val batchId = withContext(Dispatchers.Main) {
-                setTagFlash(result.greenUris, result.redUris)
+                val newBatchId = setTagFlash(result.greenUris, result.redUris)
                 val addedCount = result.greenUris.size
                 val skippedCount = result.redUris.size
                 val names = result.tagNames.joinToString("、")
@@ -95,6 +95,7 @@ class TagActionsImpl(
                     else -> "选中的图片都已有标签 ${names}"
                 }
                 AppMessageBus.show(message)
+                newBatchId
             }
             tagVm.clearTagSelection()
             tagVm.hideTagSelectionDialog()
