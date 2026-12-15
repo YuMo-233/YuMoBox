@@ -82,8 +82,8 @@ class HdCanvasTransitionTest {
         // 云图典型场景：方形缩略图 → 3:2 原图，画布高度 1080 → 810。
         val plan = HdCanvasTransition.plan(1024, 1024, 1f, 540f, 1200f, 3072, 2048, viewW, viewH, 1f, 10f)!!
         assertTrue(plan.canvasChanged)
-        assertEquals(810f, plan.newRect.height, 0.01f)
-        assertEquals(795f, plan.newRect.top, 0.01f)
+        assertEquals(720f, plan.newRect.height, 0.01f)
+        assertEquals(840f, plan.newRect.top, 0.01f)
     }
 
     @Test
@@ -112,9 +112,10 @@ class HdCanvasTransitionTest {
 
     @Test
     fun `比例变化且已放大时锚点仍不动`() {
-        // 方形预览放大 2 倍看左上区域 → 换成 3:2 高清，画布变矮变准，锚点不变。
+        // 方形预览放大 2 倍看偏左区域 → 换成 3:2 高清，画布变矮，锚点屏幕坐标不变。
+        // 横向偏一侧、纵向取图心：3:2 的画布放大 2 倍后仍矮于视口，纵向只能居中（没有可平移的余地）
         val anchorX = 300f
-        val anchorY = 900f
+        val anchorY = 1200f
         val oldRect = HdCanvasTransition.fitRect(1024, 1024, viewW, viewH)!!
         val plan = HdCanvasTransition.plan(1024, 1024, 2f, anchorX, anchorY, 3072, 2048, viewW, viewH, 1f, 10f)!!
         assertEquals(2f, plan.target.scale, 0.0001f)
