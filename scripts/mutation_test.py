@@ -1963,6 +1963,50 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "move_cloud_side": {
+        "source": f"{PKG}/feature/mediaops/manager/MoveRouting.kt",
+        "test_class": "*CloudMediaMoverTest*",
+        "description": "移动的逐张收尾：只对本地搬成功的项动云端；云端定位只认 remoteId/落点，不按名字猜",
+        "mutations": [
+            # 回到旧行为：整批交给云端 → 本地没搬成功的那张云端也被删（丢图红线）。
+            ("    localImages.filter { it.id in finalNames }",
+             "    localImages",
+             "收尾不收窄到本地成功子集 → 应被『本地部分成功 只对成功子集收尾云端』抓住"),
+            # 反方向：把成功的也排除 → 真移动失效，云端源永远删不掉。
+            ("    localImages.filter { it.id in finalNames }",
+             "    localImages.filter { it.id !in finalNames }",
+             "收尾取反成失败子集 → 应被『本地全部成功 收尾集合等于整批』抓住"),
+            # 空白 remoteId 也算命中 → 会拿空白句柄去删/移云端。
+            ("        if (img.remoteId.isNullOrBlank()) unresolved.add(img) else resolvable.add(img)",
+             "        if (img.remoteId == null) unresolved.add(img) else resolvable.add(img)",
+             "空白 remoteId 被当可定位 → 应被『未定位项 单独计数 不混进已删或失败』抓住"),
+            # 未定位项不再单独计数 → 用户看不到「未删源」，等于静默保留。
+            ("        if (img.remoteId.isNullOrBlank()) unresolved.add(img) else resolvable.add(img)",
+             "        resolvable.add(img)",
+             "未定位项不计数（全算可定位）→ 应被『未定位项 单独计数 不混进已删或失败』抓住"),
+        ],
+        "auto": False,
+    },
+    "cloud_media_mover_resolve": {
+        "source": f"{PKG}/sync/media/CloudMediaMover.kt",
+        "test_class": "*CloudMediaMoverTest*",
+        "description": "云端句柄解析：只认 remoteId 与落点表精确命中，remoteId 缺失绝不按文件名猜删",
+        "mutations": [
+            # 恢复「按文件名猜」第三级（旧缺陷）→ 同名文件会被误删。
+            ("        val rid = img.remoteId?.takeIf { it.isNotBlank() }\n            ?: keyToRemote[keyOf(img.uri.toString())]",
+             "        val rid = img.remoteId?.takeIf { it.isNotBlank() }\n            ?: keyToRemote[keyOf(img.uri.toString())]\n            ?: img.name?.let { it }",
+             "恢复按名字兜底匹配 → 应被『本地项 云端有同名项也不按文件名猜 remoteId』抓住"),
+            # remoteId 空串也直接采信 → 空白句柄被拿去删云端。
+            ("        val rid = img.remoteId?.takeIf { it.isNotBlank() }",
+             "        val rid = img.remoteId",
+             "空白 remoteId 也采信 → 应被『空白 remoteId 不算命中 交回落点表』抓住"),
+            # 落点表整级失效 → 已下载的云图再也定位不到，云端源永远留着。
+            ("            ?: keyToRemote[keyOf(img.uri.toString())]",
+             "",
+             "删掉落点表精确命中 → 应被『本地项 经落点表反查 remoteId』抓住"),
+        ],
+        "auto": False,
+    },
 }
 
 
