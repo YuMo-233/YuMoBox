@@ -209,7 +209,7 @@ class TagVirtualAlbumTempFilterTest {
     // ==================== ① 虚拟相册内启用标签真的过滤（走 provider 交集取图） ====================
 
     @Test
-    fun `虚拟相册内启用标签后按交集取图`() = runBlocking {
+    fun `虚拟相册内启用标签后按交集取图`() = runBlocking<Unit> {
         // 相册自身 7 → 全量 3 张
         val base = buildProvider().getTagAlbumImages(albumTagId)
         assertThat(base.map { it.id }).isEqualTo(listOf("3", "2", "1"))
@@ -222,7 +222,7 @@ class TagVirtualAlbumTempFilterTest {
     }
 
     @Test
-    fun `临时集合变化后再次取图反映最新选择`() = runBlocking {
+    fun `临时集合变化后再次取图反映最新选择`() = runBlocking<Unit> {
         var virtualActive: Set<Long> = setOf(extraTagId)
         val provider = buildProvider(virtualActive = { virtualActive })
 
