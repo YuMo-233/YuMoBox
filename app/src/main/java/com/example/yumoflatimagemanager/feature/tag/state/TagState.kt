@@ -20,7 +20,60 @@ class TagState {
     /** 排除模式的标签ID集合 */
     var excludedTagIds by mutableStateOf<Set<Long>>(emptySet())
         private set
-    
+
+    // ==================== 虚拟相册内的临时标签选择（仅内存） ====================
+    // 标签虚拟相册抽屉里的勾选/排除只作用在这两份集合上：
+    //   - 绝不落盘（TagPersistenceManager 不感知它们）；
+    //   - 退出虚拟相册即清空，与外部的 activeTagFilterIds/excludedTagIds 互不影响。
+    // 取图时把「临时集合 ∪ 相册自身 tagId」作为过滤集合，实现「相册内启用标签真过滤」。
+
+    /** 虚拟相册内的临时激活过滤集合 */
+    var virtualAlbumActiveTagIds by mutableStateOf<Set<Long>>(emptySet())
+        private set
+
+    /** 虚拟相册内的临时排除集合 */
+    var virtualAlbumExcludedTagIds by mutableStateOf<Set<Long>>(emptySet())
+        private set
+
+    /** 打开虚拟相册：以外部当前选择为初值复制一份（互不影响，后续改动不回流） */
+    fun beginVirtualAlbumTagSelection() {
+        virtualAlbumActiveTagIds = activeTagFilterIds.toSet()
+        virtualAlbumExcludedTagIds = excludedTagIds.toSet()
+    }
+
+    /** 关闭虚拟相册：清空临时集合，外部 activeTagFilterIds/excludedTagIds 保持不动 */
+    fun clearVirtualAlbumTagSelection() {
+        virtualAlbumActiveTagIds = emptySet()
+        virtualAlbumExcludedTagIds = emptySet()
+    }
+
+    fun toggleVirtualAlbumTagFilter(tagId: Long) {
+        // 命中排除优先：从排除里移除，不进入激活（与全局 toggleTagFilter 语义一致）
+        if (virtualAlbumExcludedTagIds.contains(tagId)) {
+            virtualAlbumExcludedTagIds = virtualAlbumExcludedTagIds - tagId
+            return
+        }
+        virtualAlbumActiveTagIds =
+            if (virtualAlbumActiveTagIds.contains(tagId)) virtualAlbumActiveTagIds - tagId
+            else virtualAlbumActiveTagIds + tagId
+    }
+
+    fun toggleVirtualAlbumTagExclusion(tagId: Long) {
+        virtualAlbumExcludedTagIds =
+            if (virtualAlbumExcludedTagIds.contains(tagId)) virtualAlbumExcludedTagIds - tagId
+            else virtualAlbumExcludedTagIds + tagId
+        // 排除某标签即取消其激活
+        if (virtualAlbumExcludedTagIds.contains(tagId)) {
+            virtualAlbumActiveTagIds = virtualAlbumActiveTagIds - tagId
+        }
+    }
+
+    /** 重置虚拟相册抽屉的过滤：只清临时选择，绝不碰外部集合、也绝不折叠全局树 */
+    fun clearVirtualAlbumTagFilters() {
+        virtualAlbumActiveTagIds = emptySet()
+        virtualAlbumExcludedTagIds = emptySet()
+    }
+
     // ==================== 展开状态 ====================
     
     /** 标签展开状态 */

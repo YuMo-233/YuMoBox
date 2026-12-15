@@ -216,7 +216,9 @@ internal class MainComponents(
         imagesProvider = { vm.images },
         onImagesChanged = { list -> vm.images = list },
         onUpdateGridColumnCount = { album -> mediaActions.updateGridColumnCountForOrientation(album) },
-        pendingOperationImageIdsProvider = { vm._pendingOperationImageIds }
+        pendingOperationImageIdsProvider = { vm._pendingOperationImageIds },
+        virtualAlbumActiveTagIdsProvider = { vm.tagViewModel.virtualAlbumActiveTagFilterIds },
+        virtualAlbumExcludedTagIdsProvider = { vm.tagViewModel.virtualAlbumExcludedTagIds }
     )
 
     // 相册隐私切换（ADR 0022 ⑤5）

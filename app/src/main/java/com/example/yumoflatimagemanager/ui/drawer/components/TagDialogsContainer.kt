@@ -69,7 +69,9 @@ fun TagDialogsContainer(
             message = "要重置你的标签树展开和选择吗？",
             confirmLabel = "重置",
             onConfirm = {
-                viewModel.tagViewModel.clearAllTagFilters()
+                // 虚拟相册抽屉里只清临时集合，外部走全局清除
+                LocalVirtualAlbumTagFilterScope.current?.onClearAll?.invoke()
+                    ?: viewModel.tagViewModel.clearAllTagFilters()
                 onResetDismiss()
                 onClose()
             },
@@ -84,7 +86,9 @@ fun TagDialogsContainer(
             message = "要重置你的标签树展开和选择吗？",
             confirmLabel = "重置",
             onConfirm = {
-                viewModel.tagViewModel.clearAllTagFilters()
+                // 虚拟相册抽屉里只清临时集合，外部走全局清除
+                LocalVirtualAlbumTagFilterScope.current?.onClearAll?.invoke()
+                    ?: viewModel.tagViewModel.clearAllTagFilters()
                 onAlbumResetDismiss()
             },
             onDismiss = onAlbumResetDismiss,
@@ -98,7 +102,9 @@ fun TagDialogsContainer(
             message = "要重置你的标签树展开和选择吗？",
             confirmLabel = "重置",
             onConfirm = {
-                viewModel.tagViewModel.clearAllTagFilters()
+                // 虚拟相册抽屉里只清临时集合，外部走全局清除
+                LocalVirtualAlbumTagFilterScope.current?.onClearAll?.invoke()
+                    ?: viewModel.tagViewModel.clearAllTagFilters()
                 viewModel.tagViewModel.hideResetConfirmationDialog()
                 onClose()
             },

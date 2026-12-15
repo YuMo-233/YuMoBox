@@ -119,6 +119,9 @@ class TagViewModelNew(
     
     val activeTagFilterIds: Set<Long> get() = tagState.activeTagFilterIds
     val excludedTagIds: Set<Long> get() = tagState.excludedTagIds
+    // 虚拟相册内的临时标签选择（仅内存，退出即清空，绝不落盘、绝不回写外部集合）
+    val virtualAlbumActiveTagFilterIds: Set<Long> get() = tagState.virtualAlbumActiveTagIds
+    val virtualAlbumExcludedTagIds: Set<Long> get() = tagState.virtualAlbumExcludedTagIds
     val expandedTagIds: Set<Long> get() = tagState.expandedTagIds
     val expandedReferencedTagIds: Set<Long> get() = tagState.expandedReferencedTagIds
     val tagDrawerScrollIndex: Int get() = tagState.tagDrawerScrollIndex
@@ -224,6 +227,14 @@ class TagViewModelNew(
     }
     
     fun clearTagFilters() = filterManager.clearTagFilters()
+
+    // ==================== 虚拟相册内的临时标签选择（不触发外部刷新/落盘） ====================
+    fun beginVirtualAlbumTagSelection() = tagState.beginVirtualAlbumTagSelection()
+    fun clearVirtualAlbumTagSelection() = tagState.clearVirtualAlbumTagSelection()
+    fun clearVirtualAlbumTagFilters() = tagState.clearVirtualAlbumTagFilters()
+    fun toggleVirtualAlbumTagFilter(tagId: Long) = tagState.toggleVirtualAlbumTagFilter(tagId)
+    fun toggleVirtualAlbumTagExclusion(tagId: Long) = tagState.toggleVirtualAlbumTagExclusion(tagId)
+
     fun clearFilterCache() = filterManager.clearFilterCache()
 
     // ==================== 展开状态（代理到 tagState 和 persistenceManager） ====================

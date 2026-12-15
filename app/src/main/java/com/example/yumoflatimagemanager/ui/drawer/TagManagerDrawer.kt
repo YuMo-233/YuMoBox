@@ -1,5 +1,8 @@
 package com.example.yumoflatimagemanager.ui.drawer
 
+import androidx.compose.runtime.CompositionLocalProvider
+import com.example.yumoflatimagemanager.ui.drawer.components.LocalVirtualAlbumTagFilterScope
+import com.example.yumoflatimagemanager.ui.drawer.components.VirtualAlbumTagFilterScope
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -321,14 +324,20 @@ private fun TagManagerContent(
             // 标题栏
             TagManagerHeader(
                 onResetClick = {
-                    // 检查当前是否有标签被选择（激活或排除的标签）
-                    val hasSelectedTags = viewModel.tagViewModel.activeTagFilterIds.isNotEmpty() || viewModel.tagViewModel.excludedTagIds.isNotEmpty()
-                    if (hasSelectedTags) {
-                        // 清除所有标签选择
-                        viewModel.clearTagFilters()
+                    val scope = LocalVirtualAlbumTagFilterScope.current
+                    if (scope != null) {
+                        // 虚拟相册抽屉里：只清临时集合，不碰外部 activeTagFilterIds，也不折叠全局标签树
+                        scope.onClearAll()
                     } else {
-                        // 折叠所有标签树
-                        viewModel.tagViewModel.clearAllTagFilters()
+                        // 检查当前是否有标签被选择（激活或排除的标签）
+                        val hasSelectedTags = viewModel.tagViewModel.activeTagFilterIds.isNotEmpty() || viewModel.tagViewModel.excludedTagIds.isNotEmpty()
+                        if (hasSelectedTags) {
+                            // 清除所有标签选择
+                            viewModel.clearTagFilters()
+                        } else {
+                            // 折叠所有标签树
+                            viewModel.tagViewModel.clearAllTagFilters()
+                        }
                     }
                 }
             )

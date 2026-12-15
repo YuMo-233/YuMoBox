@@ -443,6 +443,13 @@ class MainViewModel private constructor(
             ?: com.example.yumoflatimagemanager.data.defaultSortConfigFor("tag_$tagId")
     ): List<ImageItem> = tagAlbumProvider.getTagAlbumImages(tagId, sortConfig)
 
+    // ==================== 虚拟相册内的临时标签选择（不触发外部刷新/落盘） ====================
+    fun beginVirtualAlbumTagSelection() = tagViewModel.beginVirtualAlbumTagSelection()
+    fun clearVirtualAlbumTagSelection() = tagViewModel.clearVirtualAlbumTagSelection()
+    fun clearVirtualAlbumTagFilters() = tagViewModel.clearVirtualAlbumTagFilters()
+    fun toggleVirtualAlbumTagFilter(tagId: Long) = tagViewModel.toggleVirtualAlbumTagFilter(tagId)
+    fun toggleVirtualAlbumTagExclusion(tagId: Long) = tagViewModel.toggleVirtualAlbumTagExclusion(tagId)
+
     /**
      * 获取选中的相册列表
      */
