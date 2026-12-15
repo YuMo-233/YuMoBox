@@ -1377,6 +1377,42 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "hd_canvas_transition": {
+        "source": f"{PKG}/feature/viewer/HdCanvasTransition.kt",
+        "test_class": "*HdCanvasTransitionTest*",
+        "description": "高清图到位的画布几何：适配取小者、画布同异判定、锚点反解捏合焦点、越界夹取",
+        "mutations": [
+            # 适配比例改成取大者 → 画布尺寸算错，比例变化时会把图裁掉一块
+            ("        val scale = min(",
+             "        val scale = maxOf(",
+             "适配比例取大者 → 应被『适配矩形与 PhotoView 的 FIT_CENTER 同口径』抓住"),
+            # 宽高任一项相同就算同一块画布 → 比例变了也不换画布，退回被裁的老毛病
+            ("        abs(a.width - b.width) <= tolerance && abs(a.height - b.height) <= tolerance",
+             "        abs(a.width - b.width) <= tolerance || abs(a.height - b.height) <= tolerance",
+             "同异判定用或 → 应被『画布相同判定有亚像素容差』抓住"),
+            # 不夹平移 → 图比视口大的方向可以拖出黑边
+            ("            wanted.coerceIn(viewSize - contentSize - origin, -origin)",
+             "            wanted",
+             "平移不夹边界 → 应被『任意锚点与倍率下画面都不越界』抓住"),
+            # 适配态的焦点给 0 → 未放大时锚点被当成左上角，画面偏出去
+            ("            return CanvasTransform(1f, viewWidth / 2f, viewHeight / 2f)",
+             "            return CanvasTransform(1f, 0f, 0f)",
+             "适配态焦点给 0 → 应被『锚点在中心且未放大时目标是适配态』抓住"),
+            # 倍率不夹 → 超过上限的倍率被原样喂给 setScale（越界直接抛异常）
+            ("        return oldScale.coerceIn(lo, hi)",
+             "        return oldScale",
+             "倍率不夹上下限 → 应被『超出缩放上限的倍率被夹回上限』抓住"),
+            # 画布同异反判 → 比例没变也要重排一次（白闪、抖动）
+            ("            canvasChanged = !sameCanvas(oldRect, newRect),",
+             "            canvasChanged = sameCanvas(oldRect, newRect),",
+             "画布同异反判 → 应被『横竖比例不同要换画布』抓住"),
+            # 锚点横纵坐标写反 → 偏一侧的锚点会被摆到别处
+            ("            anchorU = anchor[0],",
+             "            anchorU = anchor[1],",
+             "锚点纵横写反 → 应被『锚点偏一侧且已放大时屏幕坐标不动』抓住"),
+        ],
+        "auto": False,
+    },
     "blur_policy": {
         "source": f"{PKG}/feature/viewer/BlurPolicy.kt",
         "test_class": "*BlurPolicyTest*",
