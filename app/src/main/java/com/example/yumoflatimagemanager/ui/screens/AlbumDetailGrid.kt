@@ -277,6 +277,7 @@ fun AlbumDetailGrid(
                 val isSelected by remember(image.id, selectionManager) {
                     derivedStateOf { selectionManager.isImageSelected(image) }
                 }
+                val flashBatch = flashBatchFor(tagFlashBatches, image.uri.toString())
                 SimplifiedImageCard(
                     image = image,
                     onImageClick = {
@@ -314,7 +315,6 @@ fun AlbumDetailGrid(
                     showMovedBadge = movedImageNames.contains(image.name),
                     showMovingSpinner = movingInPlaceImageIds.contains(image.id),
                     cloudBadge = cloudBadgeProvider(image),
-                    val flashBatch = flashBatchFor(tagFlashBatches, image.uri.toString())
                     flashColor = when {
                         flashBatch?.green?.contains(image.uri.toString()) == true -> StatusColors.Success
                         flashBatch?.red?.contains(image.uri.toString()) == true -> StatusColors.Danger
@@ -359,6 +359,7 @@ fun AlbumDetailGrid(
             val isSelected by remember(image.id, selectionManager) {
                 derivedStateOf { selectionManager.isImageSelected(image) }
             }
+            val flashBatch = flashBatchFor(tagFlashBatches, image.uri.toString())
             SimplifiedImageCard(
                 image = image,
                 onImageClick = {
@@ -402,7 +403,6 @@ fun AlbumDetailGrid(
                 showMovedBadge = movedImageNames.contains(image.name),
                 showMovingSpinner = movingInPlaceImageIds.contains(image.id),
                 cloudBadge = cloudBadgeProvider(image),
-                val flashBatch = flashBatchFor(tagFlashBatches, image.uri.toString())
                 flashColor = when {
                     flashBatch?.green?.contains(image.uri.toString()) == true -> StatusColors.Success
                     flashBatch?.red?.contains(image.uri.toString()) == true -> StatusColors.Danger
