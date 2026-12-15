@@ -95,6 +95,8 @@ class MediaCloudDownloader(
             val locations = java.util.concurrent.ConcurrentHashMap<String, String>()
             // removeCloudImage 非线程安全：循环内只收集，循环后在主线程串行执行。
             val removedIds = java.util.concurrent.ConcurrentLinkedQueue<String>()
+            // 失败明细（P7）：循环内收集 remoteId，循环后汇总一条 Log.w，便于现场取证。
+            val failedIds = java.util.concurrent.ConcurrentLinkedQueue<String>()
 
             fresh.mapConcurrent(SyncConcurrency.MEDIA_DOWNLOAD) { item ->
                 val remoteId = item.remoteId!!
@@ -119,10 +121,16 @@ class MediaCloudDownloader(
                         okCount.incrementAndGet()
                     }
                     is CloudMediaDownloadCore.Result.Skipped -> {
+                        // 本地已有同名文件（跳过重下）：同样记落点 + 移除云占位，与 Ok 对齐。
+                        // 此前漏 removedIds（P5）→ 若将来改回 SKIP_IF_EXISTS，云占位会永久残留。
                         locations[remoteId] = CloudMediaDownloadCore.locationOf(r.sink)
+                        removedIds.add(remoteId)
                         okCount.incrementAndGet()
                     }
-                    is CloudMediaDownloadCore.Result.Failed -> failCount.incrementAndGet()
+                    is CloudMediaDownloadCore.Result.Failed -> {
+                        failedIds.add(remoteId)
+                        failCount.incrementAndGet()
+                    }
                 }
                 val done = processed.incrementAndGet()
                 bumpProgress(targetIds, done, total)
@@ -143,14 +151,19 @@ class MediaCloudDownloader(
 
             val ok = okCount.get()
             val fail = failCount.get()
+            // P7：失败明细汇总（本层此前无任何失败日志，排障要翻 CloudMediaDownloadCore）。
+            if (failedIds.isNotEmpty()) {
+                Log.w(TAG, "下载失败 ${failedIds.size} 张：${failedIds.joinToString(",")}")
+            }
             withContext(Dispatchers.Main) {
                 val msg = when {
                     fail == 0 -> "已下载 $ok 张云图"
                     ok == 0 -> "下载失败 $fail 张"
                     else -> "下载完成 $ok 张，失败 $fail 张"
                 }
-                // 纯成功才带 token（用户点掉进行中就不再被结果打扰）；有失败必弹，不受抑制。
-                AppMessageBus.show(msg, opToken = if (fail == 0) opToken else null)
+                // 结果提示**必弹**（P6）：不再复用进行中提示的 opToken，否则用户点掉进行中提示后
+                // 「已下载 N 张」会被同 token 抑制吞掉，下载完完全没有反馈。
+                AppMessageBus.show(msg, opToken = null)
                 if (ok > 0) onDone()
             }
           } catch (e: Exception) {

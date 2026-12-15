@@ -117,9 +117,23 @@ class CloudMediaOrchestrator(
      */
     fun downloadSelectedCloudImages(orderedItems: List<ImageItem>) {
         mediaCloudDownloader.downloadSelected(orderedItems) {
-            refreshMedia()
+            // 与 pinAlbumToDevice 共用同一套收尾（见 [reloadAfterCloudBatch]）：刷新云意图、重扫本地、
+            // 重载相册数据。此前只 refreshMedia + 退出多选，不重载详情网格，导致下载完成后云相册详情
+            // 被清空（缺陷 B，item333）。下载期间仍不退出多选（见上），完成才退出。
+            reloadAfterCloudBatch()
             selectionManager.exitSelectionMode() // 下载完成才退出，全程保留进度按钮
         }
+    }
+
+    /**
+     * 云端图片下载/固定完成后的统一收尾：刷新云意图状态 → 重扫本地媒体 → 重载相册数据。
+     * 抽成一处防止与 [pinAlbumToDevice] 再次分叉（此前下载收尾漏了 refreshCloudAlbumState 与
+     * loadAlbumData，是详情页空列表的直接原因，item333 缺陷 B）。
+     */
+    private fun reloadAfterCloudBatch() {
+        refreshCloudAlbumState()
+        refreshMedia()
+        loadAlbumData()
     }
 
     // ==================== 本地相册接入云端（阶段二 P2a） ====================
@@ -287,8 +301,8 @@ class CloudMediaOrchestrator(
         // onPinned：写盘 PINNED 后**立即**触发（下载开始前），让按钮当场变"取消固定"；
         // 否则下载整册期间文案仍停在"固定到设备"（真机反馈）。
         mediaCloudActions.pinAlbum(album, onPinned = { refreshCloudAlbumState() }, opToken = opToken) {
-            refreshCloudAlbumState() // 下载完再刷一次（角标/计数）
-            refreshMedia(); loadAlbumData()
+            // 下载完的收尾与直接下载云图共用同一套（[reloadAfterCloudBatch]），避免两处口径分叉。
+            reloadAfterCloudBatch()
         }
     }
 

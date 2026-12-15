@@ -1,7 +1,7 @@
 # 云相册「直接点下载」下载不了 —— 根因分析（item333）
 
 > 适用版本：v1.1.5（versionCode 57，master `2a479d3`）。上一轮 ADR 0055（提交 `d8cfd9f`）已随 1.1.5 发布，本问题在其之后**仍然存在**，本文件说明它为什么没被修好。
-> 本文件只做分析与给方案，不改产品代码；配套一个**故意红**的复现用例（见第九节）。
+> 本文件做根因分析并给出方案；配套一个可执行复现用例（见第九节），随**方向 A** 修复落地后**已转绿**，作为回归护栏。
 
 ## 零、结论先行
 
@@ -117,12 +117,18 @@ ADR 0055 修的是**「怎么把 remoteId 变成可下载目标」**：把「按
 5. 「下载中暂态去重」不回归：下载过程中同一张不重复出现两项。
 6. 单测：本文件第九节的复现用例修复后**转绿**；`CloudDownloadPlanTest`、`CloudAlbumMergeTest`、云忙态单测全绿。
 
-## 九、本次交付：故意红的复现用例与取舍
+## 九、回归测试：云相册下载后详情契约（方向 A 落地）
 
 - 文件：`app/src/test/java/com/example/yumoflatimagemanager/media/CloudDirectDownloadDetailContractTest.kt`。
-- 内容：在纯 Robolectric 里用 `MediaContentManager` 精确复现「下载完成后当前云相册详情被清空」：先 `setCloudContent` 让详情有 1 张云图 → 模拟文件已落盘被扫成一条本地记录（用 `addImages` 注入一条已落盘的本地记录，`albumId = 旅行`）→ `removeCloudImage` 抹云占位 → 断言 `getImagesByAlbumId("cloud_F1")` 仍为 1。**当前实现返回 0，用例真失败**，即缺陷 A+B 的直接证据。
-- **取舍（必读）**：这是**复现用例，不是回归护栏**，合并前 `testDebugUnitTest` 会因它**判红**。理由：缺陷是产品级 bug，按项目红线不得为了过测试改产品逻辑；把它留成红是「用可执行代码钉住事实」，比只在文档里描述更硬。**若不接受红分支，删除该文件即可**——分析文档与结论不依赖它。修复 PR（方向 A）落地后该用例自然转绿。
-- 本用例只断言「用户可见契约（该相册详情不得静默清空）」，不断言具体实现路径；若最终选方向 C（下载后跳转本地相册），需把断言改为「跳转后的目标相册可见」——即把产品取舍明确写进测试，避免缺陷被悄悄绕过。
+- 内容：在纯 Robolectric 里用 `MediaContentManager` 复现「下载完成后当前云相册详情被清空」：先 `setCloudContent` 让详情有 1 张云图 → 模拟文件已落盘被扫成一条本地记录（用 `addImages` 注入一条已落盘的本地记录，`albumId = 旅行`）→ `removeCloudImage` 抹云占位 → 断言 `getImagesByAlbumId("cloud_F1")` 仍为 1。修复前返回 0、用例真失败（缺陷 A+B 的直接证据）；**方向 A 落地后已转绿**，转为正式回归护栏。
+- 本用例只断言「用户可见契约（该相册详情不得静默清空）」，不断言具体实现路径，避免把实现细节写死。
+- 除核心契约外，另补四类非回归：本地相册、云相册、私密相册、聚合「所有」的详情取图，以及「下载中暂态去重」（本地已有同名文件时云占位仍隐藏）、固定到本机的本地卡详情（本地项 + 云图）。
+
+## 九·补 修复落地记录（方向 A）
+
+1. **对称匹配本地项**：`MediaContentManager.filterForAlbum` 的 else 分支新增 `albumNameForCardId(albumId)`——当 `albumId` 是云卡 id（`cloud_<driveId>`）时，本地/私密项除了 `it.albumId == albumId`，还按该云卡的**相册名**匹配（`MediaContentManager.kt`）。相册名只从已有映射取：优先 `cloudDriveIdByName`（name→driveId，`removeCloudImage` 只清云图缓存、**不动**该映射，故下载完仍可反查），兜底当前缓存云图条目的 `albumId`。不猜、不查云端。
+2. **对齐完成收尾**：`CloudMediaOrchestrator` 抽出私有 `reloadAfterCloudBatch()` = `refreshCloudAlbumState()` + `refreshMedia()` + `loadAlbumData()`；`downloadSelectedCloudImages` 与 `pinAlbumToDevice` 的完成回调共用，杜绝再次分叉（缺陷 B/P3）。
+3. **一并修小缺陷**：P5 `Skipped` 分支补 `removedIds.add(remoteId)`；P6 下载结果提示改为**必弹**（`opToken = null`，不再被同 token 抑制吞掉）；P7 `Failed` 分支补汇总失败 remoteId 的 `Log.w`（`MediaCloudDownloader.kt`）。
 
 ## 十、证据索引（文件:行）
 
