@@ -19,12 +19,18 @@ object TagFlashTiming {
     /** 历史显示时长（毫秒），只作为倍数的基准，不直接使用。 */
     const val BASE_DISPLAY_MILLIS = 4000L
 
+    /**
+     * 标签添加后的整格闪光收束时长（毫秒）：整格半透明闪光色被中心软边圆擦干净、
+     * 恰好收束成那圈 3dp 边框所花的时间。之后才开始边框的慢淡。
+     */
+    const val SWEEP_MILLIS = 500L
+
     /** 相对历史时长的倍数（用户要求 2.5 倍）。 */
     const val DISPLAY_TIMES = 2.5f
 
     /** 实际淡出时长：基准 × 倍数 = 10000 毫秒。 */
     val DISPLAY_MILLIS: Long = (BASE_DISPLAY_MILLIS * DISPLAY_TIMES).toLong()
 
-    /** 清除闪烁状态的时间点：比淡出稍晚 200 毫秒，保证动画播完再清。 */
-    val CLEAR_AFTER_MILLIS: Long = DISPLAY_MILLIS + 200L
+    /** 清除闪烁状态的时间点：先算上开头的整格闪光收束，再比淡出稍晚 200 毫秒，保证动画播完再清。 */
+    val CLEAR_AFTER_MILLIS: Long = SWEEP_MILLIS + DISPLAY_MILLIS + 200L
 }
