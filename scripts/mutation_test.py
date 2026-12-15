@@ -177,10 +177,10 @@ TARGETS = {
             ("localCount > 0 && cloudCount > 0 -> MediaCloudBadge.MIXED",
              "localCount > 0 && cloudCount > 0 -> MediaCloudBadge.LOCAL_AVAILABLE",
              "混合态错显示为本地可用，应被『本地云端都有显示混合』抓住"),
-            # 渲染层颜色：纯函数测试碰不到 Composable，预期存活（盲区证据，真实影响画面）
-            ("tint = theme.error,",
-             "tint = theme.primary,",
-             "错误角标图标错用主色（渲染层，预期存活=盲区证据）"),
+            # 渲染层颜色：已抽成纯函数 badgeTintColor，单测逐条钉死（不再是盲区）
+            ("MediaCloudBadge.ERROR -> scheme.error",
+             "MediaCloudBadge.ERROR -> scheme.primary",
+             "错误角标错用主色，应被『错误角标用错误色』抓住"),
         ],
         "auto": False,
     },
