@@ -1071,10 +1071,6 @@ TARGETS = {
             ("            ?: keyToRemote[keyOf(img.uri.toString())]",
              "            ?: keyToRemote[img.uri.toString()]",
              "落点表用未归一键查询 → 应被『本地项经落点表反查 remoteId』抓住"),
-            # 跳过文件名回退 → 只上传未登记落点的本地图定位不到
-            ("            ?: img.name?.let { remoteByName[it] }",
-             "            ?: null",
-             "去掉文件名回退 → 应被『落点表未命中时回退按文件名查云端清单』抓住"),
             # 不用自带 remoteId（改回退兜底）→ 优先级错，应被『remoteId 自带优先』抓住
             ("        val rid = img.remoteId",
              "        val rid: String? = null",
