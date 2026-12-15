@@ -61,7 +61,7 @@ TARGETS = {
              "val inner = circleRadius",
              "软边起点从圆半径改成圆内沿 → 带内第一个采样点直接满值，应被『带内 alpha 从 0 起单调升到满』抓住"),
             ("        return FastOutSlowInEasing.transform(", 
-             "        return CubicBezierEasing(0.4f, 0f, 1f, 1f).transform(", 
+             "        return CubicBezierEasing(0.5f, 0f, 0.5f, 1f).transform(", 
              "缓动退化成先慢后快（加速度曲线反向）→ 半程只走了三成，应被『半程半径已过一半』抓住"),
             ("val faded = afterSweep.toFloat() / TagFlashTiming.DISPLAY_MILLIS.toFloat()",
              "val faded = afterSweep.toFloat() / (TagFlashTiming.DISPLAY_MILLIS * 2).toFloat()",
