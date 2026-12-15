@@ -24,7 +24,7 @@ class TagState {
     // ==================== 虚拟相册内的临时标签选择（仅内存） ====================
     // 标签虚拟相册抽屉里的勾选/排除只作用在这两份集合上：
     //   - 绝不落盘（TagPersistenceManager 不感知它们）；
-    //   - 退出虚拟相册即清空，与外部的 activeTagFilterIds/excludedTagIds 互不影响。
+    //   - 进入与退出都清空；外部的 activeTagFilterIds/excludedTagIds 一律不参与虚拟页取图。
     // 取图时把「临时集合 ∪ 相册自身 tagId」作为过滤集合，实现「相册内启用标签真过滤」。
 
     /** 虚拟相册内的临时激活过滤集合 */
@@ -35,10 +35,14 @@ class TagState {
     var virtualAlbumExcludedTagIds by mutableStateOf<Set<Long>>(emptySet())
         private set
 
-    /** 打开虚拟相册：以外部当前选择为初值复制一份（互不影响，后续改动不回流） */
+    /**
+     * 打开虚拟相册：临时集合一律复位为空。
+     * 绝不把外部 activeTagFilterIds/excludedTagIds 复制进来——虚拟页的过滤条件只由
+     * 「虚拟页自身状态 + 自身 tagId」决定，主页标签筛选/排除/选择状态不得参与取图（Item 336）。
+     */
     fun beginVirtualAlbumTagSelection() {
-        virtualAlbumActiveTagIds = activeTagFilterIds.toSet()
-        virtualAlbumExcludedTagIds = excludedTagIds.toSet()
+        virtualAlbumActiveTagIds = emptySet()
+        virtualAlbumExcludedTagIds = emptySet()
     }
 
     /** 关闭虚拟相册：清空临时集合，外部 activeTagFilterIds/excludedTagIds 保持不动 */
