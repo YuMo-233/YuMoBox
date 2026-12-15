@@ -70,9 +70,11 @@ class BadgeCountsTest {
         mcm.setCloudContent(listOf(album), mapOf(albumId to listOf(cloudImage("I1", "旅行"), cloudImage("I2", "旅行"))))
         mcm.addImages(listOf(localImage("L1", "旅行")))
 
-        // 相册详情按本地 albumId/名取云图；此处用云相册 id 校验纯云相册路径
+        // 相册详情按本地 albumId/名取云图；此处用云相册 id 校验云卡路径。
+        // item333 方向 A 之后，云卡 id 会**对称**按相册名匹配本地项，因此本卡角标与网格一致：
+        // 1 张本地 + 2 张云图。角标与网格同源，两者必须相等（这正是本用例的不变量）。
         assertCountsMatch(mcm, albumId)
-        assertEquals(0 to 2, mcm.badgeCountsFor(albumId))
+        assertEquals(1 to 2, mcm.badgeCountsFor(albumId))
     }
 
     @Test
