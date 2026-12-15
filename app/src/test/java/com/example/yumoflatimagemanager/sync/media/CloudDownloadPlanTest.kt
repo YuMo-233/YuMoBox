@@ -39,7 +39,6 @@ class CloudDownloadPlanTest {
     private fun cached(
         remoteId: String,
         name: String,
-        album: String,
         captureMillis: Long,
         captureTrusted: Boolean,
         lastModifiedMillis: Long,
@@ -81,29 +80,29 @@ class CloudDownloadPlanTest {
     fun `有缓存条目时 用缓存里的相册真名 与 可信拍摄时间`() {
         // 条目上的 albumId 是缓存里的**相册名**，但云端可能已把它移走/改名：缓存清单才是权威。
         val item = cloudItem(remoteId = "R9", name = "旧名.jpg", album = "旧相册", captureTime = 0)
-        val cached = cached("R9", "真实名.jpg", "真实相册", captureMillis = 1700000000000L,
-            captureTrusted = true, lastModifiedMillis = 1700000009000L, isVideo = true)
-        val plan = CloudDownloadPlan.of(item, "R9", "真实相册" to cached)
+        val entry = cached("R9", "真实名.jpg", 1700000000000L, true, 1700000009000L, isVideo = true)
+        val plan = CloudDownloadPlan.of(item, "R9", "真实相册" to entry)
         assertThat(plan.albumName).isEqualTo("真实相册")
         assertThat(plan.fileName).isEqualTo("真实名.jpg")
         assertThat(plan.hint.takenMillis).isEqualTo(1700000000000L)
         assertThat(plan.hint.takenTrusted).isTrue()
         assertThat(plan.hint.modifiedMillis).isEqualTo(1700000009000L)
         assertThat(plan.hint.isVideo).isTrue()
+        assertThat(plan.remoteId).isEqualTo("R9")
     }
 
     @Test
     fun `缓存条目没名字时 退回条目名`() {
         val item = cloudItem(remoteId = "R9", name = "占位名.jpg")
-        val cached = cached("R9", name = "", album = "相册A", 0, false, 0)
-        assertThat(CloudDownloadPlan.of(item, "R9", "相册A" to cached).fileName).isEqualTo("占位名.jpg")
+        val entry = cached("R9", "", 0L, false, 0L)
+        assertThat(CloudDownloadPlan.of(item, "R9", "相册A" to entry).fileName).isEqualTo("占位名.jpg")
     }
 
     @Test
     fun `缓存相册名为空时 退回条目 albumId`() {
         val item = cloudItem(remoteId = "R9", album = "条目相册")
-        val cached = cached("R9", "a.jpg", "", 0, false, 0)
-        assertThat(CloudDownloadPlan.of(item, "R9", "" to cached).albumName).isEqualTo("条目相册")
+        val entry = cached("R9", "a.jpg", 0L, false, 0L)
+        assertThat(CloudDownloadPlan.of(item, "R9", "" to entry).albumName).isEqualTo("条目相册")
     }
 
     // ── index：缓存清单 → remoteId 索引（跨相册） ──
@@ -111,10 +110,14 @@ class CloudDownloadPlanTest {
     @Test
     fun `index 跨相册按 remoteId 建索引`() {
         val albums = mapOf(
-            "drive_A" to CachedCloudAlbum(cloudDriveId = "drive_A", name = "相册A",
-                images = mutableListOf(cached("R1", "a.jpg", "相册A", 1, true, 2)))
-            "drive_B" to CachedCloudAlbum(cloudDriveId = "drive_B", name = "相册B",
-                images = mutableListOf(cached("R2", "b.jpg", "相册B", 3, true, 4)))
+            "drive_A" to CachedCloudAlbum(
+                cloudDriveId = "drive_A", name = "相册A",
+                images = mutableListOf(cached("R1", "a.jpg", 1L, true, 2L))
+            ),
+            "drive_B" to CachedCloudAlbum(
+                cloudDriveId = "drive_B", name = "相册B",
+                images = mutableListOf(cached("R2", "b.jpg", 3L, true, 4L))
+            )
         )
         val index = CloudDownloadPlan.index(albums)
         assertThat(index.keys).containsExactly("R1", "R2")
@@ -124,19 +127,32 @@ class CloudDownloadPlanTest {
 
     @Test
     fun `index 不索引空 remoteId`() {
-        val albums = mapOf("d" to CachedCloudAlbum(name = "相册A",
-            images = mutableListOf(cached("", "x.jpg", "相册A", 1, true, 2))))
+        val albums = mapOf(
+            "d" to CachedCloudAlbum(
+                name = "相册A",
+                images = mutableListOf(cached("", "x.jpg", 1L, true, 2L))
+            )
+        )
         assertThat(CloudDownloadPlan.index(albums)).isEmpty()
     }
 
     @Test
-    fun `缓存清单里没有的图 解析结果不含云端目录信息`() {
+    fun `缓存清单里没有的图 也能按 remoteId 解析`() {
         // 回归断言：解析只依赖条目与缓存清单，remoteId 原样透传给下载（旧实现会按相册名拼出
         // `{ROOT}/album/<名>` 再列目录，见 CloudDownloadPlan 类注释）。
         val item = cloudItem(remoteId = "R7", name = "c.jpg", album = "相册C")
-        val index = CloudDownloadPlan.index(mapOf("d" to CachedCloudAlbum(name = "别的相册",
-            images = mutableListOf(cached("R1", "a.jpg", "别的相册", 1, true, 2)))))
-        assertThat(CloudDownloadPlan.of(item, "R7", index["R7"]).remoteId).isEqualTo("R7")
+        val index = CloudDownloadPlan.index(
+            mapOf(
+                "d" to CachedCloudAlbum(
+                    name = "别的相册",
+                    images = mutableListOf(cached("R1", "a.jpg", 1L, true, 2L))
+                )
+            )
+        )
+        val plan = CloudDownloadPlan.of(item, "R7", index["R7"])
+        assertThat(plan.remoteId).isEqualTo("R7")
+        assertThat(plan.albumName).isEqualTo("相册C")
+        assertThat(plan.fileName).isEqualTo("c.jpg")
     }
 
 }
