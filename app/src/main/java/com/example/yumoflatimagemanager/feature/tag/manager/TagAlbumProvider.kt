@@ -41,7 +41,11 @@ class TagAlbumProvider(
     private val imagesProvider: () -> List<ImageItem>,
     private val onImagesChanged: (List<ImageItem>) -> Unit,
     private val onUpdateGridColumnCount: (Album) -> Unit,
-    private val pendingOperationImageIdsProvider: () -> Set<String>
+    private val pendingOperationImageIdsProvider: () -> Set<String>,
+    // 虚拟相册抽屉里的临时标签选择：每次取图现场读取，退出虚拟相册即清空；
+    // 外面（网格/相册详情）为空集合，取图口径退化成「只看相册自身 tagId」，行为不变。
+    private val virtualAlbumActiveTagIdsProvider: () -> Set<Long> = { emptySet() },
+    private val virtualAlbumExcludedTagIdsProvider: () -> Set<Long> = { emptySet() }
 ) {
 
     /** 以标签相册模式打开标签（无名称重载，等价于空名称） */
@@ -91,7 +95,12 @@ class TagAlbumProvider(
             // 避免"点开虚拟相册"与"打开标签过滤"两套口径看到不同图（含云图 cloudId 地址槽的命中）。
             val base = mediaContentManager.allImages + mediaContentManager.allVideos +
                 mediaContentManager.allCloudImages
-            val filtered = filterEngine.filterByTags(base, setOf(tagId))
+            // 相册自身 tagId 始终参与（相册不会脱离自己的标签），临时选择作为额外过滤条件一起取交集。
+            val filtered = filterEngine.filterByTags(
+                base,
+                virtualAlbumActiveTagIdsProvider() + tagId,
+                virtualAlbumExcludedTagIdsProvider()
+            )
 
             onImagesChanged(
                 MediaManager.sortImages(filtered, sortConfig)
@@ -131,7 +140,12 @@ class TagAlbumProvider(
         val base = mediaContentManager.allImages + mediaContentManager.allVideos +
             (if (secureMode) mediaContentManager.allPrivateImages else emptyList()) +
             mediaContentManager.allCloudImages
-        val matched = filterEngine.filterByTags(base, setOf(tagId))
+        // 相册自身 tagId 始终参与（相册不会脱离自己的标签），临时选择作为额外过滤条件一起取交集。
+        val matched = filterEngine.filterByTags(
+            base,
+            virtualAlbumActiveTagIdsProvider() + tagId,
+            virtualAlbumExcludedTagIdsProvider()
+        )
         // **与 loadTagAlbumImages 同口径**：处于「进行中移动/复制」的图片立刻从视图剔除，
         // 不等整库刷新——否则 DF-1 修好的回闪会从标签虚拟相册这条读路径漏回来。
         MediaManager.sortImages(matched, sortConfig)

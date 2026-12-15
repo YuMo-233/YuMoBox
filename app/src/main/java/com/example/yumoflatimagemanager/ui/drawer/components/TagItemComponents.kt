@@ -43,6 +43,24 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
+ * 标签虚拟相册抽屉里的临时标签选择作用域。
+ *
+ * `null` 表示外部选择（网格 / 相册详情）：读写全局 activeTagFilterIds / excludedTagIds；
+ * 非 `null` 表示正处在标签虚拟相册的抽屉里：读写仅存内存的临时集合，退出虚拟相册即清空，
+ * 与外部集合互不影响。抽屉树由 [androidx.compose.runtime.CompositionLocalProvider] 注入。
+ */
+internal data class VirtualAlbumTagFilterScope(
+    val activeTagIds: Set<Long>,
+    val excludedTagIds: Set<Long>,
+    val onToggleActive: (Long) -> Unit,
+    val onToggleExclusion: (Long) -> Unit,
+    val onClearAll: () -> Unit
+)
+
+internal val LocalVirtualAlbumTagFilterScope =
+    staticCompositionLocalOf<VirtualAlbumTagFilterScope?> { null }
+
+/**
  * 标签项组件
  */
 @Composable
@@ -58,6 +76,8 @@ fun TagItem(
 ) {
     
     val tag = tagWithChildren.tag
+    // CompositionLocal 必须在 composable 作用域读取；clickable 等普通 lambda 里只能用这个值
+    val virtualAlbumScope = LocalVirtualAlbumTagFilterScope.current
     val isExpanded = if (useReferencedTagExpansion) {
         viewModel.tagViewModel.expandedReferencedTagIds.contains(tag.id)
     } else {
@@ -89,18 +109,24 @@ fun TagItem(
                     val isDoubleClick = currentTime - lastClickTime < 300 // 300ms内为双击
                     lastClickTime = currentTime
                     
-                    val isExcluded = viewModel.tagViewModel.excludedTagIds.contains(tag.id)
-                    val isActive = viewModel.tagViewModel.activeTagFilterIds.contains(tag.id)
-                    
+                    val scope = virtualAlbumScope
+                    val isExcluded = scope?.excludedTagIds?.contains(tag.id)
+                        ?: viewModel.tagViewModel.excludedTagIds.contains(tag.id)
+                    val isActive = scope?.activeTagIds?.contains(tag.id)
+                        ?: viewModel.tagViewModel.activeTagFilterIds.contains(tag.id)
+
                     if (isDoubleClick) {
                         // 双击：切换排除模式
-                        viewModel.toggleTagExclusion(tag.id)
+                        scope?.onToggleExclusion?.invoke(tag.id)
+                            ?: viewModel.toggleTagExclusion(tag.id)
                     } else if (isExcluded || isActive) {
                         // 单击：如果已处于排除或激活状态，取消选择
-                        viewModel.toggleTagFilter(tag.id)
+                        scope?.onToggleActive?.invoke(tag.id)
+                            ?: viewModel.toggleTagFilter(tag.id)
                     } else {
                         // 单击：未选择状态，进入激活模式
-                        viewModel.toggleTagFilter(tag.id)
+                        scope?.onToggleActive?.invoke(tag.id)
+                            ?: viewModel.toggleTagFilter(tag.id)
                     }
                 }
                 .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
@@ -260,8 +286,11 @@ fun TagItem(
                     }
                 
                 // 激活状态图标
-                val isActive = viewModel.tagViewModel.activeTagFilterIds.contains(tag.id)
-                val isExcluded = viewModel.tagViewModel.excludedTagIds.contains(tag.id)
+                val scope = virtualAlbumScope
+                val isActive = scope?.activeTagIds?.contains(tag.id)
+                    ?: viewModel.tagViewModel.activeTagFilterIds.contains(tag.id)
+                val isExcluded = scope?.excludedTagIds?.contains(tag.id)
+                    ?: viewModel.tagViewModel.excludedTagIds.contains(tag.id)
                 
                 if (isExcluded) {
                     Icon(
