@@ -227,4 +227,43 @@ class TagFlashClearGuardTest {
         assertEquals("a 不该被算进第 2 批", emptySet<String>(), b.green)
         assertNull(flashState.markFor("uri-zzz"))
     }
+
+    /**
+     * 重叠批次各自播满：两批起始时间不同、内容互不相交，
+     * 两批在各自窗口内都完整可见；先到期的那批只清自己，后一批跑到自己的到期点才消失。
+     */
+    @Test
+    fun `重叠批次各自播满`() = runTest(dispatcher) {
+        coEvery { tagVm.addTagsToSelectedImagesBatch(any(), any()) } returnsMany listOf(
+            TagFlashResult(setOf("uri-a", "uri-b"), emptySet(), 0, listOf("风景")),
+            TagFlashResult(setOf("uri-c"), emptySet(), 0, listOf("旅行")),
+        )
+        val actions = newActions(this)
+
+        actions.addSelectedTagsToImages()          // 第 1 批 @ t=0：{uri-a, uri-b}
+        runCurrent()
+        advanceTimeBy(1_000L)                      // t=1000
+        runCurrent()
+        actions.addSelectedTagsToImages()          // 第 2 批 @ t=1000：{uri-c}
+        runCurrent()
+        assertEquals("两批同时在世", 2, flashState.batches.size)
+
+        advanceTimeBy(9_699L)                      // t=10699：第 2 批才播了 9.699s，未到自己的清理点
+        runCurrent()
+        assertNotNull(flashState.markFor("uri-a"))
+        assertNotNull(flashState.markFor("uri-b"))
+        assertNotNull(flashState.markFor("uri-c"))
+
+        advanceTimeBy(1L)                          // t=10700：第 1 批到期
+        runCurrent()
+        assertNull("第 1 批的 uri-a 清掉", flashState.markFor("uri-a"))
+        assertNull("第 1 批的 uri-b 清掉", flashState.markFor("uri-b"))
+        assertEquals("第 2 批还在，且仍是自己的号", 2L, flashState.markFor("uri-c")!!.id)
+        assertEquals("只剩第 2 批", 1, flashState.batches.size)
+
+        advanceTimeBy(1_000L)                      // t=11700：第 2 批自己的到期点
+        runCurrent()
+        assertNull(flashState.markFor("uri-c"))
+        assertEquals(0, flashState.batches.size)
+    }
 }
