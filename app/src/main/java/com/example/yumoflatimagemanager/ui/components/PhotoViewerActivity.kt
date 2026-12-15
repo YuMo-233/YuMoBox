@@ -30,6 +30,8 @@ import coil.load
 import com.example.yumoflatimagemanager.R
 import com.example.yumoflatimagemanager.BuildConfig
 import com.example.yumoflatimagemanager.feature.viewer.BlurPolicy
+import com.example.yumoflatimagemanager.feature.viewer.CanvasTransitionPlan
+import com.example.yumoflatimagemanager.feature.viewer.HdCanvasTransition
 import com.example.yumoflatimagemanager.feature.viewer.PlaceholderBlur
 import com.example.yumoflatimagemanager.feature.viewer.RegionTileLoader
 import com.example.yumoflatimagemanager.feature.viewer.TileGeometry
@@ -1222,6 +1224,8 @@ class PhotoViewerActivity : AppCompatActivity() {
         RegionTileLoader.releaseAll()
         tileStates.clear()
         tileBitmaps.clear()
+        // 画布过渡动画全部收网（翻页/换图各自已经收过自己的）
+        pendingCanvasSwaps.keys.toList().forEach { cancelCanvasSwap(it) }
         // 确保在Activity销毁时完全释放所有资源
         releaseAllPlayers()
         // 清理高分辨率图片缓存
@@ -2411,6 +2415,11 @@ class PhotoViewerActivity : AppCompatActivity() {
                 // 它带"已够清晰就不重复解""在途去重""大图硬门槛"三道闸。
             }
             
+            /** 画布换成高清图的真实尺寸后，双击/捏合上限要按新尺寸重算。 */
+            fun refreshScalingForNewCanvas() {
+                setupPhotoViewScaling(photoView)
+            }
+
             /**
              * 设置缩放监听器 - 记录用户是否主动缩放过
              */
@@ -2419,6 +2428,8 @@ class PhotoViewerActivity : AppCompatActivity() {
                 if (attacher is PhotoViewAttacher) {
                     attacher.setOnScaleChangeListener { scaleFactor, focusX, focusY ->
                         lastLoadedScale = scaleFactor
+                        // 画布过渡和手势抢同一帧会顿一下：手指一动就收尾，画面直接停在新画布上
+                        cancelCanvasSwap(photoView)
                         // 标记用户已经手动缩放（缩放过就不再自动升级整幅，
                         // 改由 requestDeepDecode 按"需要多清晰"决定，避免与用户意图打架）
                         userHasZoomed = true
@@ -2497,6 +2508,8 @@ class PhotoViewerActivity : AppCompatActivity() {
              */
             fun setCurrentUri(uri: Uri) {
                 // 换图 = 上一张的所有在途解码立即作废（翻页/复用最关键的一步）
+                // 画布过渡属于上一张图：换图立刻收掉，否则新的一张会被上一张的过渡拽着走
+                cancelCanvasSwap(photoView)
                 decodeToken = com.example.yumoflatimagemanager.feature.viewer.ViewerDecodeQueue
                     .newToken(this)
                 // 深解码按 PhotoView 找令牌，这里同步登记
@@ -2951,6 +2964,14 @@ class PhotoViewerActivity : AppCompatActivity() {
         }
         val pixelArt = isPixelArt(minOf(bitmap.width, bitmap.height))
 
+        // 画布比例要变（云图预览是方形缩略图、原图是另一个比例）→ 走画布切换那条路：
+        // 光原位换图救不了，旧画布会把高清图按自身尺寸裁成左上角一块。
+        val plan = planCanvasSwap(photoView, bitmap)
+        if (plan != null && plan.canvasChanged) {
+            startCanvasSwap(photoView, bitmap, pixelArt, plan)
+            return
+        }
+
         // 已经是我们的 drawable：原地换位图，绝不碰 ImageView。
         // 走 setImageDrawable 会让 PhotoView 同步 update() 清空缩放，且尺寸变化触发的布局
         // 会再清一次（setFrame → update），表现为"画面缩一下再弹回"。这条路径彻底不存在。
@@ -2979,6 +3000,152 @@ class PhotoViewerActivity : AppCompatActivity() {
             photoView.setImageDrawable(drawable)
         }
         evaluatePixelMode(photoView)
+    }
+
+    // === 画布换尺寸（高清图比例与预览不一致时） ===
+
+    /**
+     * 待落地的画布切换守卫。只在该 PhotoView 自己换图 / 复用时移除，
+     * 翻页不清就会把上一张的过渡带到新的一页。
+     */
+    private val pendingCanvasSwaps = java.util.WeakHashMap<PhotoView, View.OnLayoutChangeListener>()
+
+    /**
+     * 换图前后的画布几何方案。
+     *
+     * 旧画布尺寸取 drawable 的 **intrinsic**（这才是 ImageView 实际用的画布尺寸），不是位图真实尺寸：
+     * 两者在"尺寸锁"期间故意不一致，用错会把没变化的场景也判成"画布变了"。
+     */
+    private fun planCanvasSwap(photoView: PhotoView, bitmap: Bitmap): CanvasTransitionPlan? {
+        val oldWidth = photoView.drawable?.intrinsicWidth ?: 0
+        val oldHeight = photoView.drawable?.intrinsicHeight ?: 0
+        if (oldWidth <= 0 || oldHeight <= 0) return null
+        return HdCanvasTransition.plan(
+            oldImageWidth = oldWidth,
+            oldImageHeight = oldHeight,
+            oldScale = photoView.scale,
+            anchorX = photoView.width / 2f,
+            anchorY = photoView.height / 2f,
+            newImageWidth = bitmap.width,
+            newImageHeight = bitmap.height,
+            viewWidth = photoView.width,
+            viewHeight = photoView.height,
+            minScale = photoView.minimumScale,
+            maxScale = photoView.maximumScale,
+        )
+    }
+
+    /**
+     * 把画布切到高清图的真实尺寸，并让"用户正看着的那一点"屏幕坐标不动。
+     *
+     * 老做法是"锁住旧 intrinsic、原地换位图"，前提是换进来的图与旧图比例一致；比例一变，
+     * 新图就按自身尺寸铺进旧画布，只剩左上角。这里反过来：画布**立刻**换成新尺寸，
+     * 旧画布在屏幕上的样子作为 [FilterCrossfadeBitmapDrawable.startShapeMorph] 的起点复现出来，
+     * 240ms 匀到新画布；倍率与捏合焦点由 [HdCanvasTransition] 反解，一次摆到位。
+     */
+    private fun startCanvasSwap(
+        photoView: PhotoView,
+        bitmap: Bitmap,
+        pixelArt: Boolean,
+        plan: CanvasTransitionPlan,
+    ) {
+        // planCanvasSwap 已保证新旧画布与视口都有正尺寸，这里可以直接量矩形。
+        val oldWidth = photoView.drawable?.intrinsicWidth
+        val oldHeight = photoView.drawable?.intrinsicHeight
+        val oldScreenRect = RectF(0f, 0f, oldWidth!!.toFloat(), oldHeight!!.toFloat())
+        val oldOnScreen = RectF()
+        photoView.imageMatrix.mapRect(oldOnScreen, oldScreenRect)
+
+        cancelCanvasSwap(photoView)
+
+        val target = FilterCrossfadeBitmapDrawable(resources, bitmap).apply {
+            forceNearest = pixelArt
+            setIntrinsicSize(bitmap.width, bitmap.height)
+        }
+        // setImageDrawable 会同步 update()：基础矩阵按新画布尺寸重算、用户倍率归 1。
+        // 这一步在这里是**必须的**——基础矩阵还按旧画布算的话，画布换了比例也白换。
+        // 紧跟其后的 setScale 立刻把目标倍率摆上去，中间不留一帧空档；
+        // 旧画布的样子由 drawable 自己的变形动画接住，所以看不到跳变。
+        photoView.setImageDrawable(target)
+        applyCanvasSwapMatrix(photoView, plan)
+        startCanvasMorph(photoView, target, oldOnScreen)
+        evaluatePixelMode(photoView)
+
+        // 画布尺寸变了，ImageView 会 requestLayout。万一真又来一次布局把矩阵重置了，
+        // 这里再摆一次（同样的数字，幂等），并按新尺寸重算缩放上限。
+        val guard = object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(
+                v: View,
+                left: Int,
+                top: Int,
+                right: Int,
+                bottom: Int,
+                oldLeft: Int,
+                oldTop: Int,
+                oldRight: Int,
+                oldBottom: Int,
+            ) {
+                if (pendingCanvasSwaps[photoView] !== this) return
+                pendingCanvasSwaps.remove(photoView)
+                photoView.removeOnLayoutChangeListener(this)
+                if (abs(photoView.scale - plan.target.scale) > 0.01f) {
+                    applyCanvasSwapMatrix(photoView, plan)
+                }
+                refreshScalingForNewCanvas(photoView)
+            }
+        }
+        pendingCanvasSwaps[photoView] = guard
+        photoView.addOnLayoutChangeListener(guard)
+        // 布局不一定来（画布比例变了但视图尺寸没变），过一帧再兜一次上限重算。
+        photoView.post { refreshScalingForNewCanvas(photoView) }
+    }
+
+    /** 落一次目标变换；越界在纯函数侧已经夹好，这里只在真抛异常时兜底。 */
+    private fun applyCanvasSwapMatrix(photoView: PhotoView, plan: CanvasTransitionPlan) {
+        try {
+            photoView.setScale(plan.target.scale, plan.target.focusX, plan.target.focusY, false)
+        } catch (e: Exception) {
+            // setScale 对越界倍率直接抛 IllegalArgumentException：宁可回到适配，也不要崩
+            android.util.Log.w("PhotoViewer", "canvas swap setScale failed: ${e.message}")
+        }
+    }
+
+    /**
+     * 变形起点：把"旧画布在屏幕上的样子"反投影到新画布自己的坐标系里。
+     * drawable 只在起点矩形和最终 bounds 之间插值，视图矩阵全程不动。
+     */
+    private fun startCanvasMorph(
+        photoView: PhotoView,
+        target: FilterCrossfadeBitmapDrawable,
+        oldOnScreen: RectF,
+    ) {
+        val startRect = RectF()
+        val inverse = android.graphics.Matrix()
+        if (!photoView.imageMatrix.invert(inverse)) return
+        if (!inverse.mapRect(startRect, oldOnScreen)) return
+        target.startShapeMorph(startRect, FilterCrossfadeBitmapDrawable.DEFAULT_SHAPE_MORPH_MS)
+    }
+
+    /** 画布过渡收尾：动画器停掉、守卫摘掉，画面直接停在新画布上（不留半截状态）。 */
+    private fun cancelCanvasSwap(photoView: PhotoView) {
+        pendingCanvasSwaps.remove(photoView)?.let { photoView.removeOnLayoutChangeListener(it) }
+        (photoView.drawable as? FilterCrossfadeBitmapDrawable)?.cancelShapeMorph()
+    }
+
+    /**
+     * 画布尺寸变了以后按新尺寸重算缩放上限（双击上限是按画布尺寸估的）。
+     * 找不到持有它的 holder 就跳过：上限维持旧值，不影响画布本身。
+     */
+    private fun refreshScalingForNewCanvas(photoView: PhotoView) {
+        if (!::viewPager.isInitialized) return
+        val recyclerView = viewPager.getChildAt(0) as? RecyclerView ?: return
+        for (i in 0 until recyclerView.childCount) {
+            val holder = recyclerView.getChildViewHolder(recyclerView.getChildAt(i))
+            if (holder is PhotoPagerAdapter.PhotoViewHolder && holder.photoView === photoView) {
+                holder.refreshScalingForNewCanvas()
+                return
+            }
+        }
     }
 
     /**
