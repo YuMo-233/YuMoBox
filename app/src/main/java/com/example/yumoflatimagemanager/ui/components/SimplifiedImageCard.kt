@@ -137,6 +137,9 @@ fun SimplifiedImageCard(
     showMovingSpinner: Boolean = false, // 显示"移动中"旋转圈（原地移动期间）
     cloudBadge: MediaCloudBadge? = null, // 云状态角标（阶段二）：仅联机/本地可用/固定
     flashColor: Color? = null, // 边框闪烁颜色（绿=新增，红=已存在）
+    // item334：本格所属批次的批次号。**重播的钥匙是它，不是 flashColor**——
+    // 同一张图同色连打两次标签时颜色不变，只有批次号会变，所以动画必须认批次号才重播。
+    flashBatchId: Long? = null, // 本格当前所属批次号（不在本批的格子为 null，不闪）
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -288,9 +291,13 @@ fun SimplifiedImageCard(
     // 时间轴只推一条线性时钟，半径/染色 alpha/边框 alpha 全部由 TagFlashOverlay 的纯函数算出来——
     // 于是「某一刻应该长什么样」能被单测逐个采样钉住，不必起 Compose 测试。
     val flashClock = remember { Animatable(0f) }
-    LaunchedEffect(flashColor) {
-        if (flashColor != null) {
-            // 从头播：滑回/复用同一格时 flashColor 由空变非空，时钟归零重来。
+    // item334：动画的启动键是**批次号**，不是颜色。
+    // 旧实现以 flashColor 为键，而颜色只有 null/绿/红三种，同一张图同色连打两次标签时
+    // 键不变 -> 协程不重启 -> 时钟仍停在第一次的时间轴上 -> 0.5 秒整格染色层整层不画，
+    // 观感就是「这次没闪」。换成批次号后，每打一次标签都是一个新号，必定从头重播。
+    LaunchedEffect(flashBatchId) {
+        if (flashBatchId != null) {
+            // 从头播：打新一批、滑回/复用同一格时 flashBatchId 由空变非空或换号，时钟归零重来。
             flashClock.snapTo(0f)
             flashClock.animateTo(
                 targetValue = FLASH_TOTAL_MILLIS.toFloat(),

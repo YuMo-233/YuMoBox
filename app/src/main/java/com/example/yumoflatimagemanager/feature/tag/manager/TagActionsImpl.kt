@@ -37,7 +37,8 @@ class TagActionsImpl(
     private val selectedImagesProvider: () -> List<ImageItem>,
     private val tagsFlowProvider: () -> Flow<List<TagWithChildren>>,
     private val mediaContentManagerProvider: () -> MediaContentManager,
-    private val onApplyTagFlash: (green: Set<String>, red: Set<String>) -> Unit,
+    private val onApplyTagFlash: (green: Set<String>, red: Set<String>) -> Long?,
+    private val onApplyTagFlashClear: (batchId: Long) -> Unit,
     private val onInvalidateFilterCache: () -> Unit,
     private val onRemoveTagCover: (tagId: Long) -> Unit,
     private val onTagGroupSwitch: (tagId: Long, hasReferences: Boolean) -> Unit,
@@ -77,7 +78,9 @@ class TagActionsImpl(
         val tagIds = tagVm.selectedTagIdsForOperation.filter { it != -1L }
         scope.launch {
             val result = tagVm.addTagsToSelectedImagesBatch(tagIds, targets)
-            withContext(Dispatchers.Main) {
+            // item334：辉光按「批次号」下发。setTagFlash 返回本批批次号（空批返回 null）；
+            // 定时器带着这个号到期，只清自己那批，重叠的下一批不受影响。
+            val batchId = withContext(Dispatchers.Main) {
                 setTagFlash(result.greenUris, result.redUris)
                 val addedCount = result.greenUris.size
                 val skippedCount = result.redUris.size
@@ -98,9 +101,11 @@ class TagActionsImpl(
             // 打标签结束即退出多选：先退出，再让边框闪烁自己播完（闪烁在非多选列表里照常渲染）
             onExitMultiSelect()
             // 等闪烁淡出播完再清（时长见 TagFlashTiming，是历史 4 秒的 2.5 倍）
-            launch {
-                delay(TagFlashTiming.CLEAR_AFTER_MILLIS)
-                clearTagFlash()
+            if (batchId != null) {
+                launch {
+                    delay(TagFlashTiming.CLEAR_AFTER_MILLIS)
+                    clearTagFlash(batchId)
+                }
             }
         }
     }
@@ -351,11 +356,10 @@ class TagActionsImpl(
 
     // ── 边框闪烁 ────────────────────────────────────────────────────
 
-    override fun setTagFlash(green: Set<String>, red: Set<String>) {
-        onApplyTagFlash(green, red)
-    }
+    override fun setTagFlash(green: Set<String>, red: Set<String>): Long? = onApplyTagFlash(green, red)
 
-    override fun clearTagFlash() {
-        onApplyTagFlash(emptySet(), emptySet())
+    /** 到期清理：只清 batchId 那批（号对不上就什么都不做） */
+    override fun clearTagFlash(batchId: Long) {
+        onApplyTagFlashClear(batchId)
     }
 }

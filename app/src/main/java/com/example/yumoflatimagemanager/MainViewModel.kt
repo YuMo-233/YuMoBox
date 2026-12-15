@@ -372,16 +372,23 @@ class MainViewModel private constructor(
     internal var _movingInPlaceImageIds by mutableStateOf<Set<String>>(emptySet())
     val movingInPlaceImageIds: Set<String> get() = _movingInPlaceImageIds
     
-    // 打标签后的边框闪烁状态（绿=新增，红=已存在重复）
-    private var _tagFlashGreen by mutableStateOf<Set<String>>(emptySet())
-    private var _tagFlashRed by mutableStateOf<Set<String>>(emptySet())
-    val tagFlashGreen: Set<String> get() = _tagFlashGreen
-    val tagFlashRed: Set<String> get() = _tagFlashRed
+    // 打标签后的边框闪烁状态（绿=新增，红=已存在重复）。item334 起按「批次」管理：
+    // 每次打标签产生一个带批次号的 TagFlashBatch，卡片按批次号重播（同色重复也重播）；
+    // 每批各带自己的清理定时器，到期按批次号清自己那批，互不牵连。
+    private val tagFlashState = com.example.yumoflatimagemanager.feature.tag.model.TagFlashBatchState()
+    /** 仍活着的辉光批次列表（界面据此逐格取色 + 取批次号） */
+    val tagFlashBatches: List<com.example.yumoflatimagemanager.feature.tag.model.TagFlashBatch> get() = tagFlashState.batches
 
-    /** 供 [com.example.yumoflatimagemanager.feature.tag.manager.TagActionsImpl] 写入闪烁状态 */
-    private fun applyTagFlashState(green: Set<String>, red: Set<String>) {
-        _tagFlashGreen = green
-        _tagFlashRed = red
+    /**
+     * 供 [com.example.yumoflatimagemanager.feature.tag.manager.TagActionsImpl] 下发一批辉光。
+     * 返回本批的批次号（空批返回 null）；返回的号要交给清理定时器，到期时按号清自己那批。
+     */
+    private fun applyTagFlashState(green: Set<String>, red: Set<String>): Long? =
+        tagFlashState.apply(green, red)
+
+    /** 供 [TagActionsImpl] 的清理定时器调用：只清 batchId 那批，别的批次不受影响 */
+    private fun clearTagFlashBatch(batchId: Long) {
+        tagFlashState.clear(batchId)
     }
     
     // 创建相册对话框是否显示
@@ -718,7 +725,8 @@ class MainViewModel private constructor(
                 tagsFlowProvider = { ref.vm.tagsFlow },
                 mediaContentManagerProvider = { ref.vm.mediaContentManager },
                 onApplyTagFlash = { green, red -> ref.vm.applyTagFlashState(green, red) },
-                onInvalidateFilterCache = { ref.vm.filterEngine.clearFilterCache() },
+                // item334：定时器到期按批次号清自己那批（别的批次原样保留），互不牵连
+                onApplyTagFlashClear = { batchId -> ref.vm.clearTagFlashBatch(batchId) },                onInvalidateFilterCache = { ref.vm.filterEngine.clearFilterCache() },
                 onRemoveTagCover = { tagId -> ref.vm.removeTagCoverPersistence(tagId) },
                 onTagGroupSwitch = { tagId, hasRefs -> ref.vm.handleTagGroupSwitch(tagId, hasRefs) },
                 // 打标签 / 移除标签确认后退出多选（幂等：内部自判是否在多选）

@@ -165,61 +165,89 @@ scope.launch {
 1. **触发信号有损**：用「颜色」当重播判据，而一次「再打一次标签」往往**不改变颜色**。任何只比较颜色的实现都必然漏播。
 2. **清理责任错配**：清理挂在「每次操作」上（`TagActionsImpl` 里 fire-and-forget 的 `launch`），而状态归 `MainViewModel` 所有。N 个清理者互相踩。
 
-### 改法
+### 改法（已实施）
 
-**(1) 状态改成「带代次的事件」—— `MainViewModel.kt:376-385`**
+**(1) 新增批次状态机 `feature/tag/model/TagFlashBatch.kt`**
 
 ```kotlin
-data class TagFlashEvent(val id: Long, val green: Set<String>, val red: Set<String>)
+data class TagFlashBatch(val id: Long, val green: Set<String>, val red: Set<String>)
 
-private var _tagFlashEvent by mutableStateOf<TagFlashEvent?>(null)
-val tagFlashEvent: TagFlashEvent? get() = _tagFlashEvent
-private var flashSeq = 0L
+class TagFlashBatchState {
+    private var nextId = 0L                       // 单调自增、不复用
+    private val _batches = mutableStateOf<List<TagFlashBatch>>(emptyList())
+    val batches: List<TagFlashBatch> get() = _batches.value
 
-private fun applyTagFlashState(green: Set<String>, red: Set<String>) {
-    // 内容相同也要产生新 id：这样「再打一次标签」对 UI 一定是可区分的
-    _tagFlashEvent = if (green.isEmpty() && red.isEmpty()) null
-                     else TagFlashEvent(++flashSeq, green, red)
+    fun apply(green: Set<String>, red: Set<String>): Long? {
+        if (green.isEmpty() && red.isEmpty()) return null    // 空批不发辉光
+        val batch = TagFlashBatch(id = nextId + 1, green = green, red = red)   // 同色也换新号
+        nextId = batch.id
+        _batches.value = _batches.value + batch              // 保留所有活着的批次
+        return batch.id
+    }
+
+    fun clear(batchId: Long) {
+        _batches.value = _batches.value.filterNot { it.id == batchId }   // 只清自己那批
+    }
+
+    fun markFor(uri: String): TagFlashBatch? =
+        _batches.value.lastOrNull { it.green.contains(uri) || it.red.contains(uri) }
 }
 ```
 
-**(2) 卡片按「事件 id」重播 —— `SimplifiedImageCard.kt:139 / :291`**
+**(2) `MainViewModel.kt`：两个 `Set` 换成一个 `TagFlashBatchState`**
 
 ```kotlin
-// 入参：flashEvent: TagFlashEvent?  （替代 flashColor: Color?）
-val flashColor = flashEvent?.let { e ->
-    when {
-        e.green.contains(image.uri.toString()) -> StatusColors.Success
-        e.red.contains(image.uri.toString())   -> StatusColors.Danger
-        else -> null
+private val tagFlashState = TagFlashBatchState()
+val tagFlashBatches: List<TagFlashBatch> get() = tagFlashState.batches
+
+private fun applyTagFlashState(green: Set<String>, red: Set<String>): Long? =
+    tagFlashState.apply(green, red)
+
+private fun clearTagFlashBatch(batchId: Long) = tagFlashState.clear(batchId)
+```
+
+`TagActions.kt` 同步改接口：`setTagFlash(...): Long?`（返回批次号）、`clearTagFlash(batchId: Long)`。
+
+**(3) `TagActionsImpl.kt`：定时器带自己那批的号，在 `scope.launch` 内启动**
+
+```kotlin
+val batchId = withContext(Dispatchers.Main) { setTagFlash(result.greenUris, result.redUris) }
+if (batchId != null) {
+    launch {                                     // 协程在 operation scope 里，不抢主线程
+        delay(TagFlashTiming.CLEAR_AFTER_MILLIS)  // 10700ms，常量不动
+        clearTagFlash(batchId)                   // 带号：只清自己那批
     }
 }
-val flashToken = if (flashColor != null) flashEvent.id else null
-LaunchedEffect(flashToken) { ... }   // 同色重复也换 id → 必重播；不在本批的格子 token=null → 不重播
 ```
 
-`AlbumDetailGrid.kt:316-320` / `:402-406` 改成传 `flashEvent = viewModel.tagFlashEvent`（`AlbumDetailScreen.kt:338-339` 这条链）。
+`batchId` 是局部变量，定时器只认这个号 → 先到的定时器绝不可能清掉后一批。
 
-**(3) 清理只留一个 owner、天然去抖 —— 从 `TagActionsImpl.kt:101-104` 删掉 `launch{delay;clearTagFlash()}`，改在 `MainViewModel` 里：**
+**(4) `SimplifiedImageCard.kt`：卡片认批次号，不认颜色**
 
 ```kotlin
-private var clearJob: Job? = null
-private fun applyTagFlashState(green: Set<String>, red: Set<String>) {
-    clearJob?.cancel()                       // 后一批让前一批的定时器失效
-    _tagFlashEvent = if (green.isEmpty() && red.isEmpty()) null
-                     else TagFlashEvent(++flashSeq, green, red)
-    if (_tagFlashEvent != null) {
-        clearJob = viewModelScope.launch {
-            delay(TagFlashTiming.CLEAR_AFTER_MILLIS)
-            _tagFlashEvent = null
-        }
-    }
+LaunchedEffect(flashBatchId) {   // 重播的钥匙从颜色换成批次号
+    if (flashColor != null) { snapTo(0f); animateTo(FLASH_TOTAL_MILLIS, tween(10500, LinearEasing)) }
+    else { snapTo(0f) }
 }
 ```
 
-这样「第 k 批的寿命」恒为 10700ms，与它是不是最后一批无关；任何**未来新增的打标签入口**自动正确（不用再记得加守卫）。
+**(5) `AlbumDetailGrid.kt`（多选网格 `:316` 与普通网格 `:404` 两处）**
 
-**(4) 顺带（次要）**：`CLEAR_AFTER_MILLIS - FLASH_TOTAL_MILLIS = 200ms` 余量偏薄，掉帧时 `delay` 先到会把边框硬切。建议余量 ≥ 500ms，或让清理由动画完成驱动。不是根因，可单独排。
+```kotlin
+val flashBatch = flashBatchFor(tagFlashBatches, image.uri.toString())
+val flashColor = when {
+    flashBatch?.green?.contains(image.uri.toString()) == true -> StatusColors.Success
+    flashBatch?.red?.contains(image.uri.toString())    == true -> StatusColors.Danger
+    else -> null
+}
+// 传 flashBatchId = flashBatch?.id；不在本批的格子 = null → 不闪
+```
+
+`AlbumDetailScreen.kt:338` 传 `tagFlashBatches = viewModel.tagFlashBatches`，整条链通。
+
+**(6) 观感参数一律不动**：`TagFlashOverlay` 的几何 / alpha / 缓动，`SWEEP_MILLIS=500`、`DISPLAY_MILLIS=10000`、`CLEAR_AFTER_MILLIS=10700` 都照旧。修的是「信号有损 + 清理踩踏」，不是外观。
+
+**为什么保留「多个批次」而不是「只保留最新一批」**：要求是「重叠批次各自播满」。若只留最新一批，第二批发出去时第一批的图立刻被顶掉，辉光当场断，清理侧再正确也救不回来。所以保留所有活着的批次，各自按号到期清除；`markFor` 取最新那批，保证同一张图只显示最新颜色。
 
 ### 为什么不能只加 `delay(100)`
 
@@ -229,41 +257,48 @@ T1 的漏播是「key 根本不变」，等多久都不会触发重播；T2/T3 �
 
 ## 6. 验收判据（确定性，不靠等时间）
 
-### 6.1 已提交的失败测试（当前必红，已 `@Ignore` 保 CI 绿）
+### 6.1 修复后的验收测试（`TagFlashClearGuardTest.kt`，5 条，全部真断言、零 `@Ignore`）
 
-`app/src/test/java/com/example/yumoflatimagemanager/feature/tag/manager/TagFlashClearGuardTest.kt`
-用 `StandardTestDispatcher` 的**虚拟时钟**驱动，零真实等待：
+虚拟时钟（`StandardTestDispatcher` + `runTest`）驱动，零真实等待；`TagFlashBatchState` 是**生产代码**，挂在 `TagActionsImpl` 的两个回调上，于是「下发 → 排定时器 → 到期按号清」整条链路真实跑到：
 
-1. `单批闪烁在自己到期后清除` —— 绿（守住现状）；
-2. `特征化_上一批的定时器会抹掉下一批` —— 绿，**把 bug 钉成可执行事实**；
-3. `@Ignore 下一批的闪烁不得被上一批的定时器抹掉` —— **当前必红**；修复后去掉 `@Ignore` 即转绿，同时删掉第 2 条。
+| 用例 | 断言口径（虚拟时间） | 守的是哪条根因 |
+|---|---|---|
+| `单批闪烁在自己到期后清除` | t=10600 仍 `markFor("uri-a") != null`；t=10700 清空、`batches` 归零 | 守住现状（清除点 ≥ 动画总长） |
+| `下一批的闪烁不得被上一批的定时器抹掉`（原 `@Ignore`，现已转真断言） | op1@t=0、op2@t=1000；t=10699 时 `uri-b` 仍在、t=10700 时 `uri-a` 清掉而 `uri-b` 的 `id` 仍为 2、t=11700 才清空 | **根因②** |
+| `同色第二批必然重播` | 同一张图、同一颜色连打两次，两次批次号不同（1 与 2）、`batches.size==2`、绿色集合与上一批相同 | **根因①** |
+| `重叠批次各自播满` | batch1@t=0={uri-a}、batch2@t=1000={uri-b}；t=10700 时 `uri-a` 清掉而 `uri-b` 仍在，t=11700 才清 | **根因②** |
+| `不同批次的图互不误闪` | batch2 不含 `uri-a`；`markFor("uri-a").id` 仍是 1、`markFor("uri-b").id` 是 2、从未出现的 `uri-zzz` 恒为 `null` | 批次互不串色/串号 |
 
-断言口径（虚拟时间）：op1@t=0、op2@t=1000（不同 URI，保证两次颜色都变），推进到 **t=10700** → 状态必须仍含 op2 的 green（现状：已被清空）；推进到 **t=11700** → 才允许清空。
+> 前一轮「同色第二批」在旧 API 下写不出来（两次写入 `equals` 相等、无可观测差异）；引入批次号后，那条堵点已解除。
 
-#
-### 6.1.1 红证实测（已在 CI 上跑过，不是推断）
+### 6.1.1 修复前红证实测（历史证据，已在 CI 上跑过，不是推断）
 
-把第 3 条的 `@Ignore` 摘掉推上去，PR #22 的 CI（run `49639154312`）结果：
+摘掉 `@Ignore` 的旧用例推上 PR #22，CI（run `49639154312`）结果：
 
 ```
 tests=3 skipped=0 failures=1 errors=0
 java.lang.AssertionError: expected:<[uri-b]> but was:<[]>
 ```
 
-且 `test-results/` 里**全仓只有本类一条失败** —— 断言点正是 t=10700 时第二批的 green 已被第一批的清理定时器抹成空集。
-恢复 `@Ignore` 后 CI 转绿（run `49635928757`，`tests=3 skipped=1 failures=0`）。
-## 6.2 修复后必须补的测试（当前 API 下写不出来）
+且 `test-results/` 里**全仓只有本类一条失败** —— 断言点正是 t=10700 时第二批的 green 已被第一批的清理定时器抹成空集。恢复 `@Ignore` 后 CI 转绿（run `49640891628`，`tests=3 skipped=1 failures=0`）。修复后该用例去掉 `@Ignore` 并扩成 5 条，见上表。
 
-`同一张图连续两次同色打标签，第二次必须重播`：当前状态只有 `Set<String>`，两次写入 `equals` 相等，**UI 侧无任何可观测差异** —— 这条测试写不出来这件事本身，就是「触发信号有损」的证明。修复（引入 `TagFlashEvent.id`）后按下面写：
+### 6.2 变异测试（`scripts/mutation_test.py`，只新增、不改既有判据）
 
-```kotlin
-// 可控时钟：createComposeRule() + mainClock.autoAdvance = false
-// 1) flashEvent = Event(id=1, green={uri}, red={})  → 断言 flashSweep 从 0 开始
-// 2) mainClock.advanceTimeBy(600)                    → 断言 flashSweep == 1f
-// 3) flashEvent = Event(id=2, green={uri}, red={})   → 断言 flashSweep 回到 0f（重播）
+既有 `tag_flash` 目标（`TagFlashOverlay.kt`，10 个变异体，覆盖扫过半径 / 软边 / 缓动 / 时长）原样保留，观感判据一条没动。
+
+新增目标 `tag_flash_batch`（`feature/tag/model/TagFlashBatch.kt`，`--tests *TagFlashClearGuardTest*`）7 个变异体：
+
+```
+1. 空批守卫 && → ||        → 只红 / 只绿的批次整批不发辉光（红-only 第二批抓住）
+2. id = nextId + 1 → nextId → 批次号不自增，同色不重播
+3. + batch → listOf(batch)  → 只留最新一批，重叠批次里先到的图立刻断闪
+4. filterNot → emptyList()   → 定时器退回「谁先到谁清空全局」（根因② 回归）
+5. filterNot → filter        → 清理条件反了：该清的没清、没到期的反被删
+6. lastOrNull → firstOrNull  → 同一张图连两批时取到旧批次（旧号/旧色）
+7. green||red → 只 green     → 红闪判定被摘掉，已存在图不闪
 ```
 
-纯函数层的时间轴已由 `TagFlashOverlayTest` 覆盖，不动。
+全部应被 `TagFlashClearGuardTest` 抓住（killed）。
 
 ---
 
@@ -280,11 +315,15 @@ java.lang.AssertionError: expected:<[uri-b]> but was:<[]>
 
 | 文件 | 相关行 | 作用 |
 |---|---|---|
-| `MainViewModel.kt` | 376-385 | flash 状态持有与写入 |
-| `AlbumDetailScreen.kt` | 338-339 | 把状态透传给网格 |
-| `AlbumDetailGrid.kt` | 87-88, 316-320, 402-406 | 逐格算 flashColor |
-| `SimplifiedImageCard.kt` | 93, 139, 291-305, 350 | 动画驱动与染色层 |
-| `TagFlashOverlay.kt` | 58-98 | 时间轴纯函数 |
-| `TagFlashTiming.kt` | 20-35 | 500 / 10000 / 10700 |
-| `TagActionsImpl.kt` | 78-105, 354-360 | 写状态 + 清理定时器 |
-| `TagViewModelNew.kt` | 460-486 | 批次结果（green/red 的产出） |
+| `feature/tag/model/TagFlashBatch.kt` | 全文（新增） | 批次状态机：`apply` 换新号、`clear` 按号清、`markFor` 取最新批 |
+| `MainViewModel.kt` | flash 状态段 | 持有 `TagFlashBatchState`；`applyTagFlashState` / `clearTagFlashBatch` |
+| `TagActions.kt` | 接口 | `setTagFlash(...): Long?`、`clearTagFlash(batchId: Long)` |
+| `TagActionsImpl.kt` | 批量添加标签处 | 写状态拿到批次号，在 `scope.launch` 内排带号清理定时器 |
+| `SimplifiedImageCard.kt` | 动画驱动处 | `LaunchedEffect(flashBatchId)`：重播认批次号不认颜色 |
+| `AlbumDetailGrid.kt` | 87-88, 316, 404 附近 | 逐格算 flashColor + 传 `flashBatchId` |
+| `AlbumDetailScreen.kt` | 338 附近 | 把 `tagFlashBatches` 透传给网格 |
+| `TagFlashOverlay.kt` | 58-98 | 时间轴纯函数（观感，未改） |
+| `TagFlashTiming.kt` | 20-35 | 500 / 10000 / 10700（未改） |
+| `TagViewModelNew.kt` | 460-486 | 批次结果（green/red 的产出，未改） |
+| `feature/tag/manager/TagFlashClearGuardTest.kt` | 全文 | 5 条验收测试（虚拟时钟，真实状态机） |
+| `scripts/mutation_test.py` | `tag_flash` / `tag_flash_batch` 目标 | 观感 10 变异体保留 + 新增 7 个批次变异体 |
