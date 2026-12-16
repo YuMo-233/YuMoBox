@@ -573,8 +573,8 @@ class MainViewModel private constructor(
     }
 
     // ---- 设置导航（Item 349 方案 B）：设置一级页为落地页，6 个二级页返回一级页 ----
-    fun navigateToAlbums() = screenManager.navigateToAlbums()
-    fun navigateToSettings() = screenManager.navigateToSettings()
+    // navigateToAlbums / navigateToSettings 已由 SelectionActions 委托提供（进入设置时会顺带
+    // 刷新选择模式），这里只补设置域新增的「按入口进二级页」。
     fun navigateToSettingsEntry(entry: com.example.yumoflatimagemanager.ui.screens.SettingsEntry) =
         screenManager.navigateToSettingsEntry(entry)
     fun updateAlbumsGridColumns(columns: Int) = albumMetaManager.updateAlbumsGridColumns(columns)
