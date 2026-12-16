@@ -5,6 +5,7 @@ import android.graphics.RectF
 import android.view.View
 import com.github.chrisbanes.photoview.PhotoView
 import com.google.common.truth.Truth.assertThat
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -62,7 +63,7 @@ class ViewerCanvasSwapContractTest {
 
     private fun assertAspect(r: RectF, expected: Float, tolPct: Float, msg: String) {
         val rel = abs(aspect(r) - expected) / expected
-        assertThat(rel).named("$msg（实际比例=${aspect(r)}，期望=$expected）").isLessThan(tolPct)
+        assertTrue("$msg（实际比例=${aspect(r)}，期望=$expected，相对误差=$rel）", rel < tolPct)
     }
 
     // 用例 1：400×300 缩略图 → 4000×3000 原图（同 4:3），原地换位图
@@ -138,7 +139,7 @@ class ViewerCanvasSwapContractTest {
         val after = pv.displayRect
         assertThat(after).isNotNull()
         val relToFourThree = abs(aspect(after!!) - 4f / 3f) / (4f / 3f)
-        assertThat(relToFourThree).named("naive 换图后与 4:3 的偏差（应约 25%）").isGreaterThan(0.20f)
+        assertTrue("naive 换图后与 4:3 的偏差应约 25%，实际 $relToFourThree", relToFourThree > 0.20f)
     }
 
     // 纯 drawable 契约：画布尺寸（intrinsic）与位图尺寸相互独立
