@@ -1,0 +1,60 @@
+name: Perf-Probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      note:
+        description: '本次运行备注（写进报告引用）'
+        required: false
+        default: ''
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: prefer-official-repos
+        run: |
+          python3 - <<'PY'
+          p='settings.gradle.kts'
+          s=open(p,encoding='utf-8').read()
+          add='        gradlePluginPortal()\n        google()\n        mavenCentral()\n'
+          s=s.replace('repositories {\n','repositories {\n'+add)
+          open(p,'w',encoding='utf-8').write(s)
+          print('occurrences of gradlePluginPortal:', s.count('gradlePluginPortal()'))
+          PY
+
+      - run: chmod +x gradlew
+
+      - name: perf-probe
+        env:
+          PERF_OUT: perf-out.ndjson
+        run: ./gradlew testDebugUnitTest --tests "com.example.yumoflatimagemanager.perf.*" --console=plain
+
+      - name: show-results
+        if: always()
+        run: |
+          if [ -f app/perf-out.ndjson ]; then
+            cat app/perf-out.ndjson
+          else
+            echo "no perf-out.ndjson produced"
+            ls -la app | head -20 || true
+          fi
+
+      - name: upload-results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-probe-results
+          path: |
+            app/perf-out.ndjson
+            app/build/test-results/testDebugUnitTest
+            app/build/reports/tests/testDebugUnitTest
+          if-no-files-found: ignore
