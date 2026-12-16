@@ -1,6 +1,8 @@
 name: record-tag-selection-screenshot
 
 on:
+  push:
+    branches: [item340-tag-selection-chips]
   workflow_dispatch:
 
 jobs:
