@@ -46,8 +46,11 @@ TARGETS = {
         "description": "进度百分比映射与完成淡出（验收：百分比→宽度、完成态淡出时机、减少动效分支）",
         "mutations": [
             ("return minOf(99, floor(clamped * 100f).toInt())",
-             "return minOf(100, floor(clamped * 100f).toInt())",
-             "未跑满也允许显示 100 → 99.6% 显示成 100% 却还差一截，应被『未跑满最多显示99』抓住"),
+             "return minOf(100, ceil(clamped * 100f).toInt())",
+             "未跑满也允许 100 且向上取整 → 99.9% 显示成 100% 却还差一截，应被『未跑满最多显示99』抓住"),
+            ("if (clamped >= 1f) return 100",
+             "if (clamped > 1f) return 100",
+             "完成边界从 >= 退成 > → 正好跑满时落到 99，用户看到 99% 不动，应被『跑满必须显示100』抓住"),
             ("return clamped.coerceAtLeast(MinVisibleFraction)",
              "return clamped",
              "去掉最小可见下限 → 极小进度退化成 0 宽圆角矩形，应被『极小非零进度给出可见下限』抓住"),

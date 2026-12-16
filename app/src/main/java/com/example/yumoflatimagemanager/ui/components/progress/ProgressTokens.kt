@@ -16,7 +16,7 @@ import kotlin.math.pow
  * 进度条高度阶梯。
  *
  * 取值不是拍脑袋，是三家放一起取交集（详见报告 token 表）：
- * - 细 3dp：WeUI 微信官方 `@weuiProgressHeight: 3px`、Arco(字节) `small: 3`
+ * - 细 3dp：WeUI 微信编译产物 `.weui-progress__bar{height:3px}`、Arco(字节) `small: 3`
  * - 标准 4dp：Material 3 `active-indicator.thickness 4dp`、Fluent 2 `large: 4px`、Arco `default: 4`
  * - 大 8dp：Arco `large: 8`、Ant Design Mobile(蚂蚁) 默认 `--track-width: 8px`、M3 粗档 `8dp`
  */
