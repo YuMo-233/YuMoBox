@@ -28,13 +28,94 @@ object AlbumPathManager {
      */
     fun getAlbumRealPath(context: Context, albumId: String): String? {
         try {
-            // 获取所有匹配的路径，返回第一个
-            val allPaths = getAllAlbumRealPaths(context, albumId)
-            return allPaths.firstOrNull()
+            // 只要第一条：走 O(1) 早返回入口（MediaStore LIMIT 1 + 命中即返回），
+            // 不再把整相册文件清单逐行 stat 一遍只为取 firstOrNull()（Item 356-A）。
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                return getFirstAlbumRealPathForQ(context, albumId)
+            }
+            return getAllAlbumRealPathsForLegacy(context, albumId).firstOrNull()
         } catch (e: Exception) {
             Log.e(TAG, "Failed to get album path for $albumId", e)
             return null
         }
+    }
+
+    /**
+     * 目录探测统一入口：生产实现是 `File.exists() && isDirectory`。
+     * 测试用它统计「枚举一个相册目录到底 stat 了几次」（Item 356-A 的判据口径）。
+     * 生产代码不要改这个函数指针。
+     */
+    @androidx.annotation.VisibleForTesting
+    internal var directoryProbe: (File) -> Boolean = { file -> file.exists() && file.isDirectory }
+
+    /**
+     * MediaStore 查询出口（测试接缝）：生产走 contentResolver.query；测试可替换以精确喂回游标。
+     * 生产代码不要改这个函数指针。
+     */
+    @androidx.annotation.VisibleForTesting
+    internal var queryRunner: (Context, Uri, Array<String>, String?, Array<String>?, String?) -> Cursor? =
+        { ctx, uri, projection, selection, selectionArgs, sortOrder ->
+            ctx.contentResolver.query(uri, projection, selection, selectionArgs, sortOrder)
+        }
+
+    /** 目录是否存在（唯一 stat 出口） */
+    private fun isExistingDirectory(file: File): Boolean = directoryProbe(file)
+
+    /**
+     * Android 10+ 「只要第一条」入口：**O(1)**。
+     *
+     * 与 [getAllAlbumRealPathsForQ] 的差别只在裁剪：查询带 `LIMIT 1`，读到第一行就返回，
+     * 全程最多 1 次目录探测（老实现是「每一行文件一次 stat」，相册里 1 万个文件就 1 万次）。
+     * 找不到时仍保留原来的「直接按 albumId 当路径」兜底分支，只是让它更早命中。
+     */
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun getFirstAlbumRealPathForQ(context: Context, albumId: String): String? {
+        val externalDir =
+            com.example.yumoflatimagemanager.utils.StoragePathCompat.getExternalStorageDirectory(context).absolutePath
+        val projection = arrayOf(
+            MediaStore.Files.FileColumns.BUCKET_ID,
+            MediaStore.Files.FileColumns.BUCKET_DISPLAY_NAME,
+            MediaStore.Files.FileColumns.RELATIVE_PATH
+        )
+        val selection = "${MediaStore.Files.FileColumns.BUCKET_DISPLAY_NAME} = ?"
+        val selectionArgs = arrayOf(albumId)
+
+        var cursor: Cursor? = null
+        try {
+            // sortOrder 带 "LIMIT 1"：MediaStore 把 sortOrder 拼进 ORDER BY，只取一行。
+            // 前面必须有排序键，否则会拼出 "ORDER BY LIMIT 1" 这种非法 SQL（见 OptimizedMediaPagingSource 同款用法）。
+            cursor = queryRunner(
+                context,
+                MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL),
+                projection,
+                selection,
+                selectionArgs,
+                "${MediaStore.Files.FileColumns._ID} ASC LIMIT 1"
+            )
+            if (cursor != null && cursor.moveToFirst()) {
+                val relativePath = cursor.getString(
+                    cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.RELATIVE_PATH)
+                )
+                if (!relativePath.isNullOrEmpty()) {
+                    val fullPath = "$externalDir/$relativePath"
+                    // RELATIVE_PATH 本身就是目录：命中即返回，最多探一次
+                    if (isExistingDirectory(File(fullPath))) return fullPath
+                }
+            }
+        } finally {
+            cursor?.close()
+        }
+
+        // MediaStore 无行 / 目录已不在 → 保留原兜底：直接拿 albumId 当目录路径（最多再探一次）
+        return directAlbumDirectoryOrNull(context, albumId)
+    }
+
+    /** 「直接按 albumId 当路径」兜底（与 [getAllAlbumRealPathsForQ] 尾部同一口径） */
+    private fun directAlbumDirectoryOrNull(context: Context, albumId: String): String? {
+        val directPath = if (albumId.startsWith(File.separator)) albumId
+        else "${com.example.yumoflatimagemanager.utils.StoragePathCompat.getExternalStorageDirectory(context).absolutePath}/$albumId"
+        val directFile = File(directPath)
+        return if (isExistingDirectory(directFile)) directFile.absolutePath else null
     }
     
     /**
@@ -86,7 +167,8 @@ object AlbumPathManager {
         
         var cursor: Cursor? = null
         try {
-            cursor = context.contentResolver.query(
+            cursor = queryRunner(
+                context,
                 MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL),
                 projection,
                 selection,
@@ -94,16 +176,20 @@ object AlbumPathManager {
                 null
             )
 
+            // 同一目录只探一次：相册里 N 个文件会返回 N 行同一个 RELATIVE_PATH，
+            // 老实现每行一次 stat（1 万文件 = 1 万次），这里按路径去重后每个不同目录只探一次。
+            // 结果集与顺序与老实现完全一致（去重的只是「同一路径的重复探测」）。
+            val probed = mutableSetOf<String>()
             if (cursor != null) {
                 while (cursor.moveToNext()) {
                     val relativePathIndex = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.RELATIVE_PATH)
-                    val relativePath = cursor.getString(relativePathIndex)
-                    
+                    val relativePath = cursor.getString(relativePathIndex) ?: continue
+
                     // 构建完整路径
                     val externalStorageDir = com.example.yumoflatimagemanager.utils.StoragePathCompat.getExternalStorageDirectory(context).absolutePath
                     val fullPath = "$externalStorageDir/$relativePath"
-                    val file = File(fullPath)
-                    if (file.exists() && file.isDirectory) {
+                    if (!probed.add(fullPath)) continue
+                    if (isExistingDirectory(File(fullPath))) {
                         paths.add(fullPath)
                     }
                 }
@@ -115,7 +201,7 @@ object AlbumPathManager {
         // 如果通过bucket_display_name没有找到，尝试直接使用albumId作为路径
         val directPath = if (albumId.startsWith(File.separator)) albumId else "${com.example.yumoflatimagemanager.utils.StoragePathCompat.getExternalStorageDirectory(context).absolutePath}/$albumId"
         val directFile = File(directPath)
-        if (directFile.exists() && directFile.isDirectory) {
+        if (isExistingDirectory(directFile)) {
             paths.add(directFile.absolutePath)
         }
 

@@ -51,6 +51,11 @@ class TagViewModelNew(
     private val cloudDownloaderProvider: (() -> com.example.yumoflatimagemanager.sync.media.MediaCloudDownloader)? = null
 ) : ViewModel() {
 
+    companion object {
+        /** 批量加标签的批大小（Item 356-B）：每批「读一次标签、写一次标签」。写死，不做自适应。 */
+        const val TAG_BATCH_SIZE = 500
+    }
+
     // 数据库和仓库（ADR 0014：与 MainViewModel 共享同一 FileTagRepositoryImpl 实例，未注入时才自建）
     private val db by lazy { com.example.yumoflatimagemanager.data.local.AppDatabase.get(context) }
     private val tagRepo: TagRepository = tagRepository ?: FileTagRepositoryImpl(db.tagDao(), context)
@@ -429,28 +434,37 @@ class TagViewModelNew(
         return downloader.ensureLocal(targets)
     }
 
+    /**
+     * 真批量（Item 356-B）：每 [TAG_BATCH_SIZE] 张**读一次标签、写一次标签**。
+     *
+     * 原来是「每张图 addTagToMedia 一次」（各自 readTag→改→整文件 writeTag，N 张图 N 次全量重写）；
+     * 现在的 chunked 是有落盘语义的真分批：批内一次读一次写，批大小固定，不做自适应。
+     * 返回语义不变：仍逐张给新增/已存在/失败，单张失败不影响其余。
+     */
     private suspend fun batchAddTagToMedia(images: List<ImageItem>, tagId: Long): TagBatchAddResult {
         val addedPaths = mutableListOf<String>()
         val skippedPaths = mutableListOf<String>()
         val failedPaths = mutableListOf<String>()
         var failureCount = 0
-        val batchSize = 20
-        val batches = images.chunked(batchSize)
-        
-        for (batch in batches) {
-            for (image in batch) {
-                val uri = image.uri.toString()
-                try {
-                    val added = tagRepo.addTagToMedia(uri, tagId)
-                    if (added) addedPaths.add(uri) else skippedPaths.add(uri)
-                } catch (e: Exception) {
+
+        for (batch in images.chunked(TAG_BATCH_SIZE)) {
+            val uris = batch.map { it.uri.toString() }
+            val addedFlags = try {
+                tagRepo.addTagToMediaBatch(uris, tagId)
+            } catch (e: Exception) {
+                // 整批抛异常：整批记为失败，但不影响其它批次
+                uris.forEach { uri ->
                     failureCount++
                     failedPaths.add(uri)
-                    println("ERROR: 添加标签失败 - 图片: ${image.uri}, 标签ID: $tagId, 错误: ${e.message}")
                 }
+                println("ERROR: 批量添加标签失败 - 标签ID: $tagId, 本批 ${uris.size} 张, 错误: ${e.message}")
+                continue
+            }
+            uris.forEachIndexed { index, uri ->
+                if (addedFlags.getOrElse(index) { false }) addedPaths.add(uri) else skippedPaths.add(uri)
             }
         }
-        
+
         return TagBatchAddResult(addedPaths, skippedPaths, failedPaths, failureCount)
     }
 

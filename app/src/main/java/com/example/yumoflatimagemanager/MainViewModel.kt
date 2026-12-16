@@ -201,6 +201,8 @@ class MainViewModel private constructor(
     val privateAlbumConfirmAlbumsInfo: List<com.example.yumoflatimagemanager.ui.components.AlbumSubFoldersInfo> get() = _privateAlbumConfirmAlbumsInfo
     private var _privateAlbumConfirmAction by mutableStateOf<(() -> Unit)?>(null)
     val privateAlbumConfirmAction: (() -> Unit)? get() = _privateAlbumConfirmAction
+    private var _privateAlbumConfirmCancelAction by mutableStateOf<(() -> Unit)?>(null)
+    val privateAlbumConfirmCancelAction: (() -> Unit)? get() = _privateAlbumConfirmCancelAction
 
     // ==================== 水印委托对象 + 水印 UI 状态转发 ====================
     // 说明：水印的具体方法在文件末尾「水印方法」段，此处只是转发
@@ -514,9 +516,14 @@ class MainViewModel private constructor(
     /**
      * 显示私有相册确认对话框
      */
-    internal fun showPrivateAlbumConfirmDialog(albumsInfo: List<com.example.yumoflatimagemanager.ui.components.AlbumSubFoldersInfo>, onConfirm: () -> Unit) {
+    internal fun showPrivateAlbumConfirmDialog(
+        albumsInfo: List<com.example.yumoflatimagemanager.ui.components.AlbumSubFoldersInfo>,
+        onConfirm: () -> Unit,
+        onCancel: () -> Unit
+    ) {
         _privateAlbumConfirmAlbumsInfo = albumsInfo
         _privateAlbumConfirmAction = onConfirm
+        _privateAlbumConfirmCancelAction = onCancel
         showPrivateAlbumConfirmDialog = true
     }
 
@@ -526,6 +533,7 @@ class MainViewModel private constructor(
     fun hidePrivateAlbumConfirmDialog() {
         showPrivateAlbumConfirmDialog = false
         _privateAlbumConfirmAction = null
+        _privateAlbumConfirmCancelAction = null
     }
     
     // ==================== 相册元数据与配置（委托到 albumMetaManager，见 ADR 0022 ⑤3a） ====================

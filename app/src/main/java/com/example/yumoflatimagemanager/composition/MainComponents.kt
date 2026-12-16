@@ -228,8 +228,8 @@ internal class MainComponents(
         selectionManager = vm.selectionManager,
         mediaContentManager = vm.mediaContentManager,
         findAlbumRealPath = { albumId -> vm.getAlbumRealPath(albumId) },
-        onRequestSubfolderConfirm = { albumsInfo, onConfirm ->
-            vm.showPrivateAlbumConfirmDialog(albumsInfo, onConfirm)
+        onRequestSubfolderConfirm = { albumsInfo, onConfirm, onCancel ->
+            vm.showPrivateAlbumConfirmDialog(albumsInfo, onConfirm, onCancel)
         },
         onLoadAlbumData = { albumLoadManager.loadAlbumData() }
     )
