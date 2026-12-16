@@ -56,7 +56,9 @@ class SettingsIndexScreenTest {
         assertEquals("一级页恰好 6 个入口", 6, SettingsEntry.entries.size)
         SettingsEntry.entries.forEach { entry ->
             compose.onNodeWithTag("settings_entry_row_" + entry.name).assertIsDisplayed()
-            compose.onNodeWithTag("settings_entry_subtitle_" + entry.name).assertIsDisplayed()
+            // 整行可点会合并子节点语义，副标题的 testTag 只在未合并树里可见。
+            compose.onNodeWithTag("settings_entry_subtitle_" + entry.name, useUnmergedTree = true)
+                .assertIsDisplayed()
         }
 
         // 点第一行应把入口抛给调用方（一级页 → 二级页的接线）
