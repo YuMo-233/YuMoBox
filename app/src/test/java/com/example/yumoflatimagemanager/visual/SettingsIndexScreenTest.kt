@@ -16,6 +16,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * 设置一级页与二级页外壳的渲染断言（Item 349 方案 B）。
@@ -23,6 +24,9 @@ import org.robolectric.RobolectricTestRunner
  * 全部喂纯输入（[SettingsIndexState] / [CloudMediaContent]），不碰 ViewModel：
  * 这些界面本身就是纯渲染，脱离状态源才能稳定断言。
  */
+// 固定高一点的窗口：默认 320x470dp 会把第 6 行「外观与显示」的副标题裁到屏幕外，
+// assertIsDisplayed 只认真正落在窗口里的节点，与视觉基线用同一尺寸。
+@Config(qualifiers = "w411dp-h891dp")
 @RunWith(RobolectricTestRunner::class)
 class SettingsIndexScreenTest {
 
