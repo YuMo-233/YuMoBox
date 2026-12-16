@@ -1106,7 +1106,7 @@ private fun CloudSyncSection(viewModel: MainViewModel) {
 private fun AboutSection(viewModel: MainViewModel) {
     val context = LocalContext.current
     val currentVersion = BuildConfig.VERSION_NAME
-    val lastKnown = remember { UpdateState.of(context).lastKnownVersion }
+    val lastKnown = remember { UpdateState.of(context).lastKnownVersion }.orEmpty()
     val hasNewer = lastKnown.isNotBlank() && Version.isNewer(lastKnown, currentVersion)
 
     Column(modifier = Modifier.padding(16.dp)) {

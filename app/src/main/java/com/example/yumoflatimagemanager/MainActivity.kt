@@ -555,10 +555,12 @@ class MainActivity : AppCompatActivity() {
             
             // 更新检查：进相册时先弹上次留下的结果，再低优先级后台查一次
             // （结果本轮不弹，写进 pending，下次进入相册才提示一次，见 UpdateManager）
+            val updateContext = LocalContext.current
+            val updateScope = rememberCoroutineScope()
             LaunchedEffect(currentScreen) {
                 if (currentScreen is Screen.Albums) {
-                    UpdateManager.presentPending(this@MainActivity) { viewModel.navigateToUpdate() }
-                    UpdateManager.checkInBackground(this@MainActivity, lifecycleScope)
+                    UpdateManager.presentPending(updateContext) { viewModel.navigateToUpdate() }
+                    UpdateManager.checkInBackground(updateContext, updateScope)
                 }
             }
 

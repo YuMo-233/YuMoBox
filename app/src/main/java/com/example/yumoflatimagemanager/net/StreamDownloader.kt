@@ -92,7 +92,7 @@ object StreamDownloader {
     ): Result {
         val tmp = File(sink.parentFile, sink.name + ".tmp")
         sink.parentFile?.mkdirs()
-        return client.newCall(requestBuilder().build()).execute().use { response ->
+        return client.newCall(requestBuilder()).execute().use { response ->
             if (!response.isSuccessful) {
                 if (response.code == 429) onRetryAfter(HttpRetry.retryAfterMillis(429, response.header("Retry-After")))
                 return@use Result.Failed(
