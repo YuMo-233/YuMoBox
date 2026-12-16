@@ -263,7 +263,6 @@ object TagFileManager {
      */
     fun copyForWrite(tagData: TagData): TagData = tagData.copy(
         images = tagData.images.mapValuesTo(mutableMapOf()) { (_, identity) -> identity.copy() },
-        @Suppress("DEPRECATION")
         mediaPaths = tagData.mediaPaths.toMutableList(),
         referencedTags = tagData.referencedTags.mapTo(mutableListOf()) { it.copy() },
         parentReferences = tagData.parentReferences.mapTo(mutableListOf()) { it.copy() }
