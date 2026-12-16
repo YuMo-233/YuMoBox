@@ -172,7 +172,7 @@ class TagSelectionScreenSelectedBarTest {
     @Test
     fun `搜索过滤与清除按钮行为不变`() {
         setScreen(initialSelected = emptySet())
-        searchField().performTextInput("旅行")
+        searchField().performTextInput("旅")
         compose.waitForIdle()
         compose.onNodeWithText("旅行").assertIsDisplayed()
         compose.onNodeWithText("风景").assertDoesNotExist()
