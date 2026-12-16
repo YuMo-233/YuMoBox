@@ -54,6 +54,13 @@ class SettingsIndexScreenTest {
         }
 
         assertEquals("一级页恰好 6 个入口", 6, SettingsEntry.entries.size)
+        // 分组：3 个组标题都要在，且组内入口合计仍为 6（分组只是视觉层次）
+        assertEquals(3, SettingsGroups.size)
+        assertEquals(6, SettingsGroups.sumOf { it.second.size })
+        SettingsGroups.forEach { (groupTitle, _) ->
+            compose.onNodeWithTag("settings_group_" + groupTitle, useUnmergedTree = true)
+                .assertIsDisplayed()
+        }
         SettingsEntry.entries.forEach { entry ->
             compose.onNodeWithTag("settings_entry_row_" + entry.name).assertIsDisplayed()
             // 整行可点会合并子节点语义，副标题的 testTag 只在未合并树里可见。

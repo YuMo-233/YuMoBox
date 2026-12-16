@@ -57,6 +57,22 @@ enum class SettingsEntry(val title: String) {
 }
 
 /**
+ * 一级页的分组：组标题 + 组内一张卡片，组内行之间留 1dp 分隔线。
+ *
+ * 分组只影响一级页的视觉层次，不改变入口数量与去向（仍是 6 个二级页）。
+ */
+internal val SettingsGroups: List<Pair<String, List<SettingsEntry>>> = listOf(
+    "账户" to listOf(SettingsEntry.ACCOUNT),
+    "同步与云媒体" to listOf(SettingsEntry.CLOUD_MEDIA),
+    "外观与体验" to listOf(
+        SettingsEntry.RANDOM_SORT,
+        SettingsEntry.TAG_RECYCLE,
+        SettingsEntry.PIXEL_ART,
+        SettingsEntry.APPEARANCE,
+    ),
+)
+
+/**
  * 一级页每行的「当前值」副标题快照。
  *
  * 做成数据类而不是在 UI 里直接读 ViewModel：一级页因此可脱离 ViewModel 渲染与断言
@@ -160,33 +176,43 @@ internal fun SettingsIndexContent(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp),
             ) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        SettingsEntry.entries.forEachIndexed { index, entry ->
-                            if (index > 0) {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(start = 72.dp),
-                                    thickness = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                SettingsGroups.forEach { (groupTitle, entries) ->
+                    Text(
+                        text = groupTitle,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                        modifier = Modifier
+                            .padding(start = 4.dp, top = 16.dp, bottom = 8.dp)
+                            .testTag("settings_group_" + groupTitle),
+                    )
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            entries.forEachIndexed { index, entry ->
+                                if (index > 0) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(start = 72.dp),
+                                        thickness = 1.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                                    )
+                                }
+                                SettingsEntryRow(
+                                    entry = entry,
+                                    summary = state.summaryOf(entry),
+                                    onClick = { onOpen(entry) },
                                 )
                             }
-                            SettingsEntryRow(
-                                entry = entry,
-                                summary = state.summaryOf(entry),
-                                onClick = { onOpen(entry) },
-                            )
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(24.dp))
             }
         }
     }
