@@ -23,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.alpha
@@ -67,6 +68,8 @@ fun TagSelectionScreen(
     onCancel: () -> Unit,
     onCreateTag: () -> Unit,
     viewModel: MainViewModel?,
+    // 打开本页时是否自动聚焦搜索栏并弹键盘（Item 348，设置项「编辑标签自动聚焦搜索」，默认关）
+    autoFocusSearch: Boolean = false,
     // 进入虚拟相册详情需要 DrawerController（在选择页内部渲染覆盖层，避免 zIndex 层级冲突）
     drawerController: DrawerController? = null,
     modifier: Modifier = Modifier
@@ -77,6 +80,7 @@ fun TagSelectionScreen(
     val selectedTagGroupId by remember { derivedStateOf { tagViewModel?.selectedTagGroupId } }
     var currentGroupTagIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     val keyboardController = LocalSoftwareKeyboardController.current
+    val searchFocusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
     
     // 子标签网格页覆盖层状态：进入后先显示网格，网格内可再进虚拟相册详情
     var gridParentTagId by remember { mutableStateOf<Long?>(null) }
@@ -113,6 +117,15 @@ fun TagSelectionScreen(
     val removeWithKeyboard: () -> Unit = {
         keyboardController?.hide()
         onRemove()
+    }
+
+    // 自动聚焦搜索栏（设置项「编辑标签自动聚焦搜索」，默认关）：开启时进页面即聚焦并弹软键盘；
+    // 关闭时什么都不做，保持原行为（不抢焦点、不弹键盘）。
+    LaunchedEffect(autoFocusSearch) {
+        if (autoFocusSearch) {
+            searchFocusRequester.requestFocus()
+            keyboardController?.show()
+        }
     }
     
     // 处理系统返回键：先逐层关闭覆盖层（虚拟相册详情 → 子标签网格），最后关闭整个选择页
@@ -267,7 +280,9 @@ fun TagSelectionScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(searchFocusRequester),
                     placeholder = { Text("搜索标签…") },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {

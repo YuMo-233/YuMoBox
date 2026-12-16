@@ -181,6 +181,12 @@ class PreferencesManager private constructor(context: Context) {
 
     fun putAutoSyncEnabled(enabled: Boolean) = putBoolean(KEY_AUTO_SYNC_ENABLED, enabled)
 
+    /** 编辑标签页自动聚焦搜索栏并弹键盘，默认关；老用户无感，想要的人自己在设置里打开。 */
+    fun isTagSelectionAutoFocusEnabled(): Boolean = getBoolean(KEY_TAG_SELECTION_AUTO_FOCUS, false)
+
+    fun putTagSelectionAutoFocusEnabled(enabled: Boolean) =
+        putBoolean(KEY_TAG_SELECTION_AUTO_FOCUS, enabled)
+
     /** 上次自动同步（周期或前台补跑）的时间戳，用于前台补跑的节流。 */
     fun getLastAutoRunAt(): Long = getLong(KEY_LAST_AUTO_RUN_AT, 0L)
 
@@ -229,6 +235,7 @@ class PreferencesManager private constructor(context: Context) {
         // 云端设置镜像（ADR 0028）
         private const val KEY_AUTO_SYNC_ENABLED = "cloud_auto_sync_enabled"
         private const val KEY_LAST_AUTO_RUN_AT = "cloud_last_auto_run_at"
+        private const val KEY_TAG_SELECTION_AUTO_FOCUS = "tag_selection_auto_focus"
         private const val KEY_QUOTA_TOTAL = "cloud_quota_total"
         private const val KEY_QUOTA_USED = "cloud_quota_used"
         private const val KEY_DISPLAY_NAME = "cloud_display_name"
