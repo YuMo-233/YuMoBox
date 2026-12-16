@@ -49,7 +49,9 @@ data class RandomConfig(
     val mode: RandomMode = RandomMode.RELEVANCE_RANDOM,
     val timeWindowHours: Int = 1,
     val similarityThreshold: Float = 0.8f,
-    val newImagePosition: NewImagePosition = NewImagePosition.TOP
+    val newImagePosition: NewImagePosition = NewImagePosition.TOP,
+    // 全局随机排序开关：关闭后相册不再应用随机排序（排序菜单同步禁用该项）
+    val enabled: Boolean = true
 ) : Serializable
 
 /**
