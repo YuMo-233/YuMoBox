@@ -28,4 +28,9 @@ sealed class Screen {
      * 分类相册编辑页面
      */
     object AlbumEdit : Screen()
+
+    /**
+     * 软件内更新页面
+     */
+    object Update : Screen()
 }

@@ -23,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -42,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import com.example.yumoflatimagemanager.ui.theme.Elevation
 import com.example.yumoflatimagemanager.ui.theme.Spacing
 import com.example.yumoflatimagemanager.MainViewModel
+import com.example.yumoflatimagemanager.BuildConfig
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.NewImagePosition
@@ -56,6 +58,8 @@ import com.example.yumoflatimagemanager.sync.OneDriveSyncWorker
 import com.example.yumoflatimagemanager.sync.media.MediaActivityTracker
 import com.example.yumoflatimagemanager.sync.engine.SyncEngine
 import com.example.yumoflatimagemanager.sync.engine.SyncState
+import com.example.yumoflatimagemanager.update.UpdateState
+import com.example.yumoflatimagemanager.update.Version
 import com.microsoft.identity.client.IAccount
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -111,6 +115,8 @@ fun SettingsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
                 PixelArtConfigSection()
 
                 DeletionTtlSection()
+
+                AboutSection(viewModel)
 
                 Spacer(modifier = Modifier.height(32.dp))
             }
@@ -1085,6 +1091,62 @@ private fun CloudSyncSection(viewModel: MainViewModel) {
                 }
             }
             SyncState.Idle -> Unit
+        }
+    }
+}
+
+/**
+ * 「关于」分组：版本信息 + 检查更新入口。
+ *
+ * 点「检查更新」直接进更新页，页面一打开就查一次并给出明确状态
+ * （检查中 / 已是最新 / 有新版本 x.y.z / 检查失败可重试），不在设置页里另弹提示，
+ * 免得和全应用唯一的提示条抢注意力。
+ */
+@Composable
+private fun AboutSection(viewModel: MainViewModel) {
+    val context = LocalContext.current
+    val currentVersion = BuildConfig.VERSION_NAME
+    val lastKnown = remember { UpdateState.of(context).lastKnownVersion }
+    val hasNewer = lastKnown.isNotBlank() && Version.isNewer(lastKnown, currentVersion)
+
+    Column(modifier = Modifier.padding(16.dp)) {
+        Text(
+            text = "关于",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "更新信息取自 GitHub Releases，只发匿名的只读请求，不收集任何用户信息。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { viewModel.navigateToUpdate() }
+                .padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = "检查更新", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    text = if (hasNewer) {
+                        "当前 " + currentVersion + " · 有新版本 " + lastKnown
+                    } else {
+                        "当前版本 " + currentVersion
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

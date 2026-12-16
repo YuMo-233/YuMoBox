@@ -26,6 +26,9 @@ interface ScreenManager {
     
     // 切换到分类相册编辑页面
     fun navigateToAlbumEdit()
+
+    // 切换到软件内更新页面
+    fun navigateToUpdate()
     
     // 处理返回按钮点击
     fun handleBackPress()
@@ -57,6 +60,10 @@ class ScreenManagerImpl : ScreenManager {
         currentScreen = Screen.AlbumEdit
     }
 
+    override fun navigateToUpdate() {
+        currentScreen = Screen.Update
+    }
+
     override fun handleBackPress() {
         // 根据当前屏幕决定返回行为
         when (currentScreen) {
@@ -74,6 +81,10 @@ class ScreenManagerImpl : ScreenManager {
             }
             is Screen.AlbumEdit -> {
                 navigateToAlbums()
+            }
+            is Screen.Update -> {
+                // 从更新页返回设置页（入口在设置）
+                currentScreen = Screen.Settings
             }
             is Screen.Albums -> {
                 // 在相册列表页，通常是退出应用或执行其他操作
