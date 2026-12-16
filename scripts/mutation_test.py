@@ -2031,6 +2031,31 @@ TARGETS = {
         ],
         "auto": False,
     },
+    # ── item355：移动 = 源消失（云端删源 / 复制不删） ──
+    "cloud_move_source_gone": {
+        "source": f"{PKG}/sync/media/CloudSideExecution.kt",
+        "test_class": "*CloudMoveSemanticsTest*",
+        "description": "移动=源消失：纯云→纯本地删源、三条云端 move 路径、复制零删除、删源失败部分失败",
+        "mutations": [
+            # 删源那步被跳过（当成成功）→ 云端源永远删不掉，移动退化成复制。
+            ("                val r = gateway.deleteItem(token, remoteId)",
+             "                val r = CloudCallResult(true)",
+             "删源调用被跳过 → 应被『纯云图移动到纯本地相册 云端删源恰好一次』抓住"),
+            # 目标纯本地却走云端 move 分支 → 源没删，目标云端目录凭空多一份。
+            ("    else -> CloudSourceDisposition.DELETE_SOURCE",
+             "    else -> CloudSourceDisposition.MOVE_TO_CLOUD_TARGET",
+             "纯本地目标误走云端 move → 应被『纯云图移动到纯本地相册 云端删源恰好一次』抓住"),
+            # 复制也删源 → 复制后源消失（复制红线：两边都在）。
+            ("    isCopy -> CloudSourceDisposition.KEEP",
+             "    isCopy -> CloudSourceDisposition.DELETE_SOURCE",
+             "复制也删源 → 应被『复制到纯本地相册 云端删源零次』抓住"),
+            # 删源失败被当成成功 → 提示变成静默成功，用户不知道云端原件还在。
+            ("                    Log.w(CLOUD_SIDE_TAG, \"删除源云端文件失败 $remoteId: ${r.code} ${r.message}\"); failed++",
+             "                    doneIds.add(remoteId); deleted++",
+             "删源失败被当成功 → 应被『删源失败 结果为部分失败且只尝试一次』抓住"),
+        ],
+        "auto": False,
+    },
     # ── item347：编辑标签页搜索框键盘「确定」的三分支 ──
     "tag_selection_ime_done": {
         "source": f"{PKG}/ui/screens/TagSelectionScreen.kt",
