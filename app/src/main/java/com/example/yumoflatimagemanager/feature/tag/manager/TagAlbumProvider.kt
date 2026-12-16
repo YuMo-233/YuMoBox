@@ -7,6 +7,7 @@ import com.example.yumoflatimagemanager.data.AlbumType
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.SortConfig
+import com.example.yumoflatimagemanager.data.defaultSortConfigFor
 import com.example.yumoflatimagemanager.data.SortType
 import com.example.yumoflatimagemanager.data.repo.TagRepository
 import com.example.yumoflatimagemanager.feature.filter.manager.FilterEngine
@@ -40,7 +41,11 @@ class TagAlbumProvider(
     private val imagesProvider: () -> List<ImageItem>,
     private val onImagesChanged: (List<ImageItem>) -> Unit,
     private val onUpdateGridColumnCount: (Album) -> Unit,
-    private val pendingOperationImageIdsProvider: () -> Set<String>
+    private val pendingOperationImageIdsProvider: () -> Set<String>,
+    // 虚拟相册抽屉里的临时标签选择：每次取图现场读取，退出虚拟相册即清空；
+    // 外面（网格/相册详情）为空集合，取图口径退化成「只看相册自身 tagId」，行为不变。
+    private val virtualAlbumActiveTagIdsProvider: () -> Set<Long> = { emptySet() },
+    private val virtualAlbumExcludedTagIdsProvider: () -> Set<Long> = { emptySet() }
 ) {
 
     /** 以标签相册模式打开标签（无名称重载，等价于空名称） */
@@ -53,7 +58,8 @@ class TagAlbumProvider(
     fun openTagAsAlbum(tagId: Long, tagName: String) {
         clearAllTagFilters()
 
-        val savedSortConfig = ConfigManager.readAlbumConfig().sortConfigs["tag_$tagId"] ?: SortConfig()
+        val savedSortConfig = ConfigManager.readAlbumConfig().sortConfigs["tag_$tagId"]
+            ?: defaultSortConfigFor("tag_$tagId")
 
         val tagAlbum = Album(
             id = "tag_$tagId",
@@ -75,7 +81,8 @@ class TagAlbumProvider(
     fun loadTagAlbumImages(album: Album) {
         scope.launch {
             val tagId = album.id.removePrefix("tag_").toLongOrNull() ?: return@launch
-            val savedSortConfig = ConfigManager.readAlbumConfig().sortConfigs[album.id] ?: SortConfig()
+            val savedSortConfig = ConfigManager.readAlbumConfig().sortConfigs[album.id]
+                ?: defaultSortConfigFor(album.id)
             val sortConfig = if (savedSortConfig.type == SortType.RANDOM) {
                 savedSortConfig.copy(randomConfig = ConfigManager.readAlbumConfig().randomConfig)
             } else {
@@ -84,14 +91,16 @@ class TagAlbumProvider(
 
             onUpdateGridColumnCount(album)
 
-            // 异步获取标签及其后代的媒体路径
-            val descendantIds = withContext(Dispatchers.IO) { tagRepo.getDescendantTagIds(tagId) }
-            val allIds = listOf(tagId) + descendantIds
-            val mediaPaths = withContext(Dispatchers.IO) { tagRepo.getMediaPathsByAnyTag(allIds) }
-
-            val allMedia = mediaContentManager.allImages + mediaContentManager.allVideos
-            val pathSet = mediaPaths.toHashSet()
-            val filtered = allMedia.filter { it.uri.toString() in pathSet }
+            // 与网格标签筛选**同源**：复用 FilterEngine 三段式（地址含大小复核 → 大小预筛 → 内容身份），
+            // 避免"点开虚拟相册"与"打开标签过滤"两套口径看到不同图（含云图 cloudId 地址槽的命中）。
+            val base = mediaContentManager.allImages + mediaContentManager.allVideos +
+                mediaContentManager.allCloudImages
+            // 相册自身 tagId 始终参与（相册不会脱离自己的标签），临时选择作为额外过滤条件一起取交集。
+            val filtered = filterEngine.filterByTags(
+                base,
+                virtualAlbumActiveTagIdsProvider() + tagId,
+                virtualAlbumExcludedTagIdsProvider()
+            )
 
             onImagesChanged(
                 MediaManager.sortImages(filtered, sortConfig)
@@ -124,12 +133,22 @@ class TagAlbumProvider(
      */
     suspend fun getTagAlbumImages(
         tagId: Long,
-        sortConfig: SortConfig = ConfigManager.readAlbumConfig().sortConfigs["tag_$tagId"] ?: SortConfig()
+        sortConfig: SortConfig = ConfigManager.readAlbumConfig().sortConfigs["tag_$tagId"]
+            ?: defaultSortConfigFor("tag_$tagId")
     ): List<ImageItem> = withContext(Dispatchers.IO) {
         val secureMode = runCatching { SecureModeManager.isSecureModeEnabled(context) }.getOrDefault(false)
         val base = mediaContentManager.allImages + mediaContentManager.allVideos +
-            (if (secureMode) mediaContentManager.allPrivateImages else emptyList())
-        val matched = filterEngine.filterByTags(base, setOf(tagId))
+            (if (secureMode) mediaContentManager.allPrivateImages else emptyList()) +
+            mediaContentManager.allCloudImages
+        // 相册自身 tagId 始终参与（相册不会脱离自己的标签），临时选择作为额外过滤条件一起取交集。
+        val matched = filterEngine.filterByTags(
+            base,
+            virtualAlbumActiveTagIdsProvider() + tagId,
+            virtualAlbumExcludedTagIdsProvider()
+        )
+        // **与 loadTagAlbumImages 同口径**：处于「进行中移动/复制」的图片立刻从视图剔除，
+        // 不等整库刷新——否则 DF-1 修好的回闪会从标签虚拟相册这条读路径漏回来。
         MediaManager.sortImages(matched, sortConfig)
+            .filter { it.id !in pendingOperationImageIdsProvider() }
     }
 }

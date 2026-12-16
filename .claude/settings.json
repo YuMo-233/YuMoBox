@@ -1,0 +1,28 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash .claude/hooks/debug-hint/remind.sh",
+            "timeout": 10,
+            "statusMessage": "检查是否调试动作"
+          }
+        ]
+      }
+    ],
+    "PostCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash .claude/hooks/debug-hint/reset.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

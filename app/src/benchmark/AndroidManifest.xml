@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  benchmark 变体专用清单片段：只为「性能度量」打开 profileable。
+  macrobenchmark 的 TraceSectionMetric 需要 App 进程对 shell 可 profile（否则 Trace 段采不到）。
+  刻意放在 src/benchmark 源集：release/debug 包都不含此片段，线上包不开 profileable。
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application>
+        <profileable
+            android:shell="true"
+            tools:targetApi="29" />
+    </application>
+</manifest>

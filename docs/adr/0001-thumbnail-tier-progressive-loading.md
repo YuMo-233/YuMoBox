@@ -1,6 +1,6 @@
 # 0001: 统一缩略图层级 + 渐进显示图片加载
 
-**Status: superseded（2026-09-11 整体回退，见文末）**
+**Status: superseded（2026-09-11 整体回退，见文末；2026-11-17 由 ADR 0046 取代方向）**
 
 网格/封面的图片此前全部直接走 Coil 全量采样解码到目标尺寸。Coil 默认内存缓存（约 25% 堆）在穿越数千张的大相册时被 LRU 逐出，滚回旧区域后重新整图解码，造成"闪白/回滚后图片丢失"；同时 `SimplifiedImageLoaderHelper` 维护着第二套 30% 堆 LruCache + 200MB 磁盘缓存，但网格路径从不读它（孤儿缓存），启动预加载等于白热。详情页首屏多张图片同时首次解码，进入时"慢慢露出"。
 
@@ -22,3 +22,5 @@
 - 详情网格"滚动静止预取上下 2 屏清晰图"（AlbumDetailGrid.AlbumGridPreloader，Coil WRITE_ONLY 写缓存，与格子加载同 key）。
 
 网格/封面现回到纯高清直载：PixelArtAsyncImage = Coil execute 解码到格尺寸 + Canvas 自绘（像素画 FilterQuality.None），不再有中间低基层。
+
+> **后续变化（ADR 0052 决策 7）**：网格/封面这一档缩略图改为直读字节 + 系统 `BitmapFactory`（`FastLocalThumbDecoder`），不再走 Coil execute。仍无中间低基层，故本条「不做低清层」的结论不变，仅解码入口已换。

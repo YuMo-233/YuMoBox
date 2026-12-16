@@ -25,7 +25,7 @@
         android:backgroundTint="#80000000"
         android:backgroundTintMode="src_over" />
 
-    <!-- 信息按钮 - 右上角圆形按钮 -->
+    <!-- 信息按钮 - 右上角圆形按钮（详情入口；2026-11-14 从底部按钮回退到此处） -->
     <ImageButton
         android:id="@+id/btn_info"
         android:layout_width="40dp"
@@ -37,6 +37,50 @@
         android:contentDescription="@string/image_info"
         android:src="@drawable/ic_info_outline"
         android:padding="10dp" />
+
+    <!-- 底部操作栏：分享 / 标签（viewer_bottom_bar）
+         设计要点：
+         - 按钮之间留 24dp 间距，不再挤成一坨
+         - 每个按钮 48dp 触控热区 + 半透明圆形底，白图标
+         - 距底部 96dp，与下方的图片计数器（32dp）分层，不重叠
+         - 顶部左上角返回/计数已移除，退出走下系统返回键与下滑关闭手势；
+           「信息」详情入口回到右上角（原底部信息按钮已移除）；
+           「标签」为后续功能的视觉占位，暂不响应点击。 -->
+    <LinearLayout
+        android:id="@+id/viewer_bottom_bar"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="96dp"
+        android:orientation="horizontal"
+        android:gravity="center"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="8dp"
+        android:background="#66000000">
+
+        <ImageButton
+            android:id="@+id/btn_share"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginHorizontal="12dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="分享"
+            android:padding="12dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_viewer_share" />
+
+        <!-- 标签：后续功能占位，暂不响应点击（居中） -->
+        <ImageButton
+            android:id="@+id/btn_tag"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginHorizontal="12dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="标签"
+            android:padding="12dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_viewer_tag" />
+    </LinearLayout>
 
     <!-- 遮罩层 - 不拦截触摸事件, 只用于视觉变暗 -->
     <View

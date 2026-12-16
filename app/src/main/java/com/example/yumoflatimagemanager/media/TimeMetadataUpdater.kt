@@ -73,7 +73,8 @@ object TimeMetadataUpdater {
         if (applyTakenTimeToFile(context, uri, takenTimeMillis)) {
             return true
         }
-        // 回退路径：无法写真实文件时，直接更新 MediaStore 的 DATE_TAKEN / DATE_MODIFIED
+        // 回退路径：无法写真实文件时，直接更新 MediaStore 的 DATE_TAKEN / DATE_MODIFIED。
+        // 图片写 Images 表；视频写不了 EXIF 也不会走这里（调用方按 isVideo 用 MediaStoreTimeWriter）。
         return runCatching {
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DATE_TAKEN, takenTimeMillis)
@@ -118,33 +119,175 @@ object TimeMetadataUpdater {
      */
     private fun applyTakenTimeToFile(context: Context, uri: Uri, takenTimeMillis: Long): Boolean {
         val file = resolveWritableFile(uri) ?: return false
-        if (file.extension.lowercase(Locale.ROOT) !in EXIF_WRITABLE_EXTENSIONS) return false
-
-        val exifWritten = runCatching {
-            val exif = ExifInterface(file.absolutePath)
-            // EXIF 记录的是本地墙钟时间，需同时写入相对 UTC 的偏移，否则扫描器可能把无偏移
-            // 时间误判为 UTC，导致最终 DATE_TAKEN 相差一个时区
-            val (localTime, offset) = toExifTime(takenTimeMillis)
-            exif.setAttribute(ExifInterface.TAG_DATETIME, localTime)
-            exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, localTime)
-            exif.setAttribute(ExifInterface.TAG_DATETIME_DIGITIZED, localTime)
-            exif.setAttribute(ExifInterface.TAG_OFFSET_TIME, offset)
-            exif.setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, offset)
-            exif.setAttribute(ExifInterface.TAG_OFFSET_TIME_DIGITIZED, offset)
-            exif.saveAttributes()
-            true
-        }.getOrElse { e ->
-            FileLogger.e("$TAG write exif failed: ${e.message}")
-            false
+        val targetSeconds = takenTimeMillis / 1000
+        val ext = file.extension.lowercase(Locale.ROOT)
+        // **EXIF 必须先写、mtime 后设**：`exif.saveAttributes()` 会重写文件、把 mtime 顶回"现在"；
+        // 若先设 mtime 再写 EXIF，mtime 会被覆盖掉（真机实测：日期写不进去）。
+        if (ext in EXIF_WRITABLE_EXTENSIONS) {
+            val exifWritten = runCatching {
+                val exif = ExifInterface(file.absolutePath)
+                // EXIF 记录的是本地墙钟时间，需同时写入相对 UTC 的偏移，否则扫描器可能把无偏移
+                // 时间误判为 UTC，导致最终 DATE_TAKEN 相差一个时区
+                val (localTime, offset) = toExifTime(takenTimeMillis)
+                exif.setAttribute(ExifInterface.TAG_DATETIME, localTime)
+                exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, localTime)
+                exif.setAttribute(ExifInterface.TAG_DATETIME_DIGITIZED, localTime)
+                exif.setAttribute(ExifInterface.TAG_OFFSET_TIME, offset)
+                exif.setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, offset)
+                exif.setAttribute(ExifInterface.TAG_OFFSET_TIME_DIGITIZED, offset)
+                exif.saveAttributes()
+                true
+            }.getOrElse { e ->
+                FileLogger.e("$TAG write exif failed: ${e.message}")
+                false
+            }
+            if (!exifWritten) return false
         }
-        if (!exifWritten) return false
+        // **mtime 不受扩展名白名单限制**：gif/mp4 等写不了 EXIF，但 mtime 必须对齐，
+        // 否则它们下载后日期永远停在"下载时刻"（真机缺陷）。
+        if (file.lastModified() / 1000 != targetSeconds) {
+            if (!file.setLastModified(targetSeconds * 1000L)) return false
+        }
+        rescan(context, file)
+        return true
+    }
 
+    // ==================== 下载后时间校正（保序红线） ==================== //
+
+    /**
+     * 只把文件 mtime 对齐到 [takenTimeMillis]（并重扫），**不碰 EXIF**。不受扩展名限制。
+     * 用于"下载文件自带正确 EXIF"时：拍摄时间以文件为准，只需让媒体库排序键(mtime)一致。
+     */
+    fun alignModifyTime(context: Context, uri: Uri, takenTimeMillis: Long): Boolean {
+        val file = resolveWritableFile(uri) ?: return false
         val targetSeconds = takenTimeMillis / 1000
         if (file.lastModified() / 1000 != targetSeconds) {
             if (!file.setLastModified(targetSeconds * 1000L)) return false
         }
         rescan(context, file)
         return true
+    }
+
+    /**
+     * 从已下载文件读取其自带的拍摄时间（EXIF `DateTimeOriginal`，退 `DateTime`）。
+     * 读到即说明这个文件"知道自己何时拍的"，下载侧就不该用云端值覆盖它。
+     * @return 毫秒；无 EXIF / 解析失败返回 null
+     */
+    fun readTakenTimeFromExif(file: File): Long? {
+        if (file.extension.lowercase(Locale.ROOT) !in EXIF_WRITABLE_EXTENSIONS) return null
+        return runCatching {
+            val exif = ExifInterface(file.absolutePath)
+            val raw = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+                ?: exif.getAttribute(ExifInterface.TAG_DATETIME)
+            val offset = exif.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL)
+                ?: exif.getAttribute(ExifInterface.TAG_OFFSET_TIME)
+            parseExifDateToMillis(raw, offset, java.time.ZoneId.systemDefault())
+        }.getOrNull()
+    }
+
+    /**
+     * 下载落盘后的时间线索（[finalizeDownloadedTime] 的入参）。
+     *
+     * @param takenMillis 云端"拍摄时间"（`createdDateTime` 解析值），0=未知
+     * @param takenTrusted [takenMillis] 是否**真来自** `createdDateTime`（否则是 lastModified 占位，绝不写进 EXIF）
+     * @param modifiedMillis 云端"修改时间"（`lastModifiedDateTime` 解析值），0=未知
+     * @param isVideo 目标是否视频（决定 MediaStore 的 DATE_TAKEN 写 Images 还是 Video 表）
+     */
+    data class CloudTimeHint(
+        val takenMillis: Long,
+        val takenTrusted: Boolean,
+        val modifiedMillis: Long,
+        val isVideo: Boolean = false
+    )
+
+    /**
+     * 下载落盘后的**统一时间校正入口**（时间保真红线）。**拍摄时间与修改时间各自独立对齐**：
+     *
+     * ① **EXIF 拍摄时间**：文件自带 → 绝不动；否则云端 `createdDateTime` 可信 → 写 EXIF（含 mtime）；
+     *    否则**不写**（绝不拿"上传时刻"冒充拍摄时间）。**必须在②之前**——`saveAttributes()` 会重写
+     *    文件把 mtime 顶回"现在"。
+     * ② **mtime（修改时间）**：优先云端 `lastModifiedDateTime`（上传时回写的本地真 mtime）；退文件自带
+     *    EXIF；再退可信 `takenMillis`；都不动则保持原值。**绝不退回"下载时刻"**——这正是"下载后按
+     *    修改时间排序窜到最前"的根因（旧实现"无 EXIF 无云端时间→什么都不写"）。
+     * ③ **视频**：`DATE_TAKEN` 写不了 EXIF，显式写 MediaStore 的 Video 表（图片靠重扫从 EXIF 反填，无需）。
+     *
+     * @return 是否做了任何写入
+     */
+    suspend fun finalizeDownloadedTime(context: Context, file: File, hint: CloudTimeHint): Boolean {
+        if (!file.exists()) return false
+        val uri = Uri.fromFile(file)
+        val ownExif = readTakenTimeFromExif(file)?.takeIf { it > 0 }
+        var wrote = false
+
+        // ① EXIF 拍摄时间（必须在②之前，见上）
+        if (ownExif == null) {
+            if (hint.takenTrusted && hint.takenMillis > 0) {
+                wrote = updateTakenTimeWithExif(context, uri, hint.takenMillis) || wrote
+            }
+        }
+
+        // ② mtime（修改时间）：独立于拍摄时间
+        val mtimeTarget = hint.modifiedMillis.takeIf { it > 0 }
+            ?: ownExif
+            ?: hint.takenMillis.takeIf { hint.takenTrusted && it > 0 }
+            ?: 0
+        if (mtimeTarget > 0) {
+            wrote = applyModifyTimeToFile(context, uri, mtimeTarget) || wrote
+        }
+
+        // ③ 视频 DATE_TAKEN（图片靠重扫从 EXIF 反填）
+        if (hint.isVideo && hint.takenTrusted && hint.takenMillis > 0) {
+            MediaStoreTimeWriter.writeDateTaken(context, file, hint.takenMillis, isVideo = true)
+        }
+        return wrote
+    }
+
+    /**
+     * 下载落到**私密相册**时，把原始时间同步写进该目录的 `.metadata_cache`（键=文件名）。
+     *
+     * 为什么：私密相册读取走另一套账本——[com.example.yumoflatimagemanager.media.MediaManager.loadImagesFromPrivateFolder]
+     * 用 `timestampCache[name] ?: file.lastModified()`。若不 upsert，目录里**旧的同名条目**会盖掉
+     * 刚写对的 mtime；纯云下载新建的私密目录没条目时才恰好回退到 mtime（正确）。
+     *
+     * @param isPrivate 由调用方判定（相册名不带点，物理目录带点，不能靠目录名反查）
+     */
+    fun syncPrivateCacheIfNeeded(file: File, isPrivate: Boolean, hint: CloudTimeHint) {
+        if (!isPrivate) return
+        val parent = file.parentFile ?: return
+        val mt = file.lastModified()
+        val ct = readTakenTimeFromExif(file)?.takeIf { it > 0 }
+            ?: hint.takenMillis.takeIf { hint.takenTrusted && it > 0 }
+            ?: mt
+        runCatching {
+            com.example.yumoflatimagemanager.secure.SecureModeManager
+                .upsertAlbumTimestampCache(parent.absolutePath, file.name, ct, mt, mt)
+        }
+    }
+
+    /**
+     * EXIF 日期串 + 时区偏移 → 毫秒。纯函数，便于 JVM 单测。
+     *
+     * EXIF 格式 `yyyy:MM:dd HH:mm:ss`；offset 形如 `+08:00`。offset 缺失/非法时用 [zone]
+     * （与写入侧 [toExifTime] 使用系统默认时区一致，保证来回一致）。拒绝占位值 `0000:00:00 00:00:00`。
+     */
+    fun parseExifDateToMillis(raw: String?, offset: String?, zone: java.time.ZoneId): Long? {
+        if (raw.isNullOrBlank()) return null
+        val trimmed = raw.trim()
+        if (trimmed.startsWith("0000:00:00")) return null
+        val local = runCatching {
+            java.time.LocalDateTime.parse(
+                trimmed,
+                java.time.format.DateTimeFormatter.ofPattern(EXIF_DATE_PATTERN, Locale.US)
+            )
+        }.getOrNull() ?: return null
+        if (local.year < 1970) return null
+        val zoned = runCatching {
+            val z = if (offset != null && Regex("^[+-]\\d{2}:\\d{2}$").matches(offset.trim())) {
+                java.time.ZoneOffset.of(offset.trim())
+            } else zone
+            java.time.ZonedDateTime.of(local, z)
+        }.getOrNull() ?: return null
+        return zoned.toInstant().toEpochMilli()
     }
 
     /** 解析真实路径并确保可写；解析失败 / 无写权限时返回 null（交由回退路径处理） */

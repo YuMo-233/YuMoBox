@@ -5,7 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.platform.LocalUriHandler
@@ -53,7 +53,7 @@ fun AboutScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
             title = { Text(text = "关于") },
             navigationIcon = {
                 IconButton(onClick = { viewModel.navigateToAlbums() }) {
-                    Icon(imageVector = Icons.Default.ArrowBack, contentDescription = "返回")
+                    Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                 }
             },
             colors = TopAppBarDefaults.topAppBarColors(
@@ -71,20 +71,20 @@ fun AboutScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
         ) {
             Text(
                 text = "YuMoBox",
-                fontSize = 28.sp,
+                fontSize = MaterialTheme.typography.headlineMedium.fontSize,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = "轻量本地图片管理",
-                fontSize = 14.sp,
+                fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = "最后更新：$buildTime",
-                fontSize = 12.sp,
+                fontSize = MaterialTheme.typography.labelMedium.fontSize,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
             )
         }
@@ -106,7 +106,7 @@ fun AboutScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
 
                 LinkItem("Bilibili", "https://space.bilibili.com/330802155", uriHandler)
                 Spacer(modifier = Modifier.height(4.dp))
-                LinkItem("Gitee 仓库", "https://github.com/YuMo-233/YuMoBox", uriHandler)
+                LinkItem("GitHub 仓库", "https://github.com/YuMo-233/YuMoBox", uriHandler)
                 Spacer(modifier = Modifier.height(4.dp))
                 LinkItem("LICENSE", "https://github.com/YuMo-233/YuMoBox/blob/main/LICENSE", uriHandler)
             }

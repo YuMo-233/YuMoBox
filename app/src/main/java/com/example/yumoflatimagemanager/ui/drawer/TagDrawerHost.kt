@@ -18,8 +18,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.example.yumoflatimagemanager.ui.components.AppScrim
 import com.example.yumoflatimagemanager.MainViewModel
-import androidx.compose.ui.platform.LocalDensity
 
 @Composable
 fun TagDrawerHost(
@@ -35,7 +35,6 @@ fun TagDrawerHost(
 ) {
     // 用 ViewTreeObserver 监听键盘高度（覆盖层也能感知）
     val keyboardHeightState = rememberKeyboardHeight()
-    val imeBottomDp = with(LocalDensity.current) { keyboardHeightState.value.toDp() }
 
     BackHandler(enabled = isOpen) {
         onClose()
@@ -55,7 +54,7 @@ fun TagDrawerHost(
                 contentColor = MaterialTheme.colorScheme.onSurface
             ) {
                 Icon(
-                    imageVector = Icons.Default.Menu,
+                    imageVector = Icons.Filled.Menu,
                     contentDescription = "标签抽屉",
                     modifier = Modifier.size(24.dp)
                 )
@@ -67,12 +66,9 @@ fun TagDrawerHost(
             enter = fadeIn(animationSpec = tween(200)),
             exit = fadeOut(animationSpec = tween(200))
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.3f))
-                    .clickable(onClick = onClose)
-                    .zIndex(9f)
+            AppScrim(
+                modifier = Modifier.zIndex(9f),
+                onClick = onClose
             )
         }
 
@@ -83,7 +79,6 @@ fun TagDrawerHost(
             onClose = onClose,
             showSubTagAlbumButton = showSubTagAlbumButton,
             showScrim = false,
-            imeBottomDp = imeBottomDp,
             modifier = Modifier.zIndex(10f)
         )
     }

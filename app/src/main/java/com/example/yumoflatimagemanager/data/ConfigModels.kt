@@ -64,7 +64,10 @@ data class AlbumConfig(
 @JsonClass(generateAdapter = true)
 data class ScrollPosition(
     val index: Int = 0,
-    val offset: Int = 0
+    val offset: Int = 0,
+    // 顶部可见相册的 id（列数/增删导致的扁平索引漂移锚点）。为空表示旧数据或顶部是标题项，
+    // 恢复时回退到 index 方案。KSP 生成的 Moshi 适配器对旧 JSON 缺字段自动取默认值 null，向后兼容。
+    val albumId: String? = null
 )
 
 /**
@@ -111,3 +114,6 @@ data class MigrationConfig(
     // 标签地址回填（为已有身份补文件大小/文件路径槽）是否已完成，避免重复跑
     var isTagAddressBackfillCompleted: Boolean = false
 )
+
+// 说明：原先的 CloudSyncConfig / UploadedFileRecord（单向上传的断点续传进度，ADR 0027）
+// 已随 CloudUploader 一并删除——双向同步改用 data/SyncModels.kt 的 SyncStateFile 基线。

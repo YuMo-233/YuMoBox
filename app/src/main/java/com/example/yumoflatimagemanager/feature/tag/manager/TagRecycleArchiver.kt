@@ -25,8 +25,6 @@ class TagRecycleArchiver(
     private val tagRepo: TagRepository
 ) {
 
-    private val tagFileManager = TagFileManager
-
     /**
      * 为即将被删除的图片建档。
      *
@@ -38,7 +36,7 @@ class TagRecycleArchiver(
 
         // 一次性取出所有标签（原实现每张图片都取一次）；没有任何标签时直接结束：
         // 没有标签就不存在"标签关联"，无需为任何图片计算哈希。
-        val allTags = tagFileManager.getAllTags()
+        val allTags = tagRepo.getAllTagData()
         if (allTags.isEmpty()) {
             Log.d(TAG, "没有任何标签，跳过删除建档（不计算哈希）")
             return
@@ -87,14 +85,13 @@ class TagRecycleArchiver(
         /**
          * 地址是否命中任意标签。
          *
-         * 三种地址形态都要看：hashToPathMap（媒体ID槽）、hashToFilePathMap（文件路径槽，安全模式等）、
+         * 三种地址形态都要看：身份卡的 uri 槽（媒体ID）、path 槽（文件路径，安全模式等）、
          * mediaPaths（旧形态，视频等仍只在这里）。与取址方法保持一致。
          */
         fun addressHitsAnyTag(uriString: String, allTags: List<TagData>): Boolean {
             @Suppress("DEPRECATION", "kotlin:S1874")
             return allTags.any { tagData ->
-                tagData.hashToPathMap.values.any { it == uriString } ||
-                    tagData.hashToFilePathMap.values.any { it == uriString } ||
+                tagData.images.values.any { it.uri == uriString || it.path == uriString } ||
                     tagData.mediaPaths.any { it == uriString }
             }
         }

@@ -1,10 +1,11 @@
 package com.example.yumoflatimagemanager.feature.mediaops.manager
 
 import android.content.Context
-import android.widget.Toast
 import com.example.yumoflatimagemanager.data.ImageItem
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.media.TimeMetadataUpdater
 import com.example.yumoflatimagemanager.ui.SelectionManager
+import com.example.yumoflatimagemanager.utils.CloudGuard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -30,7 +31,8 @@ class MediaTimeManager(
 
     /** 对选中图片批量更新拍摄时间 */
     fun updateSelectedTakenTime(takenTimeMillis: Long) {
-        val targets = selectionManager.selectedImages
+        // 云图无本地文件，写 EXIF/mtime 会静默失败：先剔除。
+        val targets = CloudGuard.localOnly(context, selectionManager.selectedImages, "修改拍摄时间")
         if (targets.isEmpty()) return
         scope.launch(Dispatchers.IO) {
             targets.forEach { item ->
@@ -43,7 +45,9 @@ class MediaTimeManager(
      * 将选中图片的修改时间与拍摄时间批量设为当前时间；按传入顺序（当前网格从上到下）每秒递减，
      * 使结果在按修改时间/拍摄时间排序时仍保持原有先后顺序。
      */
-    fun updateSelectedModifyTimeToNow(orderedTargets: List<ImageItem>) {
+    fun updateSelectedModifyTimeToNow(orderedTargetsRaw: List<ImageItem>) {
+        // 云图无本地文件：先剔除（顺序保留，因每秒递减依赖网格顺序）。
+        val orderedTargets = CloudGuard.localOnly(context, orderedTargetsRaw, "修改时间")
         if (orderedTargets.isEmpty()) return
         val nowSeconds = System.currentTimeMillis() / 1000
         scope.launch(Dispatchers.IO) {
@@ -69,7 +73,7 @@ class MediaTimeManager(
                 else -> "更新成功 $modifyOk 张，失败 $failed 张"
             }
             withContext(Dispatchers.Main) {
-                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                AppMessageBus.show(msg)
                 // 时间戳变化后重新读取媒体并应用当前排序，等价于手动"刷新"，否则列表顺序不会更新
                 if (modifyOk > 0) onRefreshMedia()
             }

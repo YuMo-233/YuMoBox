@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  chroma 变体专用清单片段：注册色度验收的命令接收器。
+  刻意放在 src/chroma 源集：只有 chroma 变体清单含此组件，debug/release/benchmark 包的
+  清单零痕迹，接收器类随之无引用，被 R8 收缩整体删除。
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <receiver
+            android:name=".ui.performance.ChromaCommandReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.example.yumoflatimagemanager.chroma.CMD" />
+            </intent-filter>
+        </receiver>
+        <provider
+            android:name=".ui.performance.ChromaCommandProvider"
+            android:authorities="com.example.yumoflatimagemanager.chroma.chromaprobe"
+            android:exported="true" />
+    </application>
+
+</manifest>

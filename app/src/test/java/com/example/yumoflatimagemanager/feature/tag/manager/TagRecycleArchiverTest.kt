@@ -20,8 +20,9 @@ class TagRecycleArchiverTest {
         filePath: String? = null,
         legacyPath: String? = null
     ) = TagData(id = id, name = "t$id").apply {
-        mediaIdPath?.let { hashToPathMap["h$id"] = it }
-        filePath?.let { hashToFilePathMap["h$id"] = it }
+        if (mediaIdPath != null || filePath != null) {
+            images["h$id"] = TagData.ImageIdentity(uri = mediaIdPath, path = filePath)
+        }
         @Suppress("DEPRECATION")
         legacyPath?.let { mediaPaths.add(it) }
     }
@@ -39,8 +40,25 @@ class TagRecycleArchiverTest {
     }
 
     @Test
+    fun `同一标签内两槽不同哈希互不影响`() {
+        val t = TagData(id = 1, name = "t1").apply {
+            images["h1"] = TagData.ImageIdentity(uri = target)
+            images["h2"] = TagData.ImageIdentity(path = "/sdcard/Pictures/other.jpg")
+        }
+        assertTrue(TagRecycleArchiver.addressHitsAnyTag(target, listOf(t)))
+        assertFalse(TagRecycleArchiver.addressHitsAnyTag("/sdcard/Pictures/other.jpg2", listOf(t)))
+    }
+
+    @Test
     fun `遗留 mediaPaths 命中`() {
         assertTrue(TagRecycleArchiver.addressHitsAnyTag(target, listOf(tag(legacyPath = target))))
+    }
+
+    @Test
+    fun `同一张身份卡里 uri 与 path 并存时都能命中`() {
+        val both = tag(mediaIdPath = "content://media/external/images/media/999", filePath = target)
+        assertTrue(TagRecycleArchiver.addressHitsAnyTag(target, listOf(both)))
+        assertTrue(TagRecycleArchiver.addressHitsAnyTag("content://media/external/images/media/999", listOf(both)))
     }
 
     @Test

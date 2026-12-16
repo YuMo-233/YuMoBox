@@ -2,8 +2,10 @@ package com.example.yumoflatimagemanager.feature.media.manager
 
 import android.content.Context
 import android.os.Build
-import android.widget.Toast
 import com.example.yumoflatimagemanager.data.Album
+import com.example.yumoflatimagemanager.data.AlbumsGridScrollMemory
+import com.example.yumoflatimagemanager.data.AlbumsGridScrollPolicy
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.ScrollPosition
@@ -45,7 +47,6 @@ class MediaActionsImpl(
     private val onLoadAlbumData: () -> Unit,
     private val onUpdateAllTagStatistics: () -> Unit,
     private val onUpdateAlbumSortConfig: (Album, SortConfig) -> Unit,
-    private val onLaunchPermissions: (Array<String>) -> Unit,
     private val onRestoreTagStates: () -> Unit
 ) : MediaActions {
 
@@ -86,6 +87,31 @@ class MediaActionsImpl(
         refreshMedia()
     }
 
+    /**
+     * 回前台（RESUMED）时的轻量刷新：**已初始化过就只重算相册快照，不重扫全库**。
+     *
+     * 为什么：原先 RESUMED 每次都 `loadMediaData()` → `loadAllMedia()` 全量查 MediaStore，
+     * 热启动/从相册返回首页都被这次冗余全表扫描拖慢（实测热启动 700ms 级）。
+     * 而 MediaStore 的增删改本就有 [MediaContentManager] 内的 ContentObserver 兜底触发重扫，
+     * 权限授予/调试等确需全量的路径仍走 [loadMediaData]。这里只把内存里的现有媒体重排成相册（便宜）。
+     */
+    override fun refreshOnResumeIfLoaded() {
+        if (!media.isInitialized()) {
+            // 冷启动早期：媒体还没初始化。**什么都不做，让启动编排负责**——它会把
+            // 媒体初始化 + 相册数据合并（含云缓存）后**只写一次 UI**。
+            // 曾经这里立刻 refreshMedia() 全量扫库并写 UI，于是冷启动首屏被写两遍：
+            // 先是没有云卡的本地列表，再是补上云卡的最终列表，卡片因此"先少几张、
+            // 再插入、其余整体下移"（场景四：开屏消失后相册元素仍在移动）。
+            // 启动编排完成后 isInitialized() 即为 true，后续 resume 走下面的轻量路径。
+            return
+        }
+        scope.launch {
+            withContext(Dispatchers.Main) {
+                onLoadAlbumData()
+            }
+        }
+    }
+
     override fun triggerRandomRefresh() {
         com.example.yumoflatimagemanager.media.MediaManager.triggerManualRefresh()
         selectedAlbumProvider()?.let { album ->
@@ -103,18 +129,13 @@ class MediaActionsImpl(
             val updatedConfig = album.sortConfig.copy(randomConfig = mergedRandomConfig)
             onUpdateAlbumSortConfig(album, updatedConfig)
         }
-        Toast.makeText(context, "已刷新随机排序", Toast.LENGTH_SHORT).show()
+        AppMessageBus.show("已刷新随机排序")
     }
 
     // ── 存储权限 ────────────────────────────────────────────────────
 
     override fun hasRequiredPermissions(): Boolean {
         return PermissionsManager.hasRequiredPermissions(context)
-    }
-
-    override fun requestPermission() {
-        val permissions = PermissionsManager.getPermissionsToRequest(context)
-        onLaunchPermissions(permissions)
     }
 
     override fun onStoragePermissionGranted() {
@@ -136,11 +157,7 @@ class MediaActionsImpl(
     internal fun ensureManageAllFilesPermissionForFileOps(): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !PermissionsManager.isManageAllFilesGranted()) {
             scope.launch(Dispatchers.Main) {
-                Toast.makeText(
-                    context,
-                    "需要“管理所有文件”权限才能执行此操作，请在设置中授权",
-                    Toast.LENGTH_LONG
-                ).show()
+                AppMessageBus.show("需要“管理所有文件”权限才能执行此操作，请在设置中授权")
                 PermissionsManager.openManageAllFilesPermissionSettings(context)
             }
             return false
@@ -148,7 +165,7 @@ class MediaActionsImpl(
 
         if (!PermissionsManager.hasRequiredPermissions(context)) {
             scope.launch(Dispatchers.Main) {
-                Toast.makeText(context, "存储权限不足，请授予后重试", Toast.LENGTH_LONG).show()
+                AppMessageBus.show("存储权限不足，请授予后重试")
             }
             return false
         }
@@ -190,21 +207,41 @@ class MediaActionsImpl(
         return context.resources.configuration.orientation
     }
 
-    override fun saveGridScroll(firstIndex: Int, firstOffset: Int) {
+    override fun saveGridScroll(firstIndex: Int, firstOffset: Int, topAlbumId: String?) {
+        val next = ScrollPosition(firstIndex, firstOffset, topAlbumId)
         val albumConfig = ConfigManager.readAlbumConfig()
-        albumConfig.gridScrollPositions["default"] = ScrollPosition(firstIndex, firstOffset)
-        ConfigManager.writeAlbumConfig(albumConfig)
+        // 处置规则全部收敛在 AlbumsGridScrollPolicy（纯 JVM 可测），这里只做「读配置 → 交判定 → 需要时写盘」：
+        //  - 会话内存**无条件**记实时位置（含 (0,0)、不经磁盘守卫）。缺陷 ① 的修复主体：
+        //    从底部快速滚回顶部后立刻进相册，离屏那一刻位置是 (0,0)，磁盘守卫会拒绝落盘；
+        //    没有内存记忆时，退回主页按磁盘旧底部值恢复 → 回弹。见 AlbumsGridScrollMemory。
+        //  - 磁盘写受两道守卫约束（无变化不写 / (0,0) 不写）。这两道是防止「默认值＋新 mtime」
+        //    覆盖云端配置的红线（真机实测缺陷，见 ConfigMigrationContent 说明），语义不变。
+        AlbumsGridScrollPolicy.applySave(
+            memory = AlbumsGridScrollMemory.shared,
+            previous = albumConfig.gridScrollPositions["default"],
+            next = next,
+        ) { toWrite ->
+            albumConfig.gridScrollPositions["default"] = toWrite
+            ConfigManager.writeAlbumConfig(albumConfig)
+        }
     }
 
-    override fun loadGridScroll(): Pair<Int, Int> {
+    override fun loadGridScroll(): ScrollPosition {
         val albumConfig = ConfigManager.readAlbumConfig()
-        val scrollPosition = albumConfig.gridScrollPositions["default"] ?: ScrollPosition()
-        return scrollPosition.index to scrollPosition.offset
+        // 会话内存优先（能记住磁盘守卫拒绝落盘的顶部 (0,0)）；无记忆（冷启动/进程重建）才用磁盘。
+        return AlbumsGridScrollPolicy.resolveRestore(
+            memory = AlbumsGridScrollMemory.shared,
+            disk = albumConfig.gridScrollPositions["default"] ?: ScrollPosition(),
+        )
     }
 
     override fun clearSavedScrollPosition() {
         val albumConfig = ConfigManager.readAlbumConfig()
-        albumConfig.gridScrollPositions.remove("default")
+        // 冷启动清盘：先作废会话记忆（否则上一会话的位置会让冷启动"接着旧位置"），
+        // 再按「本来无记录就绝不写盘」的守卫决定是否落盘——无配置启动写盘会造出
+        // "默认＋新 mtime" 的 album.json 并覆盖云端配置（真机实测缺陷）。
+        val hadEntry = albumConfig.gridScrollPositions.remove("default") != null
+        if (!AlbumsGridScrollPolicy.prepareClear(AlbumsGridScrollMemory.shared, hadEntry)) return
         ConfigManager.writeAlbumConfig(albumConfig)
     }
 

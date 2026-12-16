@@ -17,8 +17,7 @@ class FilterEngineTest {
         hashes: List<String> = emptyList(),
         sizes: Map<String, Long> = emptyMap()
     ) = TagData(id = id, name = "t$id").apply {
-        imageHashes = hashes.toMutableSet()
-        hashToFileSizeMap = sizes.toMutableMap()
+        images = hashes.associateWith { TagData.ImageIdentity(size = sizes[it]) }.toMutableMap()
     }
 
     private val imageHash = "a".repeat(64)     // 图片：64 位 SHA-256
@@ -117,4 +116,9 @@ class FilterEngineTest {
         val tag = tagData(1, listOf(videoHash), mapOf(videoHash to 100L))
         assertTrue(FilterEngine.identityHitsTag(tag, videoHash, itemSize = 0L))
     }
+
+    // ==================== suggestedCloudOf（疑似分区，阶段二 T6） ====================
+    // 这些用例依赖 ImageItem.uri（Uri.parse / CloudUri），纯 JVM 下 android.net.Uri 未 mock，
+    // 故放到 Robolectric（CloudSuspectedTest）验证判定逻辑。
+
 }

@@ -42,22 +42,20 @@ object MediaCoverHelper {
         if (mediaItems.isEmpty()) {
             return Pair(null, null)
         }
-        
-        // 如果提供了排序配置，先排序再取第一张非视频作为封面
+
+        // 排序后取第一张非视频图作为封面（图片加载更快，不需要解码视频）。
+        // 选取规则与标签封面共用 CoverPicker，避免两处各写一遍。
         val sortedItems = if (sortConfig != null) {
             MediaManager.sortImages(mediaItems, sortConfig)
         } else {
             mediaItems
         }
-        
-        // 首先尝试获取图片作为封面（图片加载更快，不需要解码视频）
-        for (imageItem in sortedItems) {
-            if (!imageItem.isVideo) {
-                // 图片直接返回 URI，由 Coil 加载
-                return Pair(imageItem.uri, null)
-            }
+        val best = CoverPicker.pickFirstImage(sortedItems)
+        if (best != null && !best.isVideo) {
+            // 图片直接返回 URI，由 Coil 加载
+            return Pair(best.uri, null)
         }
-        
+
         // 如果没有图片，尝试获取视频缩略图
         for (videoItem in mediaItems) {
             if (videoItem.isVideo) {

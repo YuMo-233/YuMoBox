@@ -36,7 +36,7 @@ fun PrivateAlbumConfirmDialog(
             Text(
                 text = "确认添加私有相册",
                 fontWeight = FontWeight.Bold,
-                fontSize = 18.sp
+                fontSize = MaterialTheme.typography.titleMedium.fontSize
             )
         },
         text = {
@@ -55,7 +55,7 @@ fun PrivateAlbumConfirmDialog(
                         // 相册标题
                         Text(
                             text = "相册\"${albumInfo.albumName}\"包含以下子文件夹们：",
-                            fontSize = 14.sp,
+                            fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                             lineHeight = 20.sp,
                             modifier = Modifier.padding(bottom = 8.dp)
                         )
@@ -75,11 +75,11 @@ fun PrivateAlbumConfirmDialog(
                                         Text(
                                             text = "•",
                                             modifier = Modifier.width(16.dp),
-                                            fontSize = 14.sp
+                                            fontSize = MaterialTheme.typography.bodyMedium.fontSize
                                         )
                                         Text(
                                             text = folder,
-                                            fontSize = 14.sp,
+                                            fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
@@ -95,7 +95,7 @@ fun PrivateAlbumConfirmDialog(
                     item {
                         Text(
                             text = "是否继续？",
-                            fontSize = 14.sp,
+                            fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.padding(top = 16.dp, bottom = 24.dp)
                         )

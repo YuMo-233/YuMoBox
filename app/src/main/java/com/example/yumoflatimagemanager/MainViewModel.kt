@@ -6,9 +6,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.activity.result.ActivityResultLauncher
 import kotlinx.coroutines.launch
 import com.example.yumoflatimagemanager.data.Album
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.TagConfig
@@ -56,9 +59,6 @@ class MainViewModel private constructor(
      * ─────────────────────────────────────────────────────────────────────
      */
 
-    // 权限启动器
-    lateinit var permissionLauncher: ActivityResultLauncher<Array<String>>
-    
     // 媒体内容管理器
     val mediaContentManager = MediaContentManager(context)
     
@@ -81,7 +81,11 @@ class MainViewModel private constructor(
     // 使用新的 TagViewModel 来管理所有标签功能
     // 注意：使用 lazy 初始化以避免循环依赖，但确保在需要时已初始化
     private val _tagViewModel by lazy {
-        com.example.yumoflatimagemanager.feature.tag.TagViewModelNew(context, mediaContentManager, tagRepo)
+        com.example.yumoflatimagemanager.feature.tag.TagViewModelNew(
+            context, mediaContentManager, tagRepo,
+            // 云图打标签前先落地（阶段二 T3）：延迟取 components 里的下载器，避免构造期依赖
+            cloudDownloaderProvider = { components.mediaCloudDownloader }
+        )
     }
     
     // 公开的标签视图模型，供UI组件使用
@@ -102,7 +106,7 @@ class MainViewModel private constructor(
         com.example.yumoflatimagemanager.composition.MainComponents(this, mediaActions, isColdStart)
     }
 
-    // 标签排序/分组（委托到 tagSortOps，与 TagSortManager 并行存在，见 ADR 0022 Q6）
+    // 标签排序/分组（委托到 tagSortOps，见 ADR 0022 Q6；旧并行实现已随 ADR 0036 删除）
     private val tagSortOps get() = components.tagSortOps
 
     // 主题配置
@@ -113,6 +117,20 @@ class MainViewModel private constructor(
         selectedThemePresetId = presetId
         val config = ConfigManager.readThemeConfig()
         config.selectedPresetId = presetId
+        ConfigManager.writeThemeConfig(config)
+    }
+
+    // 滚动条常驻：长列表右侧的拖拽快滚胶囊是否一直显示（不淡出）。
+    // 存在 theme.json 里，随云同步跨设备一致；Compose 侧读它即时生效，无需重启。
+    var persistentScrollThumb by mutableStateOf(
+        ConfigManager.readThemeConfig().persistentScrollThumb
+    )
+        private set
+
+    fun changePersistentScrollThumb(enabled: Boolean) {
+        persistentScrollThumb = enabled
+        val config = ConfigManager.readThemeConfig()
+        config.persistentScrollThumb = enabled
         ConfigManager.writeThemeConfig(config)
     }
     
@@ -158,6 +176,10 @@ class MainViewModel private constructor(
     var showDeleteConfirmDialog
         get() = mediaOpState.showDeleteConfirmDialog
         set(v) { mediaOpState.showDeleteConfirmDialog = v }
+
+    // 相册删除确认对话框（与图片删除分开）
+    val showDeleteAlbumConfirmDialog get() = mediaOpState.showDeleteAlbumConfirmDialog
+    val deleteAlbumConfirmMessage get() = mediaOpState.deleteAlbumConfirmMessage
 
     // 私有相册确认对话框
     var showPrivateAlbumConfirmDialog by mutableStateOf(false)
@@ -209,6 +231,10 @@ class MainViewModel private constructor(
     // 过滤状态：是否正在过滤
     internal val _isFiltering = MutableStateFlow(false)
     val isFiltering: StateFlow<Boolean> = _isFiltering
+
+    // 疑似云图（阶段二 T6）：大小与标签候选相符但无法确认归属的云图，单独提示，不占正式结果
+    internal val _suspectedCloudImages = MutableStateFlow<List<ImageItem>>(emptyList())
+    val suspectedCloudImages: StateFlow<List<ImageItem>> = _suspectedCloudImages
     
     // 过滤缓存键已下沉到 FilterEngine
     private val filterEngine get() = components.filterEngine
@@ -228,7 +254,7 @@ class MainViewModel private constructor(
     
     // ============ 标签统计（ADR 0014：统一收敛到 TagStatisticsManager，事件驱动失效） ============
     // 唯一实现与唯一缓存在 TagStatisticsManager（经 TagViewModelNew 代理）；
-    // 失效由 TagFileManager.tagChanges 事件驱动，不再保留第二套缓存与手动 clear。
+    // 失效由标签仓库的 tagChanges 事件驱动，不再保留第二套缓存与手动 clear。
 
     fun updateTagStatistics(tagId: Long) = _tagViewModel.updateTagStatistics(tagId)
 
@@ -341,17 +367,28 @@ class MainViewModel private constructor(
     // 进行中的移动/复制操作涉及的图片 id（乐观更新期间防止缓存闪回）
     internal var _pendingOperationImageIds by mutableStateOf<Set<String>>(emptySet())
     val pendingOperationImageIds: Set<String> get() = _pendingOperationImageIds
-    
-    // 打标签后的边框闪烁状态（绿=新增，红=已存在重复）
-    private var _tagFlashGreen by mutableStateOf<Set<String>>(emptySet())
-    private var _tagFlashRed by mutableStateOf<Set<String>>(emptySet())
-    val tagFlashGreen: Set<String> get() = _tagFlashGreen
-    val tagFlashRed: Set<String> get() = _tagFlashRed
 
-    /** 供 [com.example.yumoflatimagemanager.feature.tag.manager.TagActionsImpl] 写入闪烁状态 */
-    private fun applyTagFlashState(green: Set<String>, red: Set<String>) {
-        _tagFlashGreen = green
-        _tagFlashRed = red
+    // 移动后仍属于当前相册、因而原地保留的图片 id（界面显示"移动中"旋转圈）
+    internal var _movingInPlaceImageIds by mutableStateOf<Set<String>>(emptySet())
+    val movingInPlaceImageIds: Set<String> get() = _movingInPlaceImageIds
+    
+    // 打标签后的边框闪烁状态（绿=新增，红=已存在重复）。item334 起按「批次」管理：
+    // 每次打标签产生一个带批次号的 TagFlashBatch，卡片按批次号重播（同色重复也重播）；
+    // 每批各带自己的清理定时器，到期按批次号清自己那批，互不牵连。
+    private val tagFlashState = com.example.yumoflatimagemanager.feature.tag.model.TagFlashBatchState()
+    /** 仍活着的辉光批次列表（界面据此逐格取色 + 取批次号） */
+    val tagFlashBatches: List<com.example.yumoflatimagemanager.feature.tag.model.TagFlashBatch> get() = tagFlashState.batches
+
+    /**
+     * 供 [com.example.yumoflatimagemanager.feature.tag.manager.TagActionsImpl] 下发一批辉光。
+     * 返回本批的批次号（空批返回 null）；返回的号要交给清理定时器，到期时按号清自己那批。
+     */
+    private fun applyTagFlashState(green: Set<String>, red: Set<String>): Long? =
+        tagFlashState.apply(green, red)
+
+    /** 供 [TagActionsImpl] 的清理定时器调用：只清 batchId 那批，别的批次不受影响 */
+    private fun clearTagFlashBatch(batchId: Long) {
+        tagFlashState.clear(batchId)
     }
     
     // 创建相册对话框是否显示
@@ -370,7 +407,13 @@ class MainViewModel private constructor(
      * 实例引用还没赋值，会直接抛 UninitializedPropertyAccessException。见 ADR 0023。
      */
     fun start() {
+        queuedStartCloudState() // 启动即读一次云意图状态（角标首帧就有值）
         startupCoordinator.initialize()
+    }
+
+    /** 启动时异步读一次云意图状态（读盘，避免阻塞主线程）。 */
+    private fun queuedStartCloudState() {
+        viewModelScope.launch(Dispatchers.IO) { refreshCloudAlbumState() }
     }
 
     // ==================== 相册数据加载（委托到 albumLoadManager，见 ADR 0022 ⑤2） ====================
@@ -403,8 +446,16 @@ class MainViewModel private constructor(
     internal fun loadTagAlbumImages(album: Album) = tagAlbumProvider.loadTagAlbumImages(album)
     suspend fun getTagAlbumImages(
         tagId: Long,
-        sortConfig: SortConfig = ConfigManager.readAlbumConfig().sortConfigs["tag_$tagId"] ?: SortConfig()
+        sortConfig: SortConfig = ConfigManager.readAlbumConfig().sortConfigs["tag_$tagId"]
+            ?: com.example.yumoflatimagemanager.data.defaultSortConfigFor("tag_$tagId")
     ): List<ImageItem> = tagAlbumProvider.getTagAlbumImages(tagId, sortConfig)
+
+    // ==================== 虚拟相册内的临时标签选择（不触发外部刷新/落盘） ====================
+    fun beginVirtualAlbumTagSelection() = tagViewModel.beginVirtualAlbumTagSelection()
+    fun clearVirtualAlbumTagSelection() = tagViewModel.clearVirtualAlbumTagSelection()
+    fun clearVirtualAlbumTagFilters() = tagViewModel.clearVirtualAlbumTagFilters()
+    fun toggleVirtualAlbumTagFilter(tagId: Long) = tagViewModel.toggleVirtualAlbumTagFilter(tagId)
+    fun toggleVirtualAlbumTagExclusion(tagId: Long) = tagViewModel.toggleVirtualAlbumTagExclusion(tagId)
 
     /**
      * 获取选中的相册列表
@@ -423,6 +474,28 @@ class MainViewModel private constructor(
     fun showDeleteConfirmDialog() = deleteOps.showDeleteConfirmDialog()
     fun hideDeleteConfirmDialog() = deleteOps.hideDeleteConfirmDialog()
     fun confirmDeleteSelectedImages() = deleteOps.confirmDeleteSelectedImages()
+
+    // 照片/云图删除撤销（undo-delete 议题）：延迟真删窗口内可撤销
+    //
+    // 注意：这批**普通 getter** 不可观察，UI 侧不能拿它们当 LaunchedEffect 的键——
+    // 连续两批删除（如都是 1 张本地图）时键值完全相同（true / 1 / "已删除1张图片"），
+    // 没有 State 变更 → effect 不重启 → 第二批「撤回」条永不弹出（缺陷③）。
+    // UI 一律订阅下面的 [pendingDeleteSnapshot]（可观察、按批次序号变化）。
+    val canUndoPhotoDelete: Boolean get() = deleteOps.canUndoPhotoDelete
+    val pendingDeletePhotoCount: Int get() = deleteOps.pendingDeleteCount
+    /** 待删批次操作链标识（toast 同操作链抑制用），弹撤回条时传给 showAction。 */
+    val pendingDeleteOpToken: String? get() = deleteOps.pendingDeleteOpToken
+    /** 待删批次文案（撤回提示条用，区分"云图"/"照片"）。 */
+    val pendingDeleteMessage: String get() = deleteOps.pendingDeleteMessage
+
+    /**
+     * 待撤销批次的**可观察**快照（null = 无待撤销批次）。
+     * 每批 schedule 推一个新快照（含批次序号 / token / 数量 / 文案），撤销与提交时置空。
+     * MainActivity 按 `batchId` 驱动「撤回」条，保证不同批次各弹一次。
+     */
+    val pendingDeleteSnapshot: StateFlow<com.example.yumoflatimagemanager.feature.mediaops.manager.PendingDeleteSnapshot?>
+        get() = deleteOps.pendingDeleteSnapshot
+    fun undoDeletePhotos(): Boolean = deleteOps.undoDelete()
     fun deleteSelectedImages() = deleteOps.deleteSelectedImages()
 
     /**
@@ -449,6 +522,11 @@ class MainViewModel private constructor(
     fun deleteSelectedAlbums() = albumMetaManager.deleteSelectedAlbums()
     fun createNewAlbum(name: String) = albumMetaManager.createNewAlbum(name)
     fun canRenameSelectedAlbum(): Boolean = albumMetaManager.canRenameSelectedAlbum()
+    /** 相册删除：可删守卫 + 确认框 + 真实删除（三入口）。 */
+    fun canDeleteSelectedAlbums(): Boolean = albumMetaManager.canDeleteSelectedAlbums()
+    fun showDeleteAlbumConfirm() = albumMetaManager.showDeleteAlbumConfirm()
+    fun hideDeleteAlbumConfirm() = albumMetaManager.hideDeleteAlbumConfirm()
+    fun confirmDeleteSelectedAlbums() = albumMetaManager.confirmDeleteSelectedAlbums()
     fun getSingleSelectedCustomAlbum(): Album? = albumMetaManager.getSingleSelectedCustomAlbum()
     fun canEditSelectedAlbum(): Boolean = albumMetaManager.canEditSelectedAlbum()
     fun getAlbumRealPath(albumId: String): String? = albumMetaManager.getAlbumRealPath(albumId)
@@ -464,6 +542,9 @@ class MainViewModel private constructor(
     fun updateMainAlbumsSortConfig(sortConfig: SortConfig) = albumMetaManager.updateMainAlbumsSortConfig(sortConfig)
     fun updateAlbumsSortConfig(sortConfig: SortConfig) = albumMetaManager.updateAlbumsSortConfig(sortConfig)
     fun updateAlbumGridColumns(album: Album, columns: Int) = albumMetaManager.updateAlbumGridColumns(album, columns)
+    /** 当前全局随机排序配置（设置页维护）。排序菜单只读取它，不写全局配置。 */
+    fun currentRandomConfig(): com.example.yumoflatimagemanager.data.RandomConfig =
+        ConfigManager.readAlbumConfig().randomConfig ?: com.example.yumoflatimagemanager.data.RandomConfig()
     fun updateAlbumsGridColumns(columns: Int) = albumMetaManager.updateAlbumsGridColumns(columns)
     
     /**
@@ -472,7 +553,26 @@ class MainViewModel private constructor(
     // 返回键编排（委托到 navCoordinator，见 ADR 0022 ⑤4）
     private val navCoordinator get() = components.navCoordinator
 
-    fun handleBackPress() = navCoordinator.handleBackPress()
+    /** 处理返回键：优先级由纯函数决策，返回本次动作供 Activity 分派 UI 侧行为。 */
+    fun handleBackPress(
+        state: com.example.yumoflatimagemanager.feature.nav.NavigationCoordinator.BackLayerState
+    ): com.example.yumoflatimagemanager.ui.BackAction = navCoordinator.handleBackPress(state)
+
+    /**
+     * 离开当前界面（退后台、打开大图等场景下 Activity 走 onStop）时清掉
+     * "仅当前视图有效"的瞬态 UI 状态：目前只有"已移动"文件名角标。幂等。
+     *
+     * **刻意不清多选**：多选不是"仅当前视图有效"的瞬态——打开独立大图（PhotoViewerActivity）
+     * 也会让宿主走 onStop，若在这里退出多选，用户"长按进入多选 → 点开大图 → 返回"后
+     * 勾选全部丢失。多选只由用户显式退出（顶部栏取消 / 返回键退出多选），
+     * 生命周期回调不代做决定。
+     *
+     * 历史注记：本方法曾与 [com.example.yumoflatimagemanager.ui.RefreshManager.refreshSelectionMode]
+     * 同口径清多选；后者服务"离开相册回首页"的导航路径，语义仍正确，此处两者已分化。
+     */
+    fun clearTransientViewStateForLeave() {
+        clearMovedImages() // 经 MediaActions 委托（by mediaActions）转发
+    }
     
     // 此处的对话框显示/隐藏方法已在文件上方提供，不再重复定义
     
@@ -487,20 +587,76 @@ class MainViewModel private constructor(
     // 时间属性更新（委托到 mediaTimeManager，见 ADR 0022 ⑤6）
     private val mediaTimeManager get() = components.mediaTimeManager
 
-    // 时间属性更新入口：对选中图片批量更新拍摄或修改时间
-    fun updateSelectedTakenTime(takenTimeMillis: Long) = mediaTimeManager.updateSelectedTakenTime(takenTimeMillis)
+    // 时间属性更新入口：对选中图片批量更新拍摄或修改时间。先触发（内部读选中项）再退出多选。
+    fun updateSelectedTakenTime(takenTimeMillis: Long) {
+        mediaTimeManager.updateSelectedTakenTime(takenTimeMillis)
+        selectionManager.exitSelectionMode()
+    }
 
     // 将选中图片的修改时间与拍摄时间批量设为当前时间（按网格顺序每秒递减，保持原有先后）
-    fun updateSelectedModifyTimeToNow(orderedTargets: List<ImageItem>) =
+    fun updateSelectedModifyTimeToNow(orderedTargets: List<ImageItem>) {
         mediaTimeManager.updateSelectedModifyTimeToNow(orderedTargets)
+        selectionManager.exitSelectionMode()
+    }
     
     // ==================== 分享与临时展示（委托到 shareActions，见 ADR 0022 ⑤6） ====================
 
     private val shareActions get() = components.shareActions
 
-    fun shareSelectedImages() = shareActions.shareSelectedImages()
+    fun shareSelectedImages() {
+        // 先触发分享（内部要读选中项），再退出多选——顺序不能反，否则选区被清空
+        shareActions.shareSelectedImages()
+        selectionManager.exitSelectionMode()
+    }
 
-    fun temporaryExposeSelectedImages() = shareActions.temporaryExposeSelectedImages()
+    fun temporaryExposeSelectedImages() {
+        shareActions.temporaryExposeSelectedImages()
+        selectionManager.exitSelectionMode()
+    }
+
+    // ==================== 云媒体编排（委托到 cloudOrchestrator，见 ADR 0038） ====================
+
+    private val cloudOrchestrator get() = components.cloudOrchestrator
+
+    val cloudDownloads get() = cloudOrchestrator.cloudDownloads
+    val cloudDownloadingIds: StateFlow<Set<String>> get() = cloudOrchestrator.cloudDownloadingIds
+    val cloudAttachProgress get() = cloudOrchestrator.cloudAttachProgress
+    val cloudPendingAttach: StateFlow<Map<String, com.example.yumoflatimagemanager.data.PendingAttach>>
+        get() = cloudOrchestrator.cloudPendingAttach
+    val cancellingAlbums: StateFlow<Set<String>> get() = cloudOrchestrator.cancellingAlbums
+    val deletingBackups: StateFlow<Set<String>> get() = cloudOrchestrator.deletingBackups
+    val cloudAlbumStateFlow: StateFlow<Map<String, String>> get() = cloudOrchestrator.cloudAlbumStateFlow
+
+    /** 启动时同步一次云意图状态（角标首帧就有值）。 */
+    internal fun refreshCloudAlbumState() = cloudOrchestrator.refreshCloudAlbumState()
+
+    /** 启动时同步一次未完成接入进度（让"继续接入"按钮首帧就有值）。 */
+    internal fun refreshCloudPendingAttach() = cloudOrchestrator.refreshCloudPendingAttach()
+
+    fun downloadSelectedCloudImages(orderedItems: List<ImageItem>) =
+        cloudOrchestrator.downloadSelectedCloudImages(orderedItems)
+
+    fun releaseSelectedImages(images: List<ImageItem>) = cloudOrchestrator.releaseSelectedImages(images)
+    fun releaseSpaceForAlbum(album: Album) = cloudOrchestrator.releaseSpaceForAlbum(album)
+    fun pinSelectedAlbumsToDevice() = cloudOrchestrator.pinSelectedAlbumsToDevice()
+    fun unpinSelectedAlbumsFromDevice() = cloudOrchestrator.unpinSelectedAlbumsFromDevice()
+    fun releaseSelectedAlbumsSpace() = cloudOrchestrator.releaseSelectedAlbumsSpace()
+    fun deleteCloudBackup(album: Album) = cloudOrchestrator.deleteCloudBackup(album)
+    fun pinAlbumToDevice(album: Album) = cloudOrchestrator.pinAlbumToDevice(album)
+    fun resolveCloudOriginal(thumbUri: Uri): java.io.File? = cloudOrchestrator.resolveCloudOriginal(thumbUri)
+    fun openCloudVideo(image: ImageItem, onReady: (Uri?) -> Unit) =
+        cloudOrchestrator.openCloudVideo(image, onReady)
+    fun cachedCloudThumbUri(image: ImageItem): Uri? = cloudOrchestrator.cachedCloudThumbUri(image)
+    fun openCloudImage(
+        image: ImageItem,
+        onThumb: (Uri?) -> Unit,
+        onFull: (Uri?) -> Unit = {},
+        wantFull: Boolean = false
+    ) = cloudOrchestrator.openCloudImage(image, onThumb, onFull, wantFull)
+    fun refreshCloudMedia() = cloudOrchestrator.refreshCloudMedia()
+    fun attachSelectedAlbumsToCloud() = cloudOrchestrator.attachSelectedAlbumsToCloud()
+    fun cancelSelectedAlbumsAttach() = cloudOrchestrator.cancelSelectedAlbumsAttach()
+    fun detachSelectedAlbumsFromCloud() = cloudOrchestrator.detachSelectedAlbumsFromCloud()
 
     // ==================== 标签排序/分组（委托到 tagSortOps，见 ADR 0022） ====================
 
@@ -569,9 +725,13 @@ class MainViewModel private constructor(
                 tagsFlowProvider = { ref.vm.tagsFlow },
                 mediaContentManagerProvider = { ref.vm.mediaContentManager },
                 onApplyTagFlash = { green, red -> ref.vm.applyTagFlashState(green, red) },
+                // item334：定时器到期按批次号清自己那批（别的批次原样保留），互不牵连
+                onApplyTagFlashClear = { batchId -> ref.vm.clearTagFlashBatch(batchId) },
                 onInvalidateFilterCache = { ref.vm.filterEngine.clearFilterCache() },
                 onRemoveTagCover = { tagId -> ref.vm.removeTagCoverPersistence(tagId) },
-                onTagGroupSwitch = { tagId, hasRefs -> ref.vm.handleTagGroupSwitch(tagId, hasRefs) }
+                onTagGroupSwitch = { tagId, hasRefs -> ref.vm.handleTagGroupSwitch(tagId, hasRefs) },
+                // 打标签 / 移除标签确认后退出多选（幂等：内部自判是否在多选）
+                onExitMultiSelect = { ref.vm.selectionManager.exitSelectionMode() }
             )
             val mediaActions = com.example.yumoflatimagemanager.feature.media.manager.MediaActionsImpl(
                 contextProvider = { ref.vm.context },
@@ -592,7 +752,6 @@ class MainViewModel private constructor(
                 onLoadAlbumData = { ref.vm.loadAlbumData() },
                 onUpdateAllTagStatistics = { ref.vm.updateAllTagStatistics() },
                 onUpdateAlbumSortConfig = { album, cfg -> ref.vm.updateAlbumSortConfig(album, cfg) },
-                onLaunchPermissions = { perms -> ref.vm.permissionLauncher.launch(perms) },
                 onRestoreTagStates = { ref.vm.tagViewModel.restoreAllTagStates() }
             )
             val selectionActions = com.example.yumoflatimagemanager.feature.selection.manager.SelectionActionsImpl(

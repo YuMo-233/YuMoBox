@@ -1,10 +1,16 @@
 package com.example.yumoflatimagemanager.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -16,11 +22,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -32,15 +39,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.yumoflatimagemanager.ui.theme.Elevation
+import com.example.yumoflatimagemanager.ui.theme.Spacing
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.NewImagePosition
+import com.example.yumoflatimagemanager.data.PreferencesManager
 import com.example.yumoflatimagemanager.data.RandomConfig
 import com.example.yumoflatimagemanager.data.RandomMode
 import com.example.yumoflatimagemanager.data.ThemePresets
 import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.DriveQuotaInfo
+import com.example.yumoflatimagemanager.sync.AvatarCache
+import com.example.yumoflatimagemanager.sync.OneDriveSyncWorker
+import com.example.yumoflatimagemanager.sync.media.MediaActivityTracker
+import com.example.yumoflatimagemanager.sync.engine.SyncEngine
+import com.example.yumoflatimagemanager.sync.engine.SyncState
 import com.microsoft.identity.client.IAccount
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -62,7 +77,7 @@ fun SettingsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = { viewModel.navigateToAlbums() }) {
-                    Icon(imageVector = Icons.Default.ArrowBack, contentDescription = "返回")
+                    Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                 }
 
                 Spacer(modifier = Modifier.width(8.dp))
@@ -85,6 +100,10 @@ fun SettingsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
             ) {
                 MicrosoftAuthSection()
 
+                CloudSyncSection(viewModel)
+
+                CloudMediaSection(viewModel)
+
                 ThemeSection(viewModel)
 
                 RandomSortConfigSection(viewModel)
@@ -94,6 +113,81 @@ fun SettingsScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
                 DeletionTtlSection()
 
                 Spacer(modifier = Modifier.height(32.dp))
+            }
+        }
+    }
+}
+
+/**
+ * 云空间占用面板（阶段二 P3）：列出已接入云端的相册，可删除其**云端备份**（= 取消接入，本地保留）。
+ */
+@Composable
+private fun CloudMediaSection(viewModel: MainViewModel) {
+    val cloudAlbums = viewModel.mediaContentManager.cloudAlbums
+    val linkedLocal = viewModel.customAlbums.filter {
+        viewModel.mediaContentManager.isCloudLinked(it) && it.type != com.example.yumoflatimagemanager.data.AlbumType.CLOUD
+    }
+    val entries = (cloudAlbums + linkedLocal).distinctBy { it.name }
+    val deleting by viewModel.deletingBackups.collectAsState()
+
+    Column(modifier = Modifier.padding(16.dp).fillMaxWidth()) {
+        Text(
+            text = "云媒体",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "已接入云端的相册。删除云端备份会取消该相册的接入，本地文件保留。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        if (entries.isEmpty()) {
+            Text(
+                text = "暂无已接入云端的相册",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            entries.forEach { album ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = album.name, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = "${album.count} 个项目",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    var confirm by remember { mutableStateOf(false) }
+                    val isDeleting = album.name in deleting
+                    TextButton(
+                        onClick = { confirm = true },
+                        enabled = !isDeleting
+                    ) { Text(if (isDeleting) "删除中…" else "删除云端备份") }
+                    if (confirm) {
+                        AlertDialog(
+                            onDismissRequest = { confirm = false },
+                            title = { Text("删除云端备份") },
+                            text = { Text("将删除「${album.name}」的云端备份（取消接入），本地文件保留。确定？") },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    confirm = false
+                                    // 立即给反馈（按钮"删除中…" + 提示条），不再等网络返回后界面无变化。
+                                    viewModel.deleteCloudBackup(album)
+                                }) { Text("删除") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { confirm = false }) { Text("取消") }
+                            }
+                        )
+                    }
+                }
             }
         }
     }
@@ -118,7 +212,7 @@ private fun RandomSortConfigSection(viewModel: MainViewModel) {
                 modifier = Modifier.weight(1f)
             )
             Icon(
-                imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
                 contentDescription = if (expanded) "收起" else "展开"
             )
         }
@@ -214,9 +308,9 @@ private fun RandomSortConfigSection(viewModel: MainViewModel) {
                 shape = MaterialTheme.shapes.medium
             ) {
                 Icon(
-                    Icons.Default.Refresh,
+                    Icons.Filled.Refresh,
                     contentDescription = null,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("重新随机排序")
@@ -371,11 +465,11 @@ private fun ThemeSection(viewModel: MainViewModel) {
 
         LazyVerticalGrid(
             columns = GridCells.Fixed(3),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            verticalArrangement = Arrangement.spacedBy(Spacing.sm),
             modifier = Modifier.heightIn(max = 360.dp)
         ) {
-            items(ThemePresets.allPresets) { preset ->
+            items(ThemePresets.allPresets, contentType = { "themePreset" }) { preset ->
                 val isSelected = viewModel.selectedThemePresetId == preset.id
 
                 Card(
@@ -396,7 +490,7 @@ private fun ThemeSection(viewModel: MainViewModel) {
                         null
                     },
                     elevation = CardDefaults.cardElevation(
-                        defaultElevation = if (isSelected) 4.dp else 0.dp
+                        defaultElevation = Elevation.Flat
                     )
                 ) {
                     Column(
@@ -407,7 +501,7 @@ private fun ThemeSection(viewModel: MainViewModel) {
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
                         ) {
                             Box(
                                 modifier = Modifier
@@ -441,7 +535,7 @@ private fun ThemeSection(viewModel: MainViewModel) {
                         if (isSelected) {
                             Spacer(modifier = Modifier.height(4.dp))
                             Icon(
-                                imageVector = Icons.Default.Check,
+                                imageVector = Icons.Filled.Check,
                                 contentDescription = "当前主题",
                                 tint = preset.accentColor,
                                 modifier = Modifier.size(16.dp)
@@ -450,6 +544,33 @@ private fun ThemeSection(viewModel: MainViewModel) {
                     }
                 }
             }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+        HorizontalDivider()
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // 滚动条常驻：长列表右侧的拖拽快滚胶囊是否一直显示（默认关闭，保持原观感）
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "滚动条常驻",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "长列表右侧的快滚胶囊一直显示，不用等滚动才出现。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = viewModel.persistentScrollThumb,
+                onCheckedChange = { viewModel.changePersistentScrollThumb(it) }
+            )
         }
     }
 }
@@ -461,48 +582,53 @@ private fun ThemeSection(viewModel: MainViewModel) {
 private fun MicrosoftAuthSection() {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    
+    val prefs = remember { PreferencesManager.getInstance(context) }
+
     val currentAccount = remember { mutableStateOf<IAccount?>(null) }
     val accessToken = remember { mutableStateOf<String?>(null) }
-    val driveQuota = remember { mutableStateOf<DriveQuotaInfo?>(null) }
-    val userPhoto = remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-    val isLoadingData = remember { mutableStateOf(false) }
-    val quotaError = remember { mutableStateOf<String?>(null) }
-    val shouldRefreshData = remember { mutableStateOf(true) }
-    
-    LaunchedEffect(Unit) {
-        println("设置页面打开，自动触发数据刷新")
-        shouldRefreshData.value = true
+
+    // 首帧直接用上次缓存的真值，避免"先显示假数字/空值 → 网络回来再跳"的观感。
+    val driveQuota = remember {
+        val total = prefs.getCachedQuotaTotal()
+        val used = prefs.getCachedQuotaUsed()
+        mutableStateOf(if (total > 0) DriveQuotaInfo(totalBytes = total, usedBytes = used) else null)
     }
-    
+    val userPhoto = remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    val displayName = remember { mutableStateOf(prefs.getCachedDisplayName()) }
+    val quotaError = remember { mutableStateOf<String?>(null) }
+
+    // 缓存头像：从 Base64 解回 Bitmap（解码放 IO，脏数据静默忽略）
+    LaunchedEffect(Unit) {
+        val b64 = prefs.getCachedAvatarBase64()
+        if (b64.isNotBlank()) {
+            val bitmap = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = android.util.Base64.decode(b64, android.util.Base64.NO_WRAP)
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                }.getOrNull()
+            }
+            if (bitmap != null) userPhoto.value = bitmap
+        }
+    }
+
     LaunchedEffect(Unit) {
         MsalAuthManager.getCurrentAccount { account ->
-            println("获取到当前账户: $account")
             currentAccount.value = account
             if (account != null) {
-                println("已有登录账户，尝试获取accessToken")
                 MsalAuthManager.acquireTokenSilent {
-                    println("静默获取令牌结果: ${it?.take(20)}...")
-                    if (it != null) {
-                        accessToken.value = it
-                        shouldRefreshData.value = true
-                    }
+                    if (it != null) accessToken.value = it
                 }
             }
         }
     }
-    
+
     LaunchedEffect(Unit) {
         coroutineScope.launch {
             MsalAuthManager.authResultFlow.collect { result ->
                 when (result) {
                     is MsalAuthManager.AuthResultWrapper.Success -> {
-                        println("身份验证成功，获取到访问令牌")
                         currentAccount.value = result.result.account
                         accessToken.value = result.result.accessToken
-                        println("设置accessToken.value: ${result.result.accessToken?.take(20)}...")
-                        shouldRefreshData.value = true
-                        println("设置shouldRefreshData.value = true")
                     }
                     is MsalAuthManager.AuthResultWrapper.Error -> {
                         println("身份验证失败: ${result.exception.message}")
@@ -514,47 +640,46 @@ private fun MicrosoftAuthSection() {
             }
         }
     }
-    
-    LaunchedEffect(accessToken.value, shouldRefreshData.value) {
-        println("LaunchedEffect触发，accessToken.value: ${accessToken.value?.take(20)}..., shouldRefreshData.value: ${shouldRefreshData.value}")
-        if (accessToken.value != null && shouldRefreshData.value) {
-            println("开始获取用户数据...")
-            isLoadingData.value = true
-            quotaError.value = null
-            
-            try {
-                val quota = GraphClientManager.getDriveQuota(accessToken.value!!)
-                println("获取存储容量完成: $quota")
-                
-                val photoBytes = GraphClientManager.getUserPhoto(accessToken.value!!)
-                println("获取头像字节数组完成: ${photoBytes?.size} 字节")
-                
+
+    // 进设置页自动刷新：token 从 null 变为有值即触发（AnimatedVisibility 退出后离开组合树，
+    // 再次进入会重新组合）。网络返回后写缓存，下次进页面首帧就是这份数据。
+    LaunchedEffect(accessToken.value) {
+        val token = accessToken.value ?: return@LaunchedEffect
+        quotaError.value = null
+
+        try {
+            val quota = GraphClientManager.getDriveQuota(token)
+            val photoBytes = GraphClientManager.getUserPhoto(token)
+            val info = GraphClientManager.getUserInfo(token)
+
+            if (quota != null) {
                 driveQuota.value = quota
-                
-                if (photoBytes != null) {
-                    println("成功获取头像字节数组，大小: ${photoBytes.size} 字节")
-                    val bitmap = BitmapFactory.decodeByteArray(photoBytes, 0, photoBytes.size)
-                    if (bitmap != null) {
-                        println("成功解码头像为Bitmap，宽度: ${bitmap.width}, 高度: ${bitmap.height}")
-                        userPhoto.value = bitmap
-                        println("设置userPhoto.value = $bitmap")
-                    } else {
-                        println("解码头像失败，Bitmap为null")
-                    }
-                } else {
-                    println("获取头像失败，photoBytes为null")
-                }
-                
-                shouldRefreshData.value = false
-                println("设置shouldRefreshData.value = false")
-            } catch (e: Exception) {
-                quotaError.value = "获取数据失败"
-                println("获取数据失败: ${e.message}")
-                e.printStackTrace()
-            } finally {
-                isLoadingData.value = false
-                println("设置isLoadingData.value = false")
+                prefs.putCachedQuota(quota.totalBytes, quota.usedBytes)
             }
+
+            val name = info?.displayName.orEmpty()
+            if (name.isNotBlank()) {
+                displayName.value = name
+                prefs.putCachedDisplayName(name)
+            }
+
+            if (photoBytes != null) {
+                val bitmap = withContext(Dispatchers.IO) {
+                    BitmapFactory.decodeByteArray(photoBytes, 0, photoBytes.size)
+                }
+                if (bitmap != null) {
+                    userPhoto.value = bitmap
+                    // 头像通常几十 KB；超过上限不缓存，防止把 SharedPreferences 撑大
+                    if (AvatarCache.shouldCache(photoBytes.size)) {
+                        prefs.putCachedAvatarBase64(
+                            android.util.Base64.encodeToString(photoBytes, android.util.Base64.NO_WRAP)
+                        )
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            quotaError.value = "获取数据失败"
+            println("获取数据失败: ${e.message}")
         }
     }
     
@@ -603,9 +728,12 @@ private fun MicrosoftAuthSection() {
             }
         } else {
             val account = currentAccount.value!!
-            val username = account.username?.split("@")?.first() ?: "Microsoft账户"
+            // 优先用 /me 拉到的真实姓名；拉不到才退回邮箱 @ 前缀
+            val username = displayName.value.ifBlank {
+                account.username?.split("@")?.first() ?: "Microsoft账户"
+            }
             val email = account.username ?: ""
-            
+
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -629,9 +757,7 @@ private fun MicrosoftAuthSection() {
                                 contentAlignment = Alignment.Center
                             ) {
                                 val photoValue = userPhoto.value
-                                println("渲染头像时，userPhoto.value: $photoValue")
                                 if (photoValue != null) {
-                                    println("渲染真实头像，Bitmap: 宽度=${photoValue.width}, 高度=${photoValue.height}")
                                     Image(
                                         bitmap = photoValue.asImageBitmap(),
                                         contentDescription = "用户头像",
@@ -641,17 +767,16 @@ private fun MicrosoftAuthSection() {
                                             .fillMaxSize()
                                     )
                                 } else {
-                                    println("渲染首字母占位符，用户名: $username")
                                     Text(
-                                        text = username.first().uppercase(),
+                                        text = username.firstOrNull()?.uppercase() ?: "M",
                                         style = MaterialTheme.typography.headlineLarge,
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                 }
                             }
-                            
+
                             Spacer(modifier = Modifier.width(16.dp))
-                            
+
                             Column {
                                 Text(
                                     text = username,
@@ -665,26 +790,10 @@ private fun MicrosoftAuthSection() {
                                 )
                             }
                         }
-                        
-                        IconButton(
-                            onClick = {
-                                shouldRefreshData.value = true
-                                if (currentAccount.value != null) {
-                                    println("手动触发数据刷新")
-                                }
-                            },
-                            modifier = Modifier.size(24.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Refresh,
-                                contentDescription = "刷新",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
                     }
-                    
+
                     Spacer(modifier = Modifier.height(24.dp))
-                    
+
                     Column {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -695,52 +804,75 @@ private fun MicrosoftAuthSection() {
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium
                             )
-                            if (isLoadingData.value) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp
-                                )
-                            } else quotaError.value?.let {
-                                Text(
-                                    text = it,
+                            // 有数字就一直显示数字（缓存或已加载），网络回来淡入替换；全程不转圈。
+                            // 拉取失败但有旧数字时保留数字，只用一个小图标提示。
+                            val quotaValue = driveQuota.value
+                            when {
+                                quotaValue != null -> Row(
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AnimatedContent(
+                                        targetState = "${GraphClientManager.formatBytes(quotaValue.usedBytes)} / " +
+                                            GraphClientManager.formatBytes(quotaValue.totalBytes),
+                                        transitionSpec = { fadeIn(tween(500)) togetherWith fadeOut(tween(500)) },
+                                        label = "quotaText"
+                                    ) { text ->
+                                        Text(
+                                            text = text,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (quotaError.value != null) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Icon(
+                                            imageVector = Icons.Filled.Warning,
+                                            contentDescription = "刷新失败",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                quotaError.value != null -> Text(
+                                    text = quotaError.value!!,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.error
                                 )
-                            } ?: driveQuota.value?.let {
-                                Text(
-                                    text = "${GraphClientManager.formatBytes(it.usedBytes)} / ${GraphClientManager.formatBytes(it.totalBytes)}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            } ?: run {
-                                Text(
-                                    text = "2.1 GB / 5.0 GB",
+                                else -> Text(
+                                    text = "—",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
-                        
+
                         Spacer(modifier = Modifier.height(8.dp))
-                        
+
+                        val targetProgress = driveQuota.value?.usagePercentage ?: 0f
+                        val animatedProgress by animateFloatAsState(
+                            targetValue = targetProgress,
+                            animationSpec = tween(600),
+                            label = "quotaProgress"
+                        )
                         LinearProgressIndicator(
-                            progress = driveQuota.value?.usagePercentage ?: 0.42f,
+                            progress = animatedProgress,
                             modifier = Modifier.fillMaxWidth(),
                             color = MaterialTheme.colorScheme.primary,
                             trackColor = MaterialTheme.colorScheme.surface
                         )
                     }
-                    
+
                     Spacer(modifier = Modifier.height(24.dp))
-                    
+
                     Button(
                         onClick = {
                             MsalAuthManager.signOut()
+                            prefs.clearCloudAccountCache()
                             currentAccount.value = null
                             accessToken.value = null
                             driveQuota.value = null
                             userPhoto.value = null
-                            shouldRefreshData.value = true
+                            displayName.value = ""
                         },
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(
@@ -753,6 +885,181 @@ private fun MicrosoftAuthSection() {
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * 云端同步（ADR 0030）：把本地标签、标签组、回收站、水印、核心配置与 OneDrive 的
+ * SyncRoot（debug=YuMoBox_Debug / release=YuMoBox）**双向**同步。支持手动与后台自动两种触发。
+ * 状态订阅 [SyncEngine] 的 StateFlow，不放在本页的 remember 里——同步长于页面停留，
+ * rememberCoroutineScope 会在离开设置页时取消任务。
+ */
+@Composable
+private fun CloudSyncSection(viewModel: MainViewModel) {
+    val context = LocalContext.current
+    val state by SyncEngine.state.collectAsState()
+    val isBusy = state is SyncState.Running || state is SyncState.Preparing
+    // 云媒体活动（接入/固定/下载/同步/释放前上传）：只要应用确实在跟 OneDrive 传数据就显示进度。
+    val mediaActivity by MediaActivityTracker.activity.collectAsState()
+    var autoSync by remember {
+        mutableStateOf(PreferencesManager.getInstance(context).isAutoSyncEnabled())
+    }
+
+    Column(modifier = Modifier.padding(16.dp).fillMaxWidth()) {
+        Text(
+            text = "云端同步",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "把本地标签、标签组、回收站、水印、核心配置与 OneDrive 双向同步。" +
+                "本地与云端哪边改了就同步哪边；两边都改时以修改时间较新的一方为准。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "自动同步",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "约每 15 分钟自动同步一次，打开 App 时补跑。关闭后仍可手动同步。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = autoSync,
+                onCheckedChange = { enabled ->
+                    autoSync = enabled
+                    PreferencesManager.getInstance(context).putAutoSyncEnabled(enabled)
+                    OneDriveSyncWorker.apply(context, enabled)
+                }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Button(
+            onClick = {
+                SyncEngine.start()
+                // 同时刷新媒体云端清单并重载云相册（手动同步 = 配置 + 媒体一起拉）
+                viewModel.refreshCloudMedia()
+            },
+            enabled = !isBusy,
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.medium
+        ) {
+            val label = if (isBusy) "同步中…" else "立即同步"
+            Text(text = label)
+        }
+
+        // 云媒体活动进度（接入/固定/下载/同步/释放前上传）——只要确实在跟 OneDrive 传数据就显示。
+        // 异类分行（下载 + 同步各自一条，不串味）；同类已在 tracker 内相加成一条。
+        if (mediaActivity.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            mediaActivity.forEach { act ->
+                Text(
+                    text = "正在${act.label}媒体：${act.done}/${act.total}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                val p = act.progress
+                if (p != null) {
+                    LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                } else {
+                    // 总量未知（如双向同步）：画不定长进度条。
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+        }
+
+        when (val s = state) {
+            is SyncState.Preparing -> {
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "正在连接 OneDrive…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            is SyncState.Running -> {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "第 ${s.done}/${s.total}，${s.current ?: ""}" +
+                        "（上传 ${s.uploaded}，下载 ${s.downloaded}，删除 ${s.deleted}，失败 ${s.failed}）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                LinearProgressIndicator(
+                    progress = if (s.total > 0) s.done.toFloat() / s.total else 0f,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            is SyncState.Finished -> {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "已同步：上传 ${s.uploaded}，下载 ${s.downloaded}，删除 ${s.deleted}，" +
+                        "失败 ${s.failed.size}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (s.failed.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "${s.failed.size} 个文件失败：${s.failed.take(3).joinToString("、")}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { SyncEngine.start(force = true) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.medium
+                    ) {
+                        Text(text = "重试失败项")
+                    }
+                }
+            }
+            is SyncState.Failed -> {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = s.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+                if (s.retryable) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { SyncEngine.start(force = true) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.medium
+                    ) {
+                        Text(text = "重试")
+                    }
+                }
+            }
+            SyncState.Idle -> Unit
         }
     }
 }

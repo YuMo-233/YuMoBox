@@ -8,6 +8,13 @@
             android:exported="true"
             android:label="IdentityProbe"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- 仅 debug 构建包含：云同步地基探针（createdDateTime 可写性 / thumbnails 可用性），一次性 -->
+        <activity
+            android:name=".debug.CloudSyncProbeActivity"
+            android:exported="true"
+            android:label="CloudSyncProbe"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
     </application>
 
 </manifest>

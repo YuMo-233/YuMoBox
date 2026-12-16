@@ -2,6 +2,7 @@ package com.example.yumoflatimagemanager.ui.drawer.components
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -31,8 +32,22 @@ fun TagListContent(
     viewModel: MainViewModel,
     filteredTags: List<TagWithChildren>,
     modifier: Modifier = Modifier,
-    onOpenSubTagAlbum: ((Long) -> Unit)? = null
+    searchActive: Boolean = false,
+    onOpenSubTagAlbum: ((Long) -> Unit)? = null,
+    onOpenTagAlbum: ((Long) -> Unit)? = null
 ) {
+    // 搜索态：结果是相似度排名，与"有引用/无引用"分区无关，也不允许拖拽（拖拽会改写持久化排序）
+    if (searchActive) {
+        SearchResultTagList(
+            viewModel = viewModel,
+            tags = filteredTags,
+            modifier = modifier,
+            onOpenSubTagAlbum = onOpenSubTagAlbum,
+            onOpenTagAlbum = onOpenTagAlbum
+        )
+        return
+    }
+
     // 分组显示有引用标签和无引用标签的标签
     val tagsWithReferences = remember(filteredTags) {
         filteredTags.filter { it.referencedTags.isNotEmpty() }
@@ -40,15 +55,62 @@ fun TagListContent(
     val tagsWithoutReferences = remember(filteredTags) {
         filteredTags.filter { it.referencedTags.isEmpty() }
     }
-    
+
     // 单一纵向滚动容器，内含上下两个分区（有引用 / 无引用）
     ReorderableSectionedTagList(
         viewModel = viewModel,
         modifier = modifier,
         tagsWithReferences = tagsWithReferences,
         tagsWithoutReferences = tagsWithoutReferences,
-        onOpenSubTagAlbum = onOpenSubTagAlbum
+        onOpenSubTagAlbum = onOpenSubTagAlbum,
+        onOpenTagAlbum = onOpenTagAlbum
     )
+}
+
+/**
+ * 搜索态的单列表：无分区标题、无分隔线、无拖拽。
+ * 独立分支而非在 ReorderableSectionedTagList 里加开关，避免与拖拽状态共享索引。
+ */
+@Composable
+private fun SearchResultTagList(
+    viewModel: MainViewModel,
+    tags: List<TagWithChildren>,
+    modifier: Modifier = Modifier,
+    onOpenSubTagAlbum: ((Long) -> Unit)? = null,
+    onOpenTagAlbum: ((Long) -> Unit)? = null
+) {
+    if (tags.isEmpty()) {
+        Text(
+            text = "暂无匹配标签",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = modifier.padding(8.dp)
+        )
+        return
+    }
+    LazyColumn(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        contentPadding = PaddingValues(vertical = 8.dp)
+    ) {
+        items(
+            items = tags,
+            key = { it.tag.id }
+        ) { tagWithChildren ->
+            // 标签删除/重排时平滑过渡
+            Box(modifier = Modifier.animateItem()) {
+                SwipeToDeleteTagItem(
+                    tagWithChildren = tagWithChildren,
+                    viewModel = viewModel,
+                    onDelete = { tag -> viewModel.deleteTagWithUndo(tag) },
+                    useReferencedTagExpansion = false,
+                    isDragging = false,
+                    reorderableScope = null,
+                    onOpenSubTagAlbum = onOpenSubTagAlbum,
+                    onOpenTagAlbum = onOpenTagAlbum
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -58,7 +120,8 @@ private fun ReorderableSectionedTagList(
     modifier: Modifier = Modifier,
     tagsWithReferences: List<TagWithChildren>,
     tagsWithoutReferences: List<TagWithChildren>,
-    onOpenSubTagAlbum: ((Long) -> Unit)? = null
+    onOpenSubTagAlbum: ((Long) -> Unit)? = null,
+    onOpenTagAlbum: ((Long) -> Unit)? = null
 ) {
     // 独立的本地状态，避免拖拽时外部流更新导致抖动
     var localWithRefs by remember(tagsWithReferences) { mutableStateOf(tagsWithReferences) }
@@ -203,7 +266,8 @@ private fun ReorderableSectionedTagList(
                         useReferencedTagExpansion = false,
                         isDragging = isDragging,
                         reorderableScope = this,
-                        onOpenSubTagAlbum = onOpenSubTagAlbum
+                        onOpenSubTagAlbum = onOpenSubTagAlbum,
+                        onOpenTagAlbum = onOpenTagAlbum
                     )
                 }
             }
@@ -240,7 +304,8 @@ private fun ReorderableSectionedTagList(
                         useReferencedTagExpansion = false,
                         isDragging = isDragging,
                         reorderableScope = this,
-                        onOpenSubTagAlbum = onOpenSubTagAlbum
+                        onOpenSubTagAlbum = onOpenSubTagAlbum,
+                        onOpenTagAlbum = onOpenTagAlbum
                     )
                 }
             }

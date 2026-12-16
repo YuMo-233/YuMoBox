@@ -58,14 +58,14 @@ fun WatermarkPresetDialog(
                             }
                             Row {
                                 IconButton(onClick = { onSharePreset(preset) }) {
-                                    Icon(Icons.Default.FileDownload, "分享水印包")
+                                    Icon(Icons.Filled.FileDownload, "分享水印包")
                                 }
                                 IconButton(onClick = { onEditPreset(preset) }) {
-                                    Icon(Icons.Default.Edit, "编辑")
+                                    Icon(Icons.Filled.Edit, "编辑")
                                 }
                                 if (!preset.isDefault) {
                                     IconButton(onClick = { onDeletePreset(preset) }) {
-                                        Icon(Icons.Default.Delete, "删除")
+                                        Icon(Icons.Filled.Delete, "删除")
                                     }
                                 }
                             }

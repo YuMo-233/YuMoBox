@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import com.example.yumoflatimagemanager.data.local.AppDatabase
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -59,7 +60,7 @@ class WatermarkOperations(
     // 显示水印预设对话框（从"更多"菜单调用）
     fun showWatermarkDialog() {
         if (selectionManager.selectedImages.isEmpty()) {
-            android.widget.Toast.makeText(context, "请先选择图片", android.widget.Toast.LENGTH_SHORT).show()
+            AppMessageBus.show("请先选择图片")
             return
         }
         showWatermarkPresetDialog = true
@@ -138,8 +139,9 @@ class WatermarkOperations(
         val paramsList = imageWatermarkParamsList
         val state = currentWatermarkState ?: return
         val option = selectedWatermarkSaveOption ?: return
-        val images = selectionManager.selectedImages.toList()
-
+        // 云图无本地文件，加水印会静默失败：先剔除。
+        val images = com.example.yumoflatimagemanager.utils.CloudGuard
+            .localOnly(context, selectionManager.selectedImages, "加水印")
         if (images.isEmpty()) return
 
         showProgressDialog(true)
@@ -184,7 +186,7 @@ class WatermarkOperations(
                         com.example.yumoflatimagemanager.data.WatermarkSaveOption.CREATE_NEW ->
                             "成功创建 $successCount 张带水印的新图片"
                     }
-                    android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+                    AppMessageBus.show(message)
 
                     // 刷新媒体库，让新图片能够显示
                     onRefreshMedia()
@@ -263,7 +265,7 @@ class WatermarkOperations(
     fun shareWatermarkPreset(preset: com.example.yumoflatimagemanager.data.WatermarkPreset) {
         val file = watermarkManager.getPackageFile(preset)
         if (!file.exists()) {
-            android.widget.Toast.makeText(context, "包不存在：${file.name}", android.widget.Toast.LENGTH_SHORT).show()
+            AppMessageBus.show("包不存在：${file.name}")
             return
         }
         val uri = androidx.core.content.FileProvider.getUriForFile(
@@ -285,7 +287,7 @@ class WatermarkOperations(
             context.startActivity(chooser)
         } catch (e: Exception) {
             android.util.Log.w("WatermarkShare", "分享失败：${e.javaClass.simpleName}: ${e.message}")
-            android.widget.Toast.makeText(context, "没有可用的分享目标", android.widget.Toast.LENGTH_SHORT).show()
+            AppMessageBus.show("没有可用的分享目标")
         }
     }
 
@@ -294,11 +296,7 @@ class WatermarkOperations(
         scope.launch(Dispatchers.IO) {
             val ok = watermarkManager.importPreset(uri)
             withContext(Dispatchers.Main) {
-                android.widget.Toast.makeText(
-                    context,
-                    if (ok) "导入成功" else "导入失败（不是有效的水印包）",
-                    android.widget.Toast.LENGTH_SHORT
-                ).show()
+                AppMessageBus.show(if (ok) "导入成功" else "导入失败（不是有效的水印包）")
             }
         }
     }

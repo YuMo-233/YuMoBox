@@ -11,7 +11,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import com.example.yumoflatimagemanager.ui.theme.MacaronLightAccent
 
 @Composable
 fun CreateAlbumCard(onCreateAlbum: () -> Unit) {
@@ -21,7 +20,7 @@ fun CreateAlbumCard(onCreateAlbum: () -> Unit) {
             .height(160.dp)
             .clickable { onCreateAlbum() }
             .border(
-                width = 1.5.dp,
+                width = 1.dp,
                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
                 shape = RoundedCornerShape(20.dp)
             ),
@@ -35,10 +34,10 @@ fun CreateAlbumCard(onCreateAlbum: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Icon(
-                imageVector = Icons.Default.Add,
+                imageVector = Icons.Filled.Add,
                 contentDescription = "创建新相册",
-                tint = MacaronLightAccent,
-                modifier = Modifier.size(36.dp)
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(32.dp)
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(

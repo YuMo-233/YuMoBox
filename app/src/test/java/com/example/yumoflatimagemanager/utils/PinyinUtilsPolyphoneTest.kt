@@ -123,6 +123,33 @@ class PinyinUtilsPolyphoneTest {
     }
 
     @Test
+    fun emoji星星可按叠音全拼xingxing搜到() {
+        // 用户验收：输入 xingxing 应能搜到 ⭐（表里值是"xing xing star"，拆成三格）
+        listOf("⭐", "✨", "🌟", "💫").forEach { emoji ->
+            val r = PinyinUtils.matchWithScore(emoji, "xingxing")
+            println("$emoji/xingxing matched=${r.matched} score=${r.score}")
+            assertTrue("emoji $emoji 应按 xingxing 命中", r.matched)
+        }
+    }
+
+    @Test
+    fun emoji星星可按首字母缩写xx搜到() {
+        // 用户验收：输入 xx 应能联想出星星类 emoji（首字母缩写命中）
+        listOf("⭐", "✨", "🌟", "💫").forEach { emoji ->
+            val r = PinyinUtils.matchWithScore(emoji, "xx")
+            println("$emoji/xx matched=${r.matched} score=${r.score}")
+            assertTrue("emoji $emoji 应按 xx 命中", r.matched)
+        }
+    }
+
+    @Test
+    fun emoji星星可被中文加emoji标签的叠音查询命中() {
+        // "风景⭐" 既保留中文拼音，又带上 emoji 的叠音别名
+        assertTrue(PinyinUtils.matchWithScore("风景⭐", "xingxing").matched)
+        assertTrue(PinyinUtils.matchWithScore("风景⭐", "xx").matched)
+    }
+
+    @Test
     fun 中文加emoji混合可搜到() {
         assertTrue(PinyinUtils.matchWithScore("风景⭐", "fengjing").matched)
         assertTrue(PinyinUtils.matchWithScore("风景⭐", "xing").matched)

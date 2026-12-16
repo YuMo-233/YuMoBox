@@ -4,7 +4,8 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import com.example.yumoflatimagemanager.data.ConfigManager
-import com.example.yumoflatimagemanager.data.model.TagFileManager
+import com.example.yumoflatimagemanager.data.model.TagData
+import com.example.yumoflatimagemanager.data.repo.TagRepository
 import com.example.yumoflatimagemanager.utils.MediaAddressUtils
 
 /**
@@ -21,11 +22,11 @@ object TagAddressBackfill {
     /**
      * @return 本次补上的大小条数
      */
-    suspend fun runIfNeeded(context: Context): Int {
+    suspend fun runIfNeeded(context: Context, tagRepo: TagRepository): Int {
         val config = ConfigManager.readMigrationConfig()
         if (config.isTagAddressBackfillCompleted) return 0
 
-        val allTags = TagFileManager.getAllTags()
+        val allTags = tagRepo.getAllTagData()
         if (allTags.isEmpty()) {
             config.isTagAddressBackfillCompleted = true
             ConfigManager.writeMigrationConfig(config)
@@ -43,11 +44,13 @@ object TagAddressBackfill {
                 val addresses = tagData.addressesOf(hash)
                 if (addresses.isEmpty()) continue
 
-                if (tagData.hashToFileSizeMap[hash] == null) {
+                val identity = tagData.images.getOrPut(hash) { TagData.ImageIdentity() }
+
+                if (identity.size == null) {
                     for (address in addresses) {
                         val size = MediaAddressUtils.fileSizeOf(context, Uri.parse(address))
                         if (size > 0) {
-                            tagData.hashToFileSizeMap[hash] = size
+                            identity.size = size
                             sizeFilled++
                             changed = true
                             break
@@ -55,11 +58,11 @@ object TagAddressBackfill {
                     }
                 }
 
-                if (tagData.hashToFilePathMap[hash] == null) {
+                if (identity.path == null) {
                     for (address in addresses) {
                         val filePath = MediaAddressUtils.resolveFilePath(context, Uri.parse(address))
                         if (!filePath.isNullOrBlank() && !filePath.startsWith("content://")) {
-                            tagData.recordAddress(hash, filePath)
+                            identity.path = filePath
                             pathFilled++
                             changed = true
                             break
@@ -68,7 +71,7 @@ object TagAddressBackfill {
                 }
             }
             if (changed) {
-                TagFileManager.writeTag(tagData)
+                tagRepo.writeTagData(tagData)
                 changedTags++
             }
         }

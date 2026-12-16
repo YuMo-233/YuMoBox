@@ -91,6 +91,7 @@ class SelectionManagerFacadeImpl(
     override fun selectAlbums(albums: List<com.example.yumoflatimagemanager.data.Album>) = selectionManager.selectAlbums(albums)
     override fun selectAllAlbums(albums: List<com.example.yumoflatimagemanager.data.Album>) = selectionManager.selectAllAlbums(albums)
     override fun clearSelection() = selectionManager.clearSelection()
+    override fun exitSelectionMode() = selectionManager.exitSelectionMode()
     override fun isImageSelected(image: ImageItem) = selectionManager.isImageSelected(image)
     override fun isAlbumSelected(album: com.example.yumoflatimagemanager.data.Album) = selectionManager.isAlbumSelected(album)
     override fun deleteSelectedImages() = selectionManager.deleteSelectedImages()

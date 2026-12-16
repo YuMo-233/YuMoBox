@@ -57,18 +57,10 @@ object SimpleImageEngine {
     // 但历史取值(~0.85x cell)在裁剪放大后短边分辨率不足，观感偏糊(尤其高密度屏)，
     // 因此整体上调 ~50%，让"短边采样"≈格宽再留余量，裁剪后仍清晰。代价是缓存略增，
     // 由 Coil 内存缓存 LRU 兜底，不改变滚动架构。
-    fun getGridImageSize(columnCount: Int): Int {
-        return when (columnCount) {
-            2 -> 540  // 2列时使用较大尺寸
-            3 -> 405  // 3列时使用中等尺寸
-            4 -> 338  // 4列时使用较小尺寸
-            5 -> 270  // 5列时使用小尺寸
-            6 -> 240  // 6列时使用更小尺寸
-            7 -> 218  // 7列时使用很小尺寸
-            8 -> 203  // 8列时使用最小尺寸
-            else -> 270 // 默认尺寸
-        }
-    }
+    //
+    // 现已改为委托 [SizeTierTable]（尺寸档位体系）：启动期按屏幕真实像素
+    // 一次性算好，运行期只读。未初始化时该表回退到下列历史常数，取值逐值等价，行为不变。
+    fun getGridImageSize(columnCount: Int): Int = SizeTierTable.gridPx(columnCount)
     
     /**
      * 加载网格图片（用于相册列表）
@@ -80,8 +72,8 @@ object SimpleImageEngine {
             .load(uri)
             .override(size, size)
             .centerCrop()
-            .placeholder(R.drawable.ic_launcher_foreground)
-            .error(R.drawable.ic_launcher_foreground)
+            .placeholder(R.drawable.media_placeholder)
+            .error(R.drawable.media_placeholder)
             .into(imageView)
     }
     
@@ -95,8 +87,8 @@ object SimpleImageEngine {
             .override(180, 180)
             .sizeMultiplier(0.5f) // 内存优化
             .transform(CenterCrop(), RoundedCorners(8))
-            .placeholder(R.drawable.ic_launcher_foreground)
-            .error(R.drawable.ic_launcher_foreground)
+            .placeholder(R.drawable.media_placeholder)
+            .error(R.drawable.media_placeholder)
             .into(imageView)
     }
     
@@ -106,8 +98,8 @@ object SimpleImageEngine {
     fun loadPreviewImage(context: Context, uri: String, imageView: ImageView) {
         Glide.with(context)
             .load(uri)
-            .placeholder(R.drawable.ic_launcher_foreground)
-            .error(R.drawable.ic_launcher_foreground)
+            .placeholder(R.drawable.media_placeholder)
+            .error(R.drawable.media_placeholder)
             .into(imageView)
     }
     
@@ -125,8 +117,8 @@ object SimpleImageEngine {
             .load(uri)
             .override(maxWidth, maxHeight)
             .centerCrop()
-            .placeholder(R.drawable.ic_launcher_foreground)
-            .error(R.drawable.ic_launcher_foreground)
+            .placeholder(R.drawable.media_placeholder)
+            .error(R.drawable.media_placeholder)
             .into(imageView)
     }
     
@@ -175,8 +167,8 @@ object SimpleImageEngine {
             .data(uri)
             .size(size, size)
             .crossfade(true)
-            .placeholder(R.drawable.ic_launcher_foreground)
-            .error(R.drawable.ic_launcher_foreground)
+            .placeholder(R.drawable.media_placeholder)
+            .error(R.drawable.media_placeholder)
             .build()
     }
     

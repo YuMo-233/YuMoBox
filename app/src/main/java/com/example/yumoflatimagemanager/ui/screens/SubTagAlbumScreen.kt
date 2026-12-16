@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
@@ -41,6 +42,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.yumoflatimagemanager.ui.theme.StatusColors
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.ui.components.PixelArtAsyncImage
 import com.example.yumoflatimagemanager.data.ConfigManager
@@ -174,19 +176,20 @@ fun SubTagAlbumScreen(
                     TopAppBar(
                         navigationIcon = {
                             IconButton(onClick = onDismiss) {
+                                // 全屏覆盖层统一「返回箭头」（符合返回手势惯例）
                                 Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "关闭"
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "返回"
                                 )
                             }
                         },
                         title = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
-                                    imageVector = Icons.Default.Dashboard,
+                                    imageVector = Icons.Filled.Dashboard,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
@@ -202,7 +205,7 @@ fun SubTagAlbumScreen(
                                     Text(
                                         text = "($direct)",
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = Color(0xFFFFC107),
+                                        color = StatusColors.Gold,
                                         fontWeight = FontWeight.Medium
                                     )
                                 }
@@ -344,7 +347,7 @@ fun SubTagAlbumScreen(
                                     .fillMaxSize()
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                                 content = {
-                                    items(sortedChildTags, key = { it.tag.id }) { tagWithChildren ->
+                                    items(sortedChildTags, key = { it.tag.id }, contentType = { "tag" }) { tagWithChildren ->
                                         SubTagAlbumCard(
                                             modifier = Modifier.animateItem(),
                                             tagWithChildren = tagWithChildren,
@@ -401,11 +404,10 @@ private fun SubTagAlbumCard(
             persistedUri != null && viewModel.isTagCoverUriValid(persistedUri)
         }
         if (persistedValid) return@LaunchedEffect
-        val tagSortConfig = ConfigManager.readAlbumConfig().sortConfigs[tagAlbumKey]
-            ?: com.example.yumoflatimagemanager.data.SortConfig(
-                com.example.yumoflatimagemanager.data.SortType.NAME,
-                com.example.yumoflatimagemanager.data.SortDirection.ASCENDING
-            )
+        // 与虚拟相册网格同源：保存值 ?: defaultSortConfigFor（MODIFY DESC），不再写死 NAME ASC。
+        val tagSortConfig = com.example.yumoflatimagemanager.data.effectiveSortConfigFor(
+            ConfigManager.readAlbumConfig().sortConfigs, tagAlbumKey
+        )
         val uri = withContext(Dispatchers.IO) {
             try {
                 viewModel.getFirstMediaUriForTag(tagId, tagSortConfig)
@@ -478,7 +480,7 @@ private fun SubTagAlbumCard(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Dashboard,
+                            imageVector = Icons.Filled.Dashboard,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
                             modifier = Modifier.size(32.dp)
@@ -504,7 +506,7 @@ private fun SubTagAlbumCard(
                         if (hasGrandChildren) {
                             IconButton(
                                 onClick = onGridClick,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,

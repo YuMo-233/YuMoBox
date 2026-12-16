@@ -8,16 +8,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,11 +37,18 @@ import androidx.compose.ui.zIndex
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
+import com.example.yumoflatimagemanager.ui.theme.Radius
+import com.example.yumoflatimagemanager.ui.theme.Spacing
+import com.example.yumoflatimagemanager.ui.theme.StatusColors
+import com.example.yumoflatimagemanager.ui.screens.components.SelectedTagBar
+import com.example.yumoflatimagemanager.ui.screens.components.buildSelectedChips
+import com.example.yumoflatimagemanager.ui.screens.components.missingSelectedTagIds
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.ui.drawer.DrawerController
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import com.example.yumoflatimagemanager.utils.PinyinUtils
 
@@ -126,6 +136,13 @@ fun TagSelectionScreen(
         showGrid = true
     }
 
+    // 处理标签虚拟相册入口：无引用标签直接打开自己的虚拟相册（图片列表）详情页
+    val openAlbum: (Long, String) -> Unit = { tagId, tagName ->
+        detailTagId = tagId
+        detailTagName = tagName
+        showDetail = true
+    }
+
     // 收集标签数据
     LaunchedEffect(tagsFlow) {
         try {
@@ -159,17 +176,10 @@ fun TagSelectionScreen(
     // 教程弹窗状态
     var showTutorialDialog by rememberSaveable { mutableStateOf(false) }
     var showTutorialAgain by rememberSaveable { mutableStateOf(true) }
-    val snackbarHostState = remember { SnackbarHostState() }
-    val coroutineScope = rememberCoroutineScope()
-    
-    // 显示提示信息
+
+    // 显示提示信息（走全应用唯一提示条 AppMessageBus，不再用页面级 Snackbar）
     fun showCreateTagHint() {
-        coroutineScope.launch {
-            snackbarHostState.showSnackbar(
-                message = "请输入标签名称",
-                duration = SnackbarDuration.Short
-            )
-        }
+        AppMessageBus.show("请输入标签名称")
     }
     
     // 处理创建标签按钮点击
@@ -185,6 +195,34 @@ fun TagSelectionScreen(
         }
     }
     
+    // 已选标签条数据：名称优先从 tags 树取；树里查不到的 id 异步补名，仍无则「标签#id」
+    val missingSelectedIds = remember(tags, selectedTagIds) {
+        missingSelectedTagIds(tags, selectedTagIds)
+    }
+    val resolvedTagNames by produceState<Map<Long, String>>(
+        initialValue = emptyMap(),
+        missingSelectedIds,
+        viewModel
+    ) {
+        value = if (missingSelectedIds.isEmpty()) {
+            emptyMap()
+        } else {
+            val vm = viewModel
+            if (vm == null) {
+                emptyMap()
+            } else {
+                val resolved = LinkedHashMap<Long, String>()
+                missingSelectedIds.forEach { id ->
+                    vm.getTagNameById(id)?.let { resolved[id] = it }
+                }
+                resolved
+            }
+        }
+    }
+    val selectedChips = remember(tags, selectedTagIds, resolvedTagNames) {
+        buildSelectedChips(tags, selectedTagIds, resolvedTagNames)
+    }
+
     // 使用Box确保层级正确，避免被其他UI元素挡住
     Box(
         modifier = modifier
@@ -199,15 +237,16 @@ fun TagSelectionScreen(
                 title = {
                     Text(
                         text = "选择标签",
-                        fontSize = 18.sp,
+                        fontSize = MaterialTheme.typography.titleMedium.fontSize,
                         fontWeight = FontWeight.Medium
                     )
                 },
                 navigationIcon = {
                     IconButton(onClick = dismissWithKeyboard) {
+                        // 全屏覆盖层统一「返回箭头」
                         Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "关闭"
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "返回"
                         )
                     }
                 },
@@ -234,13 +273,28 @@ fun TagSelectionScreen(
                         if (searchQuery.isNotEmpty()) {
                             IconButton(onClick = { searchQuery = "" }) {
                                 Icon(
-                                    imageVector = Icons.Default.Clear,
+                                    imageVector = Icons.Filled.Clear,
                                     contentDescription = "清除搜索"
                                 )
                             }
                         }
                     },
-                    singleLine = true
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (searchQuery.isNotEmpty()) {
+                                // 有搜索词：只清空搜索词，保留焦点与键盘，方便接着搜下一个
+                                searchQuery = ""
+                            } else if (selectedTagIds.isNotEmpty()) {
+                                // 无搜索词且有已选标签：等价于点「确定」，收键盘并执行确认
+                                confirmWithKeyboard()
+                            } else {
+                                // 无搜索词也没有已选标签：只收键盘，没有可确认的内容，不提示不报错
+                                keyboardController?.hide()
+                            }
+                        }
+                    )
                 )
                 
                 // 创建标签按钮
@@ -249,12 +303,18 @@ fun TagSelectionScreen(
                     modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Add,
+                        imageVector = Icons.Filled.Add,
                         contentDescription = "创建标签"
                     )
                 }
             }
             
+            // 已选标签条（方案 A）：搜索行下方固定单行，0 个已选时整条隐藏
+            SelectedTagBar(
+                chips = selectedChips,
+                onRemove = onToggleTag
+            )
+
             // 标签列表
             if (tags.isEmpty()) {
                 // 显示空状态
@@ -268,7 +328,7 @@ fun TagSelectionScreen(
                     Text(
                         text = "暂无标签，请先创建标签",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 14.sp
+                        fontSize = MaterialTheme.typography.bodyMedium.fontSize
                     )
                 }
             } else {
@@ -285,7 +345,15 @@ fun TagSelectionScreen(
                     Pair(a, b)
                 }
 
-                // 过滤：无搜索时按当前分组过滤；有搜索时跨组搜索并优先当前分组
+                // 过滤：无搜索时按当前分组过滤并分区；有搜索时纯相似度单列表（不分有/无引用）
+                val isSearching = searchQuery.isNotBlank()
+                val searchResults = if (!isSearching) emptyList() else {
+                    // 只匹配本体标签名，与标签抽屉一致，避免子标签干扰排序
+                    tags.mapNotNull { twc ->
+                        val result = PinyinUtils.matchMultiTerm(listOf(twc.tag.name), searchQuery)
+                        if (result.matched) twc to result.score else null
+                    }.sortedByDescending { it.second }.map { it.first }
+                }
                 val (filteredWithRefs, filteredWithoutRefs) = remember(
                     withRefs, withoutRefs, searchQuery, selectedTagGroupId, currentGroupTagIds
                 ) {
@@ -295,17 +363,7 @@ fun TagSelectionScreen(
                         }
                         splitByRefs(filtered)
                     } else {
-                        // 拼音搜索，按相似度排序（只匹配本体标签名，与标签抽屉一致，避免子标签干扰排序）
-                        val scored = tags.mapNotNull { twc ->
-                            val result = PinyinUtils.matchMultiTerm(listOf(twc.tag.name), searchQuery)
-                            if (result.matched) twc to result.score else null
-                        }
-                        val inGroupIds = if (selectedTagGroupId == null) emptySet<Long>() else currentGroupTagIds
-                        val sorted = scored.sortedWith(
-                            compareByDescending<Pair<TagWithChildren, Int>> { it.second }
-                                .thenBy { !inGroupIds.contains(it.first.tag.id) }
-                        ).map { it.first }
-                        splitByRefs(sorted, keepSearchOrder = true)
+                        Pair(emptyList(), emptyList())
                     }
                 }
 
@@ -321,26 +379,13 @@ fun TagSelectionScreen(
                     state = listState,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
                 ) {
-                    // 上半部分：有引用标签的标签（这些标签本身引用了其他标签）
-                    // 例如：标签B引用了标签C，那么标签B作为本体标签出现在这里
-                    if (filteredWithRefs.isNotEmpty()) {
-                        item {
-                            Text(
-                                text = "有引用标签的本体标签",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 6.dp)
-                            )
-                        }
-                        
-                        items(filteredWithRefs) { tagWithChildren ->
+                    if (isSearching) {
+                        // 搜索态：相似度排名的单列表，无分区标题、无分隔线
+                        items(searchResults, key = { it.tag.id }) { tagWithChildren ->
                             TagSelectionTreeItem(
                                 tagWithChildren = tagWithChildren,
                                 isSelected = tagWithChildren.tag.id in selectedTagIds,
                                 onSelect = onToggleTag,
-                                // 本体标签使用本体展开状态，与标签抽屉保持一致
                                 expandedTagIds = baseExpandedTagIds,
                                 onToggleExpand = { tagId ->
                                     viewModel?.tagViewModel?.toggleTagExpanded(tagId)
@@ -348,50 +393,85 @@ fun TagSelectionScreen(
                                 level = 0,
                                 viewModel = viewModel,
                                 selectedTagIds = selectedTagIds,
-                                onOpenGrid = openGrid
+                                onOpenGrid = openGrid,
+                                onOpenAlbum = openAlbum
                             )
                         }
-                    }
+                    } else {
+                        // 上半部分：有引用标签的标签（这些标签本身引用了其他标签）
+                        // 例如：标签B引用了标签C，那么标签B作为本体标签出现在这里
+                        if (filteredWithRefs.isNotEmpty()) {
+                            item {
+                                Text(
+                                    text = "有引用标签的本体标签",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = Spacing.sm)
+                                )
+                            }
 
-                    // 分隔线
-                    if (filteredWithRefs.isNotEmpty() && filteredWithoutRefs.isNotEmpty()) {
-                        item {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(vertical = 8.dp),
-                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
-                            )
+                            items(filteredWithRefs) { tagWithChildren ->
+                                TagSelectionTreeItem(
+                                    tagWithChildren = tagWithChildren,
+                                    isSelected = tagWithChildren.tag.id in selectedTagIds,
+                                    onSelect = onToggleTag,
+                                    // 本体标签使用本体展开状态，与标签抽屉保持一致
+                                    expandedTagIds = baseExpandedTagIds,
+                                    onToggleExpand = { tagId ->
+                                        viewModel?.tagViewModel?.toggleTagExpanded(tagId)
+                                    },
+                                    level = 0,
+                                    viewModel = viewModel,
+                                    selectedTagIds = selectedTagIds,
+                                    onOpenGrid = openGrid,
+                                    onOpenAlbum = openAlbum
+                                )
+                            }
                         }
-                    }
 
-                    // 下半部分：没有引用标签的标签（这些标签没有引用任何其他标签）
-                    // 例如：标签C没有引用其他标签，那么标签C作为本体标签出现在这里
-                    if (filteredWithoutRefs.isNotEmpty()) {
-                        item {
-                            Text(
-                                text = "无引用标签的本体标签",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 6.dp)
-                            )
+                        // 分隔线
+                        if (filteredWithRefs.isNotEmpty() && filteredWithoutRefs.isNotEmpty()) {
+                            item {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                                )
+                            }
                         }
-                        
-                        items(filteredWithoutRefs) { tagWithChildren ->
-                            TagSelectionTreeItem(
-                                tagWithChildren = tagWithChildren,
-                                isSelected = tagWithChildren.tag.id in selectedTagIds,
-                                onSelect = onToggleTag,
-                                // 本体标签使用本体展开状态，与标签抽屉保持一致
-                                expandedTagIds = baseExpandedTagIds,
-                                onToggleExpand = { tagId ->
-                                    viewModel?.tagViewModel?.toggleTagExpanded(tagId)
-                                },
-                                level = 0,
-                                viewModel = viewModel,
-                                selectedTagIds = selectedTagIds,
-                                onOpenGrid = openGrid
-                            )
+
+                        // 下半部分：没有引用标签的标签（这些标签没有引用任何其他标签）
+                        // 例如：标签C没有引用其他标签，那么标签C作为本体标签出现在这里
+                        if (filteredWithoutRefs.isNotEmpty()) {
+                            item {
+                                Text(
+                                    text = "无引用标签的本体标签",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = Spacing.sm)
+                                )
+                            }
+
+                            items(filteredWithoutRefs) { tagWithChildren ->
+                                TagSelectionTreeItem(
+                                    tagWithChildren = tagWithChildren,
+                                    isSelected = tagWithChildren.tag.id in selectedTagIds,
+                                    onSelect = onToggleTag,
+                                    // 本体标签使用本体展开状态，与标签抽屉保持一致
+                                    expandedTagIds = baseExpandedTagIds,
+                                    onToggleExpand = { tagId ->
+                                        viewModel?.tagViewModel?.toggleTagExpanded(tagId)
+                                    },
+                                    level = 0,
+                                    viewModel = viewModel,
+                                    selectedTagIds = selectedTagIds,
+                                    onOpenGrid = openGrid,
+                                    onOpenAlbum = openAlbum
+                                )
+                            }
                         }
                     }
                 }
@@ -399,7 +479,10 @@ fun TagSelectionScreen(
             
             // 底部操作栏
             BottomAppBar(
-                modifier = Modifier.height(72.dp),
+                // 手势导航条会遮住底部按钮，补 nav inset（边到边后必需）
+                modifier = Modifier
+                    .height(72.dp)
+                    .navigationBarsPadding(),
                 containerColor = MaterialTheme.colorScheme.surface
             ) {
                 Row(
@@ -434,15 +517,6 @@ fun TagSelectionScreen(
                 }
             }
         }
-        
-        // Snackbar显示
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(16.dp)
-                .zIndex(20f)
-        )
         
         // 教程弹窗
         if (showTutorialDialog) {
@@ -548,7 +622,8 @@ private fun TagSelectionTreeItem(
     level: Int,
     viewModel: MainViewModel?,
     selectedTagIds: Set<Long>,
-    onOpenGrid: ((Long, String) -> Unit)? = null
+    onOpenGrid: ((Long, String) -> Unit)? = null,
+    onOpenAlbum: ((Long, String) -> Unit)? = null
 ) {
     val tag = tagWithChildren.tag
     val hasChildren = tagWithChildren.children.isNotEmpty() || tagWithChildren.referencedTags.isNotEmpty()
@@ -566,7 +641,7 @@ private fun TagSelectionTreeItem(
             .fillMaxWidth()
             .padding(start = (level * 16).dp, bottom = 4.dp)
             .background(
-                Color.White,
+                MaterialTheme.colorScheme.surface,
                 RoundedCornerShape(8.dp)
             )
             .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -579,9 +654,9 @@ private fun TagSelectionTreeItem(
                     .clickable { onSelect(tag.id) }
                     .background(
                         if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                        RoundedCornerShape(6.dp)
+                        RoundedCornerShape(Radius.sm)
                     )
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -589,21 +664,30 @@ private fun TagSelectionTreeItem(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
+                if (onOpenGrid != null) {
+                    // 网格入口：有子标签进入子标签网格选择；无引用标签直接打开该标签虚拟相册详情
+                    IconButton(
+                        onClick = {
+                            if (hasChildren) {
+                                onOpenGrid?.invoke(tag.id, tag.name)
+                            } else {
+                                onOpenAlbum?.invoke(tag.id, tag.name)
+                            }
+                        },
+                        modifier = Modifier.size(20.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.GridView,
+                            contentDescription = if (hasChildren) "子标签网格选择" else "标签相册",
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                } else if (hasChildren) {
+                    Spacer(modifier = Modifier.width(20.dp))
+                }
                 // 展开/折叠（带动画）
                 if (hasChildren) {
-                    // 子标签网格入口：位置在展开箭头左侧，与标签抽屉的 GridView 按钮一致
-                    if (onOpenGrid != null) {
-                        IconButton(onClick = { onOpenGrid(tag.id, tag.name) }, modifier = Modifier.size(20.dp)) {
-                            Icon(
-                                imageVector = Icons.Default.GridView,
-                                contentDescription = "子标签网格选择",
-                                modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    } else {
-                        Spacer(modifier = Modifier.width(20.dp))
-                    }
                     IconButton(onClick = { onToggleExpand(tag.id) }, modifier = Modifier.size(20.dp)) {
                         val rotation by animateFloatAsState(
                             targetValue = if (isExpanded) 90f else 0f,
@@ -611,7 +695,7 @@ private fun TagSelectionTreeItem(
                             label = "arrow_rotation"
                         )
                         Icon(
-                            imageVector = Icons.Filled.KeyboardArrowRight,
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                             contentDescription = if (isExpanded) "折叠" else "展开",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.rotate(rotation)
@@ -623,15 +707,15 @@ private fun TagSelectionTreeItem(
 
                     // 标签图标与名称
                     Icon(
-                        imageVector = Icons.Default.Tag,
+                        imageVector = Icons.Filled.Tag,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(20.dp),
                         tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = tag.name,
-                        fontSize = 14.sp,
+                        fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -655,8 +739,8 @@ private fun TagSelectionTreeItem(
                     if (directImageCount > 0) {
                         Text(
                             text = "($directImageCount)",
-                            fontSize = 12.sp,
-                            color = Color(0xFFFFC107), // 使用固定的金黄色
+                            fontSize = MaterialTheme.typography.labelMedium.fontSize,
+                            color = StatusColors.Gold, // 使用固定的金黄色
                             modifier = Modifier.padding(end = 4.dp)
                         )
                     }
@@ -665,7 +749,7 @@ private fun TagSelectionTreeItem(
                     if (totalImageCount > 0) {
                         Text(
                             text = "($totalImageCount)",
-                            fontSize = 12.sp,
+                            fontSize = MaterialTheme.typography.labelMedium.fontSize,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -739,7 +823,8 @@ private fun TagSelectionTreeItem(
                             level = 0, // 在白色背景内，不需要额外缩进
                             viewModel = viewModel,
                             selectedTagIds = selectedTagIds,
-                            onOpenGrid = onOpenGrid
+                            onOpenGrid = onOpenGrid,
+                            onOpenAlbum = onOpenAlbum
                         )
                     } else {
                         // 如果无法获取完整信息，显示为叶子项
@@ -791,21 +876,21 @@ private fun TagSelectionLeafItem(
                 if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                 MaterialTheme.shapes.small
             )
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Spacer(modifier = Modifier.width(20.dp))
         Icon(
-            imageVector = Icons.Default.Tag,
+            imageVector = Icons.Filled.Tag,
             contentDescription = null,
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(20.dp),
             tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = tag.name,
-            fontSize = 14.sp,
+            fontSize = MaterialTheme.typography.bodyMedium.fontSize,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
@@ -824,8 +909,8 @@ private fun TagSelectionLeafItem(
         if (directImageCount > 0) {
             Text(
                 text = "($directImageCount)",
-                fontSize = 12.sp,
-                color = Color(0xFFFFC107), // 使用固定的金黄色
+                fontSize = MaterialTheme.typography.labelMedium.fontSize,
+                color = StatusColors.Gold, // 使用固定的金黄色
                 modifier = Modifier.padding(end = 4.dp)
             )
         }
@@ -834,7 +919,7 @@ private fun TagSelectionLeafItem(
         if (totalImageCount > 0) {
             Text(
                 text = "($totalImageCount)",
-                fontSize = 12.sp,
+                fontSize = MaterialTheme.typography.labelMedium.fontSize,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
@@ -860,7 +945,8 @@ private fun TagSelectionTreeItemWithGrayText(
     level: Int,
     viewModel: MainViewModel?,
     selectedTagIds: Set<Long>,
-    onOpenGrid: ((Long, String) -> Unit)? = null
+    onOpenGrid: ((Long, String) -> Unit)? = null,
+    onOpenAlbum: ((Long, String) -> Unit)? = null
 ) {
     val tag = tagWithChildren.tag
     val hasChildren = tagWithChildren.children.isNotEmpty() || tagWithChildren.referencedTags.isNotEmpty()
@@ -878,7 +964,7 @@ private fun TagSelectionTreeItemWithGrayText(
             .fillMaxWidth()
             .padding(start = (level * 16).dp, bottom = 4.dp)
             .background(
-                Color.White,
+                MaterialTheme.colorScheme.surface,
                 RoundedCornerShape(8.dp)
             )
             .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -889,9 +975,9 @@ private fun TagSelectionTreeItemWithGrayText(
                 .clickable { onSelect(tag.id) }
                 .background(
                     if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                    RoundedCornerShape(6.dp)
+                    RoundedCornerShape(Radius.sm)
                 )
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -899,21 +985,30 @@ private fun TagSelectionTreeItemWithGrayText(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f)
             ) {
+                if (onOpenGrid != null) {
+                    // 网格入口：有子标签进入子标签网格选择；无引用标签直接打开该标签虚拟相册详情
+                    IconButton(
+                        onClick = {
+                            if (hasChildren) {
+                                onOpenGrid?.invoke(tag.id, tag.name)
+                            } else {
+                                onOpenAlbum?.invoke(tag.id, tag.name)
+                            }
+                        },
+                        modifier = Modifier.size(20.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.GridView,
+                            contentDescription = if (hasChildren) "子标签网格选择" else "标签相册",
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                } else if (hasChildren) {
+                    Spacer(modifier = Modifier.width(20.dp))
+                }
                 // 展开/折叠（带动画）
                 if (hasChildren) {
-                    // 子标签网格入口：位置在展开箭头左侧，与标签抽屉的 GridView 按钮一致
-                    if (onOpenGrid != null) {
-                        IconButton(onClick = { onOpenGrid(tag.id, tag.name) }, modifier = Modifier.size(20.dp)) {
-                            Icon(
-                                imageVector = Icons.Default.GridView,
-                                contentDescription = "子标签网格选择",
-                                modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    } else {
-                        Spacer(modifier = Modifier.width(20.dp))
-                    }
                     IconButton(onClick = { onToggleExpand(tag.id) }, modifier = Modifier.size(20.dp)) {
                         val rotation by animateFloatAsState(
                             targetValue = if (isExpanded) 90f else 0f,
@@ -921,7 +1016,7 @@ private fun TagSelectionTreeItemWithGrayText(
                             label = "arrow_rotation"
                         )
                         Icon(
-                            imageVector = Icons.Filled.KeyboardArrowRight,
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                             contentDescription = if (isExpanded) "折叠" else "展开",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f), // 灰色
                             modifier = Modifier.rotate(rotation)
@@ -933,15 +1028,15 @@ private fun TagSelectionTreeItemWithGrayText(
 
                 // 标签图标与名称（灰色）
                 Icon(
-                    imageVector = Icons.Default.Tag,
+                    imageVector = Icons.Filled.Tag,
                     contentDescription = null,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(20.dp),
                     tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f) // 灰色
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = tag.name,
-                    fontSize = 14.sp,
+                    fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                     color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f), // 灰色
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -966,8 +1061,8 @@ private fun TagSelectionTreeItemWithGrayText(
                 if (directImageCount > 0) {
                     Text(
                         text = "($directImageCount)",
-                        fontSize = 12.sp,
-                        color = Color(0xFFFFC107), // 使用固定的金黄色
+                        fontSize = MaterialTheme.typography.labelMedium.fontSize,
+                        color = StatusColors.Gold, // 使用固定的金黄色
                         modifier = Modifier.padding(end = 4.dp)
                     )
                 }
@@ -976,7 +1071,7 @@ private fun TagSelectionTreeItemWithGrayText(
                 if (totalImageCount > 0) {
                     Text(
                         text = "($totalImageCount)",
-                        fontSize = 12.sp,
+                        fontSize = MaterialTheme.typography.labelMedium.fontSize,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) // 更浅的灰色
                     )
                 }
@@ -1045,7 +1140,8 @@ private fun TagSelectionTreeItemWithGrayText(
                     level = level + 1,
                     viewModel = viewModel,
                     selectedTagIds = selectedTagIds,
-                    onOpenGrid = onOpenGrid
+                    onOpenGrid = onOpenGrid,
+                    onOpenAlbum = onOpenAlbum
                 )
             } else {
                 var tagName by remember(ref.childTagId) { mutableStateOf("标签#${ref.childTagId}") }
@@ -1093,7 +1189,7 @@ private fun TagSelectionLeafItemWithGrayText(
             .fillMaxWidth()
             .padding(start = (level * 16).dp, bottom = 4.dp)
             .background(
-                Color.White,
+                MaterialTheme.colorScheme.surface,
                 RoundedCornerShape(8.dp)
             )
             .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -1104,23 +1200,23 @@ private fun TagSelectionLeafItemWithGrayText(
                 .clickable { onSelect(tag.id) }
                 .background(
                     if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                    RoundedCornerShape(6.dp)
+                    RoundedCornerShape(Radius.sm)
                 )
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Spacer(modifier = Modifier.width(20.dp))
             Icon(
-                imageVector = Icons.Default.Tag,
+                imageVector = Icons.Filled.Tag,
                 contentDescription = null,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(20.dp),
                 tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f) // 灰色
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = tag.name,
-                fontSize = 14.sp,
+                fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                 color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f), // 灰色
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1140,8 +1236,8 @@ private fun TagSelectionLeafItemWithGrayText(
             if (directImageCount > 0) {
                 Text(
                     text = "($directImageCount)",
-                    fontSize = 12.sp,
-                    color = Color(0xFFFFC107), // 使用固定的金黄色
+                    fontSize = MaterialTheme.typography.labelMedium.fontSize,
+                    color = StatusColors.Gold, // 使用固定的金黄色
                     modifier = Modifier.padding(end = 4.dp)
                 )
             }
@@ -1150,7 +1246,7 @@ private fun TagSelectionLeafItemWithGrayText(
             if (totalImageCount > 0) {
                 Text(
                     text = "($totalImageCount)",
-                    fontSize = 12.sp,
+                    fontSize = MaterialTheme.typography.labelMedium.fontSize,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) // 更浅的灰色
                 )
             }
@@ -1177,4 +1273,3 @@ private fun splitByRefs(list: List<TagWithChildren>, keepSearchOrder: Boolean = 
     }
     return Pair(withRefs, withoutRefs)
 }
-

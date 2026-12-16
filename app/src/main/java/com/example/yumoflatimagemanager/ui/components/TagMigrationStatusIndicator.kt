@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.yumoflatimagemanager.ui.theme.StatusColors
 import com.example.yumoflatimagemanager.data.model.MigrationStatus
 
 /**
@@ -78,9 +79,9 @@ private fun MigrationNotStartedIndicator(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            imageVector = Icons.Default.Info,
+            imageVector = Icons.Filled.Info,
             contentDescription = "需要迁移",
-            tint = Color(0xFFFFA000), // 橙色
+            tint = StatusColors.Warning, // 橙色
             modifier = Modifier.size(20.dp)
         )
         
@@ -89,7 +90,7 @@ private fun MigrationNotStartedIndicator(
         Text(
             text = "需要迁移到哈希匹配",
             style = MaterialTheme.typography.bodySmall,
-            color = Color(0xFFFFA000),
+            color = StatusColors.Warning,
             fontWeight = FontWeight.Medium
         )
     }
@@ -159,9 +160,9 @@ private fun MigrationCompletedIndicator(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            imageVector = Icons.Default.CheckCircle,
+            imageVector = Icons.Filled.CheckCircle,
             contentDescription = "迁移完成",
-            tint = Color(0xFF4CAF50), // 绿色
+            tint = StatusColors.Success, // 绿色
             modifier = Modifier.size(20.dp)
         )
         
@@ -170,7 +171,7 @@ private fun MigrationCompletedIndicator(
         Text(
             text = "已使用哈希匹配",
             style = MaterialTheme.typography.bodySmall,
-            color = Color(0xFF4CAF50),
+            color = StatusColors.Success,
             fontWeight = FontWeight.Medium
         )
     }
@@ -192,9 +193,9 @@ private fun MigrationFailedIndicator(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            imageVector = Icons.Default.Error,
+            imageVector = Icons.Filled.Error,
             contentDescription = if (isPartialSuccess) "部分失败" else "迁移失败",
-            tint = Color(0xFFF44336), // 红色
+            tint = StatusColors.Danger, // 红色
             modifier = Modifier.size(20.dp)
         )
         
@@ -206,7 +207,7 @@ private fun MigrationFailedIndicator(
             Text(
                 text = if (isPartialSuccess) "部分迁移失败" else "迁移失败",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFFF44336),
+                color = StatusColors.Danger,
                 fontWeight = FontWeight.Medium
             )
             
@@ -214,7 +215,7 @@ private fun MigrationFailedIndicator(
                 Text(
                     text = "部分图片无法计算哈希",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFF44336).copy(alpha = 0.7f)
+                    color = StatusColors.Danger.copy(alpha = 0.7f)
                 )
             }
         }
@@ -222,7 +223,7 @@ private fun MigrationFailedIndicator(
         TextButton(
             onClick = onRetryClick,
             colors = ButtonDefaults.textButtonColors(
-                contentColor = Color(0xFFF44336)
+                contentColor = StatusColors.Danger
             )
         ) {
             Text("重试")
@@ -246,7 +247,7 @@ fun MigrationInfoDialog(
     AlertDialog(
         icon = {
             Icon(
-                imageVector = Icons.Default.Warning,
+                imageVector = Icons.Filled.Warning,
                 contentDescription = "迁移提示"
             )
         },

@@ -132,7 +132,10 @@ object MediaManager {
             MediaStore.Video.Media.DATE_ADDED,        // 创建时间
             MediaStore.Video.Media.DATE_MODIFIED,     // 修改时间
             MediaStore.Video.Media.DATE_TAKEN,        // 拍摄时间
-            MediaStore.Video.Media.SIZE               // 文件大小
+            MediaStore.Video.Media.SIZE,              // 文件大小
+            // 时长：顺手填进 VideoDurationIndex。用同一次游标多读一列，**
+            // 不额外多一次查询**——时长的其它来源（抽帧）要等解码器，首帧必是 0:00。
+            MediaStore.Video.Media.DURATION
         )
         val selection = null
         val selectionArgs = null
@@ -154,6 +157,7 @@ object MediaManager {
                 val dateModifiedColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_MODIFIED)
                 val dateTakenColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_TAKEN)
                 val sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
+                val durationColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
 
                 while (cursor.moveToNext()) {
                     // 铁律：单条坏数据绝不中断整批加载（与图片加载器同规）
@@ -176,6 +180,10 @@ object MediaManager {
                             MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
                             id.toString()
                         )
+                        // 顺手把时长写进索引：扫描是全量的，一次填满；格子挂载即命中，
+                        // 首帧就显示真实时长（不依赖抽帧何时完成）。
+                        val durationMs = cursor.getLong(durationColumn)
+                        if (durationMs > 0L) VideoDurationIndex.put(uri, durationMs)
 
                         // 使用BUCKET_DISPLAY_NAME作为albumId，这样我们就能获取实际的文件夹名称
                         videos.add(
@@ -231,7 +239,7 @@ object MediaManager {
 
             // 读取该相册已保存的排序配置，用于封面选取
             val savedSortConfig = com.example.yumoflatimagemanager.data.ConfigManager.readAlbumConfig().sortConfigs[folderPath]
-                ?: SortConfig()
+                ?: com.example.yumoflatimagemanager.data.defaultSortConfigFor(folderPath)
             // 使用 MediaCoverHelper 获取最佳封面（按排序取第一张图）
             val (coverUri, coverBitmap) = MediaCoverHelper.getBestCoverFromMediaList(context, images, savedSortConfig)
             
@@ -277,6 +285,7 @@ object MediaManager {
                 AlbumType.GROUPED -> 0
                 AlbumType.SYSTEM -> 1
                 AlbumType.CUSTOM -> 2
+                AlbumType.CLOUD -> 3 // 纯云相册排最后
             }
         })
     }
@@ -310,7 +319,15 @@ object MediaManager {
                 SortType.IMAGE_COUNT -> 0
                 SortType.RANDOM -> 0
             }
-            if (sortConfig.direction == SortDirection.DESCENDING) -comparison else comparison
+            // 并列（尤其同秒/同毫秒）时用文件名自然序做**稳定次级键**，永不反转：
+            // 云端 createdDateTime 与 EXIF 都是秒精度，同秒多图必然并列；若靠输入顺序，
+            // 下载回本地后 MediaStore 顺序可能变、导致排序与接入前不一致（见 ADR 0031）。
+            // 两侧（云图列表与本地列表）走同一比较器 → 规则一致 → 下载前后顺序相同。
+            if (comparison != 0) {
+                if (sortConfig.direction == SortDirection.DESCENDING) -comparison else comparison
+            } else {
+                naturalCompare(image1.name ?: "", image2.name ?: "")
+            }
         })
     }
 

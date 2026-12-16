@@ -6,7 +6,7 @@ import android.util.Log
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.cache.ImageHashCache
 import com.example.yumoflatimagemanager.data.model.TagData
-import com.example.yumoflatimagemanager.data.model.TagFileManager
+import com.example.yumoflatimagemanager.data.repo.TagRepository
 import com.example.yumoflatimagemanager.utils.MediaAddressUtils
 import com.example.yumoflatimagemanager.utils.VideoIdentityUtils
 
@@ -43,26 +43,31 @@ object TagAddressReconciler {
      * 稍后过滤流程的真正校准拦在门外，校准就再也不跑了。
      * @return 本次认领或回填的地址条数
      */
-    suspend fun reconcileIfDue(context: Context, media: List<ImageItem>): Int {
+    suspend fun reconcileIfDue(context: Context, media: List<ImageItem>, tagRepo: TagRepository): Int {
         val now = System.currentTimeMillis()
         if (media.isEmpty()) return 0
         if (now - lastRunAt < MIN_INTERVAL_MS) return 0
         lastRunAt = now
-        return reconcile(context, media)
+        return reconcile(context, media, tagRepo)
     }
 
     /**
      * 全量校准一次
      * @param media 当前媒体库（图片 + 视频 + 私密图），地址形态不限
      */
-    suspend fun reconcile(context: Context, media: List<ImageItem>): Int {
-        val allTags = TagFileManager.getAllTags()
+    suspend fun reconcile(context: Context, media: List<ImageItem>, tagRepo: TagRepository): Int {
+        val allTags = tagRepo.getAllTagData()
         if (allTags.isEmpty()) return 0
 
+        // 排除云图：其 uri 是合成协议（yumocloud://），不是可用的媒体地址——若参与校准，
+        // 会被"按大小找候选"认领并写进标签档案，把合成 uri 污染到标签文件里。
+        // 云图与标签的关系另走"云图 id 地址槽"（P1），不在本校准职责内。
+        val localMedia = media.filterNot { it.isCloudOnly }
+
         // 存活地址 → 大小；同时作为"地址是否仍然可用"的判定依据
-        val uriToSize = HashMap<String, Long>(media.size * 2)
+        val uriToSize = HashMap<String, Long>(localMedia.size * 2)
         val sizeIndex = HashMap<Long, MutableList<ImageItem>>()
-        for (item in media) {
+        for (item in localMedia) {
             val uriString = item.uri.toString()
             uriToSize[uriString] = item.size
             if (item.size > 0) {
@@ -92,7 +97,8 @@ object TagAddressReconciler {
         for (tagData in allTags) {
             var changed = false
             for (hash in tagData.imageHashes.toList()) {
-                val size = tagData.hashToFileSizeMap[hash]
+                val identity = tagData.images.getOrPut(hash) { TagData.ImageIdentity() }
+                val size = identity.size
                 val currentAddresses = tagData.addressesOf(hash)
                 val alive = currentAddresses.filter { isAlive(it, uriToSize, ::mediaIdOf) }
 
@@ -104,12 +110,12 @@ object TagAddressReconciler {
                             identityOf(context, Uri.parse(normalize(it)), hash) == hash
                         } ?: continue // 身份对不上活地址：地址疑似易主，保守不动，交给删除档案线
                         val realSize = sizeOf(confirmed, uriToSize, ::mediaIdOf) ?: continue
-                        if (tagData.hashToFileSizeMap[hash] != realSize) {
-                            tagData.hashToFileSizeMap[hash] = realSize
+                        // size 写入收口到单一事实源（与过滤热路径同一条规则：观测到真值即覆盖坏值）
+                        if (TagIdentityBackfill.writeSize(identity, realSize)) {
                             sizesFixed++
                             changed = true
                         }
-                        if (refreshSlots(context, tagData, hash, alive, uriToSize, ::mediaIdOf)) {
+                        if (refreshSlots(context, identity, alive, uriToSize, ::mediaIdOf)) {
                             slotsRefreshed++
                             changed = true
                         }
@@ -117,7 +123,7 @@ object TagAddressReconciler {
                     } else {
                         // ── 路径1：健康顺检 → 补缺失槽、换死槽 ──
                         claimed.addAll(alive)
-                        if (refreshSlots(context, tagData, hash, alive, uriToSize, ::mediaIdOf)) {
+                        if (refreshSlots(context, identity, alive, uriToSize, ::mediaIdOf)) {
                             slotsRefreshed++
                             changed = true
                         }
@@ -143,14 +149,14 @@ object TagAddressReconciler {
                 if (target != null) {
                     val targetUri = target.uri.toString()
                     tagData.recordAddress(hash, targetUri)
-                    if (refreshSlots(context, tagData, hash, listOf(targetUri), uriToSize, ::mediaIdOf)) slotsRefreshed++
+                    if (refreshSlots(context, identity, listOf(targetUri), uriToSize, ::mediaIdOf)) slotsRefreshed++
                     claimed.add(targetUri)
                     claimedAddresses++
                     changed = true
                 }
             }
             if (changed) {
-                TagFileManager.writeTag(tagData)
+                tagRepo.writeTagData(tagData)
                 fixedTags++
             }
         }
@@ -176,7 +182,7 @@ object TagAddressReconciler {
      * 裸路径先归一成 file:// 对列表，再退到 `_data` 反查媒体ID后对列表。
      * 裸路径本身永远不是 uriToSize 的键——所有"按地址查大小"都必须走这里。
      */
-    private fun sizeOf(
+    internal fun sizeOf(
         address: String,
         uriToSize: Map<String, Long>,
         mediaIdOf: (String) -> String?
@@ -190,14 +196,14 @@ object TagAddressReconciler {
      * - content:// / file:// 形态：直接对媒体列表；
      * - 裸路径形态：列表里没有裸路径键，按 `_data` 反查媒体ID后对列表（隐藏目录查不到 → 死）。
      */
-    private fun isAlive(
+    internal fun isAlive(
         address: String,
         uriToSize: Map<String, Long>,
         mediaIdOf: (String) -> String?
     ): Boolean = sizeOf(address, uriToSize, mediaIdOf) != null
 
     /** file:// 地址/裸路径统一成 file:// 形态，用于哈希确认时的流打开 */
-    private fun normalize(address: String): String =
+    internal fun normalize(address: String): String =
         if (address.startsWith("file://") || address.startsWith("content://")) address else "file://$address"
 
     /**
@@ -208,8 +214,7 @@ object TagAddressReconciler {
      */
     private fun refreshSlots(
         context: Context,
-        tagData: TagData,
-        hash: String,
+        identity: TagData.ImageIdentity,
         confirmedAlive: List<String>,
         uriToSize: Map<String, Long>,
         mediaIdOf: (String) -> String?
@@ -224,23 +229,23 @@ object TagAddressReconciler {
         var changed = false
 
         // ── 媒体ID槽：缺失或死槽 → 换新 ──
-        val curMediaId = tagData.hashToPathMap[hash]
+        val curMediaId = identity.uri
         if (mediaIdAddr != null && (curMediaId == null || !uriToSize.containsKey(curMediaId))) {
             if (curMediaId != mediaIdAddr) {
-                tagData.hashToPathMap[hash] = mediaIdAddr
+                identity.uri = mediaIdAddr
                 changed = true
             }
         }
 
         // ── 文件路径槽：缺失或死槽 → 换新 ──
-        val curFilePath = tagData.hashToFilePathMap[hash]
+        val curFilePath = identity.path
         val curAlive = curFilePath != null && (
             uriToSize.containsKey(curFilePath) ||
                 uriToSize.containsKey("file://$curFilePath") ||
                 mediaIdOf(curFilePath)?.let { uriToSize.containsKey(it) } == true
             )
         if (!curAlive && filePathAddr != null && filePathAddr != curFilePath) {
-            tagData.hashToFilePathMap[hash] = filePathAddr
+            identity.path = filePathAddr
             changed = true
         }
         return changed

@@ -59,5 +59,36 @@ object CustomIcons {
         }
 
     private var _preview: ImageVector? = null
+
+    /**
+     * OneDrive 风格云朵（对齐参考图）：灰填充 + 细蓝描边的实心云，**左重右轻**的刻意不对称
+     * （左侧大圆鼓、右侧小圆弧收尾），比 Material 的正圆云更有"精致感"。
+     *
+     * 用 Fill 路径 + stroke 描边：`materialIcon` 只给填充路径，描边在调用处以 `Modifier.border` 不可行
+     * （border 是矩形/圆角），故这里用两条路径——外层描边色云 + 内层填充色云（内层略小）。
+     */
+    val CloudFill: ImageVector
+        get() {
+            if (_cloudFill != null) return _cloudFill!!
+            _cloudFill = materialIcon(name = "Filled.CloudFill") {
+                // 云体：左侧大弧（重）+ 右侧小弧（轻），底部平收
+                materialPath {
+                    moveTo(6.5f, 19f)
+                    // 左下起 → 左侧大鼓包
+                    curveTo(3.46f, 19f, 1.5f, 16.9f, 1.5f, 14.2f)
+                    curveTo(1.5f, 11.8f, 3.1f, 9.9f, 5.4f, 9.5f)
+                    // 左中隆起（更高的那个鼓包，视觉重心）
+                    curveTo(6.0f, 6.6f, 8.6f, 4.5f, 11.8f, 4.5f)
+                    curveTo(14.6f, 4.5f, 17.0f, 6.1f, 18.1f, 8.4f)
+                    // 右侧小鼓包（收得急，视觉轻）
+                    curveTo(20.9f, 8.7f, 22.5f, 10.9f, 22.5f, 13.7f)
+                    curveTo(22.5f, 16.7f, 20.2f, 19f, 17.2f, 19f)
+                    close()
+                }
+            }
+            return _cloudFill!!
+        }
+
+    private var _cloudFill: ImageVector? = null
 }
 

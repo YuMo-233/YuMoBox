@@ -7,8 +7,6 @@ import java.io.File
 
 object StoragePathCompat {
 
-    private const val YUMOBOX_DIR_NAME = "YuMoBox"
-
     fun getExternalStorageDirectory(context: Context): File {
         val primary = try {
             Environment.getExternalStorageDirectory()
@@ -26,7 +24,8 @@ object StoragePathCompat {
     }
 
     fun getYuMoBoxDirectory(context: Context): File {
-        return File(Environment.getExternalStorageDirectory(), YUMOBOX_DIR_NAME).also { dir ->
+        // 目录名走 SyncRoot：Debug 版 YuMoBox_Debug / 正式版 YuMoBox，保证两版隔离。
+        return File(Environment.getExternalStorageDirectory(), SyncRoot.ROOT_NAME).also { dir ->
             if (!dir.exists()) dir.mkdirs()
         }
     }

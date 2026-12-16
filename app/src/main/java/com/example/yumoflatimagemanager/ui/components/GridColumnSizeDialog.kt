@@ -16,14 +16,14 @@ import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 
 /**
- * 网格列数设置对话框
+ * 网格列数设置对话框（历史名 GridColumnSizeDialog，现统一为 AppGridColumnsDialog 命名）
  * 使用LazyColumn和Snap滚动行为实现更流畅的数字选择体验
  * @param currentColumns 当前的列数
  * @param onConfirm 确认按钮回调
  * @param onCancel 取消按钮回调
  */
 @Composable
-fun GridColumnSizeDialog(
+fun AppGridColumnsDialog(
     currentColumns: Int,
     onConfirm: (Int) -> Unit,
     onCancel: () -> Unit
@@ -45,6 +45,12 @@ fun GridColumnSizeDialog(
     
     // 数字项的高度
     val itemHeight = 60.dp
+
+    // 选择器可视高度（容器高）
+    val selectorHeight = 160.dp
+    // 居中内边距：让首尾项能停在中线。数值 = 选择器半高 - 半项高，**由尺寸推导**，
+    // 不是间距档位（改容器高度时这里跟着变，故不进 Token）。
+    val centerPadding = (selectorHeight - itemHeight) / 2
     
     // 在Composable上下文中获取Density
     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -105,7 +111,7 @@ fun GridColumnSizeDialog(
                 // 数字选择器区域
                 Box(
                     modifier = Modifier
-                        .height(160.dp) // 增加高度以显示更多项目
+                        .height(selectorHeight) // 增加高度以显示更多项目
                         .width(80.dp)
                         .align(Alignment.CenterHorizontally)
                         .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.3f))
@@ -118,7 +124,7 @@ fun GridColumnSizeDialog(
                             .align(Alignment.Center),
                         flingBehavior = androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior(lazyListState = listState),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        contentPadding = PaddingValues(vertical = 50.dp) // 添加内边距使初始项居中
+                        contentPadding = PaddingValues(vertical = centerPadding) // 添加内边距使初始项居中
                     ) {
                         items(columnsRange.count()) { index ->
                             val columnValue = minColumns + index

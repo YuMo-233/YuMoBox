@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.yumoflatimagemanager.ui.theme.Radius
 import com.example.yumoflatimagemanager.data.Album
 
 /**
@@ -57,7 +58,7 @@ fun MoveCopyDialog(
                 // 标题
                 Text(
                     text = "选择操作",
-                    fontSize = 20.sp,
+                    fontSize = MaterialTheme.typography.titleLarge.fontSize,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -67,7 +68,7 @@ fun MoveCopyDialog(
                 // 描述
                 Text(
                     text = "将 $selectedCount 个项目添加到「${targetAlbum.name}」",
-                    fontSize = 14.sp,
+                    fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 
@@ -75,7 +76,7 @@ fun MoveCopyDialog(
                 
                 // 操作选项
                 MoveCopyOption(
-                    icon = Icons.Default.DriveFileMove,
+                    icon = Icons.Filled.DriveFileMove,
                     title = "移动",
                     description = "将文件移动到目标相册（原位置删除）",
                     onClick = onMove
@@ -84,7 +85,7 @@ fun MoveCopyDialog(
                 Spacer(modifier = Modifier.height(12.dp))
                 
                 MoveCopyOption(
-                    icon = Icons.Default.ContentCopy,
+                    icon = Icons.Filled.ContentCopy,
                     title = "复制",
                     description = "将文件复制到目标相册（原位置保留）",
                     onClick = onCopy
@@ -119,7 +120,8 @@ private fun MoveCopyOption(
         modifier = modifier
             .fillMaxWidth()
             .clickable { onClick() },
-        shape = RoundedCornerShape(12.dp),
+        // 这是对话框内部的列表行，不是对话框容器：保持 12dp，用 Token 表达
+        shape = RoundedCornerShape(Radius.md),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
         ),
@@ -155,7 +157,7 @@ private fun MoveCopyOption(
             ) {
                 Text(
                     text = title,
-                    fontSize = 16.sp,
+                    fontSize = MaterialTheme.typography.bodyLarge.fontSize,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -164,14 +166,14 @@ private fun MoveCopyOption(
                 
                 Text(
                     text = description,
-                    fontSize = 12.sp,
+                    fontSize = MaterialTheme.typography.labelMedium.fontSize,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             
             // 箭头
             Icon(
-                imageVector = Icons.Default.ChevronRight,
+                imageVector = Icons.Filled.ChevronRight,
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant

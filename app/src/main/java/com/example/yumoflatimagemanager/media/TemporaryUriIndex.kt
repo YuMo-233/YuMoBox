@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
 import android.util.Log
+import com.example.yumoflatimagemanager.utils.SyncRoot
 
 /**
  * "临时展示图片" content:// URI 的进程级索引。
@@ -28,7 +29,7 @@ object TemporaryUriIndex {
 
     /** file:// 直接看路径；content:// 走预查询索引；其余一律 false */
     fun isTemporaryUri(uri: Uri): Boolean = when (uri.scheme) {
-        "file" -> uri.path?.contains("/YuMoBox/temporary/") == true
+        "file" -> uri.path?.contains("/${SyncRoot.ROOT_NAME}/temporary/") == true
         "content" -> uri.toString() in tempContentUris
         else -> false
     }
@@ -54,18 +55,13 @@ object TemporaryUriIndex {
 
     private fun collectTemporary(context: Context, collection: Uri, into: MutableSet<String>) {
         try {
-            context.contentResolver.query(
-                collection,
-                arrayOf(MediaStore.MediaColumns._ID),
-                "${MediaStore.MediaColumns.DATA} LIKE ?",
-                arrayOf("%/YuMoBox/temporary/%"),
-                null
-            )?.use { cursor ->
-                val idColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
-                while (cursor.moveToNext()) {
-                    val id = cursor.getLong(idColumn)
-                    into.add(ContentUris.withAppendedId(collection, id).toString())
-                }
+            // selection 的 Q+/旧版分支收口到 MediaStoreQueries（Q+ 用 RELATIVE_PATH，不再读已弃用的 _DATA）
+            val (selection, args) = com.example.yumoflatimagemanager.data.local.MediaStoreQueries
+                .temporarySelection(android.os.Build.VERSION.SDK_INT, SyncRoot.ROOT_NAME)
+            val ids = com.example.yumoflatimagemanager.data.local.MediaStoreQueries
+                .queryIds(context, collection, selection, args)
+            for (id in ids) {
+                into.add(ContentUris.withAppendedId(collection, id).toString())
             }
         } catch (e: Exception) {
             Log.w(TAG, "[DBG-temp] 查询临时媒体失败(collection=${collection.lastPathSegment}): ${e.message}")

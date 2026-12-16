@@ -51,7 +51,7 @@ fun OperationProgressDialog(
                 // 标题
                 Text(
                     text = "${operationType}中...",
-                    fontSize = 18.sp,
+                    fontSize = MaterialTheme.typography.titleMedium.fontSize,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -74,7 +74,7 @@ fun OperationProgressDialog(
                 // 进度文本
                 Text(
                     text = "$progress / $total",
-                    fontSize = 14.sp,
+                    fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 
@@ -83,7 +83,7 @@ fun OperationProgressDialog(
                 // 当前文件名
                 Text(
                     text = currentFileName,
-                    fontSize = 12.sp,
+                    fontSize = MaterialTheme.typography.labelMedium.fontSize,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                     maxLines = 2

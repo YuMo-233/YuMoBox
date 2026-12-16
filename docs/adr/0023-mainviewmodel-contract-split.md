@@ -89,3 +89,4 @@ private val tagSortOps get() = components.tagSortOps   // 各域保留私有转�
 - 新增域管理器时：构造加进 `MainComponents`（注意声明顺序），VM 加一行私有转发 getter。
 - `start()` 必须由宿主在构造后立即调用——新入口（如多进程/备份恢复）接入时同样遵守。
 - 遗留未处置（登记在案）：`openTagAsAlbum → loadTagAlbumImages` 死回路（互为依据，删除需跨 ⑤2 回调，待独立批次）；删除文案与 `contentResolver.delete` 实现不符（是否接系统回收站 API 待决策）。
+- 注记（ADR 0038）：云媒体编排已外提为 `feature/cloud/manager/CloudMediaOrchestrator`，MainViewModel 行数以本次实测为准——**约 714 行**（含云编排一行转发层）；上文「623 行」为 0038 之前的旧值。

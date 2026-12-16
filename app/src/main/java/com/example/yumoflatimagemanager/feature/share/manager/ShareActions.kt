@@ -6,11 +6,15 @@ import android.content.Intent
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.util.Log
-import android.widget.Toast
 import androidx.core.content.FileProvider
+import com.example.yumoflatimagemanager.data.ImageItem
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.temp.TemporaryFileCleanupWorker
 import com.example.yumoflatimagemanager.ui.SelectionManager
+import com.example.yumoflatimagemanager.utils.CloudGuard
 import com.example.yumoflatimagemanager.utils.StoragePathCompat
+import com.example.yumoflatimagemanager.sync.media.MediaCloudDownloader
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
@@ -32,23 +36,41 @@ import java.io.File
 class ShareActions(
     private val context: Context,
     private val scope: CoroutineScope,
-    private val selectionManager: SelectionManager
+    private val selectionManager: SelectionManager,
+    private val mediaContentManager: com.example.yumoflatimagemanager.media.MediaContentManager
 ) {
 
     /** 分享选中的图片（私密文件会先复制到缓存再经 FileProvider 暴露） */
     fun shareSelectedImages() {
         val selectedImages = selectionManager.selectedImages
         if (selectedImages.isEmpty()) {
-            Toast.makeText(context, "请先选择要分享的图片", Toast.LENGTH_SHORT).show()
+            AppMessageBus.show("请先选择要分享的图片")
             return
         }
+        // 含未下载云图：先下载到本地，再走原分享流程（规格：拦截→先下载→再走原流程）。
+        if (selectedImages.any { it.isCloudOnly }) {
+            scope.launch {
+                val local = MediaCloudDownloader(context, scope, mediaContentManager).ensureLocal(selectedImages)
+                withContext(Dispatchers.Main) { shareItems(local) }
+            }
+            return
+        }
+        shareItems(selectedImages)
+    }
+
+    private fun shareItems(localImagesRaw: List<ImageItem>) {
+        if (localImagesRaw.isEmpty()) {
+            AppMessageBus.show("没有可分享的图片")
+            return
+        }
+        val localImages = localImagesRaw
 
         try {
             val uris = mutableListOf<Uri>()
             val fileProviderAuthority = "${context.packageName}.fileprovider"
 
             // 处理所有文件：私密文件（file://）复制到缓存再通过 FileProvider 暴露
-            selectedImages.forEach { imageItem ->
+            localImages.forEach { imageItem ->
                 val uri = if (imageItem.uri.scheme == "file") {
                     val sourceFile = File(imageItem.uri.path!!)
                     // 复制到 cache/share/ 下，防止 . 前缀文件夹导致目标应用无法读取
@@ -74,12 +96,12 @@ class ShareActions(
             }
 
             if (uris.isEmpty()) {
-                Toast.makeText(context, "没有找到可分享的图片", Toast.LENGTH_SHORT).show()
+                AppMessageBus.show("没有找到可分享的图片")
                 return
             }
 
-            val hasImage = selectedImages.any { !it.isVideo }
-            val hasVideo = selectedImages.any { it.isVideo }
+            val hasImage = localImages.any { !it.isVideo }
+            val hasVideo = localImages.any { it.isVideo }
             val mimeType = when {
                 hasImage && hasVideo -> "*/*"
                 hasVideo -> "video/*"
@@ -120,17 +142,20 @@ class ShareActions(
             Log.d(TAG, "分享 ${uris.size} 个文件")
         } catch (e: Exception) {
             Log.e(TAG, "分享图片失败: ${e.message}", e)
-            Toast.makeText(context, "分享失败: ${e.message}", Toast.LENGTH_SHORT).show()
+            AppMessageBus.show("分享失败: ${e.message}")
         }
     }
 
     /** 临时展示：将选中图片复制到 YuMoBox/temporary/，1 分钟后自动清理 */
     fun temporaryExposeSelectedImages() {
-        val selected = selectionManager.selectedImages
-        if (selected.isEmpty()) {
-            Toast.makeText(context, "请先选择图片", Toast.LENGTH_SHORT).show()
+        val selectedRaw = selectionManager.selectedImages
+        if (selectedRaw.isEmpty()) {
+            AppMessageBus.show("请先选择图片")
             return
         }
+        // 云图无本地文件，复制会静默失败：先剔除。
+        val selected = CloudGuard.localOnly(context, selectedRaw, "临时展示")
+        if (selected.isEmpty()) return
 
         scope.launch(Dispatchers.IO) {
             try {
@@ -165,16 +190,12 @@ class ShareActions(
                 TemporaryFileCleanupWorker.schedule(context)
 
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        context,
-                        "已复制到 YuMoBox/temporary，1 分钟后自动清理",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    AppMessageBus.show("已复制到 YuMoBox/temporary，1 分钟后自动清理")
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "临时展示失败", e)
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "临时展示失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                    AppMessageBus.show("临时展示失败: ${e.message}")
                 }
             }
         }

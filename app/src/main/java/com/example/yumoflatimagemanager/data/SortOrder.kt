@@ -61,3 +61,34 @@ data class SortConfig(
     val direction: SortDirection = SortDirection.DESCENDING,
     val randomConfig: RandomConfig? = null
 ) : Serializable
+
+/**
+ * "进相册看图"的**默认排序**：相机相册按拍摄时间，其余按修改时间。
+ *
+ * 存在理由（用户拍板）：照片的"修改时间"在上传/下载链路上已保真（见 ADR 0031 增补），
+ * 用户日常习惯按修改时间浏览；相机相册因为有明确的拍摄语义，仍按拍摄时间。
+ *
+ * 纯函数，便于单测/变异测试。**只作 `sortConfigs[id] ?: ...` 的兜底**——用户手动设过的
+ * 相册在 map 里有条目，走条目、不受影响。
+ *
+ * @param albumIdOrPath 相册 id 或路径/名（相机相册名含 "相机" 或 "camera"，大小写不敏感）
+ */
+fun defaultSortConfigFor(albumIdOrPath: String): SortConfig {
+    val p = albumIdOrPath.lowercase()
+    val isCamera = p.contains("camera") || p.contains("相机")
+    return if (isCamera) SortConfig(SortType.CAPTURE_TIME, SortDirection.DESCENDING)
+    else SortConfig(SortType.MODIFY_TIME, SortDirection.DESCENDING)
+}
+
+/**
+ * 某相册**生效的**排序配置：用户手动设过的（[saved] 里有）走它，否则用 [defaultSortConfigFor] 兜底。
+ *
+ * 存在理由（真机缺陷）：虚拟相册（视频/截图/录屏/云/标签）建卡封面时**写死了 `SortConfig()`**
+ * （= 拍摄时间倒序）或另一套默认（标签卡用名称升序），而网格取数走的就是"保存值 ?: 默认"。
+ * 封面与网格两套口径 → 用户按修改时间排序，网格顺序变了、封面不跟（"封面不是第一张"）。
+ * 抽成纯函数作为单一事实源：封面与网格**必须**用同一个生效配置，才能"封面 == 排序后第一张"。
+ */
+fun effectiveSortConfigFor(
+    saved: Map<String, SortConfig>,
+    albumIdOrPath: String
+): SortConfig = saved[albumIdOrPath] ?: defaultSortConfigFor(albumIdOrPath)

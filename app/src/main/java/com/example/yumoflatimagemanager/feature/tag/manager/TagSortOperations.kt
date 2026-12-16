@@ -14,9 +14,8 @@ import kotlinx.coroutines.withContext
 /**
  * 标签排序 / 分组重排操作。
  *
- * 注意：本类与 [TagSortManager] 是**并行的两套实现**（ADR 0022 Q6：迁移期不合并）。
- * 本类服务 MainViewModel 的调用方（标签抽屉 TagListContent、ReferenceTagSortDialog 等），
- * TagSortManager 服务 TagViewModelNew。两者的收敛留给迁移完成后的独立清理批次。
+ * 本类是标签排序的唯一实现，服务 MainViewModel 的调用方（标签抽屉 TagListContent、
+ * ReferenceTagSortDialog 等）。历史上与之并行的旧实现已随 ADR 0036 删除。
  *
  * 排序值口径：主标签用「分组排序字段」（normalGroupSortOrder / referencedGroupSortOrder），
  * 子标签用引用关系的 referenceSortOrder；插入时按 1000 间隔取值，必要时整体重排。

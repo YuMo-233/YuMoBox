@@ -3,6 +3,7 @@ package com.example.yumoflatimagemanager.ui.drawer.components
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -34,10 +35,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.yumoflatimagemanager.ui.theme.Elevation
+import com.example.yumoflatimagemanager.ui.theme.Radius
+import com.example.yumoflatimagemanager.ui.theme.Spacing
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.data.model.TagGroupData
 import com.example.yumoflatimagemanager.feature.tag.TagViewModelNew
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
@@ -116,10 +121,10 @@ fun TagGroupNavigationBar(
 
             LazyRow(
                 state = rowState,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).height(48.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                contentPadding = PaddingValues(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
+                contentPadding = PaddingValues(start = 16.dp, end = 8.dp)
             ) {
                 items(tagGroups, key = { it.id }) {
                     TagGroupChip(
@@ -162,12 +167,12 @@ fun TagGroupNavigationBar(
                 IconButton(
                     onClick = { showCreateDialog = true },
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primaryContainer)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Add,
+                        imageVector = Icons.Filled.Add,
                         contentDescription = "新建标签组",
                         tint = MaterialTheme.colorScheme.primary
                     )
@@ -176,12 +181,12 @@ fun TagGroupNavigationBar(
                 IconButton(
                     onClick = { isManagementExpanded = !isManagementExpanded },
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primaryContainer)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.ExpandMore,
+                        imageVector = Icons.Filled.ExpandMore,
                         contentDescription = if (isManagementExpanded) "收起管理" else "展开管理",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.rotate(expandButtonRotation)
@@ -204,7 +209,7 @@ fun TagGroupNavigationBar(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                        .padding(horizontal = Spacing.xs, vertical = Spacing.sm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -221,7 +226,7 @@ fun TagGroupNavigationBar(
                             imageVector = Icons.AutoMirrored.Filled.HelpOutline,
                             contentDescription = "帮助",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                     TextButton(
@@ -376,8 +381,11 @@ fun TagGroupNavigationBar(
                                     shape = MaterialTheme.shapes.medium,
                                     color = backgroundColor,
                                     contentColor = contentColor,
-                                    tonalElevation = if (isSelected) 2.dp else 0.dp,
-                                    shadowElevation = 0.dp,
+                                    tonalElevation = Elevation.Flat,
+                                    shadowElevation = Elevation.Flat,
+                                    border = if (isSelected) {
+                                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                                    } else null,
                                     onClick = {
                                         selectedTags = if (isSelected) {
                                             selectedTags - tag.id
@@ -458,10 +466,8 @@ fun TagGroupNavigationBar(
                                                 }
                                             } catch (e: Exception) {
                                                 withContext(Dispatchers.Main) {
-                                                    SnackbarHostState().showSnackbar(
-                                                        message = "保存标签组失败: ${e.message}",
-                                                        actionLabel = "关闭"
-                                                    )
+                                                    // 走全应用唯一提示条（AppMessageBus），不再用页面级 Snackbar。
+                                                    AppMessageBus.show("保存标签组失败: ${e.message}")
                                                 }
                                                 e.printStackTrace()
                                             }
@@ -524,13 +530,13 @@ private fun HelpItem(
         Text(
             text = title,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 14.sp,
+            fontSize = MaterialTheme.typography.bodyMedium.fontSize,
             color = MaterialTheme.colorScheme.primary
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = description,
-            fontSize = 13.sp,
+            fontSize = MaterialTheme.typography.bodyMedium.fontSize,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
@@ -580,8 +586,8 @@ private fun ReorderableTagGroupGrid(
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(3),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
         modifier = modifier
     ) {
         items(
@@ -621,8 +627,9 @@ private fun TagGroupCard(
 
     val (accentColor, bgColor) = remember(index) { tagGroupColor(index) }
 
+    // 选中不再改变层级（改用边框表达）；只有拖拽时浮起，凸显"正在移动"
     val cardElevation by animateDpAsState(
-        targetValue = if (isDragging) 8.dp else if (isSelected) 4.dp else 2.dp,
+        targetValue = if (isDragging) Elevation.Overlay else Elevation.Raised,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
     )
 
@@ -639,18 +646,21 @@ private fun TagGroupCard(
             )
             .shadow(
                 elevation = cardElevation,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(Radius.lg),
                 ambientColor = if (isSelected) accentColor.copy(alpha = 0.3f) else Color.Black.copy(alpha = 0.15f),
                 spotColor = if (isSelected) accentColor.copy(alpha = 0.3f) else Color.Black.copy(alpha = 0.15f)
             ),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(Radius.lg),
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = if (isSelected) 4.dp else 1.dp,
-        shadowElevation = 0.dp
+        tonalElevation = Elevation.Flat,
+        shadowElevation = Elevation.Flat,
+        border = if (isSelected) {
+            BorderStroke(1.dp, accentColor)
+        } else null
     ) {
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(Radius.lg))
                 .then(
                     if (reorderableScope != null) {
                         with(reorderableScope) {
@@ -679,13 +689,13 @@ private fun TagGroupCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                        .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
                         text = tagGroup.name,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
+                        fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -702,13 +712,13 @@ private fun TagGroupCard(
                     ) {
                         Text(
                             text = "${tagGroup.tagIds.size} 标签",
-                            fontSize = 11.sp,
+                            fontSize = MaterialTheme.typography.labelSmall.fontSize,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                         )
 
                         if (reorderableScope != null) {
                             Icon(
-                                imageVector = Icons.Default.DragHandle,
+                                imageVector = Icons.Filled.DragHandle,
                                 contentDescription = "拖拽排序",
                                 modifier = Modifier.size(16.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
@@ -722,17 +732,17 @@ private fun TagGroupCard(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(6.dp)
+                        .padding(Spacing.xs)
                         .size(20.dp)
                         .clip(CircleShape)
                         .background(accentColor),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Check,
+                        imageVector = Icons.Filled.Check,
                         contentDescription = "已选中",
                         tint = Color.White,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
@@ -741,7 +751,7 @@ private fun TagGroupCard(
 }
 
 @Composable
-private fun TagGroupChip(
+internal fun TagGroupChip(
     tagGroup: TagGroupData,
     isSelected: Boolean,
     onClick: () -> Unit,
@@ -750,48 +760,54 @@ private fun TagGroupChip(
     var lastClickTime by remember { mutableStateOf(0L) }
     val DOUBLE_CLICK_DELAY = 300L
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = if (isSelected) MaterialTheme.colorScheme.primary
-        else MaterialTheme.colorScheme.surfaceVariant,
-        tonalElevation = if (isSelected) 4.dp else 0.dp,
-        modifier = Modifier
-            .shadow(
-                elevation = if (isSelected) 4.dp else 0.dp,
-                shape = RoundedCornerShape(20.dp),
-                ambientColor = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else Color.Transparent,
-                spotColor = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else Color.Transparent
-            )
-            .clickable {
-                val currentTime = System.currentTimeMillis()
-                if (currentTime - lastClickTime < DOUBLE_CLICK_DELAY && onDoubleClick != null) {
-                    onDoubleClick()
-                } else {
-                    onClick()
-                }
-                lastClickTime = currentTime
+    // Item 345：与方案 A 同语言的 Material 3 FilterChip。
+    // 选中 = 淡紫容器 + 主色文字；未选中 = 透明容器 + 1dp 描边。高度 32dp，不高于原 36dp。
+    val labelColor = if (isSelected) MaterialTheme.colorScheme.primary
+    else MaterialTheme.colorScheme.onSurfaceVariant
+
+    FilterChip(
+        selected = isSelected,
+        onClick = {
+            val currentTime = System.currentTimeMillis()
+            if (currentTime - lastClickTime < DOUBLE_CLICK_DELAY && onDoubleClick != null) {
+                onDoubleClick()
+            } else {
+                onClick()
             }
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-        ) {
-            Text(
-                text = tagGroup.name,
-                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                fontSize = 13.sp,
-                color = if (isSelected) MaterialTheme.colorScheme.onPrimary
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "${tagGroup.tagIds.size}",
-                fontSize = 11.sp,
-                color = if (isSelected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f)
-                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-            )
-        }
-    }
+            lastClickTime = currentTime
+        },
+        label = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
+            ) {
+                Text(
+                    text = tagGroup.name,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    fontSize = MaterialTheme.typography.bodyMedium.fontSize,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${tagGroup.tagIds.size}",
+                    fontSize = MaterialTheme.typography.labelSmall.fontSize,
+                    color = labelColor.copy(alpha = 0.6f)
+                )
+            }
+        },
+        modifier = Modifier.height(32.dp),
+        shape = RoundedCornerShape(8.dp),
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = Color.Transparent,
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.primary
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = isSelected,
+            borderColor = MaterialTheme.colorScheme.outline,
+            selectedBorderColor = Color.Transparent
+        )
+    )
 }

@@ -39,7 +39,7 @@ fun DeleteConfirmDialog(
                 ) {
                     // 删除图标
                     Icon(
-                        imageVector = Icons.Default.Delete,
+                        imageVector = Icons.Filled.Delete,
                         contentDescription = null,
                         modifier = Modifier.size(48.dp),
                         tint = MaterialTheme.colorScheme.error

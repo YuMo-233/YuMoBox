@@ -93,7 +93,7 @@
       },
       {
         "tableName": "tag_references",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`parentTagId` INTEGER NOT NULL, `childTagId` INTEGER NOT NULL, `sortOrder` INTEGER NOT NULL, PRIMARY KEY(`parentTagId`, `childTagId`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`parentTagId` INTEGER NOT NULL, `childTagId` INTEGER NOT NULL, PRIMARY KEY(`parentTagId`, `childTagId`))",
         "fields": [
           {
             "fieldPath": "parentTagId",
@@ -104,12 +104,6 @@
           {
             "fieldPath": "childTagId",
             "columnName": "childTagId",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "sortOrder",
-            "columnName": "sortOrder",
             "affinity": "INTEGER",
             "notNull": true
           }

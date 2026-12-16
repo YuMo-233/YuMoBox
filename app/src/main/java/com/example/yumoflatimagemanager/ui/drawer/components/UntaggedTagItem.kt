@@ -24,6 +24,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.yumoflatimagemanager.ui.theme.Spacing
+import com.example.yumoflatimagemanager.ui.theme.StatusColors
 import com.example.yumoflatimagemanager.MainViewModel
 
 /**
@@ -35,8 +37,11 @@ fun UntaggedTagItem(
     lastClickTime: Long,
     onClickTimeUpdate: (Long) -> Unit
 ) {
-    val isActive = viewModel.tagViewModel.activeTagFilterIds.contains(-1L)
-    val isExcluded = viewModel.tagViewModel.excludedTagIds.contains(-1L)
+    val scope = LocalVirtualAlbumTagFilterScope.current
+    val isActive = scope?.activeTagIds?.contains(-1L)
+        ?: viewModel.tagViewModel.activeTagFilterIds.contains(-1L)
+    val isExcluded = scope?.excludedTagIds?.contains(-1L)
+        ?: viewModel.tagViewModel.excludedTagIds.contains(-1L)
     
     Row(
         modifier = Modifier
@@ -46,18 +51,23 @@ fun UntaggedTagItem(
                 val isDoubleClick = currentTime - lastClickTime < 300
                 onClickTimeUpdate(currentTime)
                 
-                val isExcluded = viewModel.tagViewModel.excludedTagIds.contains(-1L)
-                val isActive = viewModel.tagViewModel.activeTagFilterIds.contains(-1L)
-                
+                val isExcluded = scope?.excludedTagIds?.contains(-1L)
+                    ?: viewModel.tagViewModel.excludedTagIds.contains(-1L)
+                val isActive = scope?.activeTagIds?.contains(-1L)
+                    ?: viewModel.tagViewModel.activeTagFilterIds.contains(-1L)
+
                 if (isDoubleClick) {
-                    viewModel.toggleTagExclusion(-1L)
+                    scope?.onToggleExclusion?.invoke(-1L)
+                        ?: viewModel.toggleTagExclusion(-1L)
                 } else if (isExcluded || isActive) {
-                    viewModel.toggleTagFilter(-1L)
+                    scope?.onToggleActive?.invoke(-1L)
+                        ?: viewModel.toggleTagFilter(-1L)
                 } else {
-                    viewModel.toggleTagFilter(-1L)
+                    scope?.onToggleActive?.invoke(-1L)
+                        ?: viewModel.toggleTagFilter(-1L)
                 }
             }
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -70,7 +80,7 @@ fun UntaggedTagItem(
             // 标签名称
             Text(
                 text = "未分类",
-                fontSize = 16.sp,
+                fontSize = MaterialTheme.typography.bodyLarge.fontSize,
                 fontWeight = FontWeight.Normal,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
@@ -88,7 +98,7 @@ fun UntaggedTagItem(
             if (untaggedCount > 0) {
                 Text(
                     text = "($untaggedCount)",
-                    fontSize = 12.sp,
+                    fontSize = MaterialTheme.typography.labelMedium.fontSize,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
@@ -98,16 +108,16 @@ fun UntaggedTagItem(
         // 激活状态图标
         if (isExcluded) {
             Icon(
-                imageVector = Icons.Default.Close,
+                imageVector = Icons.Filled.Close,
                 contentDescription = "已排除",
-                tint = Color(0xFFF44336),
+                tint = StatusColors.Danger,
                 modifier = Modifier.size(16.dp)
             )
         } else if (isActive) {
             Icon(
-                imageVector = Icons.Default.Check,
+                imageVector = Icons.Filled.Check,
                 contentDescription = "已激活",
-                tint = Color(0xFF22C55E),
+                tint = StatusColors.Active,
                 modifier = Modifier.size(16.dp)
             )
         }

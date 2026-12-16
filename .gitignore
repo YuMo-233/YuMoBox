@@ -24,3 +24,50 @@ screenshot*
 
 /.workbuddy
 
+
+# 临时/产物（不入库，本地保留）
+build_error.txt
+err.log
+.tmp_scratch/
+docs/debug_shots/
+
+# 密钥与本地敏感配置（不入库）
+keystore.properties
+*.keystore
+*.jks
+/.secrets/
+.idea/deploymentTargetSelector.xml
+release - 快捷方式.lnk
+.kotlin/
+platform-tools/
+replay_pid*.log
+# 宣传片资料包：文档（*.md）入库；素材图片（体积大、含调试态）不入库
+/docs/promo/**
+!/docs/promo/
+!/docs/promo/*.md
+docs/architecture-review.html
+*.tmp
+*.bak
+*.orig
+*.rej
+
+# Python 缓存（scripts/*.py 运行时产物，可从源码重现）
+__pycache__/
+*.pyc
+
+# 变异测试并行池（scripts/mutation_test.py --workers N 建的持久 git worktree；
+# 可从源码/HEAD 重建，属临时产物不入库。用 --clean 清理）
+/.mutation_worktrees/
+
+# 性能基线对比 worktree（脚本/手工建的持久 git worktree，指到优化前提交）
+/.baseline_wt/
+
+# Claude Code 本地态：settings.json + hooks/ 入库共享；以下为本地/临时，不入库
+.claude/worktrees/
+.claude/settings.local.json
+.claude/shell-snapshots/
+
+# macrobenchmark 产物与原始 perfetto/JSON（可从源码重建，不入库）
+macrobenchmark/build/
+/app/build/outputs/apk/benchmark/
+build_logs/

@@ -1,9 +1,10 @@
 package com.example.yumoflatimagemanager.feature.tag.manager
 
 import android.content.Context
-import android.widget.Toast
 import androidx.lifecycle.viewModelScope
 import com.example.yumoflatimagemanager.common.DebounceHelper
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
+import com.example.yumoflatimagemanager.ui.components.NoticeDurations
 import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.data.local.TagReferenceEntity
 import com.example.yumoflatimagemanager.data.model.TagGroupFileManager
@@ -61,11 +62,7 @@ class TagCrudManager(
         val validationError = validateTagName(trimmedName)
         if (validationError != null) {
             scope.launch(Dispatchers.Main) {
-                Toast.makeText(
-                    context,
-                    validationError,
-                    Toast.LENGTH_SHORT
-                ).show()
+                AppMessageBus.show(validationError)
             }
             return
         }
@@ -82,11 +79,7 @@ class TagCrudManager(
                 println("ERROR: 创建标签失败: ${e.message}")
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        context,
-                        "创建标签失败: ${e.message}",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    AppMessageBus.show("创建标签失败: ${e.message}")
                 }
             }
         }
@@ -137,11 +130,7 @@ class TagCrudManager(
         val validationError = validateTagName(trimmedNewName)
         if (validationError != null) {
             scope.launch(Dispatchers.Main) {
-                Toast.makeText(
-                    context,
-                    validationError,
-                    Toast.LENGTH_SHORT
-                ).show()
+                AppMessageBus.show(validationError)
             }
             return
         }
@@ -154,11 +143,7 @@ class TagCrudManager(
                 println("ERROR: 重命名标签失败: ${e.message}")
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        context,
-                        "重命名失败: ${e.message}",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    AppMessageBus.show("重命名失败: ${e.message}")
                 }
             }
         }
@@ -193,11 +178,7 @@ class TagCrudManager(
             } catch (e: Exception) {
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        context,
-                        "删除失败: ${e.message}",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    AppMessageBus.show("删除失败: ${e.message}")
                 }
             }
         }
@@ -291,9 +272,10 @@ class TagCrudManager(
             }
         }
         
-        // 设置5秒后自动隐藏撤回消息
+        // 窗口到期自动隐藏撤回消息：时长与提示条存活一致（NoticeDurations），
+        // 保证"提示条还在 = 撤回还有效"，避免提示已消失但撤回仍在/已失效的错位。
         undoDeleteJob = scope.launch {
-            delay(5000)
+            delay(NoticeDurations.countdownMillis)
             dialogState.hideUndoDeleteMessage()
             dialogState.clearDeletedTagCache()
         }
@@ -309,8 +291,13 @@ class TagCrudManager(
         
         scope.launch(Dispatchers.IO) {
             try {
-                // 重新创建标签
-                val newTagId = tagRepo.createTag(cache.tag.name, cache.tag.parentId)
+                // 重新创建标签：优先复用原 id。否则会"删 tag_5 → 重建出 tag_6"，
+                // 云端 tag_5 变成孤儿，而下轮同步还可能凭残留墓碑把云端 tag_5 删掉。
+                val newTagId = tagRepo.createTag(
+                    cache.tag.name,
+                    cache.tag.parentId,
+                    preferredId = cache.tag.id
+                )
                 
                 // 恢复标签关联的图片
                 cache.associatedMediaPaths.forEach { mediaPath ->
@@ -360,20 +347,12 @@ class TagCrudManager(
                 }
                 
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        context,
-                        "已恢复标签 ${cache.tag.name}",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    AppMessageBus.show("已恢复标签 ${cache.tag.name}")
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        context,
-                        "恢复标签失败: ${e.message}",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    AppMessageBus.show("恢复标签失败: ${e.message}")
                 }
             }
         }
@@ -399,11 +378,7 @@ class TagCrudManager(
             val success = tagRepo.addTagReference(parentTagId, childTagId)
             if (!success) {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        context,
-                        "添加引用失败：检测到自循环/祖先-子孙循环",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    AppMessageBus.show("添加引用失败：检测到自循环/祖先-子孙循环")
                 }
             } else {
                 tagState.triggerTagReferenceRefresh()

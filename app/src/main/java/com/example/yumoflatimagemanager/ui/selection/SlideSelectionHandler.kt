@@ -67,9 +67,7 @@ class SlideSelectionHandler(
      */
     fun start(position: Int, images: List<ImageItem>, triggerHaptic: Boolean = true) {
         if (position < 0 || position >= images.size) return
-        
-        println("🎯 SlideSelectionHandler.start() - position: $position, triggerHaptic: $triggerHaptic")
-        
+
         isActive = true
         startIndex = position
         endIndex = position
@@ -80,7 +78,7 @@ class SlideSelectionHandler(
         
         // 震动反馈 - 提示用户进入拖动选择模式（可选）
         if (triggerHaptic) {
-            println("🔊 触发长按震动反馈")
+            // 保留自研 VibrationHelper：滑动多选手势在 pointerInput 内，无 Compose Haptic 实例（见 feedback-instant）
             VibrationHelper.performLongPressVibration(context)
         }
         
@@ -107,14 +105,11 @@ class SlideSelectionHandler(
      * 更新选择范围
      */
     fun updateRange(newPosition: Int, images: List<ImageItem>) {
-        println("🔄 updateRange() - isActive: $isActive, newPosition: $newPosition, currentEndIndex: $endIndex")
-        
+        // 热路径：每次手指移动都会进来，原有多条 println 已移除（拼接字符串本身也有开销）。
         if (!isActive || newPosition < 0 || newPosition >= images.size) {
-            println("❌ updateRange() 被跳过 - isActive: $isActive, newPosition: $newPosition, imagesSize: ${images.size}")
             return
         }
         if (newPosition == endIndex) {
-            println("⏭️ updateRange() 被跳过 - 位置未变化")
             return
         }
         
@@ -125,7 +120,7 @@ class SlideSelectionHandler(
         // 当拖动到新的图片时，触发轻微的震动反馈
         // 只有当位置真正改变且不是起始位置时才震动
         if (oldEndIndex != -1 && oldEndIndex != newPosition && newPosition != lastHapticPosition) {
-            println("🔊 触发拖动震动反馈 - 从 $oldEndIndex 到 $newPosition")
+            // 同上：手势轨道内的轻震，走 VibrationHelper 以控制时长/幅度
             VibrationHelper.performSelectionVibration(context)
             lastHapticPosition = newPosition
         }
@@ -301,9 +296,9 @@ suspend fun PointerInputScope.detectSlideSelection(
                 // 只有在激活状态才拦截和处理
                 if (handler.isActive) {
                     if (change.pressed) {
-                        // 手指按住并移动时，更新选择范围
+                        // 手指按住并移动时，更新选择范围。
+                        // 这里每个 move 事件都会进（拖动热路径），不打印日志：Offset 字符串插值 + 控制台输出本身会造成掉帧。
                         val position = findItemAtPosition(change.position)
-                        println("👆 detectSlideSelection - position: $position, change.position: ${change.position}")
                         if (position != null) {
                             handler.updateRange(position, images())
                             handler.handleAutoScroll(
@@ -317,7 +312,6 @@ suspend fun PointerInputScope.detectSlideSelection(
                         change.consume()
                     } else {
                         // 手指抬起，结束选择
-                        println("👋 detectSlideSelection - 手指抬起，结束选择")
                         handler.end()
                     }
                 }

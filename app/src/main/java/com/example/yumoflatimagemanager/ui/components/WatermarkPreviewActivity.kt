@@ -15,6 +15,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.graphics.toRectF
 import com.bumptech.glide.Glide
 import com.example.yumoflatimagemanager.R
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.WatermarkState
 import com.example.yumoflatimagemanager.data.WatermarkType
 import com.example.yumoflatimagemanager.data.ImageWatermarkParams
@@ -141,9 +142,7 @@ class WatermarkPreviewActivity : AppCompatActivity() {
             imageUris.forEach { uri ->
                 imageWatermarkParams[uri.toString()] = current.copy(imageUri = uri.toString())
             }
-            android.widget.Toast.makeText(
-                this, "已将当前调整同步到全部 ${imageUris.size} 张", android.widget.Toast.LENGTH_SHORT
-            ).show()
+            AppMessageBus.show("已将当前调整同步到全部 ${imageUris.size} 张")
         }
         
         prevButton.setOnClickListener {

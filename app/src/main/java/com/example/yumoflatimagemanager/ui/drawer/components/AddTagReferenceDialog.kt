@@ -70,7 +70,7 @@ fun AddTagReferenceDialog(
             Column(modifier = Modifier.padding(24.dp)) {
                 Text(
                     text = "选择要引用的标签",
-                    fontSize = 20.sp,
+                    fontSize = MaterialTheme.typography.titleLarge.fontSize,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -89,7 +89,7 @@ fun AddTagReferenceDialog(
                         placeholder = { Text("搜索标签...") },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Default.Search,
+                                imageVector = Icons.Filled.Search,
                                 contentDescription = "搜索"
                             )
                         },
@@ -97,7 +97,7 @@ fun AddTagReferenceDialog(
                             if (searchQuery.isNotEmpty()) {
                                 IconButton(onClick = { searchQuery = "" }) {
                                     Icon(
-                                        imageVector = Icons.Default.Clear,
+                                        imageVector = Icons.Filled.Clear,
                                         contentDescription = "清除搜索"
                                     )
                                 }
@@ -127,10 +127,10 @@ fun AddTagReferenceDialog(
                         },
                         modifier = Modifier
                             .size(40.dp),
-                        contentPadding = PaddingValues(0.dp)
+                        contentPadding = PaddingValues()
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Add,
+                            imageVector = Icons.Filled.Add,
                             contentDescription = "创建标签"
                         )
                     }
@@ -154,7 +154,7 @@ fun AddTagReferenceDialog(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Tag,
+                                    imageVector = Icons.Filled.Tag,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp),
                                     tint = MaterialTheme.colorScheme.primary

@@ -42,7 +42,16 @@ interface SelectionManager {
     
     // 清除所有选择
     fun clearSelection()
-    
+
+    /**
+     * 退出多选模式并清空选择（幂等）。
+     *
+     * 统一"操作发起后退出多选"的出口：此前各动作手工成对调用
+     * `clearSelection(); toggleSelectionMode()`，漏调即残留多选态（真机反馈：下载/释放/临时展示/
+     * 设时间/打标签/分享后仍停在多选）。抽成一处，新动作直接调它。
+     */
+    fun exitSelectionMode()
+
     // 检查图片是否被选中
     fun isImageSelected(image: ImageItem): Boolean
     
@@ -58,7 +67,22 @@ interface SelectionManager {
  */
 class SelectionManagerImpl : SelectionManager {
     override var isSelectionMode: Boolean by mutableStateOf(false)
-    override var selectedImages: List<ImageItem> by mutableStateOf(emptyList())
+
+    // 选中的图片 id 集合：与 selectedImages 同步维护，供 isImageSelected 做 O(1) 判定。
+    // 为什么单独存一份：原先 isImageSelected 是 selectedImages.any{...}（O(选中数)），
+    // 详情网格拖动选择时每次 move 会对每格都扫一遍；改成集合后是 O(1)。
+    // 每次 selectedImages 变化都重建一个新 Set（快照状态靠"换实例"触发订阅者）。
+    private var selectedIds by mutableStateOf<Set<String>>(emptySet())
+
+    private var _selectedImages by mutableStateOf<List<ImageItem>>(emptyList())
+    override var selectedImages: List<ImageItem>
+        get() = _selectedImages
+        set(value) {
+            _selectedImages = value
+            // 走 setter 统一收口：即便外部直接赋值 selectedImages（测试/探针），id 集合也保持一致。
+            selectedIds = value.mapTo(HashSet(value.size), ImageItem::id)
+        }
+
     override var selectedAlbums: List<Album> by mutableStateOf(emptyList())
     
     override fun toggleSelectionMode() {
@@ -142,9 +166,16 @@ class SelectionManagerImpl : SelectionManager {
         selectedImages = emptyList()
         selectedAlbums = emptyList()
     }
+
+    override fun exitSelectionMode() {
+        // 先清空再关模式；即便当前不在多选态也安全（幂等）
+        clearSelection()
+        if (isSelectionMode) isSelectionMode = false
+    }
     
     override fun isImageSelected(image: ImageItem): Boolean {
-        return selectedImages.any { it.id == image.id }
+        // O(1)：直接查同步维护的 id 集合，语义与原先 selectedImages.any{...} 完全一致
+        return image.id in selectedIds
     }
     
     override fun isAlbumSelected(album: Album): Boolean {

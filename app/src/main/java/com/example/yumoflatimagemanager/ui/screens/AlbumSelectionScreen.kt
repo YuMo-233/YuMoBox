@@ -5,13 +5,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,7 +33,6 @@ import androidx.compose.ui.layout.ContentScale
 import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.data.AlbumType
 import com.example.yumoflatimagemanager.ui.components.PixelArtAsyncImage
-import kotlinx.coroutines.delay
 
 /**
  * 相册选择页面
@@ -71,14 +71,14 @@ fun AlbumSelectionScreen(
             title = {
                 Text(
                     text = "选择目标相册",
-                    fontSize = 18.sp,
+                    fontSize = MaterialTheme.typography.titleMedium.fontSize,
                     fontWeight = FontWeight.Medium
                 )
             },
             navigationIcon = {
                 IconButton(onClick = onCancel) {
                     Icon(
-                        imageVector = Icons.Default.ArrowBack,
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "返回"
                     )
                 }
@@ -109,7 +109,7 @@ fun AlbumSelectionScreen(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Folder,
+                                imageVector = Icons.Filled.Folder,
                                 contentDescription = null,
                                 modifier = Modifier.size(64.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -117,7 +117,7 @@ fun AlbumSelectionScreen(
                             Spacer(modifier = Modifier.height(16.dp))
                             Text(
                                 text = "没有可选择的相册",
-                                fontSize = 16.sp,
+                                fontSize = MaterialTheme.typography.bodyLarge.fontSize,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -156,41 +156,32 @@ private fun AlbumSelectionItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var isPressed by remember { mutableStateOf(false) }
-    
-    // 点击动画状态
+    // 真实按下态：由手势驱动（按下即缩，抬手即恢复），不再用"抬手后固定 150ms"的假同步
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+
     val scale by animateFloatAsState(
         targetValue = if (isPressed) 0.95f else 1f,
         animationSpec = tween(durationMillis = 100),
         label = "scale"
     )
-    
+
     val alpha by animateFloatAsState(
         targetValue = if (isPressed) 0.8f else 1f,
         animationSpec = tween(durationMillis = 100),
         label = "alpha"
     )
-    
-    // 处理点击后的状态重置
-    LaunchedEffect(isPressed) {
-        if (isPressed) {
-            delay(150)
-            isPressed = false
-        }
-    }
-    
+
     Card(
         modifier = modifier
             .fillMaxWidth()
             .scale(scale)
             .alpha(alpha)
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {
-                isPressed = true
-                onClick()
-            },
+                interactionSource = interactionSource,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                onClick = onClick
+            ),
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
@@ -221,7 +212,7 @@ private fun AlbumSelectionItem(
                 } else {
                     // 没有封面时显示默认图标
                     Icon(
-                        imageVector = Icons.Default.Folder,
+                        imageVector = Icons.Filled.Folder,
                         contentDescription = null,
                         modifier = Modifier.size(24.dp),
                         tint = MaterialTheme.colorScheme.onPrimaryContainer
@@ -237,7 +228,7 @@ private fun AlbumSelectionItem(
             ) {
                 Text(
                     text = album.name,
-                    fontSize = 16.sp,
+                    fontSize = MaterialTheme.typography.bodyLarge.fontSize,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -248,14 +239,14 @@ private fun AlbumSelectionItem(
                 
                 Text(
                     text = "${album.count} 个项目",
-                    fontSize = 14.sp,
+                    fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             
             // 选择指示器
             Icon(
-                imageVector = Icons.Default.ArrowBack,
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                 contentDescription = null,
                 modifier = Modifier
                     .size(20.dp)

@@ -104,7 +104,13 @@ object ConfigMigration {
      */
     private fun migrateSecurityConfig(preferences: SharedPreferences) {
         Log.d(TAG, "开始迁移安全模式配置")
-        
+        // 无可迁移内容就不写盘：否则会生成"空默认＋新 mtime"的 security.json，
+        // 首轮双向同步会用空默认覆盖云端配置（真机实测缺陷，见 ConfigMigrationContent 说明）。
+        if (!ConfigMigrationContent.hasSecurityContent(preferences.all)) {
+            Log.d(TAG, "安全模式配置无可迁移内容，跳过写盘")
+            return
+        }
+
         // 读取私密相册ID列表
         val privateAlbumsString = preferences.getString(PREF_PRIVATE_ALBUMS, "") ?: ""
         val privateAlbumIds = if (privateAlbumsString.isNotEmpty()) {
@@ -136,7 +142,12 @@ object ConfigMigration {
      */
     private fun migrateAlbumConfig(preferences: SharedPreferences) {
         Log.d(TAG, "开始迁移相册配置")
-        
+        // 无可迁移内容就不写盘（理由同 migrateSecurityConfig）。
+        if (!ConfigMigrationContent.hasAlbumContent(preferences.all)) {
+            Log.d(TAG, "相册配置无可迁移内容，跳过写盘")
+            return
+        }
+
         // 创建相册配置对象
         val albumConfig = AlbumConfig()
         
@@ -270,7 +281,12 @@ object ConfigMigration {
      */
     private fun migrateTagConfig(preferences: SharedPreferences) {
         Log.d(TAG, "开始迁移标签配置")
-        
+        // 无可迁移内容就不写盘（理由同 migrateSecurityConfig）。
+        if (!ConfigMigrationContent.hasTagContent(preferences.all)) {
+            Log.d(TAG, "标签配置无可迁移内容，跳过写盘")
+            return
+        }
+
         // 迁移激活的标签过滤ID
         val activeTagsString = preferences.getString(PREF_ACTIVE_TAGS, "") ?: ""
         val activeTagFilterIds = if (activeTagsString.isNotEmpty()) {

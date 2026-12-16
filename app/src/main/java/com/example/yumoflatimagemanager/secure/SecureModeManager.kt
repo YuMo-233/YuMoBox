@@ -11,6 +11,7 @@ import ando.file.core.FileUtils
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.media.AlbumPathManager
 import com.example.yumoflatimagemanager.permissions.PermissionsManager
+import com.example.yumoflatimagemanager.utils.SyncRoot
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -233,7 +234,8 @@ object SecureModeManager {
             return
         }
 
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+        // isExternalStorageLegacy 自 API 29(Q) 起才有；曾在 28 上被判为 P 而调用导致 NoSuchMethodError
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
             val hasFullAccess = Environment.isExternalStorageLegacy()
             if (!hasFullAccess) {
                 FileLogger.w("Android 9+ detected without legacy storage access. Some operations may be limited.")
@@ -983,6 +985,42 @@ object SecureModeManager {
     }
     
     /**
+     * 解析私密相册的**落点目录**（云图下载、固定到本机时用）。
+     *
+     * 优先已有的私密目录（`.名` + `.nomedia`，用文件系统扫描绕过"MediaStore 不索引 .nomedia"
+     * 的限制），找不到再兜底 `Pictures/.名`。
+     *
+     * **为什么必须专用**：私密相册若把云图下到 `Pictures/名`（无 `.nomedia`），会被系统图库索引
+     * → 私密内容外泄到公开相册（云同步兼容性审查 P0-1）。
+     */
+    fun resolvePrivateAlbumDir(context: Context, albumName: String): File {
+        val dotId = if (albumName.startsWith(".")) albumName else ".$albumName"
+        // ① 文件系统扫描（.nomedia 目录 MediaStore 不索引，必须扫盘）
+        scanPrivateFolderPaths(context, dotId).firstOrNull()?.let { return File(it) }
+        // ② MediaStore / 直连路径兜底
+        AlbumPathManager.getAllAlbumRealPaths(context, dotId).firstOrNull()?.let { return File(it) }
+        // ③ 都找不到 → 兜底 Pictures/.名（与 getAlbumPhysicalPath(isPrivate=true) 口径一致）
+        val baseDir = com.example.yumoflatimagemanager.utils.StoragePathCompat
+            .getExternalStorageDirectory(context).absolutePath
+        return File("$baseDir/Pictures/$dotId")
+    }
+
+    /**
+     * 准备私密相册的**云图下载落点目录**：解析出 `.名` 目录、确保它存在，并**保证有 `.nomedia`**。
+     *
+     * 为什么不只 [resolvePrivateAlbumDir]：点号前缀本身不足以让图库忽略（部分机型/版本仍索引），
+     * 真正的隐藏靠目录内的 `.nomedia`。下载落点若缺它，私密图会被系统图库扫到（P0-1 残留风险）。
+     */
+    fun ensurePrivateAlbumDir(context: Context, albumName: String): File {
+        val dir = resolvePrivateAlbumDir(context, albumName)
+        if (!dir.exists()) dir.mkdirs()
+        if (dir.exists() && !File(dir, NOMEDIA_FILENAME).exists()) {
+            createNomediaFile(dir.absolutePath)
+        }
+        return dir
+    }
+
+    /**
      * 获取私密相册的ID列表
      */
     fun getPrivateAlbumIds(context: Context): List<String> {
@@ -1069,7 +1107,7 @@ object SecureModeManager {
                 java.io.File(root, "DCIM/$privateAlbumId"),
                 java.io.File(root, "Pictures/$privateAlbumId"),
                 java.io.File(root, "Download/$privateAlbumId"),
-                java.io.File(root, "YuMoBox/$privateAlbumId")
+                java.io.File(root, "${SyncRoot.ROOT_NAME}/$privateAlbumId")
             )
             for (dir in dirsToCheck) {
                 if (dir.exists() && dir.isDirectory && dir.absolutePath !in results) {
@@ -1145,6 +1183,33 @@ object SecureModeManager {
                 delay(250)
             }
             FileLogger.i("媒体库同步（公开化）：提交完成 $submitted 个文件")
+        }
+    }
+
+    /**
+     * 私密目录 `.metadata_cache` 的**单文件 upsert**（键=文件名）。云图下载落盘后调用，
+     * 避免目录里**旧的同名条目**盖掉刚写对的 mtime。
+     *
+     * 为什么不用 [saveAlbumTimestampsCache]：它按 BUCKET 从 MediaStore 全量重建，而私密目录
+     * 有 `.nomedia` 不入 MediaStore 库 → 查不到、会写空。这里直接按文件名写一条。
+     *
+     * read-modify-write 加锁：与 [mergeTimestampsIntoCache] 并发时不丢更新。
+     */
+    @Synchronized
+    fun upsertAlbumTimestampCache(folderPath: String, fileName: String, ct: Long, mt: Long, crt: Long) {
+        val dir = File(folderPath)
+        if (!dir.isDirectory) return
+        try {
+            val cacheFile = File(dir, TIMESTAMP_CACHE_FILENAME)
+            val json = if (cacheFile.exists()) {
+                runCatching { JSONObject(cacheFile.readText()) }.getOrDefault(JSONObject())
+            } else JSONObject()
+            json.put(fileName, JSONObject().apply {
+                put("ct", ct); put("mt", mt); put("crt", crt)
+            })
+            cacheFile.writeText(json.toString(2))
+        } catch (e: Exception) {
+            FileLogger.e("upsertAlbumTimestampCache error: ${e.message}")
         }
     }
 

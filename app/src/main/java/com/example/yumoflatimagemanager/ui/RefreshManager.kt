@@ -46,10 +46,11 @@ class RefreshManagerImpl(
     }
     
     override fun refreshSelectionMode() {
-        // 如果当前处于选择模式，则退出选择模式并清除选择
-        if (selectionManager.isSelectionMode) {
-            selectionManager.toggleSelectionMode()
-        }
+        // **无条件**退出多选并清空选中（幂等）。旧实现只在 isSelectionMode==true 时才 toggle，
+        // 一旦 selectedImages 残留而多选态已是 false（如拖选退出路径漏清），勾选集合永远擦不掉——
+        // 图片网格的勾只看 isSelected、不看多选态，于是"退出相册再进来角标还在"（真机反馈）。
+        // 离开相册/切屏时务必走这里，把选中集合清干净。
+        selectionManager.exitSelectionMode()
     }
     
     override fun refreshMenuState() {

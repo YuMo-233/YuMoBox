@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.ArrayDeque
 
@@ -32,7 +34,12 @@ interface TagRepository {
 	fun observeRootTags(): Flow<List<TagWithChildren>>
 	fun getAllTags(): Flow<List<TagEntity>>
 	suspend fun getAllTagsList(): List<TagEntity>
-	suspend fun createTag(name: String, parentId: Long? = null): Long
+	/**
+	 * 创建标签。
+	 * @param preferredId 撤回删除时传入原 id：能复用就复用（云端那条还是同一个文件，
+	 *   不会变成"删旧建新"留下孤儿），并顺手清掉该 id 的墓碑。已被占用/非法时退回自动发号。
+	 */
+	suspend fun createTag(name: String, parentId: Long? = null, preferredId: Long? = null): Long
 	suspend fun renameTag(id: Long, newName: String, parentId: Long? = null)
 	suspend fun deleteTag(id: Long)
 	suspend fun addTagToMedia(mediaPath: String, tagId: Long): Boolean
@@ -100,340 +107,28 @@ interface TagRepository {
 	suspend fun checkAndFixSortOrderDuplicates(parentTagId: Long)
 	suspend fun moveChildTag(parentTagId: Long, fromIndex: Int, toIndex: Int)
 	suspend fun refreshTags()
+
+	// —— 整对象读写（业务层不越过仓库直连 TagFileManager，见 ADR 0039）——
+	/** 读全部标签的完整对象（供地址校准/回填/云图登记等需要整卡操作的场景）。 */
+	suspend fun getAllTagData(): List<TagData>
+	/**
+	 * 同步读标签快照（内存索引，ADR 0020 的 tagsSnapshot）。
+	 * 供筛选热路径，**不切换线程**；勿在 UI 线程大量调用。
+	 */
+	fun allTagDataSnapshot(): List<TagData>
+	/** 读单个标签的完整对象。 */
+	suspend fun getTagData(tagId: Long): TagData?
+	/** 写回整份标签对象（内容变更，会触发 tagChanges）。 */
+	suspend fun writeTagData(tagData: TagData)
+	/** 标签数据变更事件（SharedFlow），供统计/缓存订阅。 */
+	val tagChanges: kotlinx.coroutines.flow.SharedFlow<Unit>
 }
 
 /**
- * 基于数据库的TagRepository实现
+ * 标签文件根目录（供同步上传扫描定位）。业务层不直连 TagFileManager，见 ADR 0039。
+ * 保留在 data/repo 包内是有意的——它仍读 TagFileManager，但调用方只见本函数。
  */
-class TagRepositoryImpl(private val dao: TagDao) : TagRepository {
-	override fun observeRootTags(): Flow<List<TagWithChildren>> = dao.observeRootTags()
-	override fun getAllTags(): Flow<List<TagEntity>> = dao.getAllTags()
-	override suspend fun getAllTagsList(): List<TagEntity> = dao.getAllTagsList()
-	override suspend fun createTag(name: String, parentId: Long?): Long =
-		dao.insertTag(TagEntity(name = name, parentId = parentId))
-	override suspend fun renameTag(id: Long, newName: String, parentId: Long?) {
-		// 先获取现有标签的完整信息，保持排序值不?
-		val existingTag = dao.getTagById(id)
-		if (existingTag != null) {
-			dao.updateTag(existingTag.copy(name = newName, parentId = parentId))
-		}
-	}
-	override suspend fun deleteTag(id: Long) {
-		// 1. 删除标签与图片的所有关?
-		dao.deleteAllMediaFromTag(id)
-		
-		// 2. 删除该标签的所有引用关系（作为父标签）
-		val childReferences = dao.getTagReferencesByParentId(id)
-		childReferences.forEach { ref ->
-			dao.deleteTagReference(ref)
-		}
-		
-		// 3. 删除该标签的所有被引用关系（作为引用标签）
-		val parentReferences = dao.getTagReferencesByChildId(id)
-		parentReferences.forEach { ref ->
-			dao.deleteTagReference(ref)
-		}
-		
-		// 4. 处理引用标签：将引用标签的父级设为null
-		val childTags = dao.getTagsByParentId(id)
-		childTags.forEach { childTag ->
-			dao.updateParent(childTag.id, null)
-		}
-		
-		// 5. 最后删除标签本?
-		dao.deleteTagById(id)
-	}
-	override suspend fun addTagToMedia(mediaPath: String, tagId: Long): Boolean {
-		if (dao.isMediaTagged(mediaPath, tagId)) return false
-		dao.addMediaTagCrossRef(MediaTagCrossRef(mediaPath, tagId))
-		return true
-	}
-	override suspend fun removeTagFromMedia(mediaPath: String, tagId: Long) =
-		dao.removeMediaTag(mediaPath, tagId)
-	override suspend fun removeAllTagsFromMedia(mediaPath: String) =
-		dao.deleteAllTagsFromMedia(mediaPath)
-	override suspend fun removeHashFromAllTags(hash: String) {
-		// DB 版标签关联以路径为维度，无内容哈希概念；标签实体的权威数据在文件版，
-		// 该实现为空操作（MainViewModel 实际使用 FileTagRepositoryImpl）
-	}
-	override suspend fun updateMediaPath(oldPath: String, newPath: String) =
-		dao.updateMediaPath(oldPath, newPath)
-	override suspend fun isMediaTagged(mediaPath: String, tagId: Long): Boolean =
-		dao.isMediaTagged(mediaPath, tagId)
-	override suspend fun areAllMediaTagged(mediaPaths: List<String>, tagId: Long): Boolean {
-		if (mediaPaths.isEmpty()) return false
-		val count = dao.countMediaWithTag(mediaPaths, tagId)
-		return count == mediaPaths.size
-	}
-
-	override suspend fun getMediaPathsByAnyTag(tagIds: List<Long>): List<String> =
-		if (tagIds.isEmpty()) emptyList() else dao.getMediaPathsByAnyTag(tagIds)
-
-	override suspend fun updateTagParent(tagId: Long, newParentId: Long?) = dao.updateParent(tagId, newParentId)
-
-	override suspend fun updateTagSort(tagId: Long, sortOrder: Int) = dao.updateSortOrder(tagId, sortOrder)
-	
-	override suspend fun updateReferencedGroupSortOrder(tagId: Long, sortOrder: Int) =
-		dao.updateReferencedGroupSortOrder(tagId, sortOrder)
-	
-	override suspend fun updateNormalGroupSortOrder(tagId: Long, sortOrder: Int) =
-		dao.updateNormalGroupSortOrder(tagId, sortOrder)
-
-	// 递归获取所有子孙标签id（包括引用的标签?
-	override suspend fun getDescendantTagIds(tagId: Long): List<Long> {
-		val result = mutableSetOf<Long>()
-		val visited = mutableSetOf<Long>()
-		val queue = ArrayDeque<Long>()
-		
-		queue.add(tagId)
-		visited.add(tagId)
-		result.add(tagId)
-		
-		while (queue.isNotEmpty() && result.size < 1000) {
-			val current = queue.removeFirst()
-			
-			// 获取子标签（通过parentId?
-			val children = dao.getChildrenIds(current)
-			for (child in children) {
-				if (child !in visited) {
-					result.add(child)
-					visited.add(child)
-					queue.add(child)
-				}
-			}
-			
-			// 获取引用标签（通过tag_references?
-			val references = dao.getTagReferencesByParentId(current)
-			for (ref in references) {
-				if (ref.childTagId !in visited) {
-					result.add(ref.childTagId)
-					visited.add(ref.childTagId)
-					queue.add(ref.childTagId)
-				}
-			}
-		}
-		
-		return result.toList()
-	}
-	
-	// 获取所有被引用的标签ID（使用应用层循环检测）
-	override suspend fun getAllReferencedTagIds(tagId: Long): List<Long> {
-		val result = mutableSetOf<Long>()
-		val visited = mutableSetOf<Long>()
-		val queue = ArrayDeque<Long>()
-		
-		queue.add(tagId)
-		visited.add(tagId)
-		
-		while (queue.isNotEmpty() && result.size < 1000) {
-			val current = queue.removeFirst()
-			
-			// 获取子标签（通过parentId?
-			val children = dao.getChildrenIds(current)
-			for (child in children) {
-				if (child !in visited) {
-					result.add(child)
-					visited.add(child)
-					queue.add(child)
-				}
-			}
-			
-			// 获取引用标签（通过tag_references?
-			val references = dao.getTagReferencesByParentId(current)
-			for (ref in references) {
-				if (ref.childTagId !in visited) {
-					result.add(ref.childTagId)
-					visited.add(ref.childTagId)
-					queue.add(ref.childTagId)
-				}
-			}
-		}
-		
-		// 返回包括原始标签在内的所有相关标签ID
-		return if (result.isEmpty()) {
-			listOf(tagId) // 如果没有引用关系，至少返回原始标签本?
-		} else {
-			result.toList()
-		}
-	}
-
-	// 获取所有已打标签的媒体路径，用于计算未分类图片
-	override suspend fun getAllTaggedMediaPaths(): List<String> {
-		return dao.getAllTaggedMediaPaths()
-	}
-	
-	// 添加标签引用（支持多对多关系?
-	override suspend fun addTagReference(parentTagId: Long, childTagId: Long): Boolean {
-		// 检查是否已存在
-		val existing = dao.getTagReferencesByParentId(parentTagId)
-		if (existing.any { it.childTagId == childTagId }) {
-			return true // 已存在，返回成功
-		}
-		
-		dao.insertTagReference(TagReferenceEntity(parentTagId, childTagId))
-		return true
-	}
-	
-	// 移除标签引用
-	override suspend fun removeTagReference(parentTagId: Long, childTagId: Long) {
-		dao.deleteTagReferenceByIds(parentTagId, childTagId)
-	}
-	
-	// 获取标签的引用标签（包含引用关系的排序值）
-	override suspend fun getTagReferences(parentTagId: Long): List<TagWithReferenceOrder> {
-		val references = dao.getTagReferencesByParentId(parentTagId)
-		return references.mapNotNull { ref ->
-			dao.getTagById(ref.childTagId)?.let { tag ->
-				TagWithReferenceOrder(tag, ref.sortOrder)
-			}
-		}
-	}
-	
-	// 获取某个标签的所有父引用
-	override suspend fun getTagReferencesByChildId(childTagId: Long): List<TagReferenceEntity> {
-		return dao.getTagReferencesByChildId(childTagId)
-	}
-	
-	// 获取标签的所有父标签和祖宗标签（使用应用层循环检测）
-	override suspend fun getParentTagIds(tagId: Long): List<Long> {
-		val result = mutableListOf<Long>()
-		val visited = mutableSetOf<Long>()
-		val queue = ArrayDeque<Long>()
-		
-		queue.add(tagId)
-		visited.add(tagId)
-		
-		while (queue.isNotEmpty() && result.size < 1000) {
-			val current = queue.removeFirst()
-			
-			// 获取直接引用当前标签的父标签
-			val parentReferences = dao.getTagReferencesByChildId(current)
-			for (ref in parentReferences) {
-				if (ref.parentTagId !in visited) {
-					result.add(ref.parentTagId)
-					visited.add(ref.parentTagId)
-					queue.add(ref.parentTagId)
-				}
-			}
-			
-			// 获取通过层级关系（parentId）的父标?
-			val tag = dao.getTagById(current)
-			if (tag?.parentId != null && tag.parentId !in visited) {
-				result.add(tag.parentId)
-				visited.add(tag.parentId)
-				queue.add(tag.parentId)
-			}
-		}
-		
-		return result.distinct()
-	}
-	
-	// 获取标签统计信息
-	override suspend fun getTagStatistics(tagId: Long): TagStatistics {
-		val directCount = dao.getDirectImageCount(tagId)
-		val referencedCount = dao.getTagReferencedCount(tagId)
-		val descendantIds = getDescendantTagIds(tagId)
-		
-		// 计算总图片数量（去重? 包括标签自身和所有后?
-		val allMediaPaths = mutableSetOf<String>()
-		
-		// 添加所有相关标签的媒体路径（包括原始标签和后代?
-		for (tagIdToProcess in descendantIds) {
-			val mediaPaths = dao.getMediaPathsByTagId(tagIdToProcess).map { it.mediaPath }
-			allMediaPaths.addAll(mediaPaths)
-		}
-		
-		return TagStatistics(
-			tagId = tagId,
-			directImageCount = directCount,
-			totalImageCount = allMediaPaths.size,
-			referencedCount = referencedCount
-		)
-	}
-	
-	// 更新标签图片计数
-	override suspend fun updateTagImageCount(tagId: Long) {
-		val statistics = getTagStatistics(tagId)
-		dao.updateTagImageCount(tagId, statistics.totalImageCount)
-	}
-	
-	// 根据ID获取标签
-	override suspend fun getTagById(tagId: Long): TagEntity? {
-		return dao.getTagById(tagId)
-	}
-	
-	// 根据父标签ID获取引用标签列表
-	override suspend fun getTagsByParentId(parentId: Long): List<TagEntity> {
-		return dao.getTagsByParentId(parentId)
-	}
-	
-	override suspend fun updateTagReferenceSort(parentTagId: Long, childTagId: Long, sortOrder: Int) {
-		println("DEBUG [TagRepository]: 更新引用关系排序 - 父标签ID=$parentTagId, 子标签ID=$childTagId, 新排序?$sortOrder")
-		dao.updateTagReferenceSort(parentTagId, childTagId, sortOrder)
-		println("DEBUG [TagRepository]: 引用关系排序更新完成")
-	}
-	
-	override suspend fun checkAndFixSortOrderDuplicates(parentTagId: Long) {
-		val referencedTags = dao.getTagReferencesByParentId(parentTagId).sortedBy { it.sortOrder }
-		
-		// 检查是否有重复的排序?
-		val sortOrders = referencedTags.map { it.sortOrder }
-		val hasDuplicates = sortOrders.size != sortOrders.distinct().size
-		
-		if (hasDuplicates) {
-			println("DEBUG: 发现排序值重复，开始修?..")
-			// 重新分配排序?
-			referencedTags.forEachIndexed { index, refTag ->
-				val newSortOrder = (index + 1) * 1000
-				dao.updateTagReferenceSort(parentTagId, refTag.childTagId, newSortOrder)
-				println("DEBUG: 修复引用标签排序值为 $newSortOrder")
-			}
-		}
-	}
-	
-	override suspend fun moveChildTag(parentTagId: Long, fromIndex: Int, toIndex: Int) {
-		val references = dao.getTagReferencesByParentId(parentTagId).sortedBy { it.sortOrder }
-		if (fromIndex < 0 || fromIndex >= references.size || toIndex < 0 || toIndex >= references.size) {
-			return
-		}
-		
-		// 重新排列引用关系
-		val mutableRefs = references.toMutableList()
-		val movedRef = mutableRefs.removeAt(fromIndex)
-		mutableRefs.add(toIndex, movedRef)
-		
-		// 更新排序?
-		mutableRefs.forEachIndexed { index, ref ->
-			val newSortOrder = (index + 1) * 1000
-			dao.updateTagReferenceSort(parentTagId, ref.childTagId, newSortOrder)
-		}
-	}
-	
-	override suspend fun refreshTags() {
-		// 刷新标签数据，可以在这里添加缓存清理等逻辑
-		println("DEBUG: 刷新标签数据")
-	}
-	
-	// ==================== SHA-256 哈希匹配相关方法实现 ====================
-	
-	override suspend fun getImagePathsByHashes(tagIds: List<Long>): List<String> {
-		// 基于数据库的实现暂不支持哈希匹配，返回空列表
-		return emptyList()
-	}
-	
-	override suspend fun addHashToTag(imageHash: String, tagId: Long) {
-		// 基于数据库的实现暂不支持哈希匹配
-	}
-	
-	override suspend fun removeHashFromTag(imageHash: String, tagId: Long) {
-		// 基于数据库的实现暂不支持哈希匹配
-	}
-	
-	override suspend fun isImageTagged(imageHash: String, tagId: Long): Boolean {
-		// 基于数据库的实现暂不支持哈希匹配
-		return false
-	}
-}
+fun tagsRootDirectory(): java.io.File = TagFileManager.getTagsRootDirectory()
 
 /**
  * 基于文件存储的TagRepository实现
@@ -445,6 +140,15 @@ class FileTagRepositoryImpl(
     
     // 计数器，用于生成新标签ID
     private var tagIdCounter: Long = 0L
+
+    /**
+     * 串行化"算号 + 落盘"。
+     *
+     * 为什么必须：`addTagImmediate`（引用对话框快速创建）没有防抖，两处并发创建会同时读到同一个
+     * max(id)，生成同一个 id → 后者覆盖前者的 `tag_N.json`，表现为"新建的标签丢了一个"。
+     * 顺带也让"跳过已占用 id"的循环在并发下仍然正确。
+     */
+    private val createTagMutex = Mutex()
     
     override fun observeRootTags(): Flow<List<TagWithChildren>> = flow {
         // 初始获取一次标签数?
@@ -514,19 +218,44 @@ class FileTagRepositoryImpl(
         TagFileManager.getAllTags().map { it.toTagEntity() }
     }
     
-    override suspend fun createTag(name: String, parentId: Long?): Long = withContext(Dispatchers.IO) {
-        // 获取所有标签，找到最大ID
-        val allTags = TagFileManager.getAllTags()
-        tagIdCounter = allTags.maxByOrNull { it.id }?.id?.plus(1) ?: 1L
-        
-        val newTagData = TagData(
-            id = tagIdCounter,
-            name = name,
-            parentId = parentId
-        )
-        
-        TagFileManager.writeTag(newTagData)
-        tagIdCounter
+    override suspend fun createTag(name: String, parentId: Long?, preferredId: Long?): Long = withContext(Dispatchers.IO) {
+        createTagMutex.withLock {
+            // 获取所有标签，从 max(id)+1 起找第一个**磁盘上不存在**的号。
+            // 为什么不能直接用 max+1：删掉最大 id 的标签后新建，会复用同一 id 与同一路径
+            // （tags/tag_N.json）。一旦基线里还留着这个路径，同步就可能把它当成"旧的同一个文件"，
+            // 这是"新建标签立刻同步就消失"的放大器（ADR 0044）。
+            val existingIds = TagFileManager.getAllTags().mapTo(java.util.HashSet()) { it.id }
+
+            // 撤回删除优先复用原 id：文件路径不变，云端那条仍是同一个对象，
+            // 不会退化成"删旧建新"。同时清掉旧墓碑，避免下轮同步凭残留证据删云端。
+            val reusable = preferredId != null && preferredId > 0 && preferredId !in existingIds
+            tagIdCounter = if (reusable) {
+                preferredId!!
+            } else {
+                var nextId = (existingIds.maxOrNull() ?: 0L) + 1
+                while (nextId in existingIds) nextId++
+                nextId
+            }
+
+            val newTagData = TagData(
+                id = tagIdCounter,
+                name = name,
+                parentId = parentId
+            )
+
+            TagFileManager.writeTag(newTagData)
+
+            // 无论是否复用了原 id，都清掉这个 id 的墓碑：
+            // 复用 → 文件"复活"，删除证据失效；不复用 → 原 id 的删除仍需保留（那是另一条真实删除），
+            // 故只在复用时清。
+            if (reusable) {
+                com.example.yumoflatimagemanager.data.DeleteJournal.clear(
+                    "tags/${TagFileManager.getTagFile(tagIdCounter).name}"
+                )
+            }
+
+            tagIdCounter
+        }
     }
     
     override suspend fun renameTag(id: Long, newName: String, parentId: Long?) = withContext(Dispatchers.IO) {
@@ -717,8 +446,7 @@ class FileTagRepositoryImpl(
             
             // 优先使用哈希匹配移除
             if (hash != null && tagData.imageHashes.contains(hash)) {
-                tagData.imageHashes.remove(hash)
-                tagData.hashToPathMap.remove(hash)
+                tagData.removeImageHash(hash)
                 isModified = true
             }
             
@@ -768,10 +496,9 @@ class FileTagRepositoryImpl(
             
             // 优先使用哈希匹配更新
             if (oldHash != null && tagData.imageHashes.contains(oldHash)) {
-                // 移除旧哈?
-                tagData.imageHashes.remove(oldHash)
-                tagData.hashToPathMap.remove(oldHash)
-                
+                // 移除旧哈?（整卡移除，不留 path/size 孤儿）
+                tagData.removeImageHash(oldHash)
+
                 // 添加新哈?
                 if (newHash != null) {
                     val newSize = com.example.yumoflatimagemanager.utils.MediaAddressUtils
@@ -871,9 +598,8 @@ class FileTagRepositoryImpl(
             val tagData = allTags.find { it.id == tagId }
             if (tagData != null) {
                 // 地址有两个槽（媒体ID / 文件路径），取址时两者都要算上
-                allMediaPaths.addAll(tagData.hashToPathMap.values)
-                allMediaPaths.addAll(tagData.hashToFilePathMap.values)
-                
+                allMediaPaths.addAll(tagData.allAddresses())
+
                 // 同时保留旧方法作为补充（向后兼容?
                 @Suppress("DEPRECATION", "kotlin:S1874")
                 allMediaPaths.addAll(tagData.mediaPaths)
@@ -1010,8 +736,7 @@ class FileTagRepositoryImpl(
         
         for (tagData in allTags) {
             // 地址有两个槽（媒体ID / 文件路径），取址时两者都要算上
-            allMediaPaths.addAll(tagData.hashToPathMap.values)
-            allMediaPaths.addAll(tagData.hashToFilePathMap.values)
+            allMediaPaths.addAll(tagData.allAddresses())
             // 同时保留旧方法作为补?
             @Suppress("DEPRECATION", "kotlin:S1874")
             allMediaPaths.addAll(tagData.mediaPaths)
@@ -1209,8 +934,6 @@ class FileTagRepositoryImpl(
                 val descendantTagData = tagsById[tagIdToProcess]
                 if (descendantTagData != null) {
                     allHashes.addAll(descendantTagData.imageHashes)
-                    allHashes.addAll(descendantTagData.hashToPathMap.keys)
-                    allHashes.addAll(descendantTagData.hashToFilePathMap.keys)
                 }
             }
 
@@ -1299,6 +1022,25 @@ class FileTagRepositoryImpl(
         // 刷新标签数据，清理缓?
         TagFileManager.clearCache()
     }
+
+    // —— 整对象读写：业务层的唯一入口（ADR 0039），内部仍由 TagFileManager 落盘 ——
+
+    override suspend fun getAllTagData(): List<TagData> = withContext(Dispatchers.IO) {
+        TagFileManager.getAllTags()
+    }
+
+    override fun allTagDataSnapshot(): List<TagData> = TagFileManager.getAllTags()
+
+    override suspend fun getTagData(tagId: Long): TagData? = withContext(Dispatchers.IO) {
+        TagFileManager.readTag(tagId)
+    }
+
+    override suspend fun writeTagData(tagData: TagData) {
+        withContext(Dispatchers.IO) { TagFileManager.writeTag(tagData) }
+    }
+
+    override val tagChanges: kotlinx.coroutines.flow.SharedFlow<Unit>
+        get() = TagFileManager.tagChanges
     
     // ==================== SHA-256 哈希匹配相关方法实现 ====================
     
@@ -1326,12 +1068,11 @@ class FileTagRepositoryImpl(
         }
         
         // 3. 注意：这里不直接遍历所有图片匹配哈希（性能考虑?
-        // 而是返回标签中存储的 hashToPathMap 中的路径
+        // 而是返回标签中存储的身份卡里的地址
         // 真正的哈希匹配在图片加载时进?
         for (tagId in tagIds) {
             val tagData = allTags.find { it.id == tagId }
-            tagData?.hashToPathMap?.values?.let { allImagePaths.addAll(it) }
-            tagData?.hashToFilePathMap?.values?.let { allImagePaths.addAll(it) }
+            tagData?.allAddresses()?.let { allImagePaths.addAll(it) }
         }
         
         allImagePaths.toList()

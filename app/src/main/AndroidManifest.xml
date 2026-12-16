@@ -1,12 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="44"
-    android:versionName="0.6.3"
+    android:versionCode="59"
+    android:versionName="1.1.7"
     xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Android 13+ (API 33+) 读取图片和视频权限 - 细粒度媒体权限 -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+
+    <!--
+        Android 14+ (API 34+) "仅选择部分照片"权限（Selected Photos Access）。
+        本应用是自建相册（自有 MediaStore 查询，非系统 Photo Picker），必须显式声明：
+        官方对照表（developer.android.com/about/versions/14/changes/partial-photo-video-access）
+        写明 targetSdk 34+ 且清单声明该权限 → Selected Photos Access 由应用掌控；
+        未声明 → 系统把 App 关进"兼容模式"，用户选"仅选部分照片"时
+        READ_MEDIA_IMAGES/VIDEO 只在本次会话内临时授予，切后台/杀进程即回收。
+        本权限无需单独加入运行时申请列表；但仍需照常申请 READ_MEDIA_IMAGES/VIDEO，
+        用户在上述弹窗里选"仅选择部分照片"时，系统随之授予本权限（应用掌控模式）。
+        用户之后想改选，走系统设置页，应用侧不再二次弹窗。
+    -->
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+
+    <!--
+        Android 13+ (API 33+) 通知权限。
+        不声明的后果（官方口径）：Android 13+ 新安装用户通知默认关闭，
+        前台服务（BackgroundInitService）通知不会出现在通知抽屉里
+        （服务本身不会被杀，仍能在任务管理器中看到）。
+        本批仅声明此权限，运行时**不**申请：Android 13+ 新装用户的通知因此不可见，
+        用户需自行到系统设置里打开（本批不新增弹窗，避免改动既有交互）。
+    -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     
     <!-- Android 10-12 (API 29-32) 读取权限 -->
     <uses-permission
@@ -101,6 +124,7 @@
             android:exported="true"
             android:label="@string/app_name"
             android:windowSoftInputMode="adjustResize|stateAlwaysHidden"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:theme="@style/Theme.YumoBox">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

@@ -20,9 +20,14 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import com.example.yumoflatimagemanager.ui.theme.Spacing
+import com.example.yumoflatimagemanager.ui.theme.StatusColors
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.ui.components.SimplifiedImageCard
 import com.example.yumoflatimagemanager.ui.components.gridReleaseStaggerMs
+import com.example.yumoflatimagemanager.ui.components.preloadLowResThumbnailThrottled
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import com.example.yumoflatimagemanager.ui.selection.*
 import com.example.yumoflatimagemanager.ui.selection.detectSlideSelection
 import kotlinx.coroutines.launch
@@ -46,9 +51,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import androidx.compose.runtime.snapshotFlow
 import com.example.yumoflatimagemanager.media.SimpleImageEngine
 import com.example.yumoflatimagemanager.ui.performance.ScrollLoadMode
+import com.example.yumoflatimagemanager.ui.performance.rememberTruncatingFlingBehavior
 import com.example.yumoflatimagemanager.ui.performance.ScrollPerformanceManager
 import kotlinx.coroutines.delay
 
@@ -63,6 +68,11 @@ fun AlbumDetailGrid(
     selectionManager: SelectionManagerFacade,
     lazyGridState: LazyGridState,
     gridColumnCount: Int,
+    /**
+     * 外部持有的滚动档位状态（由宿主 Screen 创建，供预取策略与格子门控共用同一份）。
+     * 为空时本组件自建（保持其他调用方行为不变）。
+     */
+    externalScrollModeState: MutableState<ScrollLoadMode>? = null,
     spacingPx: Float,
     topBarHeightPx: Float,
     onImageClick: (ImageItem) -> Unit,
@@ -73,8 +83,13 @@ fun AlbumDetailGrid(
     onClearTagFilters: () -> Unit = {},
     onShowResetConfirmation: () -> Unit = {}, // 显示重置确认对话框回调
     movedImageNames: Set<String> = emptySet(), // 已移动图片的文件名集合
-    tagFlashGreen: Set<String> = emptySet(), // 绿闪（新增）
-    tagFlashRed: Set<String> = emptySet() // 红闪（已存在重复）
+    movingInPlaceImageIds: Set<String> = emptySet(), // 原地移动中的图片 id（显示旋转圈）
+    // item334：辉光状态改成带批次号的批次列表（每批一个批次号）。
+    // 每格的「颜色」由所属批次决定，「是否重播」由批次号决定 —— 同一张图同色连打两次也能重播。
+    tagFlashBatches: List<com.example.yumoflatimagemanager.feature.tag.model.TagFlashBatch> = emptyList(),
+    cloudBadgeProvider: (ImageItem) -> com.example.yumoflatimagemanager.ui.components.MediaCloudBadge? = { null },
+    // 当前相册排序类型：打开大图查看器时传下去，供信息面板"时间"行跟随排序口径显示
+    sortType: com.example.yumoflatimagemanager.data.SortType? = null
 ) {
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -109,8 +124,22 @@ fun AlbumDetailGrid(
     // 滚动加载档位检测：停稳/慢速 LOAD 正常加载、稍快 DEFERRED 驻留后才加载、极快 HOLD 不加载
     val scrollLoadMode by ScrollPerformanceManager.rememberScrollLoadMode(
         lazyGridState = lazyGridState,
-        spanCount = gridColumnCount
+        spanCount = gridColumnCount,
+        modeState = externalScrollModeState
     )
+
+    if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+        // 色度验收：注册详情网格（后注册者覆盖，探针始终跟随前台页面）。
+        com.example.yumoflatimagemanager.ui.performance.ChromaProbe.registerGrid(
+            lazyGridState,
+            gridColumnCount,
+        )
+    }
+
+    // 【已移除方向预取器】曾在滚动时按方向 enqueue 预取进内存缓存，但 Coil 2.5 的 enqueue 没有请求
+    // 优先级：每滚一次发 24 个、快滑数千个，占满解码线程池把可见格子自己的加载饿死 → 永久占位。
+    // 结论：在 Coil 2.5 上无法安全做"低优先级预取"，已删除（详见 ADR 0046 的取舍）。
+    // 现在靠：格子自加载（DEFERRED 16ms）+ 下面"停稳写磁盘"预取 + 25% 内存缓存。
 
     // 静止/慢速时用闲置算力把可视区外上下各 1 屏预取进磁盘缓存：滚到/滚回时避免重新全量解码大原图。
     // 先让首屏、不占内存缓存、滚动即取消——详情见 AlbumGridClearImagePreloader 注释。
@@ -119,6 +148,15 @@ fun AlbumDetailGrid(
         images = images,
         columnCount = gridColumnCount,
         loadMode = scrollLoadMode,
+        context = context
+    )
+
+    // 视口前方一屏的低清缩略图预取：慢速滚动时新行进视口首帧即可画出模糊真图，
+    // 不再闪浅色占位块。走系统 loadThumbnail，不占 Coil 解码线程池（与已删除的方向预取本质不同）。
+    AlbumGridLowResPreloader(
+        gridState = lazyGridState,
+        images = images,
+        columnCount = gridColumnCount,
         context = context
     )
     
@@ -206,9 +244,9 @@ fun AlbumDetailGrid(
             LazyVerticalGrid(
                 state = lazyGridState,
                 columns = GridCells.Fixed(gridColumnCount),
-                contentPadding = PaddingValues(top = 120.dp, bottom = extraBottomScroll),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                contentPadding = PaddingValues(top = GridTopContentInset, bottom = extraBottomScroll),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
                 modifier = Modifier
                     .fillMaxSize()
                     .nestedScroll(nestedScrollConnection)
@@ -234,6 +272,12 @@ fun AlbumDetailGrid(
                         if (image.isVideo) "video" else "image"
                     }
                 ) { index, image ->
+                // 只订阅"本格选中态"这一个布尔：derivedStateOf 会缓存结果，
+                // 只有该 boolean 真变化时才让这一格重组（原先整个选中 List 换实例，全部可见格都重组）。
+                val isSelected by remember(image.id, selectionManager) {
+                    derivedStateOf { selectionManager.isImageSelected(image) }
+                }
+                val flashBatch = flashBatchFor(tagFlashBatches, image.uri.toString())
                 SimplifiedImageCard(
                     image = image,
                     onImageClick = {
@@ -248,7 +292,7 @@ fun AlbumDetailGrid(
                         onImageLongClick(image)
                         slideSelectionHandler.start(index, optimizedImages, triggerHaptic = false)
                     },
-                    isSelected = selectionManager.isImageSelected(image),
+                    isSelected = isSelected,
                     isSelectionMode = selectionManager.isSelectionMode,
                     columnCount = gridColumnCount,
                     loadMode = scrollLoadMode,
@@ -260,19 +304,23 @@ fun AlbumDetailGrid(
                             if (position >= 0) {
                                 val uris = optimizedImages.map { it.uri }
                                 com.example.yumoflatimagemanager.ui.components.PhotoViewerActivity.start(
-                                    activity, 
-                                    uris, 
-                                    position
+                                    activity,
+                                    uris,
+                                    position,
+                                    sortType
                                 )
                             }
                         }
                     },
                     showMovedBadge = movedImageNames.contains(image.name),
+                    showMovingSpinner = movingInPlaceImageIds.contains(image.id),
+                    cloudBadge = cloudBadgeProvider(image),
                     flashColor = when {
-                        tagFlashGreen.contains(image.uri.toString()) -> Color(0xFF4CAF50)
-                        tagFlashRed.contains(image.uri.toString()) -> Color(0xFFF44336)
+                        flashBatch?.green?.contains(image.uri.toString()) == true -> StatusColors.Success
+                        flashBatch?.red?.contains(image.uri.toString()) == true -> StatusColors.Danger
                         else -> null
                     },
+                    flashBatchId = flashBatch?.id,
                     modifier = Modifier
                         .animateItem()
                 )
@@ -284,9 +332,12 @@ fun AlbumDetailGrid(
             LazyVerticalGrid(
         state = lazyGridState,
         columns = GridCells.Fixed(gridColumnCount),
-        contentPadding = PaddingValues(top = 120.dp, bottom = extraBottomScroll),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        contentPadding = PaddingValues(top = GridTopContentInset, bottom = extraBottomScroll),
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+        // 惯性收尾截断：砍掉甩动后"低速爬行"的长尾，
+        // 长尾期间画面几乎不动却持续触发组合/解码，是快滑结束后仍掉帧的来源之一。
+        flingBehavior = rememberTruncatingFlingBehavior(),
         // 性能优化配置 - 参考 PictureSelector
         userScrollEnabled = true,
         // 减少预加载页数，提高滑动性能
@@ -304,7 +355,11 @@ fun AlbumDetailGrid(
                 if (image.isVideo) "video" else "image"
             }
         ) { index, image ->
-            // 移除不必要的计算，参考PictureSelector的简洁实现
+            // 同上：只订阅本格选中态这一个布尔，避免任一格选中变化时整屏可见格重组。
+            val isSelected by remember(image.id, selectionManager) {
+                derivedStateOf { selectionManager.isImageSelected(image) }
+            }
+            val flashBatch = flashBatchFor(tagFlashBatches, image.uri.toString())
             SimplifiedImageCard(
                 image = image,
                 onImageClick = {
@@ -321,7 +376,7 @@ fun AlbumDetailGrid(
                     // 然后在本地启动滑动选择（锚点保护逻辑在 handler 内部处理）
                     slideSelectionHandler.start(index, optimizedImages, triggerHaptic = false)
                 },
-                isSelected = selectionManager.isImageSelected(image),
+                isSelected = isSelected,
                 isSelectionMode = selectionManager.isSelectionMode,
                 columnCount = gridColumnCount,
                 loadMode = scrollLoadMode, // LOAD 正常 / DEFERRED 驻留后加载 / HOLD 极快不加载
@@ -337,19 +392,23 @@ fun AlbumDetailGrid(
                             val uris = optimizedImages.map { it.uri }
                             // 启动图片查看器
                             com.example.yumoflatimagemanager.ui.components.PhotoViewerActivity.start(
-                                activity, 
-                                uris, 
-                                position
+                                activity,
+                                uris,
+                                position,
+                                sortType
                             )
                         }
                     }
                 },
                 showMovedBadge = movedImageNames.contains(image.name),
+                showMovingSpinner = movingInPlaceImageIds.contains(image.id),
+                cloudBadge = cloudBadgeProvider(image),
                 flashColor = when {
-                    tagFlashGreen.contains(image.uri.toString()) -> Color(0xFF4CAF50)
-                    tagFlashRed.contains(image.uri.toString()) -> Color(0xFFF44336)
+                    flashBatch?.green?.contains(image.uri.toString()) == true -> StatusColors.Success
+                    flashBatch?.red?.contains(image.uri.toString()) == true -> StatusColors.Danger
                     else -> null
                 },
+                flashBatchId = flashBatch?.id,
                 modifier = Modifier
                     .animateItem()
             )
@@ -359,6 +418,16 @@ fun AlbumDetailGrid(
         }
     }
 }
+
+/**
+ * 取这张图当前所属的辉光批次（取最新那批；不属于任何活着的批次返回 null，即不闪）。
+ * item334：返回的批次号是卡片「要不要重播」的钥匙，颜色只是显示用。
+ */
+private fun flashBatchFor(
+    batches: List<com.example.yumoflatimagemanager.feature.tag.model.TagFlashBatch>,
+    uri: String
+): com.example.yumoflatimagemanager.feature.tag.model.TagFlashBatch? =
+    batches.lastOrNull { it.green.contains(uri) || it.red.contains(uri) }
 
 /**
  * 在指定位置查找对应的网格项
@@ -402,9 +471,9 @@ private fun findItemAtPosition(
         val dx = position.x - itemCenterX
         val dy = adjustedY - itemCenterY
         
-        // 计算加权距离（水平方向权重更高，改善水平滑动）
-        val weightedDistance = kotlin.math.sqrt(dx * dx * 0.5f + dy * dy * 1.5f)
-        weightedDistance
+        // 计算加权距离（水平方向权重更高，改善水平滑动）。
+        // 只比较大小，sqrt 单调不影响 minBy 结果——去掉 sqrt 省掉每次 move 对可见项的开方。
+        dx * dx * 0.5f + dy * dy * 1.5f
     }
     
     // 3. 检查最近的项目是否在合理范围内
@@ -571,6 +640,17 @@ private fun findNearestColumn(
  */
 private const val PREFETCH_SETTLE_DELAY_MS = 600L // 停稳后先让首屏格子发起解码，再开始预取
 
+// 预取最低源文件大小：≥1MB 的照片才预解成磁盘缩略图（此前是 ≥5MB，只覆盖超大图）。
+// 普通小图 decode 本来就快，但停稳时预取成磁盘缓存对滚入仍有益；提升过多会放大磁盘 I/O。
+private const val PREFETCH_MIN_BYTES = 1L * 1024 * 1024
+
+/**
+ * 网格顶部留白：**内容偏移，不是间距档位**。
+ * 顶部导航/标题是叠加在网格上的，格子需要让出这块高度才不会被挡住。
+ * 它随顶部栏高度变化，不在 4dp 间距体系内。
+ */
+private val GridTopContentInset = 120.dp
+
 @Composable
 private fun AlbumGridClearImagePreloader(
     gridState: LazyGridState,
@@ -582,8 +662,12 @@ private fun AlbumGridClearImagePreloader(
     val scope = rememberCoroutineScope()
     // 存当前在途预取请求，供档位变化/离开时统一取消
     val activeDisposables = remember { mutableListOf<Disposable>() }
+    // 屏宽/列数进 key：转屏时列数或 loadMode 可能不变，但屏幕宽度变了——不重启 effect 会沿用
+    // 转屏前捕获的 columnCount 与旧档位值，按错误尺寸预取（坑2 同类 stale）。列数单独变化
+    //（网格密度切换）同理，故三者同入 key。
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
 
-    DisposableEffect(loadMode) {
+    DisposableEffect(loadMode, columnCount, screenWidthDp) {
         var prefetchJob: kotlinx.coroutines.Job? = null
         if (loadMode == ScrollLoadMode.LOAD) {
             prefetchJob = scope.launch {
@@ -602,9 +686,10 @@ private fun AlbumGridClearImagePreloader(
                 for (idx in start until end) {
                     val image = images.getOrNull(idx) ?: continue
                     if (image.isVideo) continue // 视频缩略图解码独立且较重，不在此预取
-                    // 只预取超大原图（≥5MB）：普通本地图 decode/IO 本来就快，预取写盘只会放大磁盘 I/O
-                    // 与缓存占用；超大图重读文件全量采样成本高，写缓存才有实际收益
-                    if (image.size < SimpleImageEngine.GRID_DISK_CACHE_LARGE_IMAGE_BYTES) continue
+                    // 预取阈值：从「仅≥5MB 大图」放宽到「≥1MB」，让多数照片在停稳时被预解成磁盘缩略图，
+                    // 滚入时磁盘直接命中 → 减少滚动出图空白。仍只写磁盘、不占内存缓存（见下方策略）。
+                    // 若真机出现滚动 jank（磁盘 I/O 竞争），把阈值调回 GRID_DISK_CACHE_LARGE_IMAGE_BYTES。
+                    if (image.size < PREFETCH_MIN_BYTES) continue
                     val request = ImageRequest.Builder(context)
                         .data(image.uri)
                         .size(size)
@@ -625,6 +710,39 @@ private fun AlbumGridClearImagePreloader(
             activeDisposables.clear()
         }
     }
+}
+
+/**
+ * **低清缩略图预取器**——慢速滚动"滚入即出图"的关键一环。
+ *
+ * 解决什么问题：新一行滚进视口时，清晰图（Coil 解码）与低清图（loadThumbnail）都是异步的，
+ * 首帧两者皆空 → 画 [com.example.yumoflatimagemanager.ui.components.MediaPlaceholder] 浅色块，
+ * 即用户感受到的"白一下"。本预取器在可视区前方约 1 屏提前把低清缩略图读进同步缓存，
+ * 滚入瞬间首帧即可画出模糊真图，随后清晰图淡入（验收允许的"模糊→清晰"）。
+ *
+ * 为什么不会重演"方向预取堵队列"（见上方 AlbumGridClearImagePreloader 旁的历史注释）：
+ * 低清走系统 ContentResolver.loadThumbnail，**完全不占 Coil 的解码线程池**，
+ * 因此不会像 Coil.enqueue（无请求优先级）那样占满线程把可见格子的加载饿死。
+ *
+ * 用量控制：只预取可视区前后各约 1 屏、顺序执行、索引一变即取消（collectLatest），
+ * 因此在快速甩动时每个窗口只会做极少几次读取，不会堆积。
+ *
+ * **实现已移到 [com.example.yumoflatimagemanager.ui.components.GridLowResPreloader]**：
+ * 与「所有」相册（[com.example.yumoflatimagemanager.ui.components.GridLowResPreloader]）共用
+ * 同一个并发预取器，避免两处重复实现。见 ADR 0047。
+ */
+@Composable
+private fun AlbumGridLowResPreloader(
+    gridState: LazyGridState,
+    images: List<ImageItem>,
+    columnCount: Int,
+    context: Context
+) {
+    com.example.yumoflatimagemanager.ui.components.GridLowResPreloader(
+        gridState = gridState,
+        images = images,
+        columnCount = columnCount
+    )
 }
 
 /**
@@ -675,9 +793,9 @@ fun FilterEmptyHintItem(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Info,
+                        imageVector = Icons.Filled.Info,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.primary
                     )
                     Text(

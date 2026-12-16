@@ -1,5 +1,7 @@
 package com.example.yumoflatimagemanager.ui.screens
 
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,11 +20,13 @@ import androidx.compose.ui.unit.dp
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.compose.collectAsLazyPagingItems
+import com.example.yumoflatimagemanager.ui.components.EmptyState
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.paging.MediaPagingSource
 import com.example.yumoflatimagemanager.ui.components.DragScrollThumb
 import com.example.yumoflatimagemanager.ui.components.SimplifiedImageCard
+import com.example.yumoflatimagemanager.ui.components.badgeForImage
 import kotlinx.coroutines.launch
 
 @Composable
@@ -36,6 +40,7 @@ fun AllMediaScreen(viewModel: MainViewModel, onImageClick: (ImageItem) -> Unit) 
 			if (from >= to) emptyList() else all.subList(from, to)
 		}
 	}
+	// 云角标：本地有文件的图不画；纯云图显示蓝云（本页无多选下载，不显示"同步中"）。
 	val lazyItems = pager.flow.collectAsLazyPagingItems()
 	val listState = rememberLazyListState()
 	val scope = rememberCoroutineScope()
@@ -50,6 +55,14 @@ fun AllMediaScreen(viewModel: MainViewModel, onImageClick: (ImageItem) -> Unit) 
 	}
 
 	Box(modifier = Modifier.fillMaxSize()) {
+		// 空态：没有任何媒体时不留白屏
+		if (totalItems == 0) {
+			EmptyState(
+				icon = androidx.compose.material.icons.Icons.Filled.Image,
+				title = "还没有照片",
+				message = "添加或拍摄一些照片后，它们会显示在这里"
+			)
+		}
 		LazyColumn(
 			state = listState,
 			modifier = Modifier.fillMaxSize(),
@@ -61,6 +74,7 @@ fun AllMediaScreen(viewModel: MainViewModel, onImageClick: (ImageItem) -> Unit) 
 				if (image != null) {
 					SimplifiedImageCard(
 						image = image,
+						cloudBadge = badgeForImage(image),
 						onImageClick = onImageClick,
 						onImageLongClick = { },
 						isSelected = false,
@@ -86,7 +100,9 @@ fun AllMediaScreen(viewModel: MainViewModel, onImageClick: (ImageItem) -> Unit) 
 			// LazyColumn 的 contentPadding：顶部 8dp 决定胶囊起始对齐，底部 8dp 是可继续滚动的真实行程
 			topInsetDp = 8.dp,
 			bottomContentPadDp = 8.dp,
-			rowHeightPx = rowHeightPx
+			rowHeightPx = rowHeightPx,
+			// 用户设置「滚动条常驻」：打开后胶囊不淡出，随时可拖
+			persistent = viewModel.persistentScrollThumb
 			)
 		}
 	}

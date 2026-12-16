@@ -1,10 +1,10 @@
 package com.example.yumoflatimagemanager.feature.tag
 
 import android.content.Context
-import android.widget.Toast
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.yumoflatimagemanager.data.ImageItem
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.data.local.TagStatistics
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
@@ -16,7 +16,6 @@ import com.example.yumoflatimagemanager.domain.usecase.ObserveTagsUseCase
 import com.example.yumoflatimagemanager.feature.tag.manager.TagCrudManager
 import com.example.yumoflatimagemanager.feature.tag.manager.TagFilterManager
 import com.example.yumoflatimagemanager.feature.tag.manager.TagPersistenceManager
-import com.example.yumoflatimagemanager.feature.tag.manager.TagSortManager
 import com.example.yumoflatimagemanager.feature.tag.manager.TagStatisticsManager
 import com.example.yumoflatimagemanager.feature.tag.model.BatchResult
 import com.example.yumoflatimagemanager.feature.tag.model.DeletedTagGroupCache
@@ -44,7 +43,12 @@ import java.util.concurrent.atomic.AtomicLong
 class TagViewModelNew(
     private val context: Context,
     private val mediaContentManager: MediaContentManager,
-    tagRepository: TagRepository? = null
+    tagRepository: TagRepository? = null,
+    /**
+     * 云图按需下载器（阶段二 T3）：给未下载的云图打标签前，先把它落地成本地文件，
+     * 才能算出与档案一致的内容哈希。可空：无云能力时跳过（云图会打标签失败）。
+     */
+    private val cloudDownloaderProvider: (() -> com.example.yumoflatimagemanager.sync.media.MediaCloudDownloader)? = null
 ) : ViewModel() {
 
     // 数据库和仓库（ADR 0014：与 MainViewModel 共享同一 FileTagRepositoryImpl 实例，未注入时才自建）
@@ -57,9 +61,8 @@ class TagViewModelNew(
     
     // 功能管理器
     private val crudManager = TagCrudManager(context, tagRepo, tagState, dialogState, viewModelScope)
-    private val filterManager = TagFilterManager(tagRepo, tagState)
+    private val filterManager = TagFilterManager(tagState)
     private val statisticsManager = TagStatisticsManager(tagRepo, mediaContentManager, tagState, viewModelScope)
-    private val sortManager = TagSortManager(tagRepo, viewModelScope)
     private val persistenceManager = TagPersistenceManager(tagState)
     private var undoDeleteTagGroupJob: Job? = null
     
@@ -116,6 +119,9 @@ class TagViewModelNew(
     
     val activeTagFilterIds: Set<Long> get() = tagState.activeTagFilterIds
     val excludedTagIds: Set<Long> get() = tagState.excludedTagIds
+    // 虚拟相册内的临时标签选择（仅内存，退出即清空，绝不落盘、绝不回写外部集合）
+    val virtualAlbumActiveTagFilterIds: Set<Long> get() = tagState.virtualAlbumActiveTagIds
+    val virtualAlbumExcludedTagIds: Set<Long> get() = tagState.virtualAlbumExcludedTagIds
     val expandedTagIds: Set<Long> get() = tagState.expandedTagIds
     val expandedReferencedTagIds: Set<Long> get() = tagState.expandedReferencedTagIds
     val tagDrawerScrollIndex: Int get() = tagState.tagDrawerScrollIndex
@@ -220,28 +226,17 @@ class TagViewModelNew(
         persistenceManager.saveExcludedTags()
     }
     
-    fun clearTagExclusions() = filterManager.clearTagExclusions()
     fun clearTagFilters() = filterManager.clearTagFilters()
+
+    // ==================== 虚拟相册内的临时标签选择（不触发外部刷新/落盘） ====================
+    fun beginVirtualAlbumTagSelection() = tagState.beginVirtualAlbumTagSelection()
+    fun clearVirtualAlbumTagSelection() = tagState.clearVirtualAlbumTagSelection()
+    fun clearVirtualAlbumTagFilters() = tagState.clearVirtualAlbumTagFilters()
+    fun toggleVirtualAlbumTagFilter(tagId: Long) = tagState.toggleVirtualAlbumTagFilter(tagId)
+    fun toggleVirtualAlbumTagExclusion(tagId: Long) = tagState.toggleVirtualAlbumTagExclusion(tagId)
+
     fun clearFilterCache() = filterManager.clearFilterCache()
-    
-    suspend fun computeFilteredImages(
-        currentImages: List<ImageItem>,
-        filters: Set<Long> = activeTagFilterIds,
-        excludes: Set<Long> = excludedTagIds
-    ): List<ImageItem> = filterManager.computeFilteredImages(currentImages, filters, excludes)
-    
-    fun getFilteredImages(currentImages: List<ImageItem>): List<ImageItem> {
-        return kotlinx.coroutines.runBlocking {
-            filterManager.getFilteredImages(currentImages)
-        }
-    }
-    
-    fun getTagMediaPaths(tagId: Long): List<String> {
-        return kotlinx.coroutines.runBlocking {
-            filterManager.getTagMediaPaths(tagId)
-        }
-    }
-    
+
     // ==================== 展开状态（代理到 tagState 和 persistenceManager） ====================
     
     // 展开/收起是纯 UI 偏好，只写 tagConfig（ADR 0019）。
@@ -285,11 +280,7 @@ class TagViewModelNew(
             val success = crudManager.addTagReference(parentTagId, childTagId)
             if (!success) {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        context,
-                        "添加引用失败：检测到自循环/祖先-子孙循环",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    AppMessageBus.show("添加引用失败：检测到自循环/祖先-子孙循环")
                 }
             } else {
                 statisticsManager.updateTagStatistics(parentTagId)
@@ -327,7 +318,7 @@ class TagViewModelNew(
             onError = { errorMsg ->
                 // 失败回滚
                 tagState.removePendingReference(parentTagId, tempPendingTag.id)
-                android.widget.Toast.makeText(context, errorMsg, android.widget.Toast.LENGTH_SHORT).show()
+                AppMessageBus.show(errorMsg)
             }
         )
     }
@@ -370,8 +361,11 @@ class TagViewModelNew(
             } catch (e: Exception) {
                 "标签"
             }
-            
-            val result = batchAddTagToMedia(targets, tagId)
+
+            // 云图未下载 → 先落地（算得出内容哈希才能打标签）
+            val localTargets = resolveCloudTargets(targets, "打标签")
+
+            val result = batchAddTagToMedia(localTargets, tagId)
             val addedCount = result.addedMediaPaths.size
             val skippedCount = result.skippedMediaPaths.size
 
@@ -386,11 +380,7 @@ class TagViewModelNew(
                     else -> "选中的图片都已有标签 ${tagName}"
                 }
                 
-                Toast.makeText(
-                    context,
-                    message,
-                    if (result.failureCount > 0) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
-                ).show()
+                AppMessageBus.show(message)
             }
         }
     }
@@ -419,18 +409,30 @@ class TagViewModelNew(
                     "已从${result.successCount}张图片移除${tagName}"
                 }
                 
-                Toast.makeText(
-                    context,
-                    message,
-                    if (result.failureCount > 0) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
-                ).show()
+                AppMessageBus.show(message)
             }
         }
     }
     
+    /**
+     * 若选集含未下载云图，先静默下载落地（阶段二 T3），返回"本地化"的列表。
+     * 下载完成后由 [com.example.yumoflatimagemanager.sync.media.CloudTagLinker] 立即登记 cloudId 槽。
+     * 无下载器或下载失败时，云图项被剔除（不会静默打上错误的标签）。
+     */
+    private suspend fun resolveCloudTargets(targets: List<ImageItem>, action: String): List<ImageItem> {
+        if (targets.none { it.isCloudOnly }) return targets
+        val downloader = cloudDownloaderProvider?.invoke() ?: return targets.filterNot { it.isCloudOnly }
+        val cloudCount = targets.count { it.isCloudOnly }
+        withContext(Dispatchers.Main) {
+            AppMessageBus.show("正在下载 $cloudCount 张云图以便$action…")
+        }
+        return downloader.ensureLocal(targets)
+    }
+
     private suspend fun batchAddTagToMedia(images: List<ImageItem>, tagId: Long): TagBatchAddResult {
         val addedPaths = mutableListOf<String>()
         val skippedPaths = mutableListOf<String>()
+        val failedPaths = mutableListOf<String>()
         var failureCount = 0
         val batchSize = 20
         val batches = images.chunked(batchSize)
@@ -443,12 +445,13 @@ class TagViewModelNew(
                     if (added) addedPaths.add(uri) else skippedPaths.add(uri)
                 } catch (e: Exception) {
                     failureCount++
+                    failedPaths.add(uri)
                     println("ERROR: 添加标签失败 - 图片: ${image.uri}, 标签ID: $tagId, 错误: ${e.message}")
                 }
             }
         }
         
-        return TagBatchAddResult(addedPaths, skippedPaths, failureCount)
+        return TagBatchAddResult(addedPaths, skippedPaths, failedPaths, failureCount)
     }
 
     /**
@@ -459,6 +462,8 @@ class TagViewModelNew(
         val redUris = mutableSetOf<String>()
         var failureCount = 0
         val tagNames = mutableListOf<String>()
+        // 云图未下载 → 先落地（只需一次，多标签共用同一批本地项）
+        val localTargets = resolveCloudTargets(targets, "打标签")
         for (tagId in tagIds) {
             if (tagId == -1L) continue
             val tagName = try {
@@ -466,9 +471,11 @@ class TagViewModelNew(
             } catch (e: Exception) {
                 "标签"
             }
-            val result = batchAddTagToMedia(targets, tagId)
+            val result = batchAddTagToMedia(localTargets, tagId)
             greenUris.addAll(result.addedMediaPaths)
             redUris.addAll(result.skippedMediaPaths)
+            // 真正抛异常失败的图也打红光，否则这些图既不绿也不红、毫无反馈
+            redUris.addAll(result.failedMediaPaths)
             failureCount += result.failureCount
             // 统计刷新由 tagChanges 事件驱动（ADR 0014），无需手动失效
             tagNames.add(tagName)
@@ -521,24 +528,6 @@ class TagViewModelNew(
     fun updateAllTagStatistics() = statisticsManager.updateAllTagStatistics()
     fun clearTagStatisticsCache() = statisticsManager.clearTagStatisticsCache()
     
-    // ==================== 排序管理（代理到 sortManager） ====================
-    
-    fun moveTag(fromIndex: Int, toIndex: Int, tags: List<TagWithChildren>) {
-        sortManager.moveTag(fromIndex, toIndex, tags)
-    }
-    
-    fun moveTagInGroup(fromIndex: Int, toIndex: Int, groupTags: List<TagWithChildren>, isWithReferences: Boolean) {
-        sortManager.moveTagInGroup(fromIndex, toIndex, groupTags, isWithReferences)
-    }
-    
-    fun moveChildTag(parentTagId: Long, fromIndex: Int, toIndex: Int) {
-        sortManager.moveChildTag(parentTagId, fromIndex, toIndex)
-    }
-    
-    fun checkAndFixAllSortOrders() {
-        sortManager.checkAndFixAllSortOrders()
-    }
-    
     // ==================== 标签组管理 ====================
     
     // 从文件系统获取所有标签组
@@ -586,7 +575,7 @@ class TagViewModelNew(
             } catch (e: Exception) {
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "创建标签组失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                    AppMessageBus.show("创建标签组失败: ${e.message}")
                 }
             }
         }
@@ -603,7 +592,7 @@ class TagViewModelNew(
             } catch (e: Exception) {
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "重命名标签组失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                    AppMessageBus.show("重命名标签组失败: ${e.message}")
                 }
             }
         }
@@ -618,7 +607,7 @@ class TagViewModelNew(
             } catch (e: Exception) {
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "删除标签组失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                    AppMessageBus.show("删除标签组失败: ${e.message}")
                 }
             }
         }
@@ -634,7 +623,7 @@ class TagViewModelNew(
                 val tagGroupData = TagGroupFileManager.readTagGroup(tagGroup.id)
                 if (tagGroupData == null) {
                     withContext(Dispatchers.Main) {
-                        Toast.makeText(context, "未找到标签组数据，删除失败", Toast.LENGTH_SHORT).show()
+                        AppMessageBus.show("未找到标签组数据，删除失败")
                     }
                     return@launch
                 }
@@ -669,13 +658,13 @@ class TagViewModelNew(
                     }
                 } else {
                     withContext(Dispatchers.Main) {
-                        Toast.makeText(context, "删除标签组失败", Toast.LENGTH_SHORT).show()
+                        AppMessageBus.show("删除标签组失败")
                     }
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "删除标签组失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                    AppMessageBus.show("删除标签组失败: ${e.message}")
                 }
             }
         }
@@ -696,12 +685,12 @@ class TagViewModelNew(
                 }
 
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "已恢复标签组 ${cache.tagGroupData.name}", Toast.LENGTH_SHORT).show()
+                    AppMessageBus.show("已恢复标签组 ${cache.tagGroupData.name}")
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "恢复标签组失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                    AppMessageBus.show("恢复标签组失败: ${e.message}")
                 }
             } finally {
                 withContext(Dispatchers.Main) {
@@ -722,7 +711,7 @@ class TagViewModelNew(
             } catch (e: Exception) {
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "添加标签到标签组失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                    AppMessageBus.show("添加标签到标签组失败: ${e.message}")
                 }
             }
         }
@@ -735,7 +724,7 @@ class TagViewModelNew(
             } catch (e: Exception) {
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "从标签组移除标签失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                    AppMessageBus.show("从标签组移除标签失败: ${e.message}")
                 }
             }
         }
@@ -753,7 +742,7 @@ class TagViewModelNew(
             } catch (e: Exception) {
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "更新标签组排序失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                    AppMessageBus.show("更新标签组排序失败: ${e.message}")
                 }
             }
         }
@@ -773,7 +762,7 @@ class TagViewModelNew(
             } catch (e: Exception) {
                 e.printStackTrace()
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "重新排序标签组失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                    AppMessageBus.show("重新排序标签组失败: ${e.message}")
                 }
             }
         }
@@ -788,8 +777,8 @@ class TagViewModelNew(
                 return emptyList()
             }
             
-            // 从标签文件管理器获取所有标签
-            val allTags = com.example.yumoflatimagemanager.data.model.TagFileManager.getAllTags()
+            // 从标签仓库获取所有标签（业务层不直连 TagFileManager，见 ADR 0039）
+            val allTags = tagRepo.getAllTagData()
             
             // 根据 tagIds 过滤并转换为 TagEntity
             return allTags

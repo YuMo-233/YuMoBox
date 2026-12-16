@@ -42,12 +42,19 @@ import com.example.yumoflatimagemanager.data.SortDirection
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalAnimationApi::class)
 @Composable
 fun AlbumsTopAppBar(
-    viewModel: MainViewModel
+    viewModel: MainViewModel,
+    // 与相册详情页同款：接近顶部时容器透明、文字随滚动切换，形成"内容从栏下穿过"的观感
+    isAlbumsNearTop: Boolean = true
 ) {
     var showSortMenu by remember { mutableStateOf(false) }
     val isSelectionMode = viewModel.isSelectionMode
+    // 与详情页完全一致：在顶部用深色（页面浅底上可读），滚离顶部后变白（压在渐变遮罩上）
     val animatedContentColor by animateColorAsState(
-        targetValue = if (isSelectionMode) Color.White else MaterialTheme.colorScheme.onSurface,
+        targetValue = when {
+            isSelectionMode -> Color.White
+            isAlbumsNearTop -> Color.Black
+            else -> Color.White
+        },
         animationSpec = tween(durationMillis = 220),
         label = "albumsTopBarContentColor"
     )
@@ -98,7 +105,7 @@ fun AlbumsTopAppBar(
             } else {
                 IconButton(onClick = { viewModel.toggleSelectionMode() }) {
                     Icon(
-                        imageVector = Icons.Default.Check,
+                        imageVector = Icons.Filled.Check,
                         contentDescription = "选择",
                         tint = animatedContentColor
                     )
@@ -350,7 +357,8 @@ fun AlbumsTopAppBar(
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.background,
+            // 与详情页一致：容器**常透明**，滚动后由页面叠的黑色渐变遮罩保证可读
+            containerColor = Color.Transparent,
             titleContentColor = animatedContentColor,
             actionIconContentColor = animatedContentColor,
             navigationIconContentColor = animatedContentColor

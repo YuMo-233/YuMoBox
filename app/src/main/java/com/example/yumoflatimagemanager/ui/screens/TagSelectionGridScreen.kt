@@ -30,6 +30,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.yumoflatimagemanager.ui.theme.Spacing
+import com.example.yumoflatimagemanager.ui.theme.StatusColors
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.SortConfig
@@ -114,7 +116,7 @@ fun TagSelectionGridScreen(
                         Text(
                             text = "($direct)",
                             style = MaterialTheme.typography.titleSmall,
-                            color = Color(0xFFFFC107),
+                            color = StatusColors.Gold,
                             fontWeight = FontWeight.Medium
                         )
                     }
@@ -151,7 +153,7 @@ fun TagSelectionGridScreen(
                     Text(
                         text = "暂无子标签",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 14.sp
+                        fontSize = MaterialTheme.typography.bodyMedium.fontSize
                     )
                 }
             }
@@ -168,7 +170,7 @@ fun TagSelectionGridScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     state = rememberLazyGridState()
                 ) {
-                    items(childTags, key = { it.tag.id }) { tagWithChildren ->
+                    items(childTags, key = { it.tag.id }, contentType = { "tag" }) { tagWithChildren ->
                         TagSelectionGridCard(
                             tagWithChildren = tagWithChildren,
                             isSelected = tagWithChildren.tag.id in selectedTagIds,
@@ -186,7 +188,10 @@ fun TagSelectionGridScreen(
 
         // 底部操作栏：与树形列表选择页完全一致的「移除/取消/确定」
         BottomAppBar(
-            modifier = Modifier.height(72.dp),
+            // 手势导航条会遮住底部按钮，补 nav inset（边到边后必需）
+            modifier = Modifier
+                .height(72.dp)
+                .navigationBarsPadding(),
             containerColor = MaterialTheme.colorScheme.surface
         ) {
             Row(
@@ -250,8 +255,11 @@ private fun TagSelectionGridCard(
             persistedUri != null && viewModel.isTagCoverUriValid(persistedUri)
         }
         if (persistedValid) return@LaunchedEffect
-        val tagSortConfig = ConfigManager.readAlbumConfig().sortConfigs[tagAlbumKey]
-            ?: SortConfig(SortType.NAME, SortDirection.ASCENDING)
+        // 与虚拟相册网格同源：保存值 ?: defaultSortConfigFor（MODIFY DESC），不再写死 NAME ASC，
+        // 否则"按修改时间排序"时封面取的不是第一张（真机缺陷）。
+        val tagSortConfig = com.example.yumoflatimagemanager.data.effectiveSortConfigFor(
+            ConfigManager.readAlbumConfig().sortConfigs, tagAlbumKey
+        )
         val uri = withContext(Dispatchers.IO) {
             try {
                 viewModel.getFirstMediaUriForTag(tagId, tagSortConfig)
@@ -331,7 +339,7 @@ private fun TagSelectionGridCard(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Dashboard,
+                            imageVector = Icons.Filled.Dashboard,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
                             modifier = Modifier.size(32.dp)
@@ -349,16 +357,16 @@ private fun TagSelectionGridCard(
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(6.dp)
+                            .padding(Spacing.xs)
                             .size(24.dp)
                             .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(50)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Check,
+                            imageVector = Icons.Filled.Check,
                             contentDescription = "已选中",
                             tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }

@@ -1,17 +1,18 @@
 package com.example.yumoflatimagemanager
 
 import android.Manifest
+import android.content.res.Configuration
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.view.View
 import android.widget.FrameLayout
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -32,6 +33,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
+import com.example.yumoflatimagemanager.ui.components.AppNoticeBarHost
+import com.example.yumoflatimagemanager.ui.theme.Elevation
+import com.example.yumoflatimagemanager.ui.ScreenTransitions
+import com.example.yumoflatimagemanager.data.ThemePresets
 import com.example.yumoflatimagemanager.debug.DebugAlbumGenerator
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Column
@@ -107,16 +113,15 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.activity.compose.BackHandler
+import androidx.activity.enableEdgeToEdge
 import android.app.Activity
 import com.example.yumoflatimagemanager.ui.components.AlbumDetailTopAppBar
 import com.example.yumoflatimagemanager.ui.components.SelectionBottomBar
 import com.example.yumoflatimagemanager.ui.components.CreateAlbumDialog
 import com.example.yumoflatimagemanager.ui.components.MoveDialog
 import com.example.yumoflatimagemanager.ui.components.AlbumDetailLayout
-import com.example.yumoflatimagemanager.ui.components.TagSelectionDialog
 import com.example.yumoflatimagemanager.ui.components.MoveCopyDialog
 import com.example.yumoflatimagemanager.ui.components.OperationProgressDialog
-import com.example.yumoflatimagemanager.ui.components.OperationResultDialog
 import com.example.yumoflatimagemanager.ui.components.DeleteConfirmDialog
 import com.example.yumoflatimagemanager.ui.components.PrivateAlbumConfirmDialog
 import com.example.yumoflatimagemanager.ui.screens.AlbumEditScreen
@@ -124,58 +129,18 @@ import com.example.yumoflatimagemanager.ui.screens.AlbumSelectionScreen
 import com.example.yumoflatimagemanager.startup.HomeScreenSnapshotManager
 
 // debug 下页面切换动画压到 0ms：AI 的"截图→查坐标→点击"闭环有延迟，动画中间态会让每次截图内容都不一样，无法可靠定位
-private val pageSlideMillis: Int get() = if (DebugEnv.isDebug) 0 else 300
-private val pageFadeMillis: Int get() = if (DebugEnv.isDebug) 0 else 200
 
 /**
  * 应用的主Activity，使用模块化组件实现图片管理器功能
  */
-class MainActivity : ComponentActivity() {
+// AppCompatActivity：XXPermissions 弹权限窗走 androidx fragment 分支，要求宿主是 FragmentActivity 子类
+class MainActivity : AppCompatActivity() {
     // ViewModel实例 - 使用Compose状态变量
     private var viewModel by mutableStateOf<MainViewModel?>(null)
     
     // 侧边栏控制器
     private val drawerController = DrawerController()
-    
-    // 权限启动器 - 必须在onCreate中直接注册
-    private val permissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissions ->
-        val isGranted = permissions.entries.all { it.value }
-        if (isGranted) {
-            // 权限被授予，先重新加载配置再加载媒体数据
-            lifecycleScope.launch {
-                viewModel?.onStoragePermissionGranted()
-                viewModel?.loadMediaData()
-            }
-        } else {
-            // 权限被拒绝，显示提示
-            Toast.makeText(
-                this,
-                "需要存储权限来显示图片",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-    }
-    
-    // 管理所有文件权限启动器
-    private val manageAllFilesLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) {
-        if (PermissionsManager.isManageAllFilesGranted()) {
-            lifecycleScope.launch {
-                viewModel?.onStoragePermissionGranted()
-                viewModel?.loadMediaData()
-            }
-        } else {
-            Toast.makeText(
-                this,
-                "需要“管理所有文件”权限以使用完整功能，请在设置中授权",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-    }
-    
+
     // 水印预览启动器 - 必须作为成员变量注册
     private val watermarkPreviewLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -214,6 +179,10 @@ class MainActivity : ComponentActivity() {
     
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // 统一边到边：系统栏透明、内容延伸到栏后，系统栏图标按明暗自动取反色。
+        // 各 Composable 负责消费 inset（Scaffold / navigationBarsPadding / statusBarsPadding）。
+        enableEdgeToEdge()
         
         // debug 下屏幕常亮：AI 截图+坐标操作有延迟，防止调试中途自动锁屏打断时序
         if (DebugEnv.isDebug) {
@@ -223,15 +192,23 @@ class MainActivity : ComponentActivity() {
         drawerController.attach(this)
         
         HomeScreenSnapshotManager.initialize(this)
-        val snapshotBitmap = HomeScreenSnapshotManager.loadSnapshot()
-    android.util.Log.d("HomeScreenSnapshot", "onCreate: snapshotBitmap=${snapshotBitmap != null}, ${snapshotBitmap?.width}x${snapshotBitmap?.height}")
+        // 快照解码挪到 IO 线程，避免整屏 JPEG 主线程解码拖慢冷启动首帧。
+        // 用 mutableStateOf 承载：异步就绪后 App 重组补显（配合 windowBackground/主题底色防白闪）。
+        val snapshotBitmapState = mutableStateOf<Bitmap?>(null)
+        lifecycleScope.launch {
+            val metrics = resources.displayMetrics
+            val bmp = withContext(Dispatchers.IO) {
+                HomeScreenSnapshotManager.loadSnapshot(metrics.widthPixels, metrics.heightPixels)
+            }
+            snapshotBitmapState.value = bmp
+            android.util.Log.d("HomeScreenSnapshot", "异步快照就绪: ${bmp != null}, ${bmp?.width}x${bmp?.height}")
+        }
         
         com.example.yumoflatimagemanager.startup.StartupPerformanceMonitor.startStage("Activity创建")
         
         com.example.yumoflatimagemanager.startup.StartupPerformanceMonitor.startStage("ViewModel初始化")
         
         val newViewModel = MainViewModel(this@MainActivity.application, savedInstanceState == null)
-        newViewModel.permissionLauncher = permissionLauncher
         // 启动初始化从 ViewModel 的 init 块移到构造之后（见 ADR 0023）：
         // initialize() 会同步回调委托方法，构造期间实例引用尚未就绪
         newViewModel.start()
@@ -244,12 +221,40 @@ class MainActivity : ComponentActivity() {
         val contentRoot = findViewById<View>(android.R.id.content) as FrameLayout
         setContent {
             val activity = this@MainActivity
-            YuMoFlatImageManagerTheme(selectedPresetId = viewModel!!.selectedThemePresetId) {
-                App(viewModel, drawerController, watermarkPreviewLauncher, manageAllFilesLauncher, activity::captureHomeScreenSnapshot, snapshotBitmap)
+            // onDestroy 会 release 并置空 viewModel，若同帧还有一次待处理重组，
+            // 这里可能读到 null；兜底到默认主题（Theme.kt 内部同样以 lavenderDream 兜底）。
+            YuMoFlatImageManagerTheme(selectedPresetId = viewModel?.selectedThemePresetId ?: ThemePresets.lavenderDream.id) {
+                Box {
+                    App(viewModel, drawerController, watermarkPreviewLauncher, activity::captureHomeScreenSnapshot, snapshotBitmapState)
+                    if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+                        // 色度验收专用：胶囊路径程序化调试浮层（置顶，避开手势区）
+                        androidx.compose.foundation.layout.Column(
+                            modifier = androidx.compose.ui.Modifier
+                                .align(androidx.compose.ui.Alignment.TopStart)
+                                .padding(top = 48.dp)
+                        ) {
+                            com.example.yumoflatimagemanager.ui.performance.CapsuleDebugOverlay()
+                        }
+                    }
+                }
             }
         }
         
         com.example.yumoflatimagemanager.startup.StartupPerformanceMonitor.logTotalStartupTime()
+
+        // 按开关落地/取消周期同步（ADR 0028）。放在这里而不是 Application：
+        // Application.onCreate 在 WorkManager 冷启进程时也会执行，会去 UPDATE 正在跑的任务；
+        // 用户真正打开 App 才是纠正开关状态（尤其是"已关闭"要取消任务）的确定时机。
+        // 放后台线程：首次读 SharedPreferences 要等整个 XML 反序列化完成（本机实测能卡住主线程
+        // 数百毫秒，栈停在 SharedPreferencesImpl.awaitLoadedLocked），而这件事对首帧没有任何影响。
+        Thread({
+            runCatching {
+                com.example.yumoflatimagemanager.sync.OneDriveSyncWorker.apply(
+                    this,
+                    com.example.yumoflatimagemanager.data.PreferencesManager.getInstance(this).isAutoSyncEnabled()
+                )
+            }
+        }, "sync-toggle-apply").apply { isDaemon = true }.start()
     }
     
     fun captureHomeScreenSnapshot() {
@@ -262,6 +267,10 @@ class MainActivity : ComponentActivity() {
         // 切回前台时主动隐藏输入法，避免残留焦点把键盘带回来
         WindowCompat.getInsetsController(window, window.decorView)
             .hide(WindowInsetsCompat.Type.ime())
+        if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
+            // 色度验收：首次进前台=冷启动臂（起点取进程启动时刻），此后按来路分流热启动/返回首页臂。
+            com.example.yumoflatimagemanager.ui.performance.ChromaProbe.onMainResume()
+        }
     }
 
     override fun onPause() {
@@ -271,11 +280,40 @@ class MainActivity : ComponentActivity() {
     
     override fun onStop() {
         super.onStop()
+        // 退到后台（含打开独立大图 PhotoViewerActivity）即离开当前界面：只清"已移动"角标。
+        // 多选刻意保留——打开大图也走 onStop，在这里清多选会让"勾选后点开大图再返回"丢勾选。
+        // 幂等，正常使用无副作用（前台内操作不会触发 onStop）。
+        viewModel?.clearTransientViewStateForLeave()
     }
     
+    /**
+     * 转屏/分屏等屏幕尺寸变化时重算解码档位。
+     *
+     * 为什么必须在这里做：Manifest 给 MainActivity 声明了 `configChanges`（避免每次旋转
+     * 重建 Activity、净增 ContentObserver），旋转后 Activity **不再重建**。而档位表
+     * [SizeTierTable] 是进程级单例、`init()` 有 `if (initialized) return` 守卫，唯一重算
+     * 入口是 `AlbumsScreen.kt:310` 的 `LaunchedEffect(configuration.orientation)`——停在
+     * 详情页/标签页时 `MainActivity:535` 的 `AnimatedVisibility(currentScreen is Screen.Albums)`
+     * 为 false，AlbumsScreen 根本不参与组合，那个 effect 永不执行。
+     * 结果：列数跟着横屏切了（AlbumLoadManager:323），解码边长却还是竖屏档 → 放大后明显发糊。
+     *
+     * 一处覆盖相册/详情/标签/设置：`refresh()` 按当前 displayMetrics 重算全局档位。
+     * [SizeTierTable.refresh] 自带"尺寸没变则不重算"守卫，只改 density/字体等非尺寸变化
+     * 不会造成无谓的缓存失效；`!initialized` 时它内部会先 init，无需额外判空。
+     */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        com.example.yumoflatimagemanager.media.SizeTierTable.refresh(this)
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         drawerController.detach()
+        // ViewModel 是裸构造、不走 ViewModelProvider，故 onCleared 永不回调：
+        // 在此显式释放，避免每次旋转/重建净增 3 个 ContentObserver 并全量重扫（LK-1）。
+        // release 已幂等，未初始化/重复调用安全。
+        viewModel?.mediaContentManager?.release()
+        viewModel = null
     }
     
     private fun captureHomeScreenSnapshotIfOnAlbums() {
@@ -306,50 +344,30 @@ class MainActivity : ComponentActivity() {
             override fun handleOnBackPressed() {
                 // 如果ViewModel还未初始化，直接返回
                 val currentViewModel = viewModel ?: return
-                
-                // 优先检查虚拟相册是否打开
-                if (drawerController.isVirtualAlbumOpen) {
-                    drawerController.closeVirtualAlbum()
-                    return
-                }
 
-                // 检查子标签相册是否打开
-                if (drawerController.isSubTagAlbumOpen) {
-                    drawerController.closeSubTagAlbum()
-                    return
-                }
-                
-                // 优先检查标签抽屉是否打开，如果打开则先关闭抽屉
-                if (drawerController.isTagManagerOpen) {
-                    drawerController.closeTagManager()
-                    return
-                }
-                
-                // 检查当前屏幕
-                val currentScreen = currentViewModel.currentScreen
-                
-                // 如果在相册详情页
-                if (currentScreen is Screen.AlbumDetail) {
-                    // 直接调用 navigateToAlbums，与顶部栏返回按钮保持一致
-                    currentViewModel.navigateToAlbums()
-                } else {
-                    // 检查是否处于多选模式
-                    val wasInSelectionMode = currentViewModel.isSelectionMode
-                    
-                    // 如果处于多选模式，只退出多选模式，不将应用退到后台
-                    if (wasInSelectionMode) {
-                        currentViewModel.handleBackPress()
-                        return
-                    }
-                    
-                            // 先尝试处理应用内的返回逻辑（如关闭对话框等）
-                            val initialScreen = currentViewModel.currentScreen
-                            currentViewModel.handleBackPress()
-
-                            // 只有当初始就是主页面且处理后仍在主页面时，才放到后台
-                            if (initialScreen is Screen.Albums && currentViewModel.currentScreen is Screen.Albums) {
-                                moveTaskToBack(true)
-                            }
+                // 统一返回优先级（ADR 0035/0037）：优先级由纯函数决策，ViewModel 侧动作在
+                // NavigationCoordinator 内执行，UI 侧动作（关抽屉 / 退后台）在此分派。
+                val atRoot = currentViewModel.currentScreen is Screen.Albums
+                val action = currentViewModel.handleBackPress(
+                    com.example.yumoflatimagemanager.feature.nav.NavigationCoordinator.BackLayerState(
+                        isVirtualAlbumOpen = drawerController.isVirtualAlbumOpen,
+                        isSubTagAlbumOpen = drawerController.isSubTagAlbumOpen,
+                        isTagManagerOpen = drawerController.isTagManagerOpen,
+                        isAtRootScreen = atRoot,
+                    )
+                )
+                when (action) {
+                    com.example.yumoflatimagemanager.ui.BackAction.CLOSE_VIRTUAL_ALBUM ->
+                        drawerController.closeVirtualAlbum()
+                    com.example.yumoflatimagemanager.ui.BackAction.CLOSE_SUB_TAG_ALBUM ->
+                        drawerController.closeSubTagAlbum()
+                    com.example.yumoflatimagemanager.ui.BackAction.CLOSE_TAG_MANAGER ->
+                        drawerController.closeTagManager()
+                    com.example.yumoflatimagemanager.ui.BackAction.EXIT_TO_BACKGROUND ->
+                        moveTaskToBack(true)
+                    // CLOSE_CREATE_ALBUM_DIALOG / EXIT_SELECTION / SCREEN_BACK：
+                    // 动作已在 NavigationCoordinator 内执行，这里无需再处理。
+                    else -> Unit
                 }
             }
         }
@@ -373,100 +391,11 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * 标签引用提示 Snackbar
- * 与 UndoSnackbar 同风格，无撤回按钮
- */
-@Composable
-private fun ReferenceSnackbar(
-    visible: Boolean,
-    message: String,
-    onDismiss: (() -> Unit)?
-) {
-    val countdownMillis = 4000L
-    val running = remember { mutableStateOf(true) }
-    val remaining = remember { mutableLongStateOf(countdownMillis) }
-
-    LaunchedEffect(visible) {
-        if (visible) {
-            running.value = true
-            remaining.value = countdownMillis
-            // debug 下提示常驻不自动消失：AI 截图节奏慢，4 秒一闪而过的提示容易漏看；点击提示条或按钮才关闭
-            if (DebugEnv.isDebug) return@LaunchedEffect
-            val start = System.currentTimeMillis()
-            while (running.value && System.currentTimeMillis() - start < countdownMillis) {
-                remaining.value = countdownMillis - (System.currentTimeMillis() - start)
-                kotlinx.coroutines.delay(16)
-            }
-            if (running.value) {
-                running.value = false
-                onDismiss?.invoke()
-            }
-        } else {
-            running.value = false
-        }
-    }
-
-    val progress = (remaining.longValue.toFloat() / countdownMillis).coerceIn(0f, 1f)
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .zIndex(20f),
-        contentAlignment = Alignment.BottomCenter
-    ) {
-        AnimatedVisibility(
-            visible = visible,
-            enter = slideInVertically(initialOffsetY = { it / 4 }) +
-                    fadeIn(animationSpec = tween(250, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
-                    scaleIn(
-                        initialScale = 0.9f,
-                        animationSpec = tween(250, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                    ),
-            exit = slideOutVertically(targetOffsetY = { it / 4 }) +
-                    fadeOut(animationSpec = tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
-                    scaleOut(
-                        targetScale = 0.95f,
-                        animationSpec = tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                    )
-        ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 20.dp)
-                    .clickable {
-                        running.value = false
-                        onDismiss?.invoke()
-                    },
-                shape = RoundedCornerShape(14.dp),
-                color = Color(0xFF1C1C1E).copy(alpha = 0.85f),
-                tonalElevation = 6.dp
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    Text(
-                        text = message,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.92f)
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp),
-                        color = Color.White.copy(alpha = 0.5f),
-                        trackColor = Color.Transparent
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
      * 应用的主Compose组件
      */
     @Composable
-    fun App(viewModel: MainViewModel?, drawerController: DrawerController, watermarkPreviewLauncher: ActivityResultLauncher<Intent>, manageAllFilesLauncher: ActivityResultLauncher<Intent>, onSnapshotCapture: () -> Unit, snapshotBitmap: Bitmap?) {
+    fun App(viewModel: MainViewModel?, drawerController: DrawerController, watermarkPreviewLauncher: ActivityResultLauncher<Intent>, onSnapshotCapture: () -> Unit, snapshotBitmapState: androidx.compose.runtime.State<Bitmap?>) {
+        val snapshotBitmap = snapshotBitmapState.value
         // 如果ViewModel还未初始化，显示加载界面
         if (viewModel == null) {
             Box(
@@ -484,6 +413,9 @@ private fun ReferenceSnackbar(
         
         // debug 触摸点回显：记录最后一次按下的屏幕坐标，供 AI 截图核对点击位置
         var debugLastTouch by remember { mutableStateOf<Offset?>(null) }
+
+        // 供首页封面埋点回调 reportFullyDrawn（App 不直接持有 Activity 实例，从 Context 取）
+        val hostActivity = LocalContext.current as? android.app.Activity
 
         // 获取当前屏幕状态
         val currentScreen = viewModel.currentScreen
@@ -507,7 +439,7 @@ private fun ReferenceSnackbar(
     val undoHideCallback = remember { mutableStateOf<(() -> Unit)?>(null) }
     
         // 检查并请求权限
-        CheckAndRequestPermissions(viewModel, manageAllFilesLauncher)
+        CheckAndRequestPermissions(viewModel)
     
     // 主页首次加载完成时触发快照截屏
     val hasAlbums = viewModel.mainAlbums.isNotEmpty() || viewModel.customAlbums.isNotEmpty()
@@ -522,6 +454,10 @@ private fun ReferenceSnackbar(
     }
     
     var snapshotVisible by remember { mutableStateOf(snapshotBitmap != null) }
+    // 快照异步就绪（IO 解码完成）后补显，直到相册数据就绪再淡出（与下面的淡出条件配合）。
+    LaunchedEffect(snapshotBitmap) {
+        if (snapshotBitmap != null) snapshotVisible = true
+    }
     android.util.Log.d("HomeScreenSnapshot", "Compose: snapshotBitmap存在=${snapshotBitmap != null}, snapshotVisible=$snapshotVisible")
     val snapshotImageBitmap = remember(snapshotBitmap) {
         snapshotBitmap?.asImageBitmap()
@@ -553,6 +489,8 @@ private fun ReferenceSnackbar(
             android.util.Log.d("HomeScreenSnapshot", "LaunchedEffect: hasAlbums=$hasAlbums, snapshotVisible=$snapshotVisible")
             if (hasAlbums && snapshotVisible) {
                 android.util.Log.d("HomeScreenSnapshot", "相册数据就绪，立即隐藏快照")
+                // 开屏图开始淡出 → 埋点起点（首页封面耗时指标从这里算，见 HomeCoverMilestone）
+                com.example.yumoflatimagemanager.startup.HomeCoverMilestone.onSnapshotFadeStart()
                 snapshotVisible = false
             }
         }
@@ -575,11 +513,17 @@ private fun ReferenceSnackbar(
                 )
             }
         }
+        // 主页顶栏透明过渡：与相册详情页同款，由主页网格上报「是否接近顶部」
+        var isAlbumsNearTop by remember { mutableStateOf(true) }
+
+        // 全应用**唯一**提示条（AppNoticeBar 议题）：业务层一律走 AppMessageBus，UI 只在这里渲染一次。
+        val appNotice by AppMessageBus.notice.collectAsState()
         Scaffold(
             topBar = {
                 if (currentScreen is Screen.Albums) {
                     AlbumsTopAppBar(
-                        viewModel = viewModel
+                        viewModel = viewModel,
+                        isAlbumsNearTop = isAlbumsNearTop
                     )
                 } else if (currentScreen is Screen.AlbumDetail) {
                     AlbumDetailTopAppBar(
@@ -591,12 +535,14 @@ private fun ReferenceSnackbar(
             },
             floatingActionButton = {
                 if (!isSelectionMode && currentScreen is Screen.Albums) {
+                    // 主 FAB（创建相册）：标准尺寸 + 圆形 + primary。
+                    // 方向 B 的"主"侧；左下标签入口是同一形态的 Small 版本。
                     FloatingActionButton(
                         onClick = { showCreateAlbumDialog = true },
                         containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = Color.White,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
                         shape = androidx.compose.foundation.shape.CircleShape,
-                        elevation = FloatingActionButtonDefaults.elevation(6.dp)
+                        elevation = FloatingActionButtonDefaults.elevation(Elevation.Overlay)
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = "添加")
                     }
@@ -609,23 +555,11 @@ private fun ReferenceSnackbar(
             // 相册列表屏幕 - 添加进入和退出动画
             AnimatedVisibility(
                 visible = currentScreen is Screen.Albums,
-                enter = slideInHorizontally(
-                    initialOffsetX = { -it },
-                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                ) + fadeIn(
-                    animationSpec = tween(durationMillis = pageFadeMillis)
-                ),
-                exit = slideOutHorizontally(
-                    targetOffsetX = { -it },
-                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                ) + fadeOut(
-                    animationSpec = tween(durationMillis = pageFadeMillis)
-                ),
+                enter = ScreenTransitions.backEnter,
+                exit = ScreenTransitions.backExit,
                 modifier = Modifier.fillMaxSize()
             ) {
                 AlbumsScreen(
-                    mainAlbums = viewModel.mainAlbums,
-                    customAlbums = viewModel.customAlbums,
                     onAlbumClick = { viewModel.onAlbumClick(it) },
                     onCreateAlbumClick = { showCreateAlbumDialog = true },
                     viewModel = viewModel,
@@ -633,25 +567,22 @@ private fun ReferenceSnackbar(
                     onAlbumSelect = { viewModel.onAlbumSelect(it) },
                     onAlbumLongClick = { viewModel.onAlbumLongClick(it) },
                     isAlbumSelected = { viewModel.isAlbumSelected(it) },
-                    modifier = Modifier.padding(innerPadding)
+                    onScrollPositionChange = { isAlbumsNearTop = it },
+                    // 首屏封面全部显示 → 收尾埋点并 reportFullyDrawn（驱动 StartupTimingMetric）
+                    onFirstScreenCoversLoaded = {
+                        com.example.yumoflatimagemanager.startup.HomeCoverMilestone
+                            .onFirstScreenCoversLoaded { hostActivity?.reportFullyDrawn() }
+                    },
+                    outerTopInset = innerPadding.calculateTopPadding(),
+                    outerBottomInset = innerPadding.calculateBottomPadding()
                 )
             }
             
             // 设置页面
             AnimatedVisibility(
                 visible = currentScreen is Screen.Settings,
-                enter = slideInHorizontally(
-                    initialOffsetX = { it },
-                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                ) + fadeIn(
-                    animationSpec = tween(durationMillis = pageFadeMillis)
-                ),
-                exit = slideOutHorizontally(
-                    targetOffsetX = { it },
-                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                ) + fadeOut(
-                    animationSpec = tween(durationMillis = pageFadeMillis)
-                ),
+                enter = ScreenTransitions.forwardEnter,
+                exit = ScreenTransitions.forwardExit,
                 modifier = Modifier.fillMaxSize()
             ) {
                 com.example.yumoflatimagemanager.ui.screens.SettingsScreen(
@@ -662,18 +593,8 @@ private fun ReferenceSnackbar(
             // 关于页面
             AnimatedVisibility(
                 visible = currentScreen is Screen.About,
-                enter = slideInHorizontally(
-                    initialOffsetX = { it },
-                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                ) + fadeIn(
-                    animationSpec = tween(durationMillis = pageFadeMillis)
-                ),
-                exit = slideOutHorizontally(
-                    targetOffsetX = { it },
-                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                ) + fadeOut(
-                    animationSpec = tween(durationMillis = pageFadeMillis)
-                ),
+                enter = ScreenTransitions.forwardEnter,
+                exit = ScreenTransitions.forwardExit,
                 modifier = Modifier.fillMaxSize()
             ) {
                 AboutScreen(
@@ -684,18 +605,8 @@ private fun ReferenceSnackbar(
             // 相册详情页布局 - 添加进入和退出动画
             AnimatedVisibility(
                 visible = currentScreen is Screen.AlbumDetail,
-                enter = slideInHorizontally(
-                    initialOffsetX = { it },
-                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                ) + fadeIn(
-                    animationSpec = tween(durationMillis = pageFadeMillis)
-                ),
-                exit = slideOutHorizontally(
-                    targetOffsetX = { it },
-                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                ) + fadeOut(
-                    animationSpec = tween(durationMillis = pageFadeMillis)
-                ),
+                enter = ScreenTransitions.forwardEnter,
+                exit = ScreenTransitions.forwardExit,
                 modifier = Modifier.fillMaxSize()
             ) {
                 AlbumDetailLayout(
@@ -740,6 +651,18 @@ private fun ReferenceSnackbar(
                     viewModel.hideDeleteConfirmDialog()
                 }
             )
+
+            // 相册删除确认对话框（与图片删除分开）
+            DeleteConfirmDialog(
+                showDialog = viewModel.showDeleteAlbumConfirmDialog,
+                message = viewModel.deleteAlbumConfirmMessage,
+                onConfirm = {
+                    viewModel.confirmDeleteSelectedAlbums()
+                },
+                onDismiss = {
+                    viewModel.hideDeleteAlbumConfirm()
+                }
+            )
             
             // 显示私有相册确认对话框
             if (viewModel.showPrivateAlbumConfirmDialog) {
@@ -759,18 +682,8 @@ private fun ReferenceSnackbar(
             // 分类相册编辑页面
             AnimatedVisibility(
                 visible = currentScreen is Screen.AlbumEdit,
-                enter = slideInHorizontally(
-                    initialOffsetX = { it },
-                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                ) + fadeIn(
-                    animationSpec = tween(durationMillis = pageFadeMillis)
-                ),
-                exit = slideOutHorizontally(
-                    targetOffsetX = { it },
-                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                ) + fadeOut(
-                    animationSpec = tween(durationMillis = pageFadeMillis)
-                ),
+                enter = ScreenTransitions.forwardEnter,
+                exit = ScreenTransitions.forwardExit,
                 modifier = Modifier
                     .fillMaxSize()
                     .zIndex(1000f)
@@ -870,6 +783,20 @@ private fun ReferenceSnackbar(
                 drawerController.closeTagManager()
             }
         }
+
+        // 「相册详情 → 首页」返回耗时埋点：返回是纯状态翻转（不重载数据，封面位图在内存缓存），
+        // 段跨"状态切换 → 下一帧渲染完成"，即真实返回观感延迟。供 macrobenchmark 的
+        // TraceSectionMetric("yumo_back_to_home") 采集（验收「返回首页 ≤50ms」）。
+        var prevScreenForTrace by remember { mutableStateOf<Screen?>(null) }
+        LaunchedEffect(viewModel.currentScreen) {
+            val cur = viewModel.currentScreen
+            if (prevScreenForTrace is Screen.AlbumDetail && cur is Screen.Albums) {
+                android.os.Trace.beginSection("yumo_back_to_home")
+                androidx.compose.runtime.withFrameNanos { }
+                android.os.Trace.endSection()
+            }
+            prevScreenForTrace = cur
+        }
         
         // 标签管理侧边栏 - 移到Scaffold外部确保最高层级
         TagManagerDrawer(
@@ -882,14 +809,8 @@ private fun ReferenceSnackbar(
         // 子标签相册全屏页面 - 叠加层，从右侧滑入滑出
         AnimatedVisibility(
             visible = drawerController.isSubTagAlbumOpen,
-            enter = slideInHorizontally(
-                initialOffsetX = { it },
-                animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-            ) + fadeIn(animationSpec = tween(durationMillis = pageFadeMillis)),
-            exit = slideOutHorizontally(
-                targetOffsetX = { it },
-                animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-            ) + fadeOut(animationSpec = tween(durationMillis = pageFadeMillis)),
+            enter = ScreenTransitions.forwardEnter,
+            exit = ScreenTransitions.forwardExit,
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(200f)
@@ -908,14 +829,8 @@ private fun ReferenceSnackbar(
         // 虚拟相册全屏页面 - 叠加在子标签相册之上，独立标签抽屉
         AnimatedVisibility(
             visible = drawerController.isVirtualAlbumOpen,
-            enter = slideInHorizontally(
-                initialOffsetX = { it },
-                animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-            ) + fadeIn(animationSpec = tween(durationMillis = pageFadeMillis)),
-            exit = slideOutHorizontally(
-                targetOffsetX = { it },
-                animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-            ) + fadeOut(animationSpec = tween(durationMillis = pageFadeMillis)),
+            enter = ScreenTransitions.forwardEnter,
+            exit = ScreenTransitions.forwardExit,
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(250f)
@@ -934,22 +849,10 @@ private fun ReferenceSnackbar(
         // 相册选择全屏页面 - 放在外层 Box 确保覆盖虚拟相册
         AnimatedVisibility(
             visible = viewModel.showAlbumSelectionScreen,
-            enter = slideInHorizontally(
-                initialOffsetX = { -it },
-                animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-            ) + fadeIn(
-                animationSpec = tween(durationMillis = pageFadeMillis)
-            ),
+            enter = ScreenTransitions.backEnter,
             exit = when (viewModel.albumSelectionExitAnimation) {
-                AlbumSelectionExitAnimation.SLIDE_OUT -> slideOutHorizontally(
-                    targetOffsetX = { -it },
-                    animationSpec = tween(durationMillis = pageSlideMillis, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                ) + fadeOut(
-                    animationSpec = tween(durationMillis = pageFadeMillis)
-                )
-                AlbumSelectionExitAnimation.FADE_OUT -> fadeOut(
-                    animationSpec = tween(durationMillis = 250, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                )
+                AlbumSelectionExitAnimation.SLIDE_OUT -> ScreenTransitions.backExit
+                AlbumSelectionExitAnimation.FADE_OUT -> ScreenTransitions.fadeExit
             },
             modifier = Modifier
                 .fillMaxSize()
@@ -1005,50 +908,71 @@ private fun ReferenceSnackbar(
             )
         }
 
-        // Snackbar显示 - 移到最外层确保最高层级
-    var undoMessageId by remember { mutableLongStateOf(0L) }
-    var snackbarTrigger by remember { mutableStateOf(false) }
-
-    LaunchedEffect(viewModel.tagViewModel.showUndoDeleteMessage, viewModel.tagViewModel.deletedTagName) {
-        if (viewModel.tagViewModel.showUndoDeleteMessage && viewModel.tagViewModel.deletedTagName.isNotEmpty()) {
-            undoMessageId++
-            snackbarTrigger = true
-        }
-    }
-
-    LaunchedEffect(tagViewModel.showUndoDeleteTagGroupMessage, tagViewModel.deletedTagGroupName) {
-        if (tagViewModel.showUndoDeleteTagGroupMessage && tagViewModel.deletedTagGroupName.isNotEmpty()) {
-            undoMessageId++
-            snackbarTrigger = true
-        }
-    }
-
-    UndoSnackbar(
-        messageId = undoMessageId,
-        visible = snackbarTrigger,
-        message = when {
-            viewModel.tagViewModel.showUndoDeleteMessage && viewModel.tagViewModel.deletedTagName.isNotEmpty() -> "已删除 ${viewModel.tagViewModel.deletedTagName}"
-            tagViewModel.showUndoDeleteTagGroupMessage && tagViewModel.deletedTagGroupName.isNotEmpty() -> "已删除标签组 ${tagViewModel.deletedTagGroupName}"
-            else -> ""
-        },
-        onUndo = {
-            when {
-                viewModel.tagViewModel.showUndoDeleteMessage -> viewModel.undoDeleteTag()
-                tagViewModel.showUndoDeleteTagGroupMessage -> tagViewModel.undoDeleteTagGroup()
+        // ===== 统一提示条（全应用唯一，取代旧 UndoSnackbar/ReferenceSnackbar） =====
+        // 撤销类反馈统一走 AppMessageBus.showAction；各来源仍在自家状态里维护"能否撤销"。
+        LaunchedEffect(viewModel.tagViewModel.showUndoDeleteMessage, viewModel.tagViewModel.deletedTagName) {
+            if (viewModel.tagViewModel.showUndoDeleteMessage && viewModel.tagViewModel.deletedTagName.isNotEmpty()) {
+                val tagId = viewModel.tagViewModel.recentlyDeletedTag?.tag?.id
+                AppMessageBus.showAction(
+                    "已删除 ${viewModel.tagViewModel.deletedTagName}", "撤回",
+                    opToken = tagId?.let { "del-tag:$it" }
+                ) { viewModel.undoDeleteTag() }
             }
-        },
-        onDismiss = {
-            snackbarTrigger = false
+        }
+        LaunchedEffect(tagViewModel.showUndoDeleteTagGroupMessage, tagViewModel.deletedTagGroupName) {
+            if (tagViewModel.showUndoDeleteTagGroupMessage && tagViewModel.deletedTagGroupName.isNotEmpty()) {
+                val groupId = tagViewModel.recentlyDeletedTagGroup?.tagGroupData?.id
+                AppMessageBus.showAction(
+                    "已删除标签组 ${tagViewModel.deletedTagGroupName}", "撤回",
+                    opToken = groupId?.let { "del-tag-group:$it" }
+                ) { tagViewModel.undoDeleteTagGroup() }
+            }
+        }
+        // 照片/云图删除：删除后立即弹「撤回」条（窗口内可恢复，时长见 NoticeDurations）。
+        //
+        // **按批次序号驱动**（缺陷③修复）：旧实现把三个**不可观察的普通 getter** 当 effect 键，
+        // 连续删两批时键值完全相同（true / 1 / "已删除1张图片"）→ 无 State 变更 → effect 不重启
+        // → 第二批「撤回」条永不弹出，用户点不到撤回。现在订阅可观察的 PendingDeleteSnapshot，
+        // 每次 schedule 都推一个自增 batchId，不同批次各弹一次。
+        //
+        // 用 batchId 而不是 opToken 当键：token 是图片 id 的稳定哈希，撤销后再删同一张图会得到
+        // 相同 token；若拿 token 当键，这种情况下 effect 也不会重启（同批图片重复删的回溯路径）。
+        val pendingDeleteSnapshot by viewModel.pendingDeleteSnapshot.collectAsState()
+        LaunchedEffect(pendingDeleteSnapshot?.batchId) {
+            val snapshot = pendingDeleteSnapshot ?: return@LaunchedEffect
+            if (snapshot.count > 0) {
+                AppMessageBus.showAction(
+                    snapshot.message, "撤回",
+                    opToken = snapshot.opToken
+                ) { viewModel.undoDeletePhotos() }
+            }
+        }
+        // 标签引用提示（无动作）。
+        LaunchedEffect(viewModel.tagViewModel.showTagReferenceMessage, viewModel.tagViewModel.tagReferenceMessage) {
+            if (viewModel.tagViewModel.showTagReferenceMessage && viewModel.tagViewModel.tagReferenceMessage.isNotEmpty()) {
+                AppMessageBus.show(viewModel.tagViewModel.tagReferenceMessage)
+            }
+        }
+
+        // 唯一渲染点。
+        // 三条消失路径分开路由，只有"用户点整条"才可能登记同操作链抑制：
+        // 超时(TIMEOUT)/动作按钮(ACTION)/程序性(PROGRAMMATIC) 都不抑制后继成功提示。
+        val onNoticeGone: (AppMessageBus.DismissReason) -> Unit = { reason ->
+            AppMessageBus.dismiss(reason)
+            // 清掉各页面"待撤销"的源状态，避免下次组合又弹一次。
             viewModel.tagViewModel.hideUndoDeleteMessage()
             tagViewModel.hideUndoDeleteTagGroupMessage()
+            tagViewModel.hideTagReferenceMessage()
         }
-    )
-
-    ReferenceSnackbar(
-        visible = viewModel.tagViewModel.showTagReferenceMessage,
-        message = viewModel.tagViewModel.tagReferenceMessage,
-        onDismiss = { tagViewModel.hideTagReferenceMessage() }
-    )
+        AppNoticeBarHost(
+            notice = appNotice,
+            onTimeout = { onNoticeGone(AppMessageBus.DismissReason.TIMEOUT) },
+            onUserDismiss = { onNoticeGone(AppMessageBus.DismissReason.USER_CLICK) },
+            onAction = {
+                AppMessageBus.invokeAction()
+                onNoticeGone(AppMessageBus.DismissReason.ACTION)
+            }
+        )
 
     // debug 相册生成器：一键生成指定张数的测试相册（右下角悬浮按钮，AI 可通过语义标签发现）
     if (DebugEnv.isDebug && currentScreen is Screen.Albums) {
@@ -1093,8 +1017,9 @@ private fun ReferenceSnackbar(
         }
     }
 
-    // debug 触摸点回显：红圈+实心点+坐标标注最后点击位置，让 AI 截图后能核对自己实际点到了哪
-    if (DebugEnv.isDebug) {
+    // debug 触摸点回显：红圈+实心点+坐标标注最后点击位置，让 AI 截图后能核对自己实际点到了哪。
+    // 仅 BuildConfig.DEBUG 包可见（DebugEnv.isDebug），正式视觉不含此红框。
+    if (DebugEnv.isDebug) { // DEBUG
         debugLastTouch?.let { p ->
             val px = p.x.roundToInt()
             val py = p.y.roundToInt()
@@ -1102,7 +1027,7 @@ private fun ReferenceSnackbar(
             Box(
                 modifier = Modifier
                     .offset { IntOffset(px - 24, py - 24) }
-                    .size(48.dp)
+                    .size(48.dp) // DEBUG 定位框外圈
                     .border(2.dp, Color.Red.copy(alpha = 0.9f), CircleShape)
                     .zIndex(9998f)
             )
@@ -1193,138 +1118,30 @@ private fun DebugAlbumGeneratorUi(viewModel: MainViewModel) {
 }
 
 /**
- * 简约风格撤回 Snackbar
- * 悬浮圆角卡片，深色半透明，带 4 秒倒计时进度条，弹出/关闭有缩放+滑入滑出动画
- */
-@Composable
-private fun UndoSnackbar(
-    messageId: Long,
-    visible: Boolean,
-    message: String,
-    onUndo: (() -> Unit)?,
-    onDismiss: (() -> Unit)?
-) {
-    val countdownMillis = 4000L
-    val running = remember { mutableStateOf(true) }
-    val remaining = remember { mutableLongStateOf(countdownMillis) }
-
-    LaunchedEffect(visible) {
-        if (visible) {
-            running.value = true
-            remaining.value = countdownMillis
-            // debug 下提示常驻不自动消失：AI 截图节奏慢，4 秒一闪而过的提示容易漏看；点击提示条或按钮才关闭
-            if (DebugEnv.isDebug) return@LaunchedEffect
-            val start = System.currentTimeMillis()
-            while (running.value && System.currentTimeMillis() - start < countdownMillis) {
-                remaining.value = countdownMillis - (System.currentTimeMillis() - start)
-                kotlinx.coroutines.delay(16)
-            }
-            if (running.value) {
-                running.value = false
-                onDismiss?.invoke()
-            }
-        } else {
-            running.value = false
-        }
-    }
-
-    LaunchedEffect(messageId) {
-        running.value = true
-        remaining.value = countdownMillis
-    }
-
-    val progress = (remaining.longValue.toFloat() / countdownMillis).coerceIn(0f, 1f)
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .zIndex(20f),
-        contentAlignment = Alignment.BottomCenter
-    ) {
-        AnimatedVisibility(
-            visible = visible,
-            enter = slideInVertically(initialOffsetY = { it / 4 }) +
-                    fadeIn(animationSpec = tween(250, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
-                    scaleIn(
-                        initialScale = 0.9f,
-                        animationSpec = tween(250, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                    ),
-            exit = slideOutVertically(targetOffsetY = { it / 4 }) +
-                    fadeOut(animationSpec = tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
-                    scaleOut(
-                        targetScale = 0.95f,
-                        animationSpec = tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                    )
-        ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 20.dp)
-                    .clickable {
-                        running.value = false
-                        onDismiss?.invoke()
-                    },
-                shape = RoundedCornerShape(14.dp),
-                color = Color(0xFF1C1C1E).copy(alpha = 0.85f),
-                tonalElevation = 6.dp
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = message,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.92f),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        TextButton(
-                            onClick = {
-                                running.value = false
-                                onUndo?.invoke()
-                                onDismiss?.invoke()
-                            },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = "撤回",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Color.White.copy(alpha = 0.85f)
-                            )
-                        }
-                    }
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp)
-                            .padding(top = 8.dp),
-                        color = Color.White.copy(alpha = 0.5f),
-                        trackColor = Color.Transparent
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
  * 检查并请求必要的权限
  */
 @Composable
 private fun CheckAndRequestPermissions(
-    viewModel: MainViewModel,
-    manageAllFilesLauncher: ActivityResultLauncher<Intent>
+    viewModel: MainViewModel
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    
+    val scope = rememberCoroutineScope()
+
     // 当组件生命周期进入ON_RESUME状态时检查权限
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            // 「后台切回前台」首帧耗时埋点（RESUMED 是切回前台唯一入口，Activity 不重建）：
+            // 段跨"resume 回调 → 下一帧渲染完成"，即用户点图标/切换器的感知延迟。
+            // 供 macrobenchmark TraceSectionMetric("yumo_resume_to_frame") 采集（验收「热启动返回 ≤100ms」）。
+            val resumeTraceBegin = System.nanoTime()
+            android.os.Trace.beginSection("yumo_resume_to_frame")
+            androidx.compose.runtime.withFrameNanos { }
+            android.os.Trace.endSection()
+            // 用 Log.w 而非 d：release 的 R8 规则删 v/i/d（app/proguard-rules.pro），
+            // 那样只能在 benchmark 变体上靠 macrobenchmark 量这条指标。w 每次 resume 一行。
+            android.util.Log.w("PerfMark", "resume_to_frame_ms=${(System.nanoTime() - resumeTraceBegin) / 1_000_000}")
+
             // 安全模式同化检查（应用切回前台时触发，防抖内部处理）
             com.example.yumoflatimagemanager.secure.SecureModeManager.requestAssimilation(context)
             
@@ -1332,16 +1149,24 @@ private fun CheckAndRequestPermissions(
             val needsManageAllFilesPermission = PermissionsManager.needsManageAllFilesPermission(context)
             
             if (needsManageAllFilesPermission) {
-                // 需要管理所有文件权限，引导用户到设置页面
-                Toast.makeText(
-                    context,
-                    "请授予管理所有文件权限以获得完整功能",
-                    Toast.LENGTH_LONG
-                ).show()
-                // 打开系统设置页面
-                val activity = context as? ComponentActivity
+                // 需要管理所有文件权限，引导用户到设置页面（框架内部跳系统设置页，返回后回调结果）
+                AppMessageBus.show("请授予管理所有文件权限以获得完整功能")
+                val activity = context as? androidx.fragment.app.FragmentActivity
                 if (activity != null) {
-                    PermissionsManager.requestManageAllFilesPermission(activity, manageAllFilesLauncher)
+                    PermissionsManager.requestManageAllFilesPermission(activity) { granted, never ->
+                        scope.launch {
+                            if (granted) {
+                                viewModel.onStoragePermissionGranted()
+                                viewModel.loadMediaData()
+                            } else if (never) {
+                                AppMessageBus.showAction("需要“管理所有文件”权限以使用完整功能", "去设置") {
+                                    PermissionsManager.openManageAllFilesPermissionSettings(context)
+                                }
+                            } else {
+                                AppMessageBus.show("需要“管理所有文件”权限以使用完整功能，请在设置中授权")
+                            }
+                        }
+                    }
                 } else {
                     PermissionsManager.openManageAllFilesPermissionSettings(context)
                 }
@@ -1350,12 +1175,32 @@ private fun CheckAndRequestPermissions(
                 android.util.Log.d("MainActivity", "检查权限状态...")
                 if (!viewModel.hasRequiredPermissions()) {
                     android.util.Log.d("MainActivity", "缺少权限，请求权限")
-                    // 请求媒体权限
-                    viewModel.requestPermission()
+                    // 媒体权限走框架请求：框架内部记录本次运行已申请状态，
+                    // 永久拒绝（不再询问）才能被正确判定（见 PermissionsManager.requestMediaPermissions）。
+                    val activity = context as? androidx.fragment.app.FragmentActivity
+                    if (activity != null) {
+                        PermissionsManager.requestMediaPermissions(activity) { granted, never ->
+                            scope.launch {
+                                when {
+                                    granted -> {
+                                        viewModel.onStoragePermissionGranted()
+                                        viewModel.loadMediaData()
+                                    }
+                                    never -> AppMessageBus.showAction("需要存储权限来显示图片", "去设置") {
+                                        PermissionsManager.openMediaPermissionSettings(activity)
+                                    }
+                                    else -> AppMessageBus.show("需要存储权限来显示图片")
+                                }
+                            }
+                        }
+                    } else {
+                        AppMessageBus.show("需要存储权限来显示图片")
+                    }
                 } else {
-                    android.util.Log.d("MainActivity", "已有权限，加载媒体数据")
-                    // 已经有权限，直接加载媒体数据
-                    viewModel.loadMediaData()
+                    android.util.Log.d("MainActivity", "已有权限，刷新相册快照")
+                    // 已有权限：已加载过就只重算相册快照（不重扫全库，避免热启动/返回首页被全表查询拖慢）。
+                    // 真正的新增/删除由 MediaContentManager 的 ContentObserver 兜底触发重扫。
+                    viewModel.refreshOnResumeIfLoaded()
                 }
             }
         }

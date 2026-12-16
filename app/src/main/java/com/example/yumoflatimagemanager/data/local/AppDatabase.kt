@@ -29,10 +29,32 @@ abstract class AppDatabase : RoomDatabase() {
 					AppDatabase::class.java,
 					"yumo_box.db"
                 )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
+                .addMigrations(*ALL_MIGRATIONS)
                 .fallbackToDestructiveMigration() // 添加这行以防止迁移失败
                 .build().also { INSTANCE = it }
 			}
+
+        /**
+         * 全部迁移的单一来源：生产与迁移测试共用同一份，避免测试漏写某一版。
+         * 用 getter 而非 val：companion 属性按声明顺序初始化，而迁移定义在下方，
+         * val 会在初始化时读到 null。
+         */
+        internal val ALL_MIGRATIONS: Array<Migration>
+            get() = arrayOf(
+                MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
+                MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
+                MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13
+            )
+
+        /**
+         * 测试专用：关闭并丢弃单例，让下一个测试重新构建（DAO 测试走内存库，一般不用它；
+         * 供「测 get() 真实单例路径」的场景）。生产代码永不调用。
+         */
+        @androidx.annotation.VisibleForTesting
+        internal fun resetForTest() {
+            INSTANCE?.close()
+            INSTANCE = null
+        }
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(database: SupportSQLiteDatabase) {

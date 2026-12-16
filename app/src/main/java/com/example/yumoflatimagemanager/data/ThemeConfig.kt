@@ -139,6 +139,9 @@ object ThemePresets {
 @JsonClass(generateAdapter = true)
 data class ThemeConfig(
     var selectedPresetId: String = "lavender_dream",
+    // 长列表右侧的拖拽快滚胶囊是否常驻：true = 进入列表即显示、滚动后不淡出。
+    // 默认 false，保持既有观感（滚动才出现、静止后淡出）。
+    var persistentScrollThumb: Boolean = false,
 )
 
 /**

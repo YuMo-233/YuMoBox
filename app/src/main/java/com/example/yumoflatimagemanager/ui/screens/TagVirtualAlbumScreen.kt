@@ -11,6 +11,8 @@ import androidx.compose.material.icons.filled.Help
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import com.example.yumoflatimagemanager.ui.drawer.components.LocalVirtualAlbumTagFilterScope
+import com.example.yumoflatimagemanager.ui.drawer.components.VirtualAlbumTagFilterScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -32,10 +34,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import com.example.yumoflatimagemanager.ui.components.AppGridColumnsDialog
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.SortConfig
+import com.example.yumoflatimagemanager.data.defaultSortConfigFor
 import com.example.yumoflatimagemanager.secure.SecureModeManager
 import com.example.yumoflatimagemanager.ui.components.AppBarMenuHelper
 import com.example.yumoflatimagemanager.ui.components.PhotoViewerActivity
@@ -74,13 +78,18 @@ fun TagVirtualAlbumScreen(
     var isNearTop by remember { mutableStateOf(true) }
 
     val albumId = "tag_$tagId"
-    var sortConfig by remember { mutableStateOf(ConfigManager.readAlbumConfig().sortConfigs[albumId] ?: SortConfig()) }
+    var sortConfig by remember {
+        mutableStateOf(ConfigManager.readAlbumConfig().sortConfigs[albumId] ?: defaultSortConfigFor(albumId))
+    }
 
     val context = LocalContext.current
     val orientation = LocalConfiguration.current.orientation
     var showMoreMenu by remember { mutableStateOf(false) }
     var showGridDialog by remember { mutableStateOf(false) }
-    var gridColumns by remember { mutableIntStateOf(if (orientation == Configuration.ORIENTATION_LANDSCAPE) 5 else 4) }
+    // 以 orientation 为 key：主界面已声明 configChanges（转屏不重建 Activity），
+    // 无 key 的 remember 不会重算 → 横竖屏列数会停在上一次的档位。加 key 使转屏时
+    // 与"重建后重算"行为等价。
+    var gridColumns by remember(orientation) { mutableIntStateOf(if (orientation == Configuration.ORIENTATION_LANDSCAPE) 5 else 4) }
     var isSecureMode by remember { mutableStateOf(SecureModeManager.isSecureModeEnabled(context)) }
 
     // 只读模式：使用独立选择管理器，与外层相册/标签选择完全隔离（没有选中项、不进入选择模式、不显示底部工具栏）；
@@ -116,7 +125,18 @@ fun TagVirtualAlbumScreen(
         viewModel.updateVirtualAlbumCover(tagId, newConfig)
     }
 
-    LaunchedEffect(tagId, sortConfig) {
+    // 打开虚拟相册时：把外部当前选择复制一份到临时集合（外部与临时互不影响）
+    val virtualAlbumActive = viewModel.tagViewModel.virtualAlbumActiveTagFilterIds
+    val virtualAlbumExcluded = viewModel.tagViewModel.virtualAlbumExcludedTagIds
+    LaunchedEffect(tagId) {
+        viewModel.beginVirtualAlbumTagSelection()
+    }
+    // 退出虚拟相册时：清空临时集合，外部 activeTagFilterIds/excludedTagIds 保持不动
+    DisposableEffect(tagId) {
+        onDispose { viewModel.clearVirtualAlbumTagSelection() }
+    }
+    // 加载图片（监听 tagId、排序方式与临时标签选择变化：任一变化即重取图）
+    LaunchedEffect(tagId, sortConfig, virtualAlbumActive, virtualAlbumExcluded) {
         isLoading = true
         val result = viewModel.getTagAlbumImages(tagId, sortConfig)
         images = result
@@ -129,7 +149,7 @@ fun TagVirtualAlbumScreen(
             val uris = images.map { it.uri }
             val activity = context as? android.app.Activity
             if (activity != null) {
-                PhotoViewerActivity.start(activity, uris, position)
+                PhotoViewerActivity.start(activity, uris, position, sortConfig.type)
             }
         }
     }
@@ -186,6 +206,7 @@ fun TagVirtualAlbumScreen(
                 dragThumbLabel = tagThumbLabel,
                 // 与普通相册详情页一致的顶部占位：首行图片不顶入透明标题栏
                 topContentPadding = 120.dp,
+                sortType = sortConfig.type,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -280,7 +301,7 @@ fun TagVirtualAlbumScreen(
                         // 非只读且非选择模式：选择入口
                         if (!readOnly) {
                             IconButton(onClick = { selectionManager.toggleSelectionMode() }) {
-                                Icon(Icons.Default.Check, contentDescription = "选择", tint = contentColor)
+                                Icon(Icons.Filled.Check, contentDescription = "选择", tint = contentColor)
                             }
                         }
                         AppBarMenuHelper.SortMenuButton(
@@ -291,7 +312,7 @@ fun TagVirtualAlbumScreen(
                         )
                         Box {
                             IconButton(onClick = { showMoreMenu = true }) {
-                                Icon(Icons.Default.MoreVert, contentDescription = "更多", tint = contentColor)
+                                Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = contentColor)
                             }
                             DropdownMenu(
                                 expanded = showMoreMenu,
@@ -319,7 +340,7 @@ fun TagVirtualAlbumScreen(
                                                     modifier = Modifier.size(20.dp)
                                                 ) {
                                                     Icon(
-                                                        Icons.Default.Help,
+                                                        Icons.Filled.Help,
                                                         contentDescription = "安全模式说明",
                                                         modifier = Modifier.size(16.dp),
                                                         tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -361,61 +382,51 @@ fun TagVirtualAlbumScreen(
         if (readOnly) {
             Box(modifier = Modifier.fillMaxSize()) { gridAndChrome() }
         } else {
-            TagDrawerHost(
-                viewModel = viewModel,
-                drawerController = drawerController,
-                isOpen = isTagDrawerOpen,
-                onOpen = { isTagDrawerOpen = true },
-                onClose = { isTagDrawerOpen = false },
-                showSubTagAlbumButton = false,
-                showFab = !selectionManager.isSelectionMode
-            ) {
-                Box(modifier = Modifier.fillMaxSize()) { gridAndChrome() }
+            // 虚拟相册抽屉里的标签选择走临时作用域：只改内存临时集合，退出即清空，绝不回写外部
+            val virtualAlbumScope = remember(virtualAlbumActive, virtualAlbumExcluded) {
+                VirtualAlbumTagFilterScope(
+                    activeTagIds = virtualAlbumActive,
+                    excludedTagIds = virtualAlbumExcluded,
+                    onToggleActive = { viewModel.toggleVirtualAlbumTagFilter(it) },
+                    onToggleExclusion = { viewModel.toggleVirtualAlbumTagExclusion(it) },
+                    onClearAll = { viewModel.clearVirtualAlbumTagFilters() }
+                )
+            }
+            CompositionLocalProvider(LocalVirtualAlbumTagFilterScope provides virtualAlbumScope) {
+                TagDrawerHost(
+                    viewModel = viewModel,
+                    drawerController = drawerController,
+                    isOpen = isTagDrawerOpen,
+                    onOpen = { isTagDrawerOpen = true },
+                    onClose = { isTagDrawerOpen = false },
+                    showSubTagAlbumButton = false,
+                    showFab = !selectionManager.isSelectionMode
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) { gridAndChrome() }
+                }
             }
         }
 
         if (showGridDialog) {
-            AlertDialog(
-                onDismissRequest = { showGridDialog = false },
-                title = {
-                    Text(
-                        if (orientation == Configuration.ORIENTATION_LANDSCAPE) "调整网格列数（横屏）" else "调整网格列数（竖屏）"
-                    )
-                },
-                text = {
-                    Column {
-                        Text("当前列数: $gridColumns")
-                        Slider(
-                            value = gridColumns.toFloat(),
-                            onValueChange = { gridColumns = it.toInt() },
-                            valueRange = 2f..8f,
-                            steps = 6
-                        )
+            // 收敛到 AppGridColumnsDialog（唯一网格列数实现）
+            AppGridColumnsDialog(
+                currentColumns = gridColumns,
+                onConfirm = { columns ->
+                    gridColumns = columns
+                    val config = ConfigManager.readAlbumConfig()
+                    val orientationColumns = config.gridColumns.getOrPut(albumId) {
+                        com.example.yumoflatimagemanager.data.OrientationGridColumns()
                     }
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        val config = ConfigManager.readAlbumConfig()
-                        val orientationColumns = config.gridColumns.getOrPut(albumId) {
-                            com.example.yumoflatimagemanager.data.OrientationGridColumns()
-                        }
-                        if (orientation == Configuration.ORIENTATION_LANDSCAPE) {
-                            orientationColumns.landscape = gridColumns
-                        } else {
-                            orientationColumns.portrait = gridColumns
-                        }
-                        config.gridColumns[albumId] = orientationColumns
-                        ConfigManager.writeAlbumConfig(config)
-                        showGridDialog = false
-                    }) {
-                        Text("确定")
+                    if (orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                        orientationColumns.landscape = columns
+                    } else {
+                        orientationColumns.portrait = columns
                     }
+                    config.gridColumns[albumId] = orientationColumns
+                    ConfigManager.writeAlbumConfig(config)
+                    showGridDialog = false
                 },
-                dismissButton = {
-                    TextButton(onClick = { showGridDialog = false }) {
-                        Text("取消")
-                    }
-                }
+                onCancel = { showGridDialog = false }
             )
         }
     }

@@ -423,6 +423,6 @@ fun AnchorButton(
     FilterChip(
         selected = anchor == selected,
         onClick = { onSelect(anchor) },
-        label = { Text(label, fontSize = 12.sp) }
+        label = { Text(label, fontSize = MaterialTheme.typography.labelMedium.fontSize) }
     )
 }

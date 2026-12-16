@@ -9,8 +9,10 @@ import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.RandomConfig
 import com.example.yumoflatimagemanager.data.SortConfig
+import com.example.yumoflatimagemanager.data.defaultSortConfigFor
 import com.example.yumoflatimagemanager.data.SortDirection
 import com.example.yumoflatimagemanager.data.SortType
+import com.example.yumoflatimagemanager.media.AlbumMembership
 import com.example.yumoflatimagemanager.media.MediaContentManager
 import com.example.yumoflatimagemanager.secure.SecureModeManager
 import com.example.yumoflatimagemanager.startup.StartupCacheManager
@@ -36,6 +38,8 @@ class AlbumLoadManager(
     private val mediaContentManager: MediaContentManager,
     private val albumManager: AlbumManager,
     private val pendingOperationImageIdsProvider: () -> Set<String>,
+    private val movingInPlaceImageIdsProvider: () -> Set<String>,
+    private val previousImagesProvider: () -> List<ImageItem>,
     private val onMainAlbumsChanged: (List<Album>) -> Unit,
     private val onCustomAlbumsChanged: (List<Album>) -> Unit,
     private val onImagesChanged: (List<ImageItem>) -> Unit,
@@ -51,10 +55,9 @@ class AlbumLoadManager(
     suspend fun saveCacheAndWarmup() {
         try {
             val allAlbums = mediaContentManager.albums
-            val allImages = mediaContentManager.allImages
-            val allVideos = mediaContentManager.allVideos
+            // 只存相册列表。原实现还顺带序列化全部图片与视频（上千条），但那份
+            // images_cache.dat 全仓没有任何读取方——纯写不读，每次启动白付一次序列化。
             StartupCacheManager.saveAlbumsCache(allAlbums)
-            StartupCacheManager.saveImagesCache(allImages + allVideos)
             onUpdateAllTagStatistics()
         } catch (e: Exception) {
             Log.e("MainViewModel", "保存缓存失败: ${e.message}")
@@ -69,7 +72,9 @@ class AlbumLoadManager(
         val mainAlbumsList = cachedAlbums.filter {
             it.type == AlbumType.MAIN || it.type == AlbumType.GROUPED
         }
-        val customAlbumsList = cachedAlbums.filter { it.type == AlbumType.CUSTOM }
+        val customAlbumsList = cachedAlbums.filter {
+            it.type == AlbumType.CUSTOM || it.type == AlbumType.CLOUD
+        }
 
         // 更新相册管理器中的数据
         albumManager.setAlbumsData(mainAlbumsList, customAlbumsList, cachedAlbums)
@@ -94,7 +99,9 @@ class AlbumLoadManager(
 
             // 分离主要相册和自定义相册
             val mainAlbumsList = allAlbums.filter { it.type == AlbumType.MAIN }
-            val customAlbumsList = allAlbums.filter { it.type == AlbumType.CUSTOM }
+            val customAlbumsList = allAlbums.filter {
+                it.type == AlbumType.CUSTOM || it.type == AlbumType.CLOUD
+            }
 
             // 主要相册应用主要相册排序配置
             val mainAlbumsSortConfig = ConfigManager.readAlbumConfig().mainAlbumsSortConfig
@@ -112,7 +119,6 @@ class AlbumLoadManager(
 
             // 保存到缓存
             StartupCacheManager.saveAlbumsCache(sortedAlbums)
-            StartupCacheManager.saveImagesCache(allImages + allVideos)
 
             // 更新标签统计
             onUpdateAllTagStatistics()
@@ -136,7 +142,9 @@ class AlbumLoadManager(
 
             // 分离主要相册和自定义相册
             val mainAlbumsList = allAlbums.filter { it.type == AlbumType.MAIN }
-            val customAlbumsList = allAlbums.filter { it.type == AlbumType.CUSTOM }
+            val customAlbumsList = allAlbums.filter {
+                it.type == AlbumType.CUSTOM || it.type == AlbumType.CLOUD
+            }
 
             // 主要相册应用主要相册排序配置
             val mainAlbumsSortConfig = ConfigManager.readAlbumConfig().mainAlbumsSortConfig
@@ -156,7 +164,6 @@ class AlbumLoadManager(
 
             // 保存到缓存
             StartupCacheManager.saveAlbumsCache(sortedAlbums)
-            StartupCacheManager.saveImagesCache(allImages + allVideos)
 
             // 更新标签统计
             onUpdateAllTagStatistics()
@@ -175,9 +182,21 @@ class AlbumLoadManager(
         sortAlbumsPure(albums, sortConfig)
 
     /**
-     * 加载相册数据
+     * 加载相册数据。
+     *
+     * @param cloudAlbums 启动首帧专用：启动流程已把云缓存解析成 (云相册, 云图映射) 备着，
+     * 这里在写 UI 之前**一次性并入** [mediaContentManager]，使首帧即最终布局。
+     * 启动以外的调用一律传 null（默认），走既有路径——那时云数据由
+     * MediaCloudRepository 刷新后经 setCloudContent 自行并入。
      */
-    fun loadAlbumData() {
+    fun loadAlbumData(
+        cloudAlbums: Pair<List<Album>, Map<String, List<ImageItem>>>? = null
+    ) {
+        // 启动首帧：把云缓存数据并入（等效于一次 setCloudContent），但赶在写 UI 之前，
+        // 与本地数据合并成同一份最终列表——只组合一次，卡片不会"先少几张再补齐"。
+        if (cloudAlbums != null) {
+            mediaContentManager.setCloudContent(cloudAlbums.first, cloudAlbums.second)
+        }
         // 先加载私密相册内容
         val privateIds = SecureModeManager.getPrivateAlbumIds(context)
         if (privateIds.isNotEmpty()) {
@@ -188,8 +207,12 @@ class AlbumLoadManager(
         // 刷新系统相册计数，包含私密相册项目
         mediaContentManager.refreshSystemAlbumCounts()
 
-        // 获取所有相册（包含刚加载的私密相册）
-        val allAlbums = mediaContentManager.albums + mediaContentManager.privateAlbums
+        // 获取所有相册（包含刚加载的私密相册）。
+        // **按名合并去重**：privateAlbums 的卡名是裸名，可能与 albums 里的同名卡（本地或已合并的云卡）
+        // 撞车。此前直接 `albums + privateAlbums` 会产出同名两张卡（审查 P0-2）。私密卡优先保留。
+        val privateNames = mediaContentManager.privateAlbums.map { it.name }.toSet()
+        val allAlbums = mediaContentManager.privateAlbums +
+            mediaContentManager.albums.filterNot { it.name in privateNames }
 
         // 防御：媒体数据尚未加载完成时不创建错误状态
         if (allAlbums.isEmpty()) {
@@ -197,9 +220,11 @@ class AlbumLoadManager(
             return
         }
 
-        // 分离主要相册和自定义相册
+        // 分离主要相册和自定义相册（云相册归入"我的相册"区）
         val mainAlbumsList = allAlbums.filter { it.type == AlbumType.MAIN }
-        val customAlbumsList = allAlbums.filter { it.type == AlbumType.CUSTOM }
+        val customAlbumsList = allAlbums.filter {
+            it.type == AlbumType.CUSTOM || it.type == AlbumType.CLOUD
+        }
 
         // 主要相册应用用户选择的排序配置
         val mainAlbumsSortConfig = ConfigManager.readAlbumConfig().mainAlbumsSortConfig
@@ -290,7 +315,8 @@ class AlbumLoadManager(
         }
         // 同化检查（切换相册时触发，防抖内部处理）
         SecureModeManager.requestAssimilation(context)
-        val savedSortConfig = ConfigManager.readAlbumConfig().sortConfigs[album.id] ?: SortConfig()
+        val savedSortConfig = ConfigManager.readAlbumConfig().sortConfigs[album.id]
+            ?: defaultSortConfigFor(album.id)
         val sortConfig = mergeRandomConfig(savedSortConfig)
 
         // 根据当前屏幕方向获取该相册的网格列数配置
@@ -299,8 +325,10 @@ class AlbumLoadManager(
         // 使用媒体内容管理器获取相册中的图片
         val pending = pendingOperationImageIdsProvider()
         onImagesChanged(
-            mediaContentManager.getImagesByAlbumId(album.id, sortConfig)
-                .filter { it.id !in pending }
+            carryOverMovingInPlace(
+                mediaContentManager.getImagesByAlbumId(album.id, sortConfig)
+                    .filter { it.id !in pending }
+            )
         )
 
         // 同步 selectedAlbum.sortConfig，确保 UI 排序菜单显示正确状态
@@ -313,24 +341,58 @@ class AlbumLoadManager(
     }
 
     /**
+     * 移动中途的重扫可能还没拿到新记录（MediaStore 扫描是异步的），
+     * 若直接把新列表替换上去，正在原地移动的图会掉一下再回来。
+     * 这里把"上一版里存在、新版里缺失"的原地移动图片补回去，等移动完成后的刷新再换成新记录。
+     */
+    private fun carryOverMovingInPlace(fresh: List<ImageItem>): List<ImageItem> {
+        val movingIds = movingInPlaceImageIdsProvider()
+        if (movingIds.isEmpty()) return fresh
+        val previous = previousImagesProvider()
+        val freshIds = fresh.map { it.id }.toHashSet()
+        // 移动会重建 MediaStore 记录：id/uri 都变，但文件本身（名字、大小）不变。
+        // 若新列表已出现同一文件的新记录，就不要再补回旧的，否则会短暂重复。
+        val freshFileKeys = fresh.map { it.name to it.size }.toHashSet()
+        val currentAlbum = albumManager.selectedAlbum ?: return fresh
+        val groupedChildIds = ConfigManager.readAlbumConfig().groupedAlbumChildIds
+        // 收集待补回项及其在原列表中的位置，避免补到末尾导致网格跳位
+        val carried = previous.withIndex()
+            .filter { (_, item) ->
+                item.id in movingIds && item.id !in freshIds &&
+                    (item.name to item.size) !in freshFileKeys &&
+                    AlbumMembership.belongsTo(currentAlbum, item.albumId, groupedChildIds)
+            }
+        if (carried.isEmpty()) return fresh
+
+        // 按原索引降序插入：先插后面的位置，前面插入时不会打乱已插入项的下标
+        val result = fresh.toMutableList()
+        carried.sortedByDescending { it.index }.forEach { (prevIndex, item) ->
+            result.add(prevIndex.coerceIn(0, result.size), item)
+        }
+        return result
+    }
+
+    /**
      * 加载分类相册的合并图片
      */
     private fun loadGroupedAlbumImages(album: Album) {
         val config = ConfigManager.readAlbumConfig()
         val childIds = config.groupedAlbumChildIds
-        val savedSortConfig = config.sortConfigs[album.id] ?: SortConfig()
+        val savedSortConfig = config.sortConfigs[album.id] ?: defaultSortConfigFor(album.id)
         val sortConfig = mergeRandomConfig(savedSortConfig)
 
         onUpdateGridColumnCount(album)
 
         val pending = pendingOperationImageIdsProvider()
         onImagesChanged(
-            if (childIds.isEmpty()) {
-                emptyList()
-            } else {
-                mediaContentManager.getImagesByAlbumIds(childIds, sortConfig)
-                    .filter { it.id !in pending }
-            }
+            carryOverMovingInPlace(
+                if (childIds.isEmpty()) {
+                    emptyList()
+                } else {
+                    mediaContentManager.getImagesByAlbumIds(childIds, sortConfig)
+                        .filter { it.id !in pending }
+                }
+            )
         )
 
         if (albumManager.selectedAlbum?.id == album.id) {

@@ -37,7 +37,7 @@ fun TagManagerHeader(
         // 重置状态按钮
         IconButton(onClick = onResetClick) {
             Icon(
-                imageVector = Icons.Default.Close,
+                imageVector = Icons.Filled.Close,
                 contentDescription = "重置标签状态"
             )
         }

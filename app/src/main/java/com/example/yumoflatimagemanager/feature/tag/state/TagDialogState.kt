@@ -136,11 +136,15 @@ class TagDialogState {
     }
     
     fun showTagSelection() {
+        // 打开编辑标签页即复位：保证每次进入都是干净起点，杜绝上一次的已选标签残留。
         showTagSelectionDialog = true
+        selectedTagIdsForOperation = emptySet()
     }
     
     fun hideTagSelection() {
         showTagSelectionDialog = false
+        // 取消/退出即清空：确定/移除成功后已先 clearTagSelection，此处二次清空幂等无副作用。
+        selectedTagIdsForOperation = emptySet()
     }
     
     fun showAddReferenceDialog(parentTagId: Long, availableTags: List<TagEntity>) {

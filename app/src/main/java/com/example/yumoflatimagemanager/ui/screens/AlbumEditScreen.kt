@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.yumoflatimagemanager.ui.theme.Spacing
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.ui.components.PixelArtAsyncImage
 import com.example.yumoflatimagemanager.data.Album
@@ -74,6 +75,9 @@ fun AlbumEditScreen(
     var showConfirmDialog by remember { mutableStateOf(false) }
 
     Scaffold(
+        // 内层 Scaffold：inset 已由外层（MainActivity 的 Scaffold + innerPadding）消费，
+        // 这里置零，避免 edge-to-edge 下状态栏/导航栏留白被算两遍（顶部大空白）。
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
                 title = { Text("编辑分类相册") },
@@ -113,7 +117,7 @@ fun AlbumEditScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
-            items(allAlbums, key = { it.id }) { album ->
+            items(allAlbums, key = { it.id }, contentType = { "album" }) { album ->
                 AlbumEditCard(
                     album = album,
                     isSelected = album.id in selectedIds,
@@ -253,7 +257,7 @@ private fun AlbumEditCard(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(6.dp)
+                        .padding(Spacing.xs)
                         .size(24.dp)
                         .background(
                             color = MaterialTheme.colorScheme.primary,
@@ -262,10 +266,10 @@ private fun AlbumEditCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        Icons.Default.Check,
+                        Icons.Filled.Check,
                         contentDescription = "已选中",
                         tint = Color.White,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
