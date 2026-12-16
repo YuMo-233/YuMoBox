@@ -7,6 +7,14 @@ on:
         description: '本次运行备注（写进报告引用）'
         required: false
         default: ''
+  # 说明：GitHub 规定 workflow_dispatch 的 workflow 必须先在默认分支（master）存在，
+  # 而 master 冻结不可动。故本探针额外用「仅本分支 + 仅 perf 文件变更」的 push 触发，
+  # 既能跑起来，又不会随普通提交重跑、也不进 CI 主流水线（ci.yml 只在 master/PR 跑）。
+  push:
+    branches: [ YuMo-233/cory ]
+    paths:
+      - 'app/src/test/java/com/example/yumoflatimagemanager/perf/**'
+      - '.github/workflows/perf-probe.yml'
 
 jobs:
   probe:
