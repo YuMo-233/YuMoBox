@@ -14,6 +14,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
@@ -29,6 +30,9 @@ import org.robolectric.annotation.GraphicsMode
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
+// 固定成常见手机尺寸（411×891dp ≈ Pixel 5）：默认 320×470dp 太小，一级页第 6 行会被裁掉，
+// 基线看不到完整 6 行就失去「对照 B1 一眼可查」的意义。
+@Config(qualifiers = "w411dp-h891dp")
 class SettingsRedesignScreenshotTest {
 
     @get:Rule
