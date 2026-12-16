@@ -2,9 +2,8 @@ package com.example.yumoflatimagemanager.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -29,6 +28,12 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
+import com.example.yumoflatimagemanager.ui.components.progress.CircularProgressIndeterminate
+import com.example.yumoflatimagemanager.ui.components.progress.LinearProgress
+import com.example.yumoflatimagemanager.ui.components.progress.LinearProgressIndeterminate
+import com.example.yumoflatimagemanager.ui.components.progress.ProgressHeight
+import com.example.yumoflatimagemanager.ui.components.progress.ProgressLabelPlacement
+import com.example.yumoflatimagemanager.ui.components.progress.ProgressMetrics
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -873,17 +878,11 @@ private fun MicrosoftAuthSection() {
 
                         Spacer(modifier = Modifier.height(8.dp))
 
-                        val targetProgress = driveQuota.value?.usagePercentage ?: 0f
-                        val animatedProgress by animateFloatAsState(
-                            targetValue = targetProgress,
-                            animationSpec = tween(600),
-                            label = "quotaProgress"
-                        )
-                        LinearProgressIndicator(
-                            progress = animatedProgress,
-                            modifier = Modifier.fillMaxWidth(),
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.surface
+                        // 容量占用：标准档线性进度 + 右侧百分比（组件内部自带 200ms 补间，不再手写 tween）
+                        LinearProgress(
+                            progress = driveQuota.value?.usagePercentage ?: 0f,
+                            height = ProgressHeight.Standard,
+                            labelPlacement = ProgressLabelPlacement.Trailing
                         )
                     }
 
@@ -1002,10 +1001,10 @@ private fun CloudSyncSection(viewModel: MainViewModel) {
                 Spacer(modifier = Modifier.height(4.dp))
                 val p = act.progress
                 if (p != null) {
-                    LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                    LinearProgress(progress = p, height = ProgressHeight.Standard)
                 } else {
                     // 总量未知（如双向同步）：画不定长进度条。
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    LinearProgressIndeterminate(height = ProgressHeight.Standard)
                 }
                 Spacer(modifier = Modifier.height(6.dp))
             }
@@ -1015,8 +1014,8 @@ private fun CloudSyncSection(viewModel: MainViewModel) {
             is SyncState.Preparing -> {
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
+                    CircularProgressIndeterminate(
+                        size = 20.dp,
                         strokeWidth = 2.dp
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -1036,9 +1035,9 @@ private fun CloudSyncSection(viewModel: MainViewModel) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                LinearProgressIndicator(
-                    progress = if (s.total > 0) s.done.toFloat() / s.total else 0f,
-                    modifier = Modifier.fillMaxWidth()
+                LinearProgress(
+                    progress = ProgressMetrics.fraction(s.done, s.total),
+                    height = ProgressHeight.Standard
                 )
             }
             is SyncState.Finished -> {

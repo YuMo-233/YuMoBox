@@ -40,6 +40,47 @@ HARNESS_REL = os.path.join("scripts", "mutation_test.py")
 # `auto` enables basic operator mutations generated from the source text.
 # ---------------------------------------------------------------------------
 TARGETS = {
+    "progress_metrics": {
+        "source": f"{PKG}/ui/components/progress/ProgressMetrics.kt",
+        "test_class": "*ProgressMetricsTest*",
+        "description": "进度百分比映射与完成淡出（验收：百分比→宽度、完成态淡出时机、减少动效分支）",
+        "mutations": [
+            ("return minOf(99, floor(clamped * 100f).toInt())",
+             "return minOf(100, floor(clamped * 100f).toInt())",
+             "未跑满也允许显示 100 → 99.6% 显示成 100% 却还差一截，应被『未跑满最多显示99』抓住"),
+            ("return clamped.coerceAtLeast(MinVisibleFraction)",
+             "return clamped",
+             "去掉最小可见下限 → 极小进度退化成 0 宽圆角矩形，应被『极小非零进度给出可见下限』抓住"),
+            ("if (total <= 0) return 0f",
+             "if (total < 0) return 0f",
+             "总数=0 不再兜底 → 0/0 得 NaN 把整条进度画崩，应被『总数非法时比例为0』抓住"),
+            ("if (elapsedMillis <= CompletionHoldMillis) return 1f",
+             "if (elapsedMillis <= CompletionHoldMillis * 2) return 1f",
+             "满格保持时长翻倍 → 450ms 仍是满的，应被『完成后先满格保持再线性淡出』抓住"),
+            ("return 1f - (fadeElapsed.toFloat() / FadeOutMillis.toFloat())",
+             "return 1f - (fadeElapsed.toFloat() / (FadeOutMillis * 2).toFloat())",
+             "淡出速度减半 → 500ms 处不再是 0.5，应被同一条断言抓住"),
+            ("fun isReducedMotion(durationScale: Float): Boolean = durationScale <= 0f",
+             "fun isReducedMotion(durationScale: Float): Boolean = durationScale < 0f",
+             "缩放=0 时不再判减少动效 → 关了动画仍照常播，应被『减少动效按动画时长缩放判定』抓住"),
+        ],
+    },
+    "progress_states": {
+        "source": f"{PKG}/ui/components/progress/ProgressSemantics.kt",
+        "test_class": "*ProgressSemanticsTest*",
+        "description": "进度四态的无障碍语义（验收：失败/完成必须念出文案，不能只靠颜色）",
+        "mutations": [
+            ('internal fun ProgressStatus.defaultStateDescription(): String? = when (this) {\n    ProgressStatus.Active -> null\n    ProgressStatus.Paused -> "已暂停"\n    ProgressStatus.Failed -> "失败"',
+             'internal fun ProgressStatus.defaultStateDescription(): String? = when (this) {\n    ProgressStatus.Active -> null\n    ProgressStatus.Paused -> "已暂停"\n    ProgressStatus.Failed -> "已暂停"',
+             "失败念成已暂停 → 读屏/色盲用户分不清失败与暂停，应被『失败态把状态念出来』抓住"),
+            ('internal fun ProgressStatus.defaultStateDescription(): String? = when (this) {\n    ProgressStatus.Active -> null\n    ProgressStatus.Paused -> "已暂停"\n    ProgressStatus.Failed -> "失败"\n    ProgressStatus.Completed -> "已完成"',
+             'internal fun ProgressStatus.defaultStateDescription(): String? = when (this) {\n    ProgressStatus.Active -> null\n    ProgressStatus.Paused -> "已暂停"\n    ProgressStatus.Failed -> "失败"\n    ProgressStatus.Completed -> "失败"',
+             "完成念成失败 → 任务成功却报错，应被『完成态语义是已完成』抓住"),
+            ("progressBarRangeInfo = ProgressBarRangeInfo(ProgressMetrics.clampFraction(progress), 0f..1f)",
+             "progressBarRangeInfo = ProgressBarRangeInfo(0f, 0f..1f)",
+             "进度值恒为 0 → 读屏永远念 0%，应被『确定进度暴露进度值供读屏念百分比』抓住"),
+        ],
+    },
     "tag_flash": {
         "source": f"{PKG}/ui/components/TagFlashOverlay.kt",
         "test_class": "*TagFlashOverlayTest*",

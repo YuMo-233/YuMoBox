@@ -28,6 +28,8 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material3.*
+import com.example.yumoflatimagemanager.ui.components.progress.CircularProgressIndeterminate
+import com.example.yumoflatimagemanager.ui.components.progress.ProgressColors
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -468,10 +470,10 @@ fun SimplifiedImageCard(
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(12.dp),
-                    color = Color.White,
-                    strokeWidth = 1.5.dp
+                CircularProgressIndeterminate(
+                    size = 12.dp,
+                    strokeWidth = 1.5.dp,
+                    colors = ProgressColors.monochrome(Color.White, trackAlpha = 0.25f)
                 )
             }
         }

@@ -55,7 +55,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.LinearProgressIndicator
+import com.example.yumoflatimagemanager.ui.components.progress.CircularProgressIndeterminate
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.Icons
@@ -96,7 +96,6 @@ import androidx.core.view.WindowInsetsCompat
 import android.provider.MediaStore
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.filled.Add
@@ -404,8 +403,9 @@ class MainActivity : AppCompatActivity() {
                     .background(MaterialTheme.colorScheme.background),
                 contentAlignment = Alignment.Center
             ) {
-                CircularProgressIndicator(
-                    color = MaterialTheme.colorScheme.primary
+                CircularProgressIndeterminate(
+                    size = 40.dp,
+                    strokeWidth = 4.dp
                 )
             }
             return

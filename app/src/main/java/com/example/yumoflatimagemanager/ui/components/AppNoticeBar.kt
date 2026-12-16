@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -37,6 +36,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.example.yumoflatimagemanager.ui.components.progress.LinearProgress
+import com.example.yumoflatimagemanager.ui.components.progress.ProgressColors
+import com.example.yumoflatimagemanager.ui.components.progress.ProgressHeight
+import com.example.yumoflatimagemanager.ui.components.progress.ProgressLabelPlacement
 
 /**
  * 全应用**唯一**提示条（把原 `MainActivity` 自绘的 ReferenceSnackbar/UndoSnackbar 收敛成一个）。
@@ -142,25 +145,15 @@ fun AppNoticeBarHost(
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
+                    // 有业务进度（接入/下载）时画确定进度；只有文字时画**倒计时**（白条从满走到空），
+                    // 用户一眼知道"还有多久这条提示会自己消失"。统一走进度组件族，白线在深色卡上做单色版。
                     val progress = notice?.progress
-                    if (progress != null) {
-                        // 有业务进度（接入/下载）：画确定的业务进度，用户看的是"任务完成多少"。
-                        LinearProgressIndicator(
-                            progress = { progress },
-                            modifier = Modifier.fillMaxWidth().height(2.dp),
-                            color = Color.White.copy(alpha = 0.5f),
-                            trackColor = Color.Transparent
-                        )
-                    } else {
-                        // 无业务进度（普通成功/失败/撤回提示）：画**倒计时**，白条从满走到空，
-                        // 用户一眼知道"还有多久这条提示会自己消失"。
-                        LinearProgressIndicator(
-                            progress = { timeProgress },
-                            modifier = Modifier.fillMaxWidth().height(2.dp),
-                            color = Color.White.copy(alpha = 0.5f),
-                            trackColor = Color.Transparent
-                        )
-                    }
+                    LinearProgress(
+                        progress = progress ?: timeProgress,
+                        height = ProgressHeight.Thin,
+                        colors = ProgressColors.monochrome(Color.White, trackAlpha = 0.28f),
+                        labelPlacement = ProgressLabelPlacement.None,
+                    )
                 }
             }
         }
