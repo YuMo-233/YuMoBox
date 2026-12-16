@@ -397,7 +397,7 @@ class DataLayerPerfProbeTest {
                 shadowOf(Looper.getMainLooper()).idle()
             }
             val elapsed = (System.nanoTime() - t0) / 1000000.0
-            val finished = done.count == 0
+            val finished = done.count == 0L
 
             PerfProbe.note("secure_toggle_finished", "" + finished)
             PerfProbe.note("secure_toggle_albums", "" + albumCount)
