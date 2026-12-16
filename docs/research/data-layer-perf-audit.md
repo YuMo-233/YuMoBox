@@ -93,3 +93,32 @@
 ## 7. 云端读数
 
 <!-- PERF-RESULTS -->
+云端 run（x86 Linux + Robolectric，3 轮取中位数）：
+<https://github.com/YuMo-233/YuMoBox/actions/runs/49921010075>
+产物 artifact：`perf-probe-results`（app/perf-out.ndjson）。
+
+| 用例 | 中位数（3 轮） | 说明 |
+|------|----------------|------|
+| tag_add_100_incremental_on_10k_base | **633.17 ms / 100 次**；重写总量 **133,693,495 B（约 133 MB）** | 标签已含 1 万哈希、JSON 文件 1,330,228 B；每加一张 ≈ 6.33 ms 纯 JSON 重写 + 1 次原子写盘。外推 5000 张 ≈ 6.7 GB 重写量 → 打标签卡顿主因，纯策略可治 |
+| tag_write_10k_images | 13.02 ms | 写一次 1.33 MB 整文件标签（含 1 万哈希） |
+| tag_read_10k_cold | 12.05 ms | 冷读解析同上 |
+| tag_load_all_50tags_x_200 | 15.93 ms，堆增量 119 MB | 一次 getAllTagsById 读+解析 50 个标签文件 → 统计刷新成本，随标签数线性放大（热点 C） |
+| secure_containsMediaFiles_2000_files | 0.861 ms/次 | 真实临时目录 2000 文件，exists+listFiles |
+| secure_containsSubFolders_2000_files | 3.977 ms/次 | 同上 |
+| secure_stat_exists_2000_paths | 3.070 ms | 2000 次 File.exists ≈ 1.54 µs/次 → getAllAlbumRealPathsForQ 每行一次 stat 的单价 |
+| secure_toggle_elapsed_ms（3 相册 × 2000 路径，FS 全 mockk） | 539.7 ms | 真实协程路径开销；含 getAllAlbumRealPaths **3 次**、containsMediaFiles **6000**、containsSubFolders **6000**、makeAlbumPrivate **6000**、addPrivateAlbum **6000** |
+| room_insert_10k_crossref | 185.06 ms | 1 事务插入 1 万行 |
+| room_query_media_paths_by_tag | 4.34 ms | EXPLAIN：SEARCH USING INDEX index_media_tag_cross_ref_tagId |
+| room_query_tags_by_parent_3000 | 4.85 ms | EXPLAIN：**SCAN tags**（parentId 无索引，热点 G） |
+| room_count_media_with_tag_10k_params | 13.18 ms，返回 10000 | **未触发 SQLite 变量上限**（该构建允许 ≥1 万）；旧 SQLite（999）仍会抛，热点 H 保持 |
+| explain_crossref_by_media_path | COVERING INDEX sqlite_autoindex | 按 mediaPath 查走索引 |
+| tag_identity_membership_10k | 0.166 ms | Set.contains O(1) 证实 |
+| filter_identity_scan_10k 图 × 50 标签 | 3.05 ms | 全量过滤不是瓶颈 |
+| tag_sort_10k / paging_slice_10k / cache_key_build | 1.478 / 0.002 / 0.002 ms | 排序、分页、缓存键均非瓶颈 |
+
+**读法与口径**
+
+1. 安全模式：生产链路 `MainComponents.kt:230` 注入 `findAlbumRealPath = { vm.getAlbumRealPath(it) }` → `AlbumMetadataManager.kt:233` → `AlbumPathManager.getAlbumRealPath`（`:29`，**无缓存**）→ `getAllAlbumRealPaths`。故每相册 `smartFindAlbumPath` 最多 2 次全量枚举 + `moveToPrivate` 1 次 = **3 次全量枚举**（miss 时；hit 则早退）。1 万张图：每次枚举 = 1 万行游标 + 1 万次 stat（≈15 ms 按单价），3 次 ≈ 45 ms 枚举 + 3 个 1 万行 MediaStore 游标（真机成本云端测不了）。云端计数器还验证了 `moveToPrivate` 对返回路径逐个做 `containsMediaFiles/containsSubFolders/makeAlbumPrivate` 的 per-path 放大结构（压力配置 K=2000 → 各 6000 次）；这是**结构事实，非真机耗时**。可移除部分只是枚举；移动文件本身的 IO 是设计决定的成本，本探针不测。
+2. 标签：B 的 133 MB/100 次与 C 的 119 MB/次全读盘是硬证据；D 的 `chunked(20)` 已确认无事务语义。
+3. 被证伪的猜测：过滤/排序/分页/成员判定都在毫秒级，不是瓶颈。
+4. 边界：无真机 GPU/闪存/GC/网络/MediaStore；上述为算法复杂度与 IO 次数的可复现证据，不是真机帧率。
