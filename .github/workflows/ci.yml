@@ -32,7 +32,17 @@ jobs:
       - run: chmod +x gradlew
 
       - name: build-and-test
+        env:
+          ROBORAZZI_RECORD: 'true'
         run: ./gradlew assembleDebug testDebugUnitTest --console=plain
+
+      - name: upload-baselines
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: roborazzi-baselines
+          path: app/src/test/roborazzi-baselines
+          if-no-files-found: ignore
 
       # lint 只出报告、不卡主流水线：仓库当前有 12 处历史 lint 错误，本分支不动源码，
       # 硬门会把每次推送都判红，故用 continue-on-error 保留报告与上传。
