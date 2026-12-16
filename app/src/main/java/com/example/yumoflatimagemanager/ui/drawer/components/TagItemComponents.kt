@@ -26,6 +26,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -98,10 +99,21 @@ fun TagItem(
     
     // 关键：为"本体/引用"两类同 id 标签提供不同的组合键，防止 Compose 复用状态导致两者联动
     androidx.compose.runtime.key("${if (useReferencedTagExpansion) "ref" else "base"}-${tag.id}") {
+    // 状态在组合期读取：驱动行容器/文字/尾部指示的绘制，两页（主页 + 虚拟相册）共用同一套。
+    val rowSelectionScope = virtualAlbumScope
+    val isTagActive = rowSelectionScope?.activeTagIds?.contains(tag.id)
+        ?: viewModel.tagViewModel.activeTagFilterIds.contains(tag.id)
+    val isTagExcluded = rowSelectionScope?.excludedTagIds?.contains(tag.id)
+        ?: viewModel.tagViewModel.excludedTagIds.contains(tag.id)
     Column(modifier = Modifier.padding(vertical = Spacing.xs)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(
+                    if (isTagActive) MaterialTheme.colorScheme.primaryContainer
+                    else Color.Transparent
+                )
                 .clickable {
                     onClickOutside?.invoke() // 先处理外部点击事件
                     
@@ -226,8 +238,18 @@ fun TagItem(
                 Text(
                     text = tag.name,
                     fontSize = if (level == 0) 16.sp else 14.sp,
-                    fontWeight = if (level == 0) FontWeight.Normal else FontWeight.Light,
-                    color = if (level == 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = when {
+                        isTagActive -> FontWeight.Medium
+                        level == 0 -> FontWeight.Normal
+                        else -> FontWeight.Light
+                    },
+                    color = when {
+                        isTagExcluded -> MaterialTheme.colorScheme.onSurfaceVariant
+                        isTagActive -> MaterialTheme.colorScheme.primary
+                        level == 0 -> MaterialTheme.colorScheme.onSurface
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    textDecoration = if (isTagExcluded) TextDecoration.LineThrough else null,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -286,24 +308,18 @@ fun TagItem(
                     }
                 
                 // 激活状态图标
-                val scope = virtualAlbumScope
-                val isActive = scope?.activeTagIds?.contains(tag.id)
-                    ?: viewModel.tagViewModel.activeTagFilterIds.contains(tag.id)
-                val isExcluded = scope?.excludedTagIds?.contains(tag.id)
-                    ?: viewModel.tagViewModel.excludedTagIds.contains(tag.id)
-                
-                if (isExcluded) {
+                if (isTagExcluded) {
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "已排除",
                         tint = StatusColors.Danger,
                         modifier = Modifier.size(16.dp)
                     )
-                } else if (isActive) {
+                } else if (isTagActive) {
                     Icon(
                         imageVector = Icons.Filled.Check,
                         contentDescription = "已激活",
-                        tint = StatusColors.Active,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -538,5 +554,4 @@ fun SwipeToRemoveReferenceItem(
         }
     }
 }
-
 
