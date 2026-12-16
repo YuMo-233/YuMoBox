@@ -742,6 +742,8 @@ class MainActivity : AppCompatActivity() {
                         viewModel.hidePrivateAlbumConfirmDialog()
                     },
                     onDismiss = {
+                        // 用户关掉确认框 = 放弃本次设为私密：撤掉乐观态并从磁盘重刷（不静默留脏状态）
+                        viewModel.privateAlbumConfirmCancelAction?.invoke()
                         viewModel.hidePrivateAlbumConfirmDialog()
                     }
                 )
