@@ -381,4 +381,142 @@ class EdgeSwipeExclusionTest {
     fun `窄条不超过视口一半`() {
         assertEquals(500, exclusionStripPx(insetPx = 999, dpStripPx = 999, viewWidth = 1000))
     }
+
+    // ---- 横滑翻页目标 pageTargetFor（方案B：单一裁决点的判定本体）----
+
+    @Test
+    fun `未放大左滑翻到下一页`() {
+        assertEquals(
+            2,
+            pageTargetFor(
+                dx = -100f, currentItem = 1, itemCount = 3,
+                zoomed = false, pannable = false, atLeftEdge = false, atRightEdge = false
+            )
+        )
+    }
+
+    @Test
+    fun `未放大右滑翻到上一页`() {
+        assertEquals(
+            0,
+            pageTargetFor(
+                dx = 100f, currentItem = 1, itemCount = 3,
+                zoomed = false, pannable = false, atLeftEdge = false, atRightEdge = false
+            )
+        )
+    }
+
+    @Test
+    fun `放大且已在平移中不翻页`() {
+        assertEquals(
+            -1,
+            pageTargetFor(
+                dx = -100f, currentItem = 1, itemCount = 3,
+                zoomed = true, pannable = true, atLeftEdge = false, atRightEdge = false
+            )
+        )
+    }
+
+    @Test
+    fun `放大且图已顶右边缘才翻下一页`() {
+        assertEquals(
+            2,
+            pageTargetFor(
+                dx = -100f, currentItem = 1, itemCount = 3,
+                zoomed = true, pannable = true, atLeftEdge = false, atRightEdge = true
+            )
+        )
+    }
+
+    @Test
+    fun `放大且图已顶左边缘才翻上一页`() {
+        assertEquals(
+            0,
+            pageTargetFor(
+                dx = 100f, currentItem = 1, itemCount = 3,
+                zoomed = true, pannable = true, atLeftEdge = true, atRightEdge = false
+            )
+        )
+    }
+
+    @Test
+    fun `放大但无平移余地时按整幅横滑翻页`() {
+        assertEquals(
+            1,
+            pageTargetFor(
+                dx = -100f, currentItem = 0, itemCount = 3,
+                zoomed = true, pannable = false, atLeftEdge = false, atRightEdge = false
+            )
+        )
+    }
+
+    @Test
+    fun `首图右滑不翻页`() {
+        assertEquals(
+            -1,
+            pageTargetFor(
+                dx = 100f, currentItem = 0, itemCount = 3,
+                zoomed = false, pannable = false, atLeftEdge = false, atRightEdge = false
+            )
+        )
+    }
+
+    @Test
+    fun `末图左滑不翻页`() {
+        assertEquals(
+            -1,
+            pageTargetFor(
+                dx = -100f, currentItem = 2, itemCount = 3,
+                zoomed = false, pannable = false, atLeftEdge = false, atRightEdge = false
+            )
+        )
+    }
+
+    @Test
+    fun `单图永不翻页`() {
+        assertEquals(
+            -1,
+            pageTargetFor(
+                dx = -100f, currentItem = 0, itemCount = 1,
+                zoomed = false, pannable = false, atLeftEdge = false, atRightEdge = false
+            )
+        )
+    }
+
+    // ---- 纵向下滑关闭 isVerticalDismissDrag / shouldDismissOnRelease ----
+
+    @Test
+    fun `未放大纵向为主判为下滑关闭`() {
+        assertTrue(isVerticalDismissDrag(scale = 1f, dx = 12f, dy = 60f, touchSlopPx = 8))
+    }
+
+    @Test
+    fun `已放大不做下滑关闭`() {
+        assertFalse(isVerticalDismissDrag(scale = 1.5f, dx = 12f, dy = 200f, touchSlopPx = 8))
+    }
+
+    @Test
+    fun `横滑为主不判下滑关闭`() {
+        assertFalse(isVerticalDismissDrag(scale = 1f, dx = 120f, dy = 60f, touchSlopPx = 8))
+    }
+
+    @Test
+    fun `纵向未越touchSlop不判下滑关闭`() {
+        assertFalse(isVerticalDismissDrag(scale = 1f, dx = 1f, dy = 8f, touchSlopPx = 8))
+    }
+
+    @Test
+    fun `超过两成屏高松手即关闭`() {
+        assertTrue(shouldDismissOnRelease(dy = 200.1f, viewHeight = 1000, fraction = 0.2f))
+    }
+
+    @Test
+    fun `恰好两成屏高不关闭`() {
+        assertFalse(shouldDismissOnRelease(dy = 200f, viewHeight = 1000, fraction = 0.2f))
+    }
+
+    @Test
+    fun `视口高度无效时不关闭`() {
+        assertFalse(shouldDismissOnRelease(dy = 999f, viewHeight = 0, fraction = 0.2f))
+    }
 }
