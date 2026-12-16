@@ -519,4 +519,48 @@ class EdgeSwipeExclusionTest {
     fun `视口高度无效时不关闭`() {
         assertFalse(shouldDismissOnRelease(dy = 999f, viewHeight = 0, fraction = 0.2f))
     }
+    @Test
+    fun `未放大右滑翻上一页`() {
+        assertEquals(1, pageTargetFor(50f, 2, 5, false, false, false, false))
+    }
+    @Test
+    fun `未放大左滑翻下一页`() {
+        assertEquals(3, pageTargetFor(-50f, 2, 5, false, false, false, false))
+    }
+    @Test
+    fun `单图不翻页`() {
+        assertEquals(-1, pageTargetFor(-50f, 0, 1, false, false, false, false))
+    }
+    @Test
+    fun `放大可平移未顶边不翻页`() {
+        assertEquals(-1, pageTargetFor(-50f, 2, 5, true, true, false, false))
+    }
+    @Test
+    fun `横滑位移为零不翻页`() {
+        assertEquals(-1, pageTargetFor(0f, 2, 5, false, false, false, false))
+    }
+    @Test
+    fun `未放大纵向下滑判为关闭`() {
+        assertTrue(isVerticalDismissDrag(1f, 5f, 40f, 24))
+    }
+    @Test
+    fun `放大后纵向下滑不判关闭`() {
+        assertFalse(isVerticalDismissDrag(2f, 5f, 40f, 24))
+    }
+    @Test
+    fun `纵向位移未超slop不判关闭`() {
+        assertFalse(isVerticalDismissDrag(1f, 5f, 10f, 24))
+    }
+    @Test
+    fun `下滑超过两成屏高触发关闭`() {
+        assertTrue(shouldDismissOnRelease(250f, 1000, 0.2f))
+    }
+    @Test
+    fun `下滑不足两成屏高不关闭`() {
+        assertFalse(shouldDismissOnRelease(199f, 1000, 0.2f))
+    }
+    @Test
+    fun `视口高度无效不关闭`() {
+        assertFalse(shouldDismissOnRelease(500f, 0, 0.2f))
+    }
 }
