@@ -8,6 +8,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -35,9 +37,13 @@ import androidx.compose.ui.zIndex
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
 import com.example.yumoflatimagemanager.ui.theme.Radius
 import com.example.yumoflatimagemanager.ui.theme.Spacing
 import com.example.yumoflatimagemanager.ui.theme.StatusColors
+import com.example.yumoflatimagemanager.ui.screens.components.SelectedTagBar
+import com.example.yumoflatimagemanager.ui.screens.components.buildSelectedChips
+import com.example.yumoflatimagemanager.ui.screens.components.missingSelectedTagIds
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
@@ -189,6 +195,34 @@ fun TagSelectionScreen(
         }
     }
     
+    // 已选标签条数据：名称优先从 tags 树取；树里查不到的 id 异步补名，仍无则「标签#id」
+    val missingSelectedIds = remember(tags, selectedTagIds) {
+        missingSelectedTagIds(tags, selectedTagIds)
+    }
+    val resolvedTagNames by produceState<Map<Long, String>>(
+        initialValue = emptyMap(),
+        missingSelectedIds,
+        viewModel
+    ) {
+        value = if (missingSelectedIds.isEmpty()) {
+            emptyMap()
+        } else {
+            val vm = viewModel
+            if (vm == null) {
+                emptyMap()
+            } else {
+                val resolved = LinkedHashMap<Long, String>()
+                missingSelectedIds.forEach { id ->
+                    vm.getTagNameById(id)?.let { resolved[id] = it }
+                }
+                resolved
+            }
+        }
+    }
+    val selectedChips = remember(tags, selectedTagIds, resolvedTagNames) {
+        buildSelectedChips(tags, selectedTagIds, resolvedTagNames)
+    }
+
     // 使用Box确保层级正确，避免被其他UI元素挡住
     Box(
         modifier = modifier
@@ -245,7 +279,17 @@ fun TagSelectionScreen(
                             }
                         }
                     },
-                    singleLine = true
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (searchQuery.isNotEmpty()) {
+                                searchQuery = ""
+                            } else {
+                                keyboardController?.hide()
+                            }
+                        }
+                    )
                 )
                 
                 // 创建标签按钮
@@ -260,6 +304,12 @@ fun TagSelectionScreen(
                 }
             }
             
+            // 已选标签条（方案 A）：搜索行下方固定单行，0 个已选时整条隐藏
+            SelectedTagBar(
+                chips = selectedChips,
+                onRemove = onToggleTag
+            )
+
             // 标签列表
             if (tags.isEmpty()) {
                 // 显示空状态
@@ -1218,4 +1268,3 @@ private fun splitByRefs(list: List<TagWithChildren>, keepSearchOrder: Boolean = 
     }
     return Pair(withRefs, withoutRefs)
 }
-
