@@ -158,7 +158,7 @@ class AlbumFilterGuideScreenshotTest {
         val expectation = AlbumFilterGuide.isVisible(state)
         val nodes = compose.onAllNodesWithText(AlbumFilterGuide.SHOW_ALL_LABEL).fetchSemanticsNodes()
         check(nodes.isNotEmpty() == expectation) {
-            "引导条显隐与筛选态不一致：state=$state expectVisible=$expectation",
+            "引导条显隐与筛选态不一致：state=$state expectVisible=$expectation"
         }
     }
 
