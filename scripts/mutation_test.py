@@ -2072,9 +2072,9 @@ TARGETS = {
         "test_class": "*SettingsIndexScreenTest*",
         "description": "一级页 6 行入口与每行副标题（行数少一条或多条、副标题掉锚点都要红）",
         "mutations": [
-            ("SettingsEntry.entries.forEachIndexed",
-             "SettingsEntry.entries.drop(1).forEachIndexed",
-             "少画一行入口 → 应被『一级页渲染出六行入口且每行都有副标题』抓住"),
+            ("SettingsGroups.forEach { (groupTitle, entries) ->",
+             "SettingsGroups.drop(1).forEach { (groupTitle, entries) ->",
+             "漏掉一组入口（账户组整块不画）→ 应被『一级页渲染出六行入口且每行都有副标题』抓住"),
             ("                modifier = Modifier.testTag(\"settings_entry_subtitle_\" + entry.name),",
              "                modifier = Modifier.testTag(\"subtitle_\" + entry.name),",
              "副标题测试锚点改名 → 每行副标题断言取不到节点，应被抓住"),
