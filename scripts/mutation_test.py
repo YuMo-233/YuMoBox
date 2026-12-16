@@ -2052,6 +2052,32 @@ TARGETS = {
         ],
         "auto": False,
     },
+    # ── item348：编辑标签页「打开时自动聚焦搜索」开关 ──
+    "tag_selection_auto_focus": {
+        "source": f"{PKG}/ui/screens/TagSelectionScreen.kt",
+        "test_class": "*TagSelectionScreenAutoFocusTest*",
+        "description": "打开编辑标签页时开关开才聚焦搜索栏并弹键盘，关则保持原样不抢焦点",
+        "mutations": [
+            # 开关被写死成关：进了页面也不聚焦，等于功能白做。
+            ("if (autoFocusSearch) {",
+             "if (false) {",
+             "自动聚焦条件写死成假 → 应被『开关开_进入页面搜索框自动获得焦点』抓住"),
+        ],
+        "auto": False,
+    },
+    # ── item348：自动聚焦开关的持久化默认值（默认关，老用户无感）──
+    "tag_selection_auto_focus_default": {
+        "source": f"{PKG}/data/PreferencesManager.kt",
+        "test_class": "*TagSelectionAutoFocusSettingTest*",
+        "description": "自动聚焦开关的默认值必须是关，否则老用户一升级就抢键盘",
+        "mutations": [
+            # 默认值从关改成开：老用户无感这条硬约束直接失效。
+            ("getBoolean(KEY_TAG_SELECTION_AUTO_FOCUS, false)",
+             "getBoolean(KEY_TAG_SELECTION_AUTO_FOCUS, true)",
+             "默认值从关改成开 → 应被『设置页开关切换后持久化值正确』的默认关断言抓住"),
+        ],
+        "auto": False,
+    },
 }
 
 

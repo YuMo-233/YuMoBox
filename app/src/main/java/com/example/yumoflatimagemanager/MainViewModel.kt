@@ -14,6 +14,7 @@ import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.ConfigManager
+import com.example.yumoflatimagemanager.data.PreferencesManager
 import com.example.yumoflatimagemanager.data.TagConfig
 import com.example.yumoflatimagemanager.data.SortConfig
 import com.example.yumoflatimagemanager.media.MediaContentManager
@@ -133,7 +134,19 @@ class MainViewModel private constructor(
         config.persistentScrollThumb = enabled
         ConfigManager.writeThemeConfig(config)
     }
-    
+
+    // 编辑标签自动聚焦搜索：打开编辑标签页时把焦点落到搜索栏并弹键盘。
+    // 存在 SharedPreferences 里（默认关），Compose 侧读它即时生效，无需重启。
+    var tagSelectionAutoFocus by mutableStateOf(
+        PreferencesManager.getInstance(context).isTagSelectionAutoFocusEnabled()
+    )
+        private set
+
+    fun changeTagSelectionAutoFocus(enabled: Boolean) {
+        tagSelectionAutoFocus = enabled
+        PreferencesManager.getInstance(context).putTagSelectionAutoFocusEnabled(enabled)
+    }
+
     // 媒体操作状态管理器（管理删除/移动/复制/水印的 UI 状态）
     val mediaOpState = com.example.yumoflatimagemanager.ui.MediaOperationStateManager()
 
