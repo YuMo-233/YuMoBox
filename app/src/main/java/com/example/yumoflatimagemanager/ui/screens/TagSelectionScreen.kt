@@ -284,8 +284,13 @@ fun TagSelectionScreen(
                     keyboardActions = KeyboardActions(
                         onDone = {
                             if (searchQuery.isNotEmpty()) {
+                                // 有搜索词：只清空搜索词，保留焦点与键盘，方便接着搜下一个
                                 searchQuery = ""
+                            } else if (selectedTagIds.isNotEmpty()) {
+                                // 无搜索词且有已选标签：等价于点「确定」，收键盘并执行确认
+                                confirmWithKeyboard()
                             } else {
+                                // 无搜索词也没有已选标签：只收键盘，没有可确认的内容，不提示不报错
                                 keyboardController?.hide()
                             }
                         }

@@ -113,8 +113,9 @@ class TagActionsImpl(
 
     override fun removeSelectedTagsFromImages() {
         if (tagVm.selectedTagIdsForOperation.isEmpty() || selectedImagesProvider().isEmpty()) return
+        val tagIds = tagVm.selectedTagIdsForOperation
         scope.launch {
-            tagVm.selectedTagIdsForOperation.forEach { tagId ->
+            tagIds.forEach { tagId ->
                 if (tagId != -1L) {
                     tagVm.removeTagFromSelectedImages(selectedImagesProvider(), tagId)
                 }
