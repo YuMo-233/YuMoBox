@@ -2078,6 +2078,20 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "drawer_selected_tag_bar": {
+        "source": f"{PKG}/ui/screens/components/SelectedTagBar.kt",
+        "test_class": "*TagManagerDrawerSelectedTagBarTest*",
+        "description": "抽屉已选标签条（Item 344）：排除项判定与点击回调分流",
+        "mutations": [
+            ("val excluded = chip.id in excludedIds",
+             "val excluded = false",
+             "排除判定恒假 → 排除项按激活样式渲染、tag 也走激活分支，应被『排除项用 excluded tag、激活项没有 excluded tag』抓住"),
+            ("onClick = { if (excluded) onRemoveExcluded(chip.id) else onRemove(chip.id) }",
+             "onClick = { onRemove(chip.id) }",
+             "点击不分流 → 虚拟相册里点排除项误走激活回调，应被『点排除 chip 只记取消排除、不记激活』抓住"),
+        ],
+        "auto": False,
+    },
 }
 
 
