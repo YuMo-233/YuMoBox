@@ -7,6 +7,7 @@ import androidx.compose.ui.test.performClick
 import com.example.yumoflatimagemanager.ui.screens.CloudMediaContent
 import com.example.yumoflatimagemanager.ui.screens.CloudMediaEntry
 import com.example.yumoflatimagemanager.ui.screens.SettingsEntry
+import com.example.yumoflatimagemanager.ui.screens.SettingsGroups
 import com.example.yumoflatimagemanager.ui.screens.SettingsIndexContent
 import com.example.yumoflatimagemanager.ui.screens.SettingsIndexState
 import com.example.yumoflatimagemanager.ui.screens.SettingsSubPage
