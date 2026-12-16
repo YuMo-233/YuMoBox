@@ -168,11 +168,15 @@ class ViewerCanvasSwapRenderTest {
     }
 
     /**
-     * 假设场景：intrinsic 从 400x400 改成 4000x3000 却不通知宿主，基准矩阵停在旧画布。
-     * 当前 drawBitmapLayer 会把位图 scale 到 bounds 铺满，所以仍铺满四象限，结构上不可能只剩左上角。
+     * 反证（本判据的牙齿）：intrinsic 从 400x400 改成 4000x3000，却**不通知宿主**——
+     * 不 setImageDrawable、不重排。基准矩阵停在按 400x400 算的 FIT_CENTER，
+     * 4000x3000 位图被放大到远超视口，屏幕只剩左上角一块（实测四点全为左上角红色）。
+     * 这正好复现线上「先低清完整、稍后只剩左上角」的机制；生产链路靠
+     * startCanvasSwap 里的 photoView.setImageDrawable(target) 强制重算基准矩阵，
+     * 故用例一为完整四象限。去掉那颗 setImageDrawable 就会退化成这里的症状。
      */
     @Test
-    fun `假设_intrinsic与基准矩阵错配仍铺满四象限`() {
+    fun `反证_intrinsic变化未通知宿主只剩左上角`() {
         val pv = laidOutPhotoView()
         val preview = FilterCrossfadeBitmapDrawable(res(), quadBitmap(400, 400))
         preview.lockIntrinsicSize(400, 400)
@@ -186,10 +190,13 @@ class ViewerCanvasSwapRenderTest {
         val hr = hdRect()
         val aq = quadCenters(hr).map { avgArgb(after, it[0], it[1]) }
         println("[mismatch] scale=" + pv.scale + " intrinsic=" + preview.intrinsicWidth + "x" + preview.intrinsicHeight + " rect=" + hr + " quad=" + aq.joinToString { fmt(it) })
-        assertTrue("错配时 TL 应有色（实际=" + fmt(aq[0]) + "）", aq[0][3] >= 200)
-        assertTrue("错配时 TR 应绿（实际=" + fmt(aq[1]) + "）", aq[1][1] >= 180 && aq[1][0] <= 90 && aq[1][3] >= 200)
-        assertTrue("错配时 BL 应蓝（实际=" + fmt(aq[2]) + "）", aq[2][2] >= 180 && aq[2][3] >= 200)
-        assertTrue("错配时 BR 应黄（实际=" + fmt(aq[3]) + "）", aq[3][0] >= 180 && aq[3][1] >= 180 && aq[3][2] <= 90 && aq[3][3] >= 200)
+        // 只剩左上角：右下角采样点不再是自己的黄色，而是被左上角的红色顶替。
+        val sameAsTl = kotlin.math.abs(aq[3][0] - aq[0][0]) <= 12 &&
+            kotlin.math.abs(aq[3][1] - aq[0][1]) <= 12 &&
+            kotlin.math.abs(aq[3][2] - aq[0][2]) <= 12
+        assertTrue("错配时 BR 应与 TL 同色（都已退化为左上角），实际 TL=" + fmt(aq[0]) + " BR=" + fmt(aq[3]), sameAsTl)
+        val brIsYellow = aq[3][0] >= 180 && aq[3][1] >= 180 && aq[3][2] <= 90
+        assertTrue("错配时 BR 不应是黄色，应只剩左上角（实际=" + fmt(aq[3]) + "）", !brIsYellow)
     }
 
     /**
