@@ -2,6 +2,9 @@ name: Record Baselines (temp)
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/_record-baselines.yml'
 
 jobs:
   record:
