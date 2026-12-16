@@ -2031,6 +2031,27 @@ TARGETS = {
         ],
         "auto": False,
     },
+    # ── item347：编辑标签页搜索框键盘「确定」的三分支 ──
+    "tag_selection_ime_done": {
+        "source": f"{PKG}/ui/screens/TagSelectionScreen.kt",
+        "test_class": "*TagSelectionScreenImeDoneTest*",
+        "description": "搜索框 ImeAction.Done 三段分流：有搜索词只清词、无搜索词有已选等同点确定、both 空时只收键盘",
+        "mutations": [
+            # 分支条件写反：无已选时反而确认、有已选时不确认。
+            ("} else if (selectedTagIds.isNotEmpty()) {",
+             "} else if (selectedTagIds.isEmpty()) {",
+             "已选判空条件写反 → 应被『搜索词为空且有已选按 Done 等同点确定』与『搜索词为空且无已选按 Done 不触发确认』双双抓住"),
+            # 分支体丢了确认动作：键按下去什么都不发生，等同把「确定」吞掉。
+            ("                                confirmWithKeyboard()\n",
+             "                                Unit\n",
+             "无搜索词有已选时只走空实现、不调确认 → 应被『搜索词为空且有已选按 Done 等同点确定』抓住"),
+            # 第一分支条件写反：带搜索词时不清词，反而落到确认分支。
+            ("if (searchQuery.isNotEmpty()) {\n                                // 有搜索词",
+             "if (searchQuery.isEmpty()) {\n                                // 有搜索词",
+             "清词分支条件写反 → 带搜索词按 Done 会滑进确认分支，应被『搜索词非空按 Done 只清空搜索不触发确认』抓住"),
+        ],
+        "auto": False,
+    },
 }
 
 
