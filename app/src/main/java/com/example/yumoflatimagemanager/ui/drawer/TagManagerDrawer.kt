@@ -68,6 +68,9 @@ import com.example.yumoflatimagemanager.ui.drawer.components.TagGroupNavigationB
 import com.example.yumoflatimagemanager.ui.drawer.components.UntaggedTagItem
 import com.example.yumoflatimagemanager.ui.drawer.components.TagDialogsContainer
 import com.example.yumoflatimagemanager.ui.drawer.components.TagListContent
+import com.example.yumoflatimagemanager.ui.screens.components.SelectedTagBar
+import com.example.yumoflatimagemanager.ui.screens.components.buildSelectedChips
+import com.example.yumoflatimagemanager.ui.screens.components.missingSelectedTagIds
 import kotlin.math.roundToInt
 import androidx.compose.ui.text.font.FontStyle
 import kotlinx.coroutines.channels.Channel
@@ -349,6 +352,9 @@ private fun TagManagerContent(
             
             // 标签组导航栏
             TagGroupNavigationBar(viewModel = viewModel)
+
+            // 已选标签条（与标签选择页共用 SelectedTagBar），放在标签组下方、未分类之前
+            DrawerSelectedTagBar(viewModel = viewModel, tags = tags)
             
             Spacer(modifier = Modifier.height(16.dp))
             
@@ -464,4 +470,63 @@ private fun TagManagerContent(
             )
         }
     }
+}
+
+/**
+ * 抽屉顶部（标签组导航栏之下、未分类之前）的已选标签条。
+ *
+ * 主页与标签虚拟相册页共用同一个抽屉，所以数据源分两种情况：
+ * - [LocalVirtualAlbumTagFilterScope] 非空 = 正处在标签虚拟相册页：只读写临时作用域，
+ *   退出虚拟相册即清空，绝不回写外部全局集合；
+ * - 为空 = 主页（网格 / 相册详情）：读写全局 activeTagFilterIds / excludedTagIds。
+ *
+ * 标签名优先从抽屉已有的 [tags] 树取；树里没有的 id 用 tagRepo 补名，仍取不到则「标签#id」
+ * 兜底，兜底项照样可点取消。
+ */
+@Composable
+private fun DrawerSelectedTagBar(
+    viewModel: MainViewModel,
+    tags: List<TagWithChildren>
+) {
+    // CompositionLocal 必须在 composable 作用域读取；点击回调里只能用这个值
+    val virtualAlbumScope = LocalVirtualAlbumTagFilterScope.current
+    val activeIds = virtualAlbumScope?.activeTagIds ?: viewModel.tagViewModel.activeTagFilterIds
+    val excludedIds = virtualAlbumScope?.excludedTagIds ?: viewModel.tagViewModel.excludedTagIds
+
+    val missingIds = remember(tags, activeIds, excludedIds) {
+        missingSelectedTagIds(tags, activeIds + excludedIds)
+    }
+    val resolvedNames by produceState<Map<Long, String>>(
+        initialValue = emptyMap(),
+        missingIds,
+        viewModel
+    ) {
+        value = if (missingIds.isEmpty()) {
+            emptyMap()
+        } else {
+            val resolved = LinkedHashMap<Long, String>()
+            missingIds.forEach { id ->
+                viewModel.tagViewModel.getTagNameById(id)?.let { resolved[id] = it }
+            }
+            resolved
+        }
+    }
+    val chips = remember(tags, activeIds, excludedIds, resolvedNames) {
+        buildSelectedChips(tags, activeIds + excludedIds, resolvedNames)
+    }
+
+    SelectedTagBar(
+        chips = chips,
+        onRemove = { id ->
+            val scope = virtualAlbumScope
+            if (scope != null) scope.onToggleActive(id) else viewModel.toggleTagFilter(id)
+        },
+        excludedIds = excludedIds,
+        onRemoveExcluded = { id ->
+            val scope = virtualAlbumScope
+            if (scope != null) scope.onToggleExclusion(id) else viewModel.toggleTagExclusion(id)
+        },
+        // 抽屉 Column 已自带 16dp 内边距，这里传 0 避免双重缩进
+        contentPadding = PaddingValues(horizontal = 0.dp)
+    )
 }
