@@ -53,7 +53,6 @@ data class RandomConfig(
     // 全局随机排序开关：关闭后相册不再应用随机排序（排序菜单同步禁用该项）
     val enabled: Boolean = true
 ) : Serializable
-) : Serializable
 
 /**
  * 排序配置数据类，包含排序类型和方向
