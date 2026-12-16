@@ -1,6 +1,8 @@
 package com.example.yumoflatimagemanager.ui.components
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -171,5 +173,212 @@ class EdgeSwipeExclusionTest {
             setOf(EdgeSide.LEFT),
             sides(scale = 2f, contentLeft = 0f, contentRight = w + 1.5f, currentItem = 1, itemCount = 3)
         )
+    }
+
+    // ---- 收尾翻页判据 decideReleaseCommit（方案A：速度优先、位移兜底）----
+
+    @Test
+    fun `快速横滑强制翻页`() {
+        // v = |300px| / 0.1s = 3000px/s，远超 minFling*1.5 → 翻
+        assertEquals(
+            ReleaseCommit.FORCE_COMMIT,
+            decideReleaseCommit(
+                totalDx = 300f, elapsedMs = 100, fakeDragging = true, stolenDx = 10f,
+                viewWidth = 1080, minFlingVelocityPxPerSec = 100f,
+                commitFraction = EdgeSwipeFrameLayout.COMMIT_FRACTION,
+                flingFactor = EdgeSwipeFrameLayout.COMMIT_FLING_FACTOR
+            )
+        )
+    }
+
+    @Test
+    fun `慢速小幅横滑维持吸附`() {
+        // v = 149px/s < 阈值 150，且 stolenDx 小、fakeDrag 期位移不参与 → 吸附
+        assertEquals(
+            ReleaseCommit.SNAP,
+            decideReleaseCommit(
+                totalDx = 149f, elapsedMs = 1000, fakeDragging = true, stolenDx = 10f,
+                viewWidth = 1080, minFlingVelocityPxPerSec = 100f,
+                commitFraction = EdgeSwipeFrameLayout.COMMIT_FRACTION,
+                flingFactor = EdgeSwipeFrameLayout.COMMIT_FLING_FACTOR
+            )
+        )
+    }
+
+    @Test
+    fun `速度恰好等于阈值即翻页`() {
+        // v = 150px/s == minFling*1.5 → >= 成立 → 翻（边界）
+        assertEquals(
+            ReleaseCommit.FORCE_COMMIT,
+            decideReleaseCommit(
+                totalDx = 150f, elapsedMs = 1000, fakeDragging = true, stolenDx = 10f,
+                viewWidth = 1080, minFlingVelocityPxPerSec = 100f,
+                commitFraction = EdgeSwipeFrameLayout.COMMIT_FRACTION,
+                flingFactor = EdgeSwipeFrameLayout.COMMIT_FLING_FACTOR
+            )
+        )
+    }
+
+    @Test
+    fun `速度略低于阈值不翻页`() {
+        assertEquals(
+            ReleaseCommit.SNAP,
+            decideReleaseCommit(
+                totalDx = 149.5f, elapsedMs = 1000, fakeDragging = true, stolenDx = 10f,
+                viewWidth = 1080, minFlingVelocityPxPerSec = 100f,
+                commitFraction = EdgeSwipeFrameLayout.COMMIT_FRACTION,
+                flingFactor = EdgeSwipeFrameLayout.COMMIT_FLING_FACTOR
+            )
+        )
+    }
+
+    @Test
+    fun `兜底分支位移恰好等于阈值不翻页`() {
+        // 0.15 * 1080 = 162，stolenDx == 162 → > 不成立 → 吸附（严格大于）
+        assertEquals(
+            ReleaseCommit.SNAP,
+            decideReleaseCommit(
+                totalDx = 0f, elapsedMs = 1000, fakeDragging = false, stolenDx = 162f,
+                viewWidth = 1080, minFlingVelocityPxPerSec = 100f,
+                commitFraction = EdgeSwipeFrameLayout.COMMIT_FRACTION,
+                flingFactor = EdgeSwipeFrameLayout.COMMIT_FLING_FACTOR
+            )
+        )
+    }
+
+    @Test
+    fun `兜底分支位移超过阈值就翻页`() {
+        // 速度不达标但位移 163 > 162 → 翻（位移兜底）
+        assertEquals(
+            ReleaseCommit.FORCE_COMMIT,
+            decideReleaseCommit(
+                totalDx = 0f, elapsedMs = 1000, fakeDragging = false, stolenDx = 163f,
+                viewWidth = 1080, minFlingVelocityPxPerSec = 100f,
+                commitFraction = EdgeSwipeFrameLayout.COMMIT_FRACTION,
+                flingFactor = EdgeSwipeFrameLayout.COMMIT_FLING_FACTOR
+            )
+        )
+    }
+
+    @Test
+    fun `fakeDrag期间大位移不参与兜底仍吸附`() {
+        // fakeDragging=true 时位移兜底被关闭；stolenDx 大但速度低 → 仍吸附
+        assertEquals(
+            ReleaseCommit.SNAP,
+            decideReleaseCommit(
+                totalDx = 20f, elapsedMs = 2000, fakeDragging = true, stolenDx = 500f,
+                viewWidth = 1080, minFlingVelocityPxPerSec = 100f,
+                commitFraction = EdgeSwipeFrameLayout.COMMIT_FRACTION,
+                flingFactor = EdgeSwipeFrameLayout.COMMIT_FLING_FACTOR
+            )
+        )
+    }
+
+    @Test
+    fun `耗时为0时速度视为0`() {
+        // elapsedMs<=0 → v=0；位移小 → 吸附（防除零）
+        assertEquals(
+            ReleaseCommit.SNAP,
+            decideReleaseCommit(
+                totalDx = 9999f, elapsedMs = 0, fakeDragging = false, stolenDx = 10f,
+                viewWidth = 1080, minFlingVelocityPxPerSec = 100f,
+                commitFraction = EdgeSwipeFrameLayout.COMMIT_FRACTION,
+                flingFactor = EdgeSwipeFrameLayout.COMMIT_FLING_FACTOR
+            )
+        )
+    }
+
+    @Test
+    fun `负向滑动同样按绝对值判速度`() {
+        assertEquals(
+            ReleaseCommit.FORCE_COMMIT,
+            decideReleaseCommit(
+                totalDx = -320f, elapsedMs = 40, fakeDragging = true, stolenDx = 320f,
+                viewWidth = 1080, minFlingVelocityPxPerSec = 100f,
+                commitFraction = EdgeSwipeFrameLayout.COMMIT_FRACTION,
+                flingFactor = EdgeSwipeFrameLayout.COMMIT_FLING_FACTOR
+            )
+        )
+    }
+
+    // ---- 1x 返回区判据 isBackZoneDown ----
+
+    @Test
+    fun `1x时左边缘inset加slop内起手判为返回区`() {
+        assertTrue(
+            isBackZoneDown(
+                scale = 1f, downX = 32f, viewWidth = 1080,
+                insetLeftPx = 24, insetRightPx = 0, touchSlopPx = 8
+            )
+        )
+    }
+
+    @Test
+    fun `返回区外起手不判返回区`() {
+        assertFalse(
+            isBackZoneDown(
+                scale = 1f, downX = 500f, viewWidth = 1080,
+                insetLeftPx = 24, insetRightPx = 24, touchSlopPx = 8
+            )
+        )
+    }
+
+    @Test
+    fun `1x时右边缘返回区`() {
+        // 右边界 = 1080 - (24+8) = 1048；downX=1048 内 → true
+        assertTrue(
+            isBackZoneDown(
+                scale = 1f, downX = 1048f, viewWidth = 1080,
+                insetLeftPx = 0, insetRightPx = 24, touchSlopPx = 8
+            )
+        )
+    }
+
+    @Test
+    fun `已放大时返回区不生效`() {
+        assertFalse(
+            isBackZoneDown(
+                scale = 1.02f, downX = 5f, viewWidth = 1080,
+                insetLeftPx = 24, insetRightPx = 0, touchSlopPx = 8
+            )
+        )
+    }
+
+    @Test
+    fun `恰好等于放大门槛视为未放大返回区生效`() {
+        assertTrue(
+            isBackZoneDown(
+                scale = EdgeSwipeFrameLayout.MIN_TRACK_SCALE, downX = 5f, viewWidth = 1080,
+                insetLeftPx = 24, insetRightPx = 0, touchSlopPx = 8
+            )
+        )
+    }
+
+    @Test
+    fun `视口宽度无效时不判返回区`() {
+        assertFalse(
+            isBackZoneDown(
+                scale = 1f, downX = 5f, viewWidth = 0,
+                insetLeftPx = 24, insetRightPx = 0, touchSlopPx = 8
+            )
+        )
+    }
+
+    // ---- 排除区窄条宽度 exclusionStripPx（取实测 inset 与 24dp 的较大者）----
+
+    @Test
+    fun `inset比24dp大时用实测inset`() {
+        // dpStripPx=48，inset=60 → 取 60
+        assertEquals(60, exclusionStripPx(insetPx = 60, dpStripPx = 48, viewWidth = 1080))
+    }
+
+    @Test
+    fun `inset小于24dp时用24dp`() {
+        assertEquals(48, exclusionStripPx(insetPx = 20, dpStripPx = 48, viewWidth = 1080))
+    }
+
+    @Test
+    fun `窄条不超过视口一半`() {
+        assertEquals(500, exclusionStripPx(insetPx = 999, dpStripPx = 999, viewWidth = 1000))
     }
 }

@@ -3,14 +3,18 @@ package com.example.yumoflatimagemanager.ui.components
 import android.content.Context
 import android.graphics.Rect
 import android.os.Build
+import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.ViewConfiguration
+import android.view.WindowInsets
 import android.widget.FrameLayout
+import androidx.core.view.WindowInsetsCompat
 import androidx.viewpager2.widget.ViewPager2
 import com.example.yumoflatimagemanager.R
 import com.github.chrisbanes.photoview.PhotoView
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
@@ -73,6 +77,12 @@ class EdgeSwipeFrameLayout @JvmOverloads constructor(
             pager?.unregisterOnPageChangeCallback(pageChangeCallback)
             callbackRegistered = false
         }
+        // detach 时清掉已登记的系统手势排除区：页面回收/重绑后若刷新没跟上，
+        // 残留窄条会挂到下一次手势上，形成「既不翻页也不返回」的死区。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            setSystemGestureExclusionRects(emptyList())
+        }
+        lastExclusionSides = emptySet()
         super.onDetachedFromWindow()
     }
 
@@ -94,7 +104,29 @@ class EdgeSwipeFrameLayout @JvmOverloads constructor(
         refreshSystemGestureExclusion()
     }
 
+    /**
+     * 缓存系统手势内边距（实测，px）。返回区宽度与排除区宽度都取自这里，
+     * 不写死像素：不同 OEM 的左右返回手势内边距差异很大（常见约 20dp，部分更大）。
+     */
+    override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
+        val compat = WindowInsetsCompat.toWindowInsetsCompat(insets)
+        val gesture = compat.getInsets(WindowInsetsCompat.Type.systemGestures())
+        systemGestureInsetsLeft = gesture.left
+        systemGestureInsetsRight = gesture.right
+        return super.onApplyWindowInsets(insets)
+    }
+
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+
+    /** 本次手势的按下时刻（SystemClock.uptimeMillis），用于估算平均速度判断是否「用力快划」。 */
+    private var downTime = 0L
+
+    /** 1x 时在「返回手势让位区」内起手置位：整场手势吞掉，不翻页也不下放给 PhotoView。 */
+    private var backZoneGesture = false
+
+    /** 系统手势内边距（px），在 [onApplyWindowInsets] 实测缓存。0 表示尚未收到 insets。 */
+    private var systemGestureInsetsLeft = 0
+    private var systemGestureInsetsRight = 0
 
     /** 边缘容差（px）：displayRect 与视口/0 的比较留一点浮点余量。 */
     private val edgeEps = 1f
@@ -131,6 +163,7 @@ class EdgeSwipeFrameLayout @JvmOverloads constructor(
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 resetGesture()
+                downTime = SystemClock.uptimeMillis()
                 downX = ev.x
                 downY = ev.y
                 lastX = ev.x
@@ -141,10 +174,27 @@ class EdgeSwipeFrameLayout @JvmOverloads constructor(
                     // 我们就再也看不到这些事件，边缘翻页逻辑无法接管。
                     parent?.requestDisallowInterceptTouchEvent(true)
                 }
+                // 1x 且落在「返回手势让位区」（系统实测 inset + touchSlop）内：整场吞掉，
+                // 不翻页也不下放给 PhotoView，把这段边缘横滑让给系统「侧滑=返回」。
+                // 方向在 DOWN 时刻还判不出，故整段手势按让位处理（见 [isBackZoneDown]）。
+                if (isBackZoneDown(
+                        scale = pv?.scale ?: 1f,
+                        downX = ev.x,
+                        viewWidth = width,
+                        insetLeftPx = systemGestureInsetsLeft,
+                        insetRightPx = systemGestureInsetsRight,
+                        touchSlopPx = touchSlop
+                    )
+                ) {
+                    backZoneGesture = true
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    return true
+                }
                 return super.dispatchTouchEvent(ev)
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {
+                if (backZoneGesture) return true
                 // 第二根手指落下：本场手势彻底放弃接管。若已抢到事件，先把 fake drag
                 // 收尾，避免 pager 停在半页。
                 if (stealing) abortDrag(pager)
@@ -153,6 +203,7 @@ class EdgeSwipeFrameLayout @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_MOVE -> {
+                if (backZoneGesture) return true
                 if (stealing) {
                     if (ev.pointerCount > 1) {
                         // 理论上前面的 POINTER_DOWN 已处理；兜底再判一次
@@ -195,6 +246,11 @@ class EdgeSwipeFrameLayout @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_UP -> {
+                if (backZoneGesture) {
+                    backZoneGesture = false
+                    refreshSystemGestureExclusion()
+                    return true
+                }
                 if (stealing) {
                     finishDrag(pager, ev)
                 } else {
@@ -206,6 +262,11 @@ class EdgeSwipeFrameLayout @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_CANCEL -> {
+                if (backZoneGesture) {
+                    backZoneGesture = false
+                    refreshSystemGestureExclusion()
+                    return true
+                }
                 if (stealing) {
                     abortDrag(pager)
                 } else {
@@ -235,15 +296,61 @@ class EdgeSwipeFrameLayout @JvmOverloads constructor(
     }
 
     private fun finishDrag(pager: ViewPager2, ev: MotionEvent) {
+        // 收尾统一走 [commitRelease]：「速度优先、位移兜底」——快划直接强制翻页，
+        // 治「放大贴边时用力划也翻不动（便秘）」。
+        commitRelease(
+            pager = pager,
+            totalDx = ev.x - downX,
+            elapsedMs = SystemClock.uptimeMillis() - downTime,
+            step = ev.x - lastX,
+            fakeDragging = fakeDragging,
+            stealTarget = stealTarget,
+            stolenDx = stolenDx,
+            viewWidth = width
+        )
+        resetGesture()
+    }
+
+    /**
+     * 手势收尾的统一提交逻辑（供 [finishDrag] 调用，也便于单测直接注入参数）。
+     *
+     * 治「便秘」的核心：fakeDrag 期间手指行程大部分被「先把图平移到边」吃掉，
+     * 剩余位移不足以让 PagerSnapHelper 吸附到下一页。这里改成「速度优先、位移兜底」：
+     *  - 平均速度 v >= minFling * [COMMIT_FLING_FACTOR] → 先 endFakeDrag 再
+     *    setCurrentItem(target, true) 强制翻页（绕过吸附回弹）；
+     *  - 否则维持 endFakeDrag 由吸附决定（慢速小幅不会误翻）。
+     * fakeDrag 不可用时（兜底分支）：速度达标 或 位移超过 [COMMIT_FRACTION] 屏宽，
+     * 满足其一即翻。
+     *
+     * @return 是否强制翻页（true = 已调 [ViewPager2.setCurrentItem] 翻到 stealTarget）。
+     */
+    internal fun commitRelease(
+        pager: ViewPager2,
+        totalDx: Float,
+        elapsedMs: Long,
+        step: Float,
+        fakeDragging: Boolean,
+        stealTarget: Int,
+        stolenDx: Float,
+        viewWidth: Int,
+        minFlingVelocityPxPerSec: Float = ViewConfiguration.get(context).scaledMinimumFlingVelocity.toFloat()
+    ): Boolean {
+        val force = decideReleaseCommit(
+            totalDx = totalDx,
+            elapsedMs = elapsedMs,
+            fakeDragging = fakeDragging,
+            stolenDx = stolenDx,
+            viewWidth = viewWidth,
+            minFlingVelocityPxPerSec = minFlingVelocityPxPerSec,
+            commitFraction = COMMIT_FRACTION,
+            flingFactor = COMMIT_FLING_FACTOR
+        ) == ReleaseCommit.FORCE_COMMIT
         if (fakeDragging) {
-            val step = ev.x - lastX
             if (step != 0f) pager.fakeDragBy(step)
             pager.endFakeDrag()
-        } else if (stealTarget >= 0 && abs(stolenDx) > width * COMMIT_FRACTION) {
-            // fakeDrag 不可用时的兜底：位移过阈值才翻页
-            pager.setCurrentItem(stealTarget, true)
         }
-        resetGesture()
+        if (force && stealTarget >= 0) pager.setCurrentItem(stealTarget, true)
+        return force && stealTarget >= 0
     }
 
     private fun abortDrag(pager: ViewPager2) {
@@ -261,6 +368,7 @@ class EdgeSwipeFrameLayout @JvmOverloads constructor(
         fakeDragging = false
         stealTarget = -1
         stolenDx = 0f
+        backZoneGesture = false
     }
 
     /**
@@ -349,12 +457,16 @@ class EdgeSwipeFrameLayout @JvmOverloads constructor(
         }
         // onPageScrolled 逐帧回调；侧边集合不变时不重复调系统 API。
         if (sides == lastExclusionSides && systemGestureExclusionRects.size == sides.size) return
-        val strip = (GESTURE_EDGE_DP * resources.displayMetrics.density)
-            .roundToInt()
-            .coerceIn(1, w / 2)
+        // 条宽取「实测系统手势 inset」与 GESTURE_EDGE_DP 的较大者，不写死 24dp：
+        // inset 偏大的机型上 24dp 会比系统返回区窄，留下「既不返回也不翻页」的死区。
+        val dpStrip = (GESTURE_EDGE_DP * resources.displayMetrics.density).roundToInt()
         val rects = mutableListOf<Rect>()
-        if (EdgeSide.LEFT in sides) rects += Rect(0, 0, strip, h)
-        if (EdgeSide.RIGHT in sides) rects += Rect(w - strip, 0, w, h)
+        if (EdgeSide.LEFT in sides) {
+            rects += Rect(0, 0, exclusionStripPx(systemGestureInsetsLeft, dpStrip, w), h)
+        }
+        if (EdgeSide.RIGHT in sides) {
+            rects += Rect(w - exclusionStripPx(systemGestureInsetsRight, dpStrip, w), 0, w, h)
+        }
         setSystemGestureExclusionRects(rects)
         lastExclusionSides = sides
     }
@@ -367,6 +479,12 @@ class EdgeSwipeFrameLayout @JvmOverloads constructor(
         const val MIN_TRACK_SCALE = 1.01f
         /** fakeDrag 不可用时的兜底翻页位移阈值（占视口宽度比例）。 */
         const val COMMIT_FRACTION = 0.15f
+        /**
+         * 翻页提交的「速度优先」倍率：平均速度达到系统最小 fling 速度的该倍数即强制翻页。
+         * 初值 1.5（≈75dp/s，1080p 约 225px/s）；与 0.15 屏宽位移兜底一起构成「速度/位移双阈值」。
+         * 数值需真机手感回归。
+         */
+        const val COMMIT_FLING_FACTOR = 1.5f
         /** 系统返回手势排除区左右窄条的宽度（dp）。远小于系统每边 200dp 预算。 */
         const val GESTURE_EDGE_DP = 24f
     }
@@ -408,3 +526,58 @@ internal fun exclusionSidesFor(
     if (contentRight <= viewWidth + edgeEps && currentItem < itemCount - 1) sides += EdgeSide.RIGHT
     return sides
 }
+
+/**
+ * 手势收尾时的翻页判定。纯 JVM 函数（参数全部来自触摸事件与接管状态，不碰 View 实例），
+ * 便于单测直接覆盖「速度优先、位移兜底」的每个分支。
+ *
+ * @return [ReleaseCommit.FORCE_COMMIT] 越过吸附直接翻页；[ReleaseCommit.SNAP] 交回弹吸附。
+ */
+internal fun decideReleaseCommit(
+    totalDx: Float,
+    elapsedMs: Long,
+    fakeDragging: Boolean,
+    stolenDx: Float,
+    viewWidth: Int,
+    minFlingVelocityPxPerSec: Float,
+    commitFraction: Float,
+    flingFactor: Float
+): ReleaseCommit {
+    val velocity = if (elapsedMs > 0L) abs(totalDx) / (elapsedMs / 1000f) else 0f
+    val flingCommit = velocity >= minFlingVelocityPxPerSec * flingFactor
+    // 位移兜底只在 fakeDrag 不可用（走不了速度分支）时生效：fakeDrag 期间手指行程已被
+    // 「先把图平移到边」吃掉，此时再用位移阈值强制翻页会与吸附回弹叠加、反而误翻。
+    val displacementCommit = !fakeDragging && viewWidth > 0 && abs(stolenDx) > viewWidth * commitFraction
+    return if (flingCommit || displacementCommit) ReleaseCommit.FORCE_COMMIT else ReleaseCommit.SNAP
+}
+
+/** 翻页提交结果：强制翻页 / 交吸附回弹。 */
+internal enum class ReleaseCommit { FORCE_COMMIT, SNAP }
+
+/**
+ * 1x 时判断这次按下是否落在「系统返回手势让位区」内。纯函数，便于单测。
+ *
+ * 让位区宽度 = 实测系统手势内边距(inset) + touchSlop（约 28dp）。落在其中且未放大时，
+ * 该次手势整体吞掉、不翻页也不下放给 PhotoView，把这段边缘横滑让给系统「侧滑=返回」。
+ * 方向在按下瞬间判不出，故整段手势按让位处理（见 [EdgeSwipeFrameLayout.dispatchTouchEvent]）。
+ */
+internal fun isBackZoneDown(
+    scale: Float,
+    downX: Float,
+    viewWidth: Int,
+    insetLeftPx: Int,
+    insetRightPx: Int,
+    touchSlopPx: Int
+): Boolean {
+    if (scale > EdgeSwipeFrameLayout.MIN_TRACK_SCALE || viewWidth <= 0) return false
+    val left = insetLeftPx + touchSlopPx
+    val right = insetRightPx + touchSlopPx
+    return downX <= left || downX >= viewWidth - right
+}
+
+/**
+ * 计算某侧系统手势排除区窄条宽度（px）。取「实测 inset」与 [EdgeSwipeFrameLayout.GESTURE_EDGE_DP]
+ * 的较大者，再夹到 [1, 视口宽/2]。纯函数，便于单测。
+ */
+internal fun exclusionStripPx(insetPx: Int, dpStripPx: Int, viewWidth: Int): Int =
+    max(insetPx, dpStripPx).coerceIn(1, (viewWidth / 2).coerceAtLeast(1))
