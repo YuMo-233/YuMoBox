@@ -54,6 +54,7 @@ import com.example.yumoflatimagemanager.ui.components.rememberReduceMotion
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableIntStateOf
+import kotlinx.coroutines.launch
 import com.example.yumoflatimagemanager.data.MenuOrderLogic
 import com.example.yumoflatimagemanager.data.PrefKeys
 import androidx.compose.material.icons.Icons

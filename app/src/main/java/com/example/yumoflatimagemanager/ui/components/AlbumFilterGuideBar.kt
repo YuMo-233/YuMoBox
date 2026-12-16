@@ -77,7 +77,6 @@ fun AlbumFilterGuideBar(
     reduceMotion: Boolean = rememberReduceMotion(),
 ) {
     val visible = AlbumFilterGuide.isVisible(state)
-    val spec = tween<Float>(durationMillis = AlbumFilterGuide.ANIM_MILLIS)
     AnimatedVisibility(
         visible = visible,
         modifier = modifier,
@@ -85,12 +84,14 @@ fun AlbumFilterGuideBar(
         enter = if (reduceMotion) {
             EnterTransition.None
         } else {
-            fadeIn(spec) + slideInVertically(spec) { height -> height / 2 }
+            fadeIn(tween(AlbumFilterGuide.ANIM_MILLIS)) +
+                slideInVertically(tween(AlbumFilterGuide.ANIM_MILLIS)) { height -> height / 2 }
         },
         exit = if (reduceMotion) {
             ExitTransition.None
         } else {
-            fadeOut(spec) + slideOutVertically(spec) { height -> height / 2 }
+            fadeOut(tween(AlbumFilterGuide.ANIM_MILLIS)) +
+                slideOutVertically(tween(AlbumFilterGuide.ANIM_MILLIS)) { height -> height / 2 }
         },
     ) {
         val message = AlbumFilterGuide.message(state, hiddenCount)
