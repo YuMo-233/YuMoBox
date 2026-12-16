@@ -973,6 +973,7 @@ class MainActivity : AppCompatActivity() {
                 onCancel = { viewModel.tagViewModel.hideTagSelectionDialog() },
                 onCreateTag = {}, // 不再使用，直接在组件内处理
                 viewModel = viewModel,
+                autoFocusSearch = viewModel.tagSelectionAutoFocus,
                 drawerController = drawerController
             )
         }

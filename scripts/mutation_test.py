@@ -2109,6 +2109,46 @@ TARGETS = {
         ],
         "auto": False,
     },
+    # ── item348：编辑标签页「打开时自动聚焦搜索」开关 ──
+    "tag_selection_auto_focus": {
+        "source": f"{PKG}/ui/screens/TagSelectionScreen.kt",
+        "test_class": "*TagSelectionScreenAutoFocusTest*",
+        "description": "打开编辑标签页时开关开才聚焦搜索栏并弹键盘，关则保持原样不抢焦点",
+        "mutations": [
+            # 开关被写死成关：进了页面也不聚焦，等于功能白做。
+            ("if (autoFocusSearch) {",
+             "if (false) {",
+             "自动聚焦条件写死成假 → 应被『开关开_进入页面搜索框自动获得焦点』抓住"),
+        ],
+        "auto": False,
+    },
+    # ── item348：自动聚焦开关的持久化默认值（默认关，老用户无感）──
+    "tag_selection_auto_focus_default": {
+        "source": f"{PKG}/data/PreferencesManager.kt",
+        "test_class": "*TagSelectionAutoFocusSettingTest*",
+        "description": "自动聚焦开关的默认值必须是关，否则老用户一升级就抢键盘",
+        "mutations": [
+            # 默认值从关改成开：老用户无感这条硬约束直接失效。
+            ("getBoolean(KEY_TAG_SELECTION_AUTO_FOCUS, false)",
+             "getBoolean(KEY_TAG_SELECTION_AUTO_FOCUS, true)",
+             "默认值从关改成开 → 应被『设置页开关切换后持久化值正确』的默认关断言抓住"),
+        ],
+        "auto": False,
+    },
+    "drawer_selected_tag_bar": {
+        "source": f"{PKG}/ui/screens/components/SelectedTagBar.kt",
+        "test_class": "*TagManagerDrawerSelectedTagBarTest*",
+        "description": "抽屉已选标签条（Item 344）：排除项判定与点击回调分流",
+        "mutations": [
+            ("val excluded = chip.id in excludedIds",
+             "val excluded = false",
+             "排除判定恒假 → 排除项按激活样式渲染、tag 也走激活分支，应被『排除项用 excluded tag、激活项没有 excluded tag』抓住"),
+            ("onClick = { if (excluded) onRemoveExcluded(chip.id) else onRemove(chip.id) }",
+             "onClick = { onRemove(chip.id) }",
+             "点击不分流 → 虚拟相册里点排除项误走激活回调，应被『点排除 chip 只记取消排除、不记激活』抓住"),
+        ],
+        "auto": False,
+    },
 }
 
 

@@ -731,6 +731,31 @@ private fun ThemeSection(viewModel: MainViewModel) {
                 onCheckedChange = { viewModel.changePersistentScrollThumb(it) }
             )
         }
+
+        // 编辑标签自动聚焦搜索（item348）：打开编辑标签页时自动聚焦搜索栏并弹键盘（默认关闭，老用户无感）
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "编辑标签自动聚焦搜索",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "打开编辑标签页时自动聚焦搜索栏并弹出键盘。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = viewModel.tagSelectionAutoFocus,
+                onCheckedChange = { viewModel.changeTagSelectionAutoFocus(it) }
+            )
+        }
     }
 }
 
