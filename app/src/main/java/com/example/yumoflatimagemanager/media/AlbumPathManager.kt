@@ -28,7 +28,7 @@ object AlbumPathManager {
      */
     fun getAlbumRealPath(context: Context, albumId: String): String? {
         try {
-            // 只要第一条：走 O(1) 早返回入口（MediaStore LIMIT 1 + 命中即返回），
+            // 只要第一条：走 O(1) 早返回入口（命中首个存在的目录即返回），
             // 不再把整相册文件清单逐行 stat 一遍只为取 firstOrNull()（Item 356-A）。
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 return getFirstAlbumRealPathForQ(context, albumId)
@@ -62,10 +62,10 @@ object AlbumPathManager {
     private fun isExistingDirectory(file: File): Boolean = directoryProbe(file)
 
     /**
-     * Android 10+ 「只要第一条」入口：**O(1)**。
-     *
-     * 与 [getAllAlbumRealPathsForQ] 的差别只在裁剪：查询带 `LIMIT 1`，读到第一行就返回，
-     * 全程最多 1 次目录探测（老实现是「每一行文件一次 stat」，相册里 1 万个文件就 1 万次）。
+     * Android 10+ 「只要第一条」入口：**结果与 [getAllAlbumRealPathsForQ] 的首项逐条等价**，
+     * 但只做「命中首个存在的目录即返回」——全程最多 1 次目录探测（老实现是「每一行文件一次
+     * stat」，相册里 1 万个文件就 1 万次）。行序沿用老查询（sortOrder 为 null），因此与老实现
+     * `getAllAlbumRealPaths().firstOrNull()` 完全一致。
      * 找不到时仍保留原来的「直接按 albumId 当路径」兜底分支，只是让它更早命中。
      */
     @RequiresApi(Build.VERSION_CODES.Q)
@@ -82,23 +82,27 @@ object AlbumPathManager {
 
         var cursor: Cursor? = null
         try {
-            // sortOrder 带 "LIMIT 1"：MediaStore 把 sortOrder 拼进 ORDER BY，只取一行。
-            // 前面必须有排序键，否则会拼出 "ORDER BY LIMIT 1" 这种非法 SQL（见 OptimizedMediaPagingSource 同款用法）。
+            // 与 getAllAlbumRealPathsForQ 同一条查询（sortOrder 为 null，游标顺序与老实现一致）。
+            // 不硬编码 "LIMIT 1"：老实现是「整表行序里第一个存在的目录」，直接 LIMIT 1 会漏掉
+            // 「首行目录已失效、后续行目录还在」的场景，破坏与老实现的逐条等价。
+            // 这里按行序逐行看、同一路径只探一次、命中首个存在的目录立即返回 —— 正常相册只有
+            // 一个目录且首行即命中，因此 exists 仍是最多 1 次；行游标读取很廉价，stat 才是瓶颈。
             cursor = queryRunner(
                 context,
                 MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL),
                 projection,
                 selection,
                 selectionArgs,
-                "${MediaStore.Files.FileColumns._ID} ASC LIMIT 1"
+                null
             )
-            if (cursor != null && cursor.moveToFirst()) {
-                val relativePath = cursor.getString(
+            if (cursor != null) {
+                val probed = mutableSetOf<String>()
+                val relativePathIndex =
                     cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.RELATIVE_PATH)
-                )
-                if (!relativePath.isNullOrEmpty()) {
+                while (cursor.moveToNext()) {
+                    val relativePath = cursor.getString(relativePathIndex) ?: continue
                     val fullPath = "$externalDir/$relativePath"
-                    // RELATIVE_PATH 本身就是目录：命中即返回，最多探一次
+                    if (!probed.add(fullPath)) continue
                     if (isExistingDirectory(File(fullPath))) return fullPath
                 }
             }
@@ -106,7 +110,7 @@ object AlbumPathManager {
             cursor?.close()
         }
 
-        // MediaStore 无行 / 目录已不在 → 保留原兜底：直接拿 albumId 当目录路径（最多再探一次）
+        // MediaStore 无行 / 目录都不在 → 保留原兜底：直接拿 albumId 当目录路径（最多再探一次）
         return directAlbumDirectoryOrNull(context, albumId)
     }
 
