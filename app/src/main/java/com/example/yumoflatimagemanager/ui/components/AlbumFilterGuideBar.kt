@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.yumoflatimagemanager.ui.screens.CustomAlbumFilter
 
 /**
@@ -110,19 +111,20 @@ fun AlbumFilterGuideBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 8.dp),
+                    .padding(start = 10.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Icon(
                     imageVector = Icons.Filled.FilterAlt,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(16.dp),
                 )
                 Text(
                     text = message,
                     style = MaterialTheme.typography.bodyMedium,
+                    fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -133,7 +135,7 @@ fun AlbumFilterGuideBar(
                     onClick = onShowAll,
                     modifier = Modifier.height(36.dp),
                     contentPadding = PaddingValues(
-                        horizontal = 14.dp,
+                        horizontal = 10.dp,
                         vertical = 0.dp,
                     ),
                     colors = ButtonDefaults.buttonColors(
@@ -143,7 +145,7 @@ fun AlbumFilterGuideBar(
                 ) {
                     Text(
                         text = AlbumFilterGuide.SHOW_ALL_LABEL,
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                     )
                 }
