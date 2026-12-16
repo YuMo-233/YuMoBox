@@ -2052,6 +2052,63 @@ TARGETS = {
         ],
         "auto": False,
     },
+    # ── item349：设置一级页 + 6 个二级页（方案 B）──
+    "settings_back_to_index": {
+        "source": f"{PKG}/ui/ScreenManager.kt",
+        "test_class": "*SettingsNavigationTest*",
+        "description": "设置二级页的返回目标必须是一级页入口列表；6 个入口必须各进自己的二级页",
+        "mutations": [
+            ("                // 设置二级页：返回一级页入口列表（Item 349）\n                navigateToSettings()",
+             "                // 设置二级页：返回一级页入口列表（Item 349）\n                navigateToAlbums()",
+             "二级页返回改成直接回相册列表（跳过一级页）→ 应被『六个二级页按系统返回键都回到一级页』抓住"),
+            ("            SettingsEntry.CLOUD_MEDIA -> Screen.SettingsCloudMedia",
+             "            SettingsEntry.CLOUD_MEDIA -> Screen.Settings",
+             "云媒体入口不跳二级页、停在原地 → 应被『六个入口分别进入对应二级页』抓住"),
+        ],
+        "auto": False,
+    },
+    "settings_index_rows": {
+        "source": f"{PKG}/ui/screens/SettingsScreen.kt",
+        "test_class": "*SettingsIndexScreenTest*",
+        "description": "一级页 6 行入口与每行副标题（行数少一条或多条、副标题掉锚点都要红）",
+        "mutations": [
+            ("SettingsEntry.entries.forEachIndexed",
+             "SettingsEntry.entries.drop(1).forEachIndexed",
+             "少画一行入口 → 应被『一级页渲染出六行入口且每行都有副标题』抓住"),
+            ("                modifier = Modifier.testTag(\"settings_entry_subtitle_\" + entry.name),",
+             "                modifier = Modifier.testTag(\"subtitle_\" + entry.name),",
+             "副标题测试锚点改名 → 每行副标题断言取不到节点，应被抓住"),
+        ],
+        "auto": False,
+    },
+    "settings_cloud_delete_confirm": {
+        "source": f"{PKG}/ui/screens/SettingsSecondaryScreens.kt",
+        "test_class": "*SettingsIndexScreenTest*",
+        "description": "云媒体「删除云端备份」的危险动作必须走二次确认：点菜单项只弹确认、点确认才删",
+        "mutations": [
+            ("                onClick = {\n                    menuOpen = false\n                    confirmOpen = true\n                },",
+             "                onClick = {\n                    menuOpen = false\n                    onDelete()\n                    confirmOpen = true\n                },",
+             "点菜单项就直接删、不等确认 → 应被『确认前不得执行删除』抓住"),
+            ("                        confirmOpen = false\n                        onDelete()",
+             "                        confirmOpen = false",
+             "确认按钮空实现、不执行删除 → 应被『点确认才真正删除该行』抓住"),
+        ],
+        "auto": False,
+    },
+    "settings_vm_state": {
+        "source": f"{PKG}/MainViewModel.kt",
+        "test_class": "*SettingsViewModelStateTest*",
+        "description": "设置二级页控件改的是 ViewModel 状态且已落盘（一级页副标题/排序菜单共读同一处）",
+        "mutations": [
+            ("    fun updateRandomConfig(config: com.example.yumoflatimagemanager.data.RandomConfig) {\n        randomConfig = config",
+             "    fun updateRandomConfig(config: com.example.yumoflatimagemanager.data.RandomConfig) {\n        randomConfig = config.copy(enabled = true)",
+             "关掉随机排序后状态仍是开启 → 应被『随机排序开关切换后状态与落盘一致』抓住"),
+            ("        tagRecycleConfig = config\n        ConfigManager.writeTagConfig(config)",
+             "        tagRecycleConfig = config",
+             "回收站档位只改内存不落盘 → 应被『标签回收站档位切换后状态与落盘一致』抓住"),
+        ],
+        "auto": False,
+    },
 }
 
 

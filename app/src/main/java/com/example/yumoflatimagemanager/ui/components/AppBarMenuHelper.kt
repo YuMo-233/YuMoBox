@@ -227,7 +227,10 @@ object AppBarMenuHelper {
                     },
                     onClick = {
                         // 已处于随机排序时再点无动作（避免误触反复打乱）
-                        if (currentSortConfig.type != SortType.RANDOM) {
+                        // 设置页「随机排序」总开关关闭时也不再应用（Item 349 方案 B）
+                        if (!viewModel.randomConfig.enabled) {
+                            AppMessageBus.show("随机排序已在设置中关闭")
+                        } else if (currentSortConfig.type != SortType.RANDOM) {
                             // 采用设置页的全局随机配置（含模式）作为该相册的随机快照；
                             // 由 ViewModel 读取，菜单本身不碰全局配置（见 appbar-menu-structure）
                             val globalRandomConfig = viewModel.currentRandomConfig()
