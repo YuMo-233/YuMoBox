@@ -381,7 +381,7 @@ object ConfigManager {
     fun readMediaSyncState(): MediaSyncStateFile {
         synchronized(mediaSyncStateLock) {
             val root = readMediaSyncStateRoot()
-            val realId = com.example.yumoflatimagemanager.auth.MsalAuthManager.currentAccountIdSync()
+            val realId = com.example.yumoflatimagemanager.auth.MsalAuthManager.defaultAccountIdSync()
             val realKey = realId?.takeIf { it.isNotBlank() }?.let { shardKeyFor(CloudProvider.ONEDRIVE, it) }
             // 认领 legacy 片：首次拿到真实账号 id 且该账号还没有自己的片 → 把旧单份数据迁给它。
             if (realKey != null && realId != null &&
@@ -410,7 +410,7 @@ object ConfigManager {
     fun writeMediaSyncState(state: MediaSyncStateFile): Boolean {
         synchronized(mediaSyncStateLock) {
             val root = readMediaSyncStateRoot()
-            val realId = com.example.yumoflatimagemanager.auth.MsalAuthManager.currentAccountIdSync()
+            val realId = com.example.yumoflatimagemanager.auth.MsalAuthManager.defaultAccountIdSync()
             val rawId = realId ?: rawAccountIdOf(root.currentAccountId)
             val key = if (rawId == null) {
                 if (root.currentAccountId != LEGACY_ACCOUNT_ID) return false
@@ -452,7 +452,7 @@ object ConfigManager {
         synchronized(mediaSyncStateLock) {
             val root = readMediaSyncStateRoot()
             // 认领 legacy 片（与 readMediaSyncState 同策略），拿到当前账号分片
-            val realId = com.example.yumoflatimagemanager.auth.MsalAuthManager.currentAccountIdSync()
+            val realId = com.example.yumoflatimagemanager.auth.MsalAuthManager.defaultAccountIdSync()
             val realKey = realId?.takeIf { it.isNotBlank() }?.let { shardKeyFor(CloudProvider.ONEDRIVE, it) }
             if (realKey != null && realId != null &&
                 !root.accounts.containsKey(realKey) && !root.accounts.containsKey(realId) &&

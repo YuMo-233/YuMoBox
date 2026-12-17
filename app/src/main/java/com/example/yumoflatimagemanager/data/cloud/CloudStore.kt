@@ -69,6 +69,43 @@ class CloudStore(context: Context, dbName: String? = DB_NAME) :
         writableDatabase.update("cloud_accounts", cv, "id = ?", arrayOf(id))
     }
 
+    /** 登录态变化时更新账号状态（ACTIVE / NEEDS_REAUTH / REMOVED）。不删行，保留落点历史。 */
+    fun updateAccountStatus(id: String, status: CloudAccountStatus) {
+        val cv = ContentValues().apply { put("status", status.wire) }
+        writableDatabase.update("cloud_accounts", cv, "id = ?", arrayOf(id))
+    }
+
+    /** 登录成功后刷新账号展示信息（显示名 / 邮箱）；传 null 的字段保持原值不动。 */
+    fun updateAccountProfile(id: String, displayName: String?, emailOrPhone: String?) {
+        val cv = ContentValues().apply {
+            displayName?.let { put("display_name", it) }
+            emailOrPhone?.let { put("email_or_phone", it) }
+        }
+        if (cv.size() == 0) return
+        writableDatabase.update("cloud_accounts", cv, "id = ?", arrayOf(id))
+    }
+
+    /** 配额/已用（可空：未取到就不写）。 */
+    fun updateAccountQuota(id: String, quotaBytes: Long?, usedBytes: Long?) {
+        val cv = ContentValues().apply {
+            quotaBytes?.let { put("quota_bytes", it) }
+            usedBytes?.let { put("used_bytes", it) }
+        }
+        if (cv.size() == 0) return
+        writableDatabase.update("cloud_accounts", cv, "id = ?", arrayOf(id))
+    }
+
+    /**
+     * 待认领的遗留 OneDrive 账号行：迁移器在「未登录」时建的临时账号（providerAccountId 为空）。
+     * 登录后按此找到它、补上真实 homeAccountId 并转 ACTIVE（ADR 0057「旧档迁移」）。
+     * 只取一条最早创建的，认领后 providerAccountId 不再为空，因此重复调用不会重复认领（幂等）。
+     */
+    fun claimableOneDriveAccount(): CloudAccount? = readableDatabase.query(
+        "cloud_accounts", null, "provider = ? AND provider_account_id = ?",
+        arrayOf(CloudProvider.ONEDRIVE.wire, ""), null, null,
+        "CASE WHEN status = 'REMOVED' THEN 0 ELSE 1 END ASC, created_at ASC, sort_order ASC"
+    ).use { c -> if (c.moveToFirst()) c.toAccount() else null }
+
     fun accounts(): List<CloudAccount> = readableDatabase.query(
         "cloud_accounts", null, null, null, null, null, "sort_order ASC, created_at ASC"
     ).use { c -> buildList { while (c.moveToNext()) add(c.toAccount()) } }

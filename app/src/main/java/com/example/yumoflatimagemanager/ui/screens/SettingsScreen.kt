@@ -354,7 +354,7 @@ private fun rememberSettingsIndexState(viewModel: MainViewModel): SettingsIndexS
     }
 
     val displayName = prefs.getCachedDisplayName()
-    val signedIn = MsalAuthManager.currentAccountIdSync() != null
+    val signedIn = MsalAuthManager.defaultAccountIdSync() != null
     val autoSync = prefs.isAutoSyncEnabled()
     val accountSummary = (if (signedIn) {
         "已登录 " + displayName.ifBlank { "Microsoft 账户" }

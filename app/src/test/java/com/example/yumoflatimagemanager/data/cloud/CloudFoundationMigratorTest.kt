@@ -42,7 +42,7 @@ class CloudFoundationMigratorTest {
     @Before
     fun setUp() {
         ConfigManager.createConfigDirectory()
-        ReflectionHelpers.setStaticField(MsalAuthManager::class.java, "cachedAccountId", null)
+        ReflectionHelpers.setStaticField(MsalAuthManager::class.java, "defaultAccountId", null)
         mediaSyncStateFile().delete()
         File(ConfigManager.getConfigRootDirectory(), "cloud_migration.json").delete()
     }
@@ -163,7 +163,7 @@ class CloudFoundationMigratorTest {
         // 未登录：回退最后活动账号的旧裸 key 片，能读
         assertEquals("旅行", ConfigManager.readMediaSyncState().albums["D1"]?.name)
         // 写入时迁成 ONEDRIVE:<providerAccountId>，旧裸 key 删除
-        ReflectionHelpers.setStaticField(MsalAuthManager::class.java, "cachedAccountId", "home1")
+        ReflectionHelpers.setStaticField(MsalAuthManager::class.java, "defaultAccountId", "home1")
         assertTrue(ConfigManager.updateMediaSyncState { it.localCloudState["cloud_D1"] = MediaCloudActions.STATE_PINNED })
         val text = readRootText()
         assertTrue(text.contains("\"ONEDRIVE:home1\""))
