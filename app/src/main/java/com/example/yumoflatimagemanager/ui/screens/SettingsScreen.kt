@@ -11,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Palette
@@ -46,9 +47,10 @@ import com.example.yumoflatimagemanager.data.ThemePresets
  * 40dp 圆角 12dp / 右 chevron 20dp 距右边 24dp。
  */
 
-/** 一级页的 6 个入口，声明顺序即列表行顺序。 */
+/** 一级页的 7 个入口，声明顺序即列表行顺序（Item 377 阶段 3 增加「云盘」）。 */
 enum class SettingsEntry(val title: String) {
     ACCOUNT("账户与同步"),
+    CLOUD_CENTER("云盘"),
     CLOUD_MEDIA("云媒体"),
     RANDOM_SORT("随机排序"),
     TAG_RECYCLE("标签回收站"),
@@ -63,7 +65,7 @@ enum class SettingsEntry(val title: String) {
  */
 internal val SettingsGroups: List<Pair<String, List<SettingsEntry>>> = listOf(
     "账户" to listOf(SettingsEntry.ACCOUNT),
-    "同步与云媒体" to listOf(SettingsEntry.CLOUD_MEDIA),
+    "同步与云媒体" to listOf(SettingsEntry.CLOUD_CENTER, SettingsEntry.CLOUD_MEDIA),
     "外观与体验" to listOf(
         SettingsEntry.RANDOM_SORT,
         SettingsEntry.TAG_RECYCLE,
@@ -85,9 +87,11 @@ data class SettingsIndexState(
     val tagRecycleSummary: String,
     val pixelArtSummary: String,
     val appearanceSummary: String,
+    val cloudCenterSummary: String = "",
 ) {
     fun summaryOf(entry: SettingsEntry): String = when (entry) {
         SettingsEntry.ACCOUNT -> accountSummary
+        SettingsEntry.CLOUD_CENTER -> cloudCenterSummary
         SettingsEntry.CLOUD_MEDIA -> cloudMediaSummary
         SettingsEntry.RANDOM_SORT -> randomSortSummary
         SettingsEntry.TAG_RECYCLE -> tagRecycleSummary
@@ -285,7 +289,8 @@ private fun SettingsEntryRow(
 
 private fun entryIcon(entry: SettingsEntry): ImageVector = when (entry) {
     SettingsEntry.ACCOUNT -> Icons.Filled.Person
-    SettingsEntry.CLOUD_MEDIA -> Icons.Filled.Cloud
+    SettingsEntry.CLOUD_CENTER -> Icons.Filled.Cloud
+    SettingsEntry.CLOUD_MEDIA -> Icons.Filled.CloudSync
     SettingsEntry.RANDOM_SORT -> Icons.Filled.Shuffle
     SettingsEntry.TAG_RECYCLE -> Icons.Filled.Delete
     SettingsEntry.PIXEL_ART -> Icons.Filled.PhoneAndroid
@@ -341,6 +346,7 @@ private fun rememberSettingsIndexState(viewModel: MainViewModel): SettingsIndexS
     val context = LocalContext.current
     val prefs = remember { PreferencesManager.getInstance(context) }
 
+    val cloudAccounts by viewModel.cloudAccounts.collectAsState()
     val cloudAlbums = viewModel.mediaContentManager.cloudAlbums
     val linkedLocal = viewModel.customAlbums.filter {
         viewModel.mediaContentManager.isCloudLinked(it) && it.type != AlbumType.CLOUD
@@ -352,6 +358,8 @@ private fun rememberSettingsIndexState(viewModel: MainViewModel): SettingsIndexS
         usedBytes > 0 -> albumCount.toString() + " 个相册 · 占用 " + formatByteSize(usedBytes)
         else -> albumCount.toString() + " 个相册"
     }
+
+    val cloudCenterSummary = if (cloudAccounts.isEmpty()) "未接入云盘账号" else cloudAccounts.size.toString() + " 个云盘账号"
 
     val displayName = prefs.getCachedDisplayName()
     val signedIn = MsalAuthManager.defaultAccountIdSync() != null
@@ -392,6 +400,7 @@ private fun rememberSettingsIndexState(viewModel: MainViewModel): SettingsIndexS
         tagRecycleSummary = tagRecycleSummary,
         pixelArtSummary = pixelArtSummary,
         appearanceSummary = appearanceSummary,
+        cloudCenterSummary = cloudCenterSummary,
     )
 }
 

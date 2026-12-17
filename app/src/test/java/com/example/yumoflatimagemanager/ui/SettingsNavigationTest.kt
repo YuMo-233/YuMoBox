@@ -57,10 +57,11 @@ class SettingsNavigationTest {
     }
 
     @Test
-    fun 六个入口分别进入对应二级页() {
+    fun 七个入口分别进入对应二级页() {
         val vm = vm()
         val expected = mapOf(
             SettingsEntry.ACCOUNT to Screen.SettingsAccounts,
+            SettingsEntry.CLOUD_CENTER to Screen.SettingsCloudCenter,
             SettingsEntry.CLOUD_MEDIA to Screen.SettingsCloudMedia,
             SettingsEntry.RANDOM_SORT to Screen.SettingsRandomSort,
             SettingsEntry.TAG_RECYCLE to Screen.SettingsTagRecycle,
@@ -75,7 +76,7 @@ class SettingsNavigationTest {
     }
 
     @Test
-    fun 六个二级页按系统返回键都回到一级页() {
+    fun 七个二级页按系统返回键都回到一级页() {
         val vm = vm()
         SettingsEntry.entries.forEach { entry ->
             vm.navigateToSettingsEntry(entry)

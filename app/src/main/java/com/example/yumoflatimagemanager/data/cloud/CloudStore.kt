@@ -134,6 +134,23 @@ class CloudStore(context: Context, dbName: String? = DB_NAME) :
         "cloud_accounts", null, null, null, null, null, "sort_order ASC, created_at ASC"
     ).use { c -> buildList { while (c.moveToNext()) add(c.toAccount()) } }
 
+    /**
+     * 删除登录（云盘中心「删除登录」）：删该账号的相册落点 + 云图索引 + 账号行。
+     * 只删本机登记，不碰云端文件；「登出」不走这里（登出只置 REMOVED、保留落点）。
+     */
+    fun deleteAccountAndLandings(accountId: String) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("album_landings", "account_id = ?", arrayOf(accountId))
+            db.delete("cloud_images", "account_id = ?", arrayOf(accountId))
+            db.delete("cloud_accounts", "id = ?", arrayOf(accountId))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     /** 某服务商的默认账号：优先 ACTIVE，其次最早创建。 */
     fun defaultAccount(provider: CloudProvider): CloudAccount? =
         readableDatabase.query(

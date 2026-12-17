@@ -3,8 +3,18 @@ package com.example.yumoflatimagemanager.ui.components
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import com.example.yumoflatimagemanager.ui.theme.Radius
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
@@ -93,35 +103,31 @@ fun AlbumFilterHeaderRow(
                 fontWeight = FontWeight.Medium,
             )
         } else {
-            // 三态过滤：整行可点循环 ALL→LOCAL→CLOUD。
-            // 选中段（当前过滤包含的那段）用主文字色、未选中段用次要文字色；远近另用字号区分：
-            // 启用段大（贴近屏幕）、关闭段小（远离屏幕），切换时 spring 回弹。
-            val onColor = MaterialTheme.colorScheme.onSurface
-            val offColor = MaterialTheme.colorScheme.onSurfaceVariant
-            val titleStyle = MaterialTheme.typography.titleSmall
+            // 三态筛选（Item 377 阶段 3）：ui-design-system chips 样式——单行横滑、高 32dp、圆角 8dp、间距 8dp。
+            // 选中 = secondary-container 填充无边框 + on-secondary-container 文字；
+            // 未选 = outline 1px 描边 + on-surface-variant 文字。label 14sp / 20sp / Medium。
             val strongOn = state == CustomAlbumFilter.ALL || state == CustomAlbumFilter.LOCAL
             val strongCloud = state == CustomAlbumFilter.ALL || state == CustomAlbumFilter.CLOUD
-            // 都开启 = 默认大小(1.0)；只有一个开启时，开启的那个放大突出(1.16)，另一个缩小。
-            val onlyOne = state != CustomAlbumFilter.ALL
-            val onScale = if (onlyOne && strongOn) 1.16f else if (strongOn) 1f else 0.82f
-            val cloudScale = if (onlyOne && strongCloud) 1.16f else if (strongCloud) 1f else 0.82f
+            val offColor = MaterialTheme.colorScheme.onSurfaceVariant
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
             ) {
-                DepthTitleText(
-                    "我的相册", onScale, titleStyle,
-                    if (strongOn) onColor else offColor,
+                AlbumFilterChip(
+                    text = "我的相册",
+                    selected = strongOn,
+                    onClick = onToggle,
+                    modifier = Modifier.testTag("album_filter_chip_local"),
                 )
-                // 斜杠只作分隔，恒用次要色，不参与选中态。
-                DepthTitleText("/", 0.76f, titleStyle, offColor)
-                DepthTitleText(
-                    "云相册", cloudScale, titleStyle,
-                    if (strongCloud) onColor else offColor,
+                AlbumFilterChip(
+                    text = "云相册",
+                    selected = strongCloud,
+                    onClick = onToggle,
+                    modifier = Modifier.testTag("album_filter_chip_cloud"),
                 )
                 // 可点暗示：轻量 ⇄ 图标，仅在头几次点击前出现；不显示时不占位。
                 if (showToggleHint) {
-                    Spacer(modifier = Modifier.width(6.dp))
                     Icon(
                         imageVector = Icons.Filled.SwapHoriz,
                         contentDescription = "点击切换相册筛选",
@@ -129,15 +135,13 @@ fun AlbumFilterHeaderRow(
                         modifier = Modifier.size(14.dp),
                     )
                 }
-                // 位置提示（D4）：闪光不只靠颜色，配一句「筛选开关」把眼睛引到这一行；闪光结束即收回、不占位。
+                // 位置提示（D4）：闪光不只靠颜色，配一句「筛选开关」把眼睛引到这一行。
                 if (showFilterHint) {
-                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "筛选开关",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(start = 2.dp),
                     )
                 }
             }
@@ -175,4 +179,42 @@ internal fun DepthTitleText(
                 scaleY = scale
             },
     )
+}
+
+
+/**
+ * 筛选 chips（Item 377 阶段 3）：高 32dp / 圆角 8dp（ui-design-system J2）。
+ * 选中 = secondary-container 填充无边框、on-secondary-container 文字；
+ * 未选 = outline 1px 描边、on-surface-variant 文字；label 14sp / 20sp / Medium。
+ * 整行仍可点切下一态（ALL→LOCAL→CLOUD→ALL），最小触摸高度由行整体兜底。
+ */
+@Composable
+private fun AlbumFilterChip(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .height(32.dp)
+            .clip(RoundedCornerShape(Radius.sm))
+            .background(if (selected) scheme.secondaryContainer else scheme.surface)
+            .then(
+                if (selected) Modifier
+                else Modifier.border(1.dp, scheme.outline, RoundedCornerShape(Radius.sm))
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
 }

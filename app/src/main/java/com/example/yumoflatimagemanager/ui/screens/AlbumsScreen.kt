@@ -275,6 +275,8 @@ fun AlbumsScreen(
     val showRenameDialog = remember { mutableStateOf(false) }
     // 云状态角标：意图状态（PINNED/RELEASED，可观察）+ 相册内本地/云图计数 → 画角标
     val cloudAlbumState by viewModel.cloudAlbumStateFlow.collectAsState()
+    val cloudAlbumBadges by viewModel.cloudAlbumBadges.collectAsState()
+    LaunchedEffect(Unit) { viewModel.refreshCloudAlbumBadges() }
     fun badgeFor(a: Album): com.example.yumoflatimagemanager.ui.components.MediaCloudBadge? {
         // 是否已接入云端：用 isCloudLinked（看云端目录名集合，而非 cloudDriveId/云图列表）
         val linked = a.type == AlbumType.CLOUD || viewModel.mediaContentManager.isCloudLinked(a)
@@ -800,6 +802,7 @@ fun AlbumsScreen(
                             // "视频"卡借 MediaThumb 抽首帧，消除黑屏（详见 videoCoverItem 注释）
                             coverImageItem = if (it.id == "video") videoCoverItem.value else null,
                             cloudBadge = badgeFor(it),
+                            cloudAccountBadge = cloudAlbumBadges[it.name],
                             onCoverLoaded = { onCoverLoaded(it) },
                             allowNewDecode = albumInteractive,
                             decodeMode = albumScrollMode,
@@ -845,6 +848,7 @@ fun AlbumsScreen(
                             isSelectionMode = isSelectionMode,
                             isSelected = isAlbumSelected(it),
                             cloudBadge = badgeFor(it),
+                            cloudAccountBadge = cloudAlbumBadges[it.name],
                             onCoverLoaded = { onCoverLoaded(it) },
                             allowNewDecode = albumInteractive,
                             decodeMode = albumScrollMode,

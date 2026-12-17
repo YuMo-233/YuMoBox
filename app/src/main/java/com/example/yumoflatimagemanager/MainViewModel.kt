@@ -762,6 +762,106 @@ class MainViewModel private constructor(
         watermarkOps.shareWatermarkPreset(preset)
     fun importWatermarkPreset(uri: android.net.Uri) = watermarkOps.importWatermarkPreset(uri)
 
+    // ==================== 云盘中心（ADR 0057 阶段 3 · 方案 A） ====================
+
+    private val _cloudAccounts = MutableStateFlow<List<com.example.yumoflatimagemanager.data.cloud.CloudAccount>>(emptyList())
+    val cloudAccounts: StateFlow<List<com.example.yumoflatimagemanager.data.cloud.CloudAccount>> get() = _cloudAccounts
+
+    private val _cloudAlbumBadges = MutableStateFlow<Map<String, com.example.yumoflatimagemanager.ui.components.CloudAlbumBadge>>(emptyMap())
+    val cloudAlbumBadges: StateFlow<Map<String, com.example.yumoflatimagemanager.ui.components.CloudAlbumBadge>> get() = _cloudAlbumBadges
+
+    /** 读云盘账号（云盘中心用）；DB 读走 IO，不阻塞主线程。 */
+    fun refreshCloudAccounts() {
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    val store = com.example.yumoflatimagemanager.data.cloud.CloudStore(context)
+                    try {
+                        store.accounts()
+                    } finally {
+                        store.close()
+                    }
+                }.getOrDefault(emptyList<com.example.yumoflatimagemanager.data.cloud.CloudAccount>())
+            }
+            _cloudAccounts.value = loaded
+        }
+    }
+
+    /** 主页相册 → 云盘角标（相册名 → 服务商 + 账号 + 是否去重确认的重复副本）。 */
+    fun refreshCloudAlbumBadges() {
+        viewModelScope.launch {
+            val index = withContext(Dispatchers.IO) {
+                runCatching {
+                    val store = com.example.yumoflatimagemanager.data.cloud.CloudStore(context)
+                    try {
+                        val accounts = store.accounts().associateBy { it.id }
+                        val albumNames = store.logicalAlbums().associate { it.id to it.name }
+                        val confirmed = store.duplicateGroups().filter { it.status == "CONFIRMED" }
+                        val map = HashMap<String, com.example.yumoflatimagemanager.ui.components.CloudAlbumBadge>()
+                        for (landing in store.landings()) {
+                            val account = accounts[landing.accountId] ?: continue
+                            val ui = com.example.yumoflatimagemanager.ui.cloud.cloudAccountUi(account)
+                            val name = albumNames[landing.albumId]?.takeIf { it.isNotBlank() } ?: landing.remoteName
+                            if (name.isBlank()) continue
+                            val duplicate = confirmed.any { it.memberLandingIds.contains(""" + landing.id + """) }
+                            map[name] = com.example.yumoflatimagemanager.ui.components.CloudAlbumBadge(
+                                providerLabel = ui.providerLabel,
+                                accountLabel = ui.displayName,
+                                duplicateCopies = duplicate,
+                            )
+                        }
+                        map
+                    } finally {
+                        store.close()
+                    }
+                }.getOrDefault(emptyMap<String, com.example.yumoflatimagemanager.ui.components.CloudAlbumBadge>())
+            }
+            _cloudAlbumBadges.value = index
+        }
+    }
+
+    /** 登出：清登录态、账号置 REMOVED，保留相册落点（可再「重新登录」）。 */
+    fun cloudSignOut(accountId: String) {
+        viewModelScope.launch {
+            val account = _cloudAccounts.value.firstOrNull { it.id == accountId } ?: return@launch
+            if (account.provider == com.example.yumoflatimagemanager.data.cloud.CloudProvider.ONEDRIVE) {
+                runCatching { com.example.yumoflatimagemanager.auth.MsalAuthManager.signOutAccount(account.providerAccountId) }
+                com.example.yumoflatimagemanager.data.cloud.OneDriveAccountLinker.linkSignedOut(context, account.providerAccountId)
+            } else {
+                withContext(Dispatchers.IO) {
+                    val store = com.example.yumoflatimagemanager.data.cloud.CloudStore(context)
+                    try {
+                        store.updateAccountStatus(accountId, com.example.yumoflatimagemanager.data.cloud.CloudAccountStatus.REMOVED)
+                    } finally {
+                        store.close()
+                    }
+                }
+            }
+            refreshCloudAccounts()
+            refreshCloudAlbumBadges()
+        }
+    }
+
+    /** 删除登录：清凭据 + 删账号行与它的相册落点（云端文件不动）。 */
+    fun cloudDeleteLogin(accountId: String) {
+        viewModelScope.launch {
+            val account = _cloudAccounts.value.firstOrNull { it.id == accountId }
+            if (account != null && account.provider == com.example.yumoflatimagemanager.data.cloud.CloudProvider.ONEDRIVE) {
+                runCatching { com.example.yumoflatimagemanager.auth.MsalAuthManager.signOutAccount(account.providerAccountId) }
+            }
+            withContext(Dispatchers.IO) {
+                val store = com.example.yumoflatimagemanager.data.cloud.CloudStore(context)
+                try {
+                    store.deleteAccountAndLandings(accountId)
+                } finally {
+                    store.close()
+                }
+            }
+            refreshCloudAccounts()
+            refreshCloudAlbumBadges()
+        }
+    }
+
     companion object {
         /**
          * 构造入口。保持 `MainViewModel(context, isColdStart)` 的调用签名不变，

@@ -42,6 +42,9 @@ sealed class Screen {
     /** 云媒体（已接入云端的相册） */
     object SettingsCloudMedia : Screen()
 
+    /** 云盘中心（多账号管理，ADR 0057 阶段 3） */
+    object SettingsCloudCenter : Screen()
+
     /** 随机排序 */
     object SettingsRandomSort : Screen()
 
@@ -60,6 +63,7 @@ fun Screen.isSettingsDomain(): Boolean = when (this) {
     is Screen.Settings,
     is Screen.SettingsAccounts,
     is Screen.SettingsCloudMedia,
+    is Screen.SettingsCloudCenter,
     is Screen.SettingsRandomSort,
     is Screen.SettingsTagRecycle,
     is Screen.SettingsPixelArt,
