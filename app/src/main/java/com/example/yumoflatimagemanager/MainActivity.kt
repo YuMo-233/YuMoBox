@@ -630,6 +630,17 @@ class MainActivity : AppCompatActivity() {
                 )
             }
             AnimatedVisibility(
+                visible = currentScreen is Screen.SettingsCloudCenter,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                com.example.yumoflatimagemanager.ui.screens.SettingsCloudCenterScreen(
+                    viewModel = viewModel,
+                    modifier = Modifier.padding(innerPadding)
+                )
+            }
+            AnimatedVisibility(
                 visible = currentScreen is Screen.SettingsRandomSort,
                 enter = ScreenTransitions.enter(navDirection),
                 exit = ScreenTransitions.exit(navDirection),

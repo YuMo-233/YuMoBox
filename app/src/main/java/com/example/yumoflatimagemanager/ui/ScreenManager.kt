@@ -69,6 +69,7 @@ class ScreenManagerImpl : ScreenManager {
         is Screen.Update -> 2
         is Screen.SettingsAccounts,
         is Screen.SettingsCloudMedia,
+        is Screen.SettingsCloudCenter,
         is Screen.SettingsRandomSort,
         is Screen.SettingsTagRecycle,
         is Screen.SettingsPixelArt,
@@ -102,6 +103,7 @@ class ScreenManagerImpl : ScreenManager {
         navigate(
             when (entry) {
                 SettingsEntry.ACCOUNT -> Screen.SettingsAccounts
+                SettingsEntry.CLOUD_CENTER -> Screen.SettingsCloudCenter
                 SettingsEntry.CLOUD_MEDIA -> Screen.SettingsCloudMedia
                 SettingsEntry.RANDOM_SORT -> Screen.SettingsRandomSort
                 SettingsEntry.TAG_RECYCLE -> Screen.SettingsTagRecycle
@@ -130,8 +132,9 @@ class ScreenManagerImpl : ScreenManager {
                 // 从相册详情页返回相册列表
                 navigateToAlbums()
             }
-            is Screen.SettingsAccounts, is Screen.SettingsCloudMedia, is Screen.SettingsRandomSort,
-            is Screen.SettingsTagRecycle, is Screen.SettingsPixelArt, is Screen.SettingsAppearance -> {
+            is Screen.SettingsAccounts, is Screen.SettingsCloudMedia, is Screen.SettingsCloudCenter,
+            is Screen.SettingsRandomSort, is Screen.SettingsTagRecycle, is Screen.SettingsPixelArt,
+            is Screen.SettingsAppearance -> {
                 // 设置二级页：返回一级页入口列表（Item 349）
                 navigateToSettings()
             }

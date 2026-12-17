@@ -36,6 +36,7 @@ class SettingsIndexScreenTest {
 
     private fun sampleState() = SettingsIndexState(
         accountSummary = "已登录 demo@outlook.com · 自动同步已开启",
+        cloudCenterSummary = "已接入 2 个云盘账号",
         cloudMediaSummary = "3 个相册 · 占用 3.2 GB",
         randomSortSummary = "开启 · 完全随机",
         tagRecycleSummary = "保留 7 天",
@@ -44,7 +45,7 @@ class SettingsIndexScreenTest {
     )
 
     @Test
-    fun 一级页渲染出六行入口且每行都有副标题() {
+    fun 一级页渲染出七行入口且每行都有副标题() {
         var opened: SettingsEntry? = null
         compose.setContent {
             SettingsIndexContent(
@@ -54,10 +55,10 @@ class SettingsIndexScreenTest {
             )
         }
 
-        assertEquals("一级页恰好 6 个入口", 6, SettingsEntry.entries.size)
-        // 分组：3 个组标题都要在，且组内入口合计仍为 6（分组只是视觉层次）
+        assertEquals("一级页恰好 7 个入口", 7, SettingsEntry.entries.size)
+        // 分组：3 个组标题都要在，且组内入口合计仍为 7（分组只是视觉层次）
         assertEquals(3, SettingsGroups.size)
-        assertEquals(6, SettingsGroups.sumOf { it.second.size })
+        assertEquals(7, SettingsGroups.sumOf { it.second.size })
         SettingsGroups.forEach { (groupTitle, _) ->
             compose.onNodeWithTag("settings_group_" + groupTitle, useUnmergedTree = true)
                 .assertIsDisplayed()

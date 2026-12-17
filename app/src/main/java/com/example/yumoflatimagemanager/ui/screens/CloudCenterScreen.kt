@@ -1,0 +1,230 @@
+package com.example.yumoflatimagemanager.ui.screens
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.yumoflatimagemanager.MainViewModel
+import com.example.yumoflatimagemanager.auth.MsalAuthManager
+import com.example.yumoflatimagemanager.ui.cloud.CLOUD_ADD_ALIYUN_DISABLED_NOTE
+import com.example.yumoflatimagemanager.ui.cloud.CLOUD_ADD_ALIYUN_DISABLED_REASON
+import com.example.yumoflatimagemanager.ui.cloud.CLOUD_ADD_ALIYUN_LABEL
+import com.example.yumoflatimagemanager.ui.cloud.CLOUD_ADD_ONEDRIVE_LABEL
+import com.example.yumoflatimagemanager.ui.cloud.CLOUD_CENTER_EMPTY_NOTE
+import com.example.yumoflatimagemanager.ui.cloud.CLOUD_CENTER_EMPTY_TITLE
+import com.example.yumoflatimagemanager.ui.cloud.CloudAccountUi
+import com.example.yumoflatimagemanager.ui.cloud.CloudProviderGroup
+import com.example.yumoflatimagemanager.ui.cloud.cloudAccountUi
+import com.example.yumoflatimagemanager.ui.cloud.cloudProviderGroups
+import com.example.yumoflatimagemanager.ui.components.CloudAccountCard
+
+/**
+ * 云盘中心（ADR 0057 阶段 3 · 方案 A）：按服务商分组列账号卡，卡上三个操作 + 「添加账号」。
+ *
+ * 账号维度归这里；相册维度（删除云端备份等）仍在「云媒体」二级页，本页底部给一句跳转说明。
+ */
+@Composable
+fun SettingsCloudCenterScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val accounts by viewModel.cloudAccounts.collectAsState()
+    var pendingDelete by remember { mutableStateOf<CloudAccountUi?>(null) }
+
+    LaunchedEffect(Unit) { viewModel.refreshCloudAccounts() }
+
+    SettingsSubPage(
+        title = SettingsEntry.CLOUD_CENTER.title,
+        onBack = { viewModel.navigateToSettings() },
+        modifier = modifier,
+    ) {
+        CloudCenterContent(
+            groups = cloudProviderGroups(accounts.map { cloudAccountUi(it) }),
+            onReauth = { accountId ->
+                val account = accounts.firstOrNull { it.id == accountId }
+                val activity = findActivity(context)
+                if (account != null && activity != null) {
+                    // 重新授权 / 重新登录都走 MSAL 交互登录，成功后由 CloudAccountLinker 落库。
+                    MsalAuthManager.signIn(activity)
+                    viewModel.refreshCloudAccounts()
+                }
+            },
+            onSignOut = { accountId -> viewModel.cloudSignOut(accountId) },
+            onDeleteLogin = { accountId ->
+                pendingDelete = accounts.firstOrNull { it.id == accountId }?.let { cloudAccountUi(it) }
+            },
+            onAddOneDrive = {
+                val activity = findActivity(context)
+                if (activity != null) {
+                    MsalAuthManager.signIn(activity)
+                    viewModel.refreshCloudAccounts()
+                }
+            },
+            onAddAliyun = {},
+            onOpenCloudMedia = { viewModel.navigateToSettingsEntry(SettingsEntry.CLOUD_MEDIA) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+
+    pendingDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("删除登录") },
+            text = {
+                Text(
+                    "将删除「" + target.displayName + "」的登录和它的云端相册落点（不动云端文件）。确定？"
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDelete = null
+                        viewModel.cloudDeleteLogin(target.id)
+                    },
+                    modifier = Modifier.testTag("cloudcenter_delete_confirm"),
+                ) {
+                    Text("删除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDelete = null },
+                    modifier = Modifier.testTag("cloudcenter_delete_cancel"),
+                ) { Text("取消") }
+            },
+        )
+    }
+}
+
+@Composable
+internal fun CloudCenterContent(
+    groups: List<CloudProviderGroup>,
+    onReauth: (String) -> Unit,
+    onSignOut: (String) -> Unit,
+    onDeleteLogin: (String) -> Unit,
+    onAddOneDrive: () -> Unit,
+    onAddAliyun: () -> Unit,
+    onOpenCloudMedia: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val total = groups.sumOf { it.accounts.size }
+    Column(modifier = modifier.padding(horizontal = 16.dp)) {
+        Spacer(modifier = Modifier.height(16.dp))
+        if (total == 0) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("cloudcenter_empty"),
+            ) {
+                Text(
+                    text = CLOUD_CENTER_EMPTY_TITLE,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = CLOUD_CENTER_EMPTY_NOTE,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+        groups.forEach { group ->
+            Text(
+                text = group.providerLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .padding(bottom = 8.dp)
+                    .testTag("cloudcenter_group_" + group.provider.name),
+            )
+            if (group.accounts.isEmpty()) {
+                Text(
+                    text = "还没有接入 " + group.providerLabel + " 账号",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+            }
+            group.accounts.forEach { account ->
+                CloudAccountCard(
+                    account = account,
+                    onReauth = { onReauth(account.id) },
+                    onSignOut = { onSignOut(account.id) },
+                    onDeleteLogin = { onDeleteLogin(account.id) },
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+
+        Text(
+            text = "添加账号",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+        Button(
+            onClick = onAddOneDrive,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("cloudcenter_add_onedrive"),
+        ) { Text(CLOUD_ADD_ONEDRIVE_LABEL) }
+        Spacer(modifier = Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = onAddAliyun,
+            enabled = false,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("cloudcenter_add_aliyun_disabled"),
+        ) { Text(CLOUD_ADD_ALIYUN_LABEL + " · " + CLOUD_ADD_ALIYUN_DISABLED_REASON) }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = CLOUD_ADD_ALIYUN_DISABLED_NOTE,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("cloudcenter_add_aliyun_note"),
+        )
+
+        Spacer(modifier = Modifier.height(24.dp))
+        Text(
+            text = "相册维度的云端管理（删除云端备份等）仍在「云媒体」。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        TextButton(
+            onClick = onOpenCloudMedia,
+            modifier = Modifier.testTag("cloudcenter_open_cloud_media"),
+        ) { Text("去云媒体") }
+        Spacer(modifier = Modifier.height(32.dp))
+    }
+}
+
+private fun findActivity(context: Context): Activity? {
+    var current: Context? = context
+    while (current != null) {
+        if (current is Activity) return current
+        current = (current as? ContextWrapper)?.baseContext
+    }
+    return null
+}

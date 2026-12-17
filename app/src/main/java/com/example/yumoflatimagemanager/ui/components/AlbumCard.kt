@@ -49,6 +49,8 @@ fun AlbumCard(
     coverImageItem: ImageItem? = null,
     /** 云状态角标（阶段二）。null = 不画（纯本地未接入相册）。 */
     cloudBadge: MediaCloudBadge? = null,
+    /** 云盘账号角标（阶段三）：非 null 时替换单一蓝角标，显示「服务商 + 账号」（重复副本再加「两份副本」）。 */
+    cloudAccountBadge: CloudAlbumBadge? = null,
     /**
      * 封面**完全显示**回调（首页封面耗时埋点用，见 [com.example.yumoflatimagemanager.startup.HomeCoverMilestone]）。
      * 单封面卡在唯一封面加载完成时回调一次；「所有」2×2 拼图卡在**四格全部**就位时回调一次。
@@ -257,8 +259,16 @@ fun AlbumCard(
                     )
                 }
 
-                // 云状态角标（左下，避开右上"私"角标）：仅联机/本地可用/固定/混合
-                if (cloudBadge != null) {
+                // 云状态角标（左下，避开右上"私"角标）：仅联机/本地可用/固定/混合；
+                // 阶段三起有云盘账号角标时优先显示「服务商 + 账号」。
+                if (cloudAccountBadge != null) {
+                    CloudAlbumAccountBadge(
+                        badge = cloudAccountBadge,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(Spacing.xs)
+                    )
+                } else if (cloudBadge != null) {
                     CloudStatusBadge(
                         badge = cloudBadge,
                         modifier = Modifier
