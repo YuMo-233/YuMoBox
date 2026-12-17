@@ -22,6 +22,7 @@ import com.example.yumoflatimagemanager.utils.SyncRoot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import com.example.yumoflatimagemanager.data.cloud.CloudIntentKeys
 
 /**
  * 自动双向 reconcile 的执行器（阶段二 P3a）：把 [MediaSyncPlanner] 的计划落到实际 IO。
@@ -114,11 +115,10 @@ class MediaSyncReconciler(
                     continue
                 }
                 val remoteByName = cached.images.associateBy { it.name }
-                // 意图键（PINNED/RELEASED）统一用**相册名**：写侧（MediaCloudActions）本地相册
-                // cloudDriveId==null 时键=相册名，读侧若用 driveId 则永不相等 → 释放被回拉、固定不回拉
-                // （审查 P0-3）。两侧统一按名寻址。
-                val released = state.localCloudState[albumName] == MediaCloudActions.STATE_RELEASED
-                val pinned = state.localCloudState[albumName] == MediaCloudActions.STATE_PINNED
+                // 意图键（PINNED/RELEASED）统一用相册稳定 id（cloud_<driveId>，ADR 0057）。
+                val intentKey = CloudIntentKeys.canonicalAlbumKey(cached.cloudDriveId, albumName)
+                val released = state.localCloudState[intentKey] == MediaCloudActions.STATE_RELEASED
+                val pinned = state.localCloudState[intentKey] == MediaCloudActions.STATE_PINNED
 
                 val localImages = allLocal.filter { it.albumId == albumName && !it.isCloudOnly }
                 val localByName = localImages.mapNotNull { img ->
@@ -132,7 +132,7 @@ class MediaSyncReconciler(
 
                 val diskNames = localFileNamesOnDisk(albumName)
                 // 删除墓碑：本相册下本机明确删过的文件名 → 绝不回拉（"删了又回来"的根治）。
-                val albTombKeys = MediaDeletionTomb.keysForAlbum(state.deletedMedia, albumName)
+                val albTombKeys = MediaDeletionTomb.keysForAlbum(state.deletedMedia, intentKey)
                 val plan = MediaSyncPlanner.plan(
                     local = localCapture,
                     remote = remoteByName,

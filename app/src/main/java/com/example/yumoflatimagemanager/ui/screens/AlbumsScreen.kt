@@ -118,11 +118,11 @@ private fun rememberAlbumListCloudEntries(
     // 未完成接入（被杀/取消后遗留）：按钮显示"继续接入 X/Y"。
     val pendingAttach by viewModel.cloudPendingAttach.collectAsState()
     val pendingUi = com.example.yumoflatimagemanager.sync.media.pendingAttachUiFor(
-        pendingAttach, selectedAlbums.map { it.name }
+        pendingAttach, selectedAlbums.map { it.id }
     )
     // 正在取消：选中相册里有任意一个在取消中 → 按钮显示"取消中…"且不可点。
     val cancelling by viewModel.cancellingAlbums.collectAsState()
-    val isCancelling = selectedAlbums.any { it.name in cancelling }
+    val isCancelling = selectedAlbums.any { it.id in cancelling }
     // 「释放空间」二次确认：本地照片删掉要重新下载才回来，属不可撤销动作，动手前先问一句。
     val showReleaseConfirm = remember { mutableStateOf(false) }
     // 文案里的 N 只数**已接入云端**的选中项：未接入的没有云端备份，不在删除范围内。
@@ -182,9 +182,11 @@ private fun rememberAlbumListCloudEntries(
         )
     }
 
-    // 已固定 → 显示"取消固定"；否则显示"固定到设备"。意图键统一用相册名。
+    // 已固定 → 显示"取消固定"；否则显示"固定到设备"。意图键=相册稳定 id（ADR 0057）。
     val anyPinned = selectedAlbums.any { alb ->
-        viewModel.cloudAlbumStateFlow.value[alb.name] ==
+        viewModel.cloudAlbumStateFlow.value[
+            com.example.yumoflatimagemanager.data.cloud.CloudIntentKeys.intentKeyOf(alb)
+        ] ==
             com.example.yumoflatimagemanager.sync.media.MediaCloudActions.STATE_PINNED
     }
     val pinEntry = if (anyPinned) {
@@ -283,7 +285,7 @@ fun AlbumsScreen(
             ?: (0 to 0) // 媒体尚未加载/该相册暂无条目：给 0，badgeForAlbum 自会按空处理
         val localCount = counts.first
         val cloudCount = counts.second
-        val stateKey = a.name // 意图键统一用相册名（与 MediaCloudActions/reconcile 一致，见 P0-3）
+        val stateKey = com.example.yumoflatimagemanager.data.cloud.CloudIntentKeys.intentKeyOf(a)
         return com.example.yumoflatimagemanager.ui.components.badgeForAlbum(
             a, localCount, cloudCount, cloudAlbumState[stateKey], isLinked = linked
         )

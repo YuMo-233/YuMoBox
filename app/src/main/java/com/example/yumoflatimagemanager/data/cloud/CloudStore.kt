@@ -1,0 +1,432 @@
+package com.example.yumoflatimagemanager.data.cloud
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+
+/**
+ * 多云盘数据模型的 SQLite 落地（ADR 0057「数据模型」章节）。
+ *
+ * 物理表名/列名一律 snake_case：cloud_accounts / logical_albums / album_landings / cloud_images /
+ * duplicate_groups / album_migrations。
+ *
+ * 为什么单独一份库（不塞进 Room 的 AppDatabase）：这批表带**部分唯一索引**
+ * （`ux_landing_primary ... WHERE role='PRIMARY'`），Room 实体注解表达不了；
+ * 另起 `SQLiteOpenHelper` 可以显式写 DDL 与索引，且不动 AppDatabase 的版本/schema json。
+ */
+class CloudStore(context: Context, dbName: String? = DB_NAME) :
+    SQLiteOpenHelper(context.applicationContext, dbName, null, DB_VERSION) {
+
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        db.setForeignKeyConstraintsEnabled(true)
+    }
+
+    override fun onCreate(db: SQLiteDatabase) {
+        for (sql in CREATE_STATEMENTS) db.execSQL(sql)
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // 版本 1 尚无历史版本；后续升级在此按版本补 DDL。
+    }
+
+    // ==================== cloud_accounts ==================== //
+    fun insertAccount(account: CloudAccount): Boolean {
+        val cv = ContentValues().apply {
+            put("id", account.id)
+            put("provider", account.provider.wire)
+            put("provider_account_id", account.providerAccountId)
+            put("display_name", account.displayName)
+            put("avatar_url", account.avatarUrl)
+            put("email_or_phone", account.emailOrPhone)
+            put("auth_ref", account.authRef)
+            account.quotaBytes?.let { put("quota_bytes", it) }
+            account.usedBytes?.let { put("used_bytes", it) }
+            put("status", account.status.wire)
+            put("sort_order", account.sortOrder)
+            put("created_at", account.createdAt)
+        }
+        return writableDatabase.insertWithOnConflict("cloud_accounts", null, cv, SQLiteDatabase.CONFLICT_IGNORE) != -1L
+    }
+
+    fun accountById(id: String): CloudAccount? = readableDatabase.query(
+        "cloud_accounts", null, "id = ?", arrayOf(id), null, null, null
+    ).use { c -> if (c.moveToFirst()) c.toAccount() else null }
+
+    fun accountByProvider(provider: CloudProvider, providerAccountId: String): CloudAccount? =
+        readableDatabase.query(
+            "cloud_accounts", null, "provider = ? AND provider_account_id = ?",
+            arrayOf(provider.wire, providerAccountId), null, null, null
+        ).use { c -> if (c.moveToFirst()) c.toAccount() else null }
+
+    /** 认领：把临时账号的 providerAccountId 更新为登录后的稳定 id（UNIQUE(provider, provider_account_id) 前置检查由调用方做）。 */
+    fun updateAccountIdentity(id: String, providerAccountId: String, status: CloudAccountStatus) {
+        val cv = ContentValues().apply {
+            put("provider_account_id", providerAccountId)
+            put("status", status.wire)
+        }
+        writableDatabase.update("cloud_accounts", cv, "id = ?", arrayOf(id))
+    }
+
+    fun accounts(): List<CloudAccount> = readableDatabase.query(
+        "cloud_accounts", null, null, null, null, null, "sort_order ASC, created_at ASC"
+    ).use { c -> buildList { while (c.moveToNext()) add(c.toAccount()) } }
+
+    /** 某服务商的默认账号：优先 ACTIVE，其次最早创建。 */
+    fun defaultAccount(provider: CloudProvider): CloudAccount? =
+        readableDatabase.query(
+            "cloud_accounts", null, "provider = ?", arrayOf(provider.wire), null, null,
+            "CASE WHEN status = 'ACTIVE' THEN 0 ELSE 1 END ASC, created_at ASC, sort_order ASC"
+        ).use { c -> if (c.moveToFirst()) c.toAccount() else null }
+
+    // ==================== logical_albums ==================== //
+    fun insertLogicalAlbum(album: LogicalAlbum): Boolean {
+        val cv = ContentValues().apply {
+            put("id", album.id)
+            put("name", album.name)
+            put("type", album.type)
+            put("is_private", if (album.isPrivate) 1 else 0)
+            put("sort_config", album.sortConfig)
+            put("cover_uri", album.coverUri)
+            put("provider", album.provider)
+            put("owner_account_id", album.ownerAccountId)
+            put("state", album.state)
+            put("origin", album.origin)
+            put("legacy_cloud_drive_id", album.legacyCloudDriveId)
+            put("created_at", album.createdAt)
+            put("updated_at", album.updatedAt)
+        }
+        return writableDatabase.insertWithOnConflict("logical_albums", null, cv, SQLiteDatabase.CONFLICT_IGNORE) != -1L
+    }
+
+    fun logicalAlbumById(id: String): LogicalAlbum? = readableDatabase.query(
+        "logical_albums", null, "id = ?", arrayOf(id), null, null, null
+    ).use { c -> if (c.moveToFirst()) c.toLogicalAlbum() else null }
+
+    fun logicalAlbums(): List<LogicalAlbum> = readableDatabase.query(
+        "logical_albums", null, null, null, null, null, "created_at ASC, id ASC"
+    ).use { c -> buildList { while (c.moveToNext()) add(c.toLogicalAlbum()) } }
+
+    // ==================== album_landings ==================== //
+    /**
+     * 新增落点。违反唯一约束（同账号同目录 / 同相册第二条 PRIMARY）时**抛出** SQLiteConstraintException。
+     * 幂等由调用方先查询再插入保证，这里刻意不用 CONFLICT_IGNORE——约束拒绝必须可见。
+     */
+    fun insertLanding(landing: AlbumLanding): Long {
+        val cv = ContentValues().apply {
+            put("id", landing.id)
+            put("album_id", landing.albumId)
+            put("account_id", landing.accountId)
+            put("provider", landing.provider)
+            put("remote_dir_id", landing.remoteDirId)
+            put("remote_name", landing.remoteName)
+            put("role", landing.role)
+            put("state", landing.state)
+            put("delta_link", landing.deltaLink)
+            landing.lastSeenAt?.let { put("last_seen_at", it) }
+            landing.lastScanAt?.let { put("last_scan_at", it) }
+            landing.missingSince?.let { put("missing_since", it) }
+            put("created_at", landing.createdAt)
+            put("updated_at", landing.updatedAt)
+        }
+        return writableDatabase.insertOrThrow("album_landings", null, cv)
+    }
+
+    fun landingById(id: String): AlbumLanding? = readableDatabase.query(
+        "album_landings", null, "id = ?", arrayOf(id), null, null, null
+    ).use { c -> if (c.moveToFirst()) c.toLanding() else null }
+
+    fun landingForPrimary(albumId: String): AlbumLanding? = readableDatabase.query(
+        "album_landings", null, "album_id = ? AND role = ?", arrayOf(albumId, LandingRole.PRIMARY.wire),
+        null, null, null
+    ).use { c -> if (c.moveToFirst()) c.toLanding() else null }
+
+    fun landingByAccountRemote(accountId: String, remoteDirId: String): AlbumLanding? = readableDatabase.query(
+        "album_landings", null, "account_id = ? AND remote_dir_id = ?", arrayOf(accountId, remoteDirId),
+        null, null, null
+    ).use { c -> if (c.moveToFirst()) c.toLanding() else null }
+
+    fun landingsByAlbum(albumId: String): List<AlbumLanding> = readableDatabase.query(
+        "album_landings", null, "album_id = ?", arrayOf(albumId), null, null, "created_at ASC"
+    ).use { c -> buildList { while (c.moveToNext()) add(c.toLanding()) } }
+
+    fun landings(): List<AlbumLanding> = readableDatabase.query(
+        "album_landings", null, null, null, null, null, "created_at ASC, id ASC"
+    ).use { c -> buildList { while (c.moveToNext()) add(c.toLanding()) } }
+
+    // ==================== cloud_images ==================== //
+    fun insertCloudImage(image: CloudImage): Long {
+        val cv = ContentValues().apply {
+            put("id", image.id)
+            put("provider", image.provider)
+            put("account_id", image.accountId)
+            put("landing_id", image.landingId)
+            put("remote_id", image.remoteId)
+            put("content_hash", image.contentHash)
+            put("hash_kind", image.hashKind)
+            put("size_bytes", image.sizeBytes)
+            put("capture_millis", image.captureMillis)
+            put("capture_trusted", if (image.captureTrusted) 1 else 0)
+            put("modified_millis", image.modifiedMillis)
+            put("e_tag", image.eTag)
+            put("mime", image.mime)
+            put("is_video", if (image.isVideo) 1 else 0)
+            put("name", image.name)
+            put("local_state", image.localState)
+        }
+        return writableDatabase.insertOrThrow("cloud_images", null, cv)
+    }
+
+    fun cloudImageByAccountRemote(accountId: String, remoteId: String): CloudImage? = readableDatabase.query(
+        "cloud_images", null, "account_id = ? AND remote_id = ?", arrayOf(accountId, remoteId), null, null, null
+    ).use { c -> if (c.moveToFirst()) c.toCloudImage() else null }
+
+    // ==================== duplicate_groups / album_migrations（最小读写） ==================== //
+    fun insertDuplicateGroup(group: DuplicateGroup): Long {
+        val cv = ContentValues().apply {
+            put("id", group.id)
+            put("key", group.key)
+            put("member_landing_ids", group.memberLandingIds)
+            put("status", group.status)
+            put("created_at", group.createdAt)
+        }
+        return writableDatabase.insertWithOnConflict("duplicate_groups", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+    }
+
+    fun duplicateGroups(): List<DuplicateGroup> = readableDatabase.query(
+        "duplicate_groups", null, null, null, null, null, "created_at ASC"
+    ).use { c ->
+        buildList {
+            while (c.moveToNext()) add(
+                DuplicateGroup(
+                    id = c.getString(c.getColumnIndexOrThrow("id")),
+                    key = c.getString(c.getColumnIndexOrThrow("key")),
+                    memberLandingIds = c.getString(c.getColumnIndexOrThrow("member_landing_ids")),
+                    status = c.getString(c.getColumnIndexOrThrow("status")),
+                    createdAt = c.getLong(c.getColumnIndexOrThrow("created_at"))
+                )
+            )
+        }
+    }
+
+    fun insertMigration(migration: AlbumMigration): Long {
+        val cv = ContentValues().apply {
+            put("id", migration.id)
+            put("album_id", migration.albumId)
+            put("source_landing_id", migration.sourceLandingId)
+            put("target_account_id", migration.targetAccountId)
+            put("phase", migration.phase)
+            put("total", migration.total)
+            put("copied", migration.copied)
+            put("verified", migration.verified)
+            put("manifest_json", migration.manifestJson)
+            put("error", migration.error)
+            put("retry_count", migration.retryCount)
+            put("created_at", migration.createdAt)
+            put("updated_at", migration.updatedAt)
+        }
+        return writableDatabase.insertWithOnConflict("album_migrations", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+    }
+
+    fun migrations(): List<AlbumMigration> = readableDatabase.query(
+        "album_migrations", null, null, null, null, null, "created_at ASC"
+    ).use { c ->
+        buildList {
+            while (c.moveToNext()) add(
+                AlbumMigration(
+                    id = c.getString(c.getColumnIndexOrThrow("id")),
+                    albumId = c.getString(c.getColumnIndexOrThrow("album_id")),
+                    sourceLandingId = c.getString(c.getColumnIndexOrThrow("source_landing_id")),
+                    targetAccountId = c.getString(c.getColumnIndexOrThrow("target_account_id")),
+                    phase = c.getString(c.getColumnIndexOrThrow("phase")),
+                    total = c.getInt(c.getColumnIndexOrThrow("total")),
+                    copied = c.getInt(c.getColumnIndexOrThrow("copied")),
+                    verified = c.getInt(c.getColumnIndexOrThrow("verified")),
+                    manifestJson = c.getStringOrNull("manifest_json"),
+                    error = c.getStringOrNull("error"),
+                    retryCount = c.getInt(c.getColumnIndexOrThrow("retry_count")),
+                    createdAt = c.getLong(c.getColumnIndexOrThrow("created_at")),
+                    updatedAt = c.getLong(c.getColumnIndexOrThrow("updated_at"))
+                )
+            )
+        }
+    }
+
+    // ==================== 映射 ==================== //
+    private fun android.database.Cursor.getStringOrNull(col: String): String? {
+        val idx = getColumnIndexOrThrow(col)
+        return if (isNull(idx)) null else getString(idx)
+    }
+
+    private fun android.database.Cursor.getLongOrNull(col: String): Long? {
+        val idx = getColumnIndexOrThrow(col)
+        return if (isNull(idx)) null else getLong(idx)
+    }
+
+    private fun android.database.Cursor.toAccount(): CloudAccount = CloudAccount(
+        id = getString(getColumnIndexOrThrow("id")),
+        provider = CloudProvider.parse(getString(getColumnIndexOrThrow("provider"))) ?: CloudProvider.ONEDRIVE,
+        providerAccountId = getString(getColumnIndexOrThrow("provider_account_id")),
+        displayName = getString(getColumnIndexOrThrow("display_name")),
+        avatarUrl = getStringOrNull("avatar_url"),
+        emailOrPhone = getStringOrNull("email_or_phone"),
+        authRef = getString(getColumnIndexOrThrow("auth_ref")),
+        quotaBytes = getLongOrNull("quota_bytes"),
+        usedBytes = getLongOrNull("used_bytes"),
+        status = CloudAccountStatus.parse(getString(getColumnIndexOrThrow("status"))),
+        sortOrder = getInt(getColumnIndexOrThrow("sort_order")),
+        createdAt = getLong(getColumnIndexOrThrow("created_at"))
+    )
+
+    private fun android.database.Cursor.toLogicalAlbum(): LogicalAlbum = LogicalAlbum(
+        id = getString(getColumnIndexOrThrow("id")),
+        name = getString(getColumnIndexOrThrow("name")),
+        type = getString(getColumnIndexOrThrow("type")),
+        isPrivate = getInt(getColumnIndexOrThrow("is_private")) != 0,
+        sortConfig = getStringOrNull("sort_config"),
+        coverUri = getStringOrNull("cover_uri"),
+        provider = getStringOrNull("provider"),
+        ownerAccountId = getStringOrNull("owner_account_id"),
+        state = getString(getColumnIndexOrThrow("state")),
+        origin = getString(getColumnIndexOrThrow("origin")),
+        legacyCloudDriveId = getStringOrNull("legacy_cloud_drive_id"),
+        createdAt = getLong(getColumnIndexOrThrow("created_at")),
+        updatedAt = getLong(getColumnIndexOrThrow("updated_at"))
+    )
+
+    private fun android.database.Cursor.toLanding(): AlbumLanding = AlbumLanding(
+        id = getString(getColumnIndexOrThrow("id")),
+        albumId = getString(getColumnIndexOrThrow("album_id")),
+        accountId = getString(getColumnIndexOrThrow("account_id")),
+        provider = getString(getColumnIndexOrThrow("provider")),
+        remoteDirId = getString(getColumnIndexOrThrow("remote_dir_id")),
+        remoteName = getString(getColumnIndexOrThrow("remote_name")),
+        role = getString(getColumnIndexOrThrow("role")),
+        state = getString(getColumnIndexOrThrow("state")),
+        deltaLink = getStringOrNull("delta_link"),
+        lastSeenAt = getLongOrNull("last_seen_at"),
+        lastScanAt = getLongOrNull("last_scan_at"),
+        missingSince = getLongOrNull("missing_since"),
+        createdAt = getLong(getColumnIndexOrThrow("created_at")),
+        updatedAt = getLong(getColumnIndexOrThrow("updated_at"))
+    )
+
+    private fun android.database.Cursor.toCloudImage(): CloudImage = CloudImage(
+        id = getString(getColumnIndexOrThrow("id")),
+        provider = getString(getColumnIndexOrThrow("provider")),
+        accountId = getString(getColumnIndexOrThrow("account_id")),
+        landingId = getString(getColumnIndexOrThrow("landing_id")),
+        remoteId = getString(getColumnIndexOrThrow("remote_id")),
+        contentHash = getStringOrNull("content_hash"),
+        hashKind = getStringOrNull("hash_kind"),
+        sizeBytes = getLong(getColumnIndexOrThrow("size_bytes")),
+        captureMillis = getLong(getColumnIndexOrThrow("capture_millis")),
+        captureTrusted = getInt(getColumnIndexOrThrow("capture_trusted")) != 0,
+        modifiedMillis = getLong(getColumnIndexOrThrow("modified_millis")),
+        eTag = getStringOrNull("e_tag"),
+        mime = getStringOrNull("mime"),
+        isVideo = getInt(getColumnIndexOrThrow("is_video")) != 0,
+        name = getStringOrNull("name"),
+        localState = getString(getColumnIndexOrThrow("local_state"))
+    )
+
+    companion object {
+        const val DB_NAME = "cloud_domain.db"
+        const val DB_VERSION = 1
+
+        // 表/索引 DDL：字段照 ADR 0057「数据模型」，列名 snake_case。
+        val CREATE_STATEMENTS: List<String> = listOf(
+            """CREATE TABLE IF NOT EXISTS cloud_accounts (
+                id TEXT PRIMARY KEY NOT NULL,
+                provider TEXT NOT NULL,
+                provider_account_id TEXT NOT NULL,
+                display_name TEXT NOT NULL DEFAULT '',
+                avatar_url TEXT,
+                email_or_phone TEXT,
+                auth_ref TEXT NOT NULL DEFAULT '',
+                quota_bytes INTEGER,
+                used_bytes INTEGER,
+                status TEXT NOT NULL DEFAULT 'ACTIVE',
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL DEFAULT 0,
+                UNIQUE(provider, provider_account_id)
+            )""",
+            """CREATE TABLE IF NOT EXISTS logical_albums (
+                id TEXT PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL DEFAULT '',
+                type TEXT NOT NULL DEFAULT 'LOCAL',
+                is_private INTEGER NOT NULL DEFAULT 0,
+                sort_config TEXT,
+                cover_uri TEXT,
+                provider TEXT,
+                owner_account_id TEXT,
+                state TEXT NOT NULL DEFAULT 'LOCAL_ONLY',
+                origin TEXT NOT NULL DEFAULT 'LOCAL_BUCKET',
+                legacy_cloud_drive_id TEXT,
+                created_at INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL DEFAULT 0
+            )""",
+            """CREATE TABLE IF NOT EXISTS album_landings (
+                id TEXT PRIMARY KEY NOT NULL,
+                album_id TEXT NOT NULL,
+                account_id TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                remote_dir_id TEXT NOT NULL,
+                remote_name TEXT NOT NULL DEFAULT '',
+                role TEXT NOT NULL DEFAULT 'PRIMARY',
+                state TEXT NOT NULL DEFAULT 'ACTIVE',
+                delta_link TEXT,
+                last_seen_at INTEGER,
+                last_scan_at INTEGER,
+                missing_since INTEGER,
+                created_at INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL DEFAULT 0,
+                UNIQUE(account_id, remote_dir_id)
+            )""",
+            // 一期「一本相册只归属一朵云」的数据库硬保证（ADR 0057 约束演进）。
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_landing_primary ON album_landings(album_id) WHERE role = 'PRIMARY'",
+            """CREATE TABLE IF NOT EXISTS cloud_images (
+                id TEXT PRIMARY KEY NOT NULL,
+                provider TEXT NOT NULL,
+                account_id TEXT NOT NULL,
+                landing_id TEXT NOT NULL,
+                remote_id TEXT NOT NULL,
+                content_hash TEXT,
+                hash_kind TEXT,
+                size_bytes INTEGER NOT NULL DEFAULT 0,
+                capture_millis INTEGER NOT NULL DEFAULT 0,
+                capture_trusted INTEGER NOT NULL DEFAULT 0,
+                modified_millis INTEGER NOT NULL DEFAULT 0,
+                e_tag TEXT,
+                mime TEXT,
+                is_video INTEGER NOT NULL DEFAULT 0,
+                name TEXT,
+                local_state TEXT NOT NULL DEFAULT 'ABSENT',
+                UNIQUE(account_id, remote_id)
+            )""",
+            """CREATE TABLE IF NOT EXISTS duplicate_groups (
+                id TEXT PRIMARY KEY NOT NULL,
+                key TEXT NOT NULL,
+                member_landing_ids TEXT NOT NULL DEFAULT '[]',
+                status TEXT NOT NULL DEFAULT 'SUGGESTED',
+                created_at INTEGER NOT NULL DEFAULT 0
+            )""",
+            """CREATE TABLE IF NOT EXISTS album_migrations (
+                id TEXT PRIMARY KEY NOT NULL,
+                album_id TEXT NOT NULL,
+                source_landing_id TEXT NOT NULL,
+                target_account_id TEXT NOT NULL,
+                phase TEXT NOT NULL DEFAULT 'COPYING',
+                total INTEGER NOT NULL DEFAULT 0,
+                copied INTEGER NOT NULL DEFAULT 0,
+                verified INTEGER NOT NULL DEFAULT 0,
+                manifest_json TEXT,
+                error TEXT,
+                retry_count INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL DEFAULT 0
+            )"""
+        )
+    }
+}

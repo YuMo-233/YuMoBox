@@ -132,7 +132,7 @@ class MediaCloudRepository(
             val images = cached.images
                 .filterNot { it.remoteId in liveDownloaded }
                 .filterNot { "${cached.name}/${it.name}" in localKeys }
-                .filterNot { MediaDeletionTomb.isTombstoned(state.deletedMedia, cached.name, it.name) }
+                .filterNot { MediaDeletionTomb.isTombstoned(state.deletedMedia, albumId, it.name) }
                 .map { MediaCloudScanner.toImageItem(it, cached.name) }
             imagesByAlbum[albumId] = images
             val sortConfig = effectiveSortConfigFor(savedSortConfigs, albumId)

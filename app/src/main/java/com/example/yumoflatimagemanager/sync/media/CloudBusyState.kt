@@ -32,11 +32,11 @@ data class BusyUi(
 )
 
 /**
- * 相册的稳定身份键。**统一用相册名**：接入进度表、意图键（PINNED/RELEASED）都以相册名为 key。
- * 此前用 `cloudDriveId ?: name`，已吸收 driveId 的相册与进度表的 key 对不上 → 接入中按钮显示不出进度
- * （真机缺陷）。角标/下载忙态不依赖此函数（下载用 remoteId 集合）。
+ * 相册的稳定身份键。**统一用相册 id**（ADR 0057：意图键从相册名迁到 albumId；本地相册的 id 与
+ * 名字同字面，改名也不动 id）。接入进度表、未完成接入（pendingAttach）都以相册 id 为 key。
+ * 角标/下载忙态不依赖此函数（下载用 remoteId 集合）。
  */
-fun albumKeyOf(album: Album): String = album.name
+fun albumKeyOf(album: Album): String = album.id
 
 /**
  * 该相册**能否接入云端**（纯函数，UI 与编排共用）：
