@@ -1156,10 +1156,10 @@ TARGETS = {
         "test_class": "*ConfigManagerMediaSyncAccountTest*",
         "description": "媒体同步状态按账号分片 + legacy 迁移认领（P0-9）",
         "mutations": [
-            # 关掉分片：始终写/读最后活动账号（等价旧的单份 → 串号）
-            ("            val id = realId ?: root.currentAccountId\n            return id?.let { root.accounts[it] } ?: MediaSyncStateFile()\n        }\n    }\n\n    /** 写入当前账号那一片",
-             "            val id = root.currentAccountId\n            return id?.let { root.accounts[it] } ?: MediaSyncStateFile()\n        }\n    }\n\n    /** 写入当前账号那一片",
-             "读分片忽略当前账号、只认最后活动账号 → 应被『不同账号各写各的片互不污染』抓住"),
+            # 读分片只认旧裸 key、丢掉规范 key（<provider>:<providerAccountId>）→ 写进去的片读不回来
+            ("                root.accounts[shardKeyFor(CloudProvider.ONEDRIVE, rawId)]?.let { return it }\n                root.accounts[rawId]?.let { return it }",
+             "                root.accounts[rawId]?.let { return it }",
+             "读分片丢掉规范 key → 应被『不同账号各写各的片互不污染』抓住"),
             # 不认领 legacy → 旧数据在登录后丢失
             ("                val adopted = root.accounts.remove(LEGACY_ACCOUNT_ID) ?: MediaSyncStateFile()",
              "                val adopted = MediaSyncStateFile()",
