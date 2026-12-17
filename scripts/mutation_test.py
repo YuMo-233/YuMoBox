@@ -552,8 +552,11 @@ TARGETS = {
     "sync_retry": {
         "source": f"{PKG}/graph/GraphClientManager.kt",
         "test_class": "*BackoffTest*",
-        "description": "分片大小硬约束（退避/Retry-After 解析已抽到 net/HttpRetry.kt，见 http_retry 目标）",
+        "description": "退避基底默认值 + 分片大小硬约束（退避主体已抽到 net/HttpRetry.kt，见 http_retry 目标）",
         "mutations": [
+            ("    fun backoffDelay(attempt: Int, baseMillis: Long = 500L, capMillis: Long = 8_000L): Long =",
+             "    fun backoffDelay(attempt: Int, baseMillis: Long = 250L, capMillis: Long = 8_000L): Long =",
+             "转发层退避基底默认值改小 → 应被『指数退避序列 500…』抓住"),
             ("    internal const val CHUNK_SIZE = 10 * 1024 * 1024",
              "    internal const val CHUNK_SIZE = 5 * 1024 * 1024 + 1",
              "分片大小非 320KiB 整数倍 → 应被『分片大小满足 Graph 硬约束』抓住"),
@@ -568,9 +571,6 @@ TARGETS = {
             ("        return minOf(capMillis, delay)",
              "        return delay",
              "去掉退避封顶 → 应被『指数退避序列…封顶』抓住"),
-            ("    fun backoffDelay(attempt: Int, baseMillis: Long = 500L, capMillis: Long = 8_000L): Long {",
-             "    fun backoffDelay(attempt: Int, baseMillis: Long = 250L, capMillis: Long = 8_000L): Long {",
-             "退避基底改小 → 应被『指数退避序列 500…』抓住"),
             ("            return (seconds * 1000L).coerceIn(1_000L, 300_000L)",
              "            return (seconds * 1000L)",
              "Retry-After 去掉夹取 → 应被『Retry-After 数字秒解析并夹取』抓住"),
