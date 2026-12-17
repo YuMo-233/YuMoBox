@@ -56,6 +56,20 @@ class VersionTest {
     }
 
     @Test
+    fun `大版本号单独决定高低`() {
+        assertTrue(Version.compare("2.0.0", "1.0.0") > 0)
+        assertTrue(Version.compare("1.0.0", "2.0.0") < 0)
+        assertTrue(Version.isNewer("2.0.0", "1.0.0"))
+        assertFalse(Version.isNewer("1.0.0", "2.0.0"))
+    }
+
+    @Test
+    fun `预发布数字标识低于字母标识`() {
+        assertTrue(Version.compare("1.0.0-alpha.1", "1.0.0-alpha.a") < 0)
+        assertTrue(Version.compare("1.0.0-alpha.a", "1.0.0-alpha.1") > 0)
+    }
+
+    @Test
     fun `无法解析时降级为相等`() {
         assertEquals(0, Version.compare("abc", "1.0.0"))
         assertFalse(Version.isNewer("", "1.0.0"))
