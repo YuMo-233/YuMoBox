@@ -322,34 +322,36 @@ private fun CloudMediaRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            IconButton(
-                onClick = { menuOpen = true },
-                enabled = !isDeleting,
-                modifier = Modifier.size(40.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.MoreVert,
-                    contentDescription = "管理 " + entry.name,
-                    modifier = Modifier.size(20.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        text = "删除云端备份",
-                        color = MaterialTheme.colorScheme.error,
+            Box {
+                IconButton(
+                    onClick = { menuOpen = true },
+                    enabled = !isDeleting,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = "管理 " + entry.name,
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                },
-                onClick = {
-                    menuOpen = false
-                    confirmOpen = true
-                },
-                modifier = Modifier.testTag("cloud_media_delete_menu_item"),
-            )
+                }
+
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = "删除云端备份",
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            confirmOpen = true
+                        },
+                        modifier = Modifier.testTag("cloud_media_delete_menu_item"),
+                    )
+                }
+            }
         }
     }
 
