@@ -144,7 +144,19 @@ class PhotoViewerActivity : AppCompatActivity() {
     // 防止"替换 drawable → 矩阵变化 → 再次求值"的递归
     private val pixelModeGuard = HashSet<PhotoView>()
 
-    private data class SourceMeta(val uri: Uri, val width: Int, val height: Int)
+    /**
+     * 查看器当前认的**唯一**来源：几何尺寸与解码地址指向同一张图。
+     *
+     * 云端相册点开的是缩略图，原图是另外解析出来的；解析成功就必须整份替换
+     * （见 [resolveSource] / [publishSource]）。只换地址不换尺寸 = 按缩略图切块、
+     * 从原图读像素，解出来的块张冠李戴（ADR 0058）。
+     */
+    private data class SourceMeta(
+        val uri: Uri,
+        val width: Int,
+        val height: Int,
+        val isOriginal: Boolean = false,
+    )
 
     /** 色度验收：整页红色底是否还挂着（仅 chroma 变体读写，其余变体恒为 false）。 */
     private var chromaRedArmed = false
@@ -3275,7 +3287,9 @@ class PhotoViewerActivity : AppCompatActivity() {
         val currentWidth = (drawable as? FilterCrossfadeBitmapDrawable)?.bitmapWidth
             ?: drawable?.intrinsicWidth
             ?: 0
-        if (!force && currentWidth > 0 && currentWidth >= (meta.width * 0.9f).toInt()) return
+        // 云端缩略图（isOriginal=false）还有一档更高分辨率没拿到，必须去解析原图；
+        // 已经是原图、且当前位图够清晰时才真的跳过。
+        if (!force && meta.isOriginal && currentWidth > 0 && currentWidth >= (meta.width * 0.9f).toInt()) return
         if (!deepDecodeInFlight.add(photoView)) return
         android.util.Log.d("PhotoViewer", "Deep decode start: uri=${meta.uri} force=$force currentWidth=$currentWidth targetWidth=${meta.width}")
 
@@ -3283,26 +3297,19 @@ class PhotoViewerActivity : AppCompatActivity() {
             deepDecodeInFlight.remove(photoView)
             if (photoView.isAttachedToWindowCompat() && photoView.drawable != null && bitmap != null) {
                 swapBitmapKeepViewport(photoView, bitmap)
+                val now = sourceMeta[photoView]
                 android.util.Log.d(
                     "PhotoViewer",
-                    "Deep decode: ${bitmap.width}x${bitmap.height} for ${meta.width}x${meta.height}"
+                    "Deep decode: ${bitmap.width}x${bitmap.height} for ${now?.width}x${now?.height}"
                 )
             }
         }) {
-            // 若是云图缩略图，尝试拿原图（放大超档 = 拉原图的时机）。拿不到就沿用缩略图。
-            val sourceFile = cloudOriginalResolver?.invoke(meta.uri)
-            val sourceUri: Uri = sourceFile?.let { Uri.fromFile(it) } ?: meta.uri
-            // 以原图的真实尺寸重建 SourceMeta（缩略图 meta 尺寸偏小，会误判 sampleSize）
-            val realW: Int
-            val realH: Int
-            if (sourceFile != null) {
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                contentResolver.openInputStream(sourceUri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-                realW = if (bounds.outWidth > 0) bounds.outWidth else meta.width
-                realH = if (bounds.outHeight > 0) bounds.outHeight else meta.height
-            } else {
-                realW = meta.width; realH = meta.height
-            }
+            // 先解析来源（云端缩略图 → 原图），再按这一份来源解。
+            // 尺寸与地址必须同时换：几何口径一旦和像素来源不一致，瓦片就全错位。
+            val source = resolveSource(meta)
+            publishSource(photoView, source)
+            val realW = source.width
+            val realH = source.height
             val qualitySample = com.example.yumoflatimagemanager.feature.viewer.ViewerPolicy
                 .deepDecodeSampleSize(realW, realH)
             // 叠加内存安全下限：这是四条整幅解码路径里唯一原先没有接 LargeImageGate 的一条，
@@ -3317,10 +3324,53 @@ class PhotoViewerActivity : AppCompatActivity() {
                 inDither = true
                 inScaled = !isPixelArt(minOf(realW, realH))
             }
-            contentResolver.openInputStream(sourceUri)?.use { stream ->
+            contentResolver.openInputStream(source.uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream, null, options)
             }
         }
+    }
+
+    /**
+     * 解析出这张图的最高档来源。
+     *
+     * 云端相册点开的是缩略图，原图要另外下载：解析出来就**整份**替换——尺寸与地址一起换。
+     * 之后瓦片几何、区域解码地址、超限上限、深解码判定都只认这一份。
+     * 拿不到原图（本地图 / 下载失败）就原样返回当前来源。
+     */
+    private fun resolveSource(meta: SourceMeta): SourceMeta {
+        if (meta.isOriginal) return meta
+        val file = cloudOriginalResolver?.invoke(meta.uri) ?: return meta
+        val originalUri = Uri.fromFile(file)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(originalUri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return meta
+        val upgraded = ViewerTilePlanner.upgrade(
+            current = ViewerTileSource(meta.uri.toString(), meta.width, meta.height),
+            original = ViewerTileSource(originalUri.toString(), bounds.outWidth, bounds.outHeight),
+        )
+        if (upgraded.uri == meta.uri.toString()) return meta
+        return SourceMeta(Uri.parse(upgraded.uri), upgraded.width, upgraded.height, isOriginal = true)
+    }
+
+    /**
+     * 全网改认新来源：几何口径变了，旧瓦片与旧解码器一起作废，再按新口径重算上限与瓦片。
+     * 只能落主线程（sourceMeta / 瓦片表都是主线程独占的）。
+     */
+    private fun publishSource(photoView: PhotoView, next: SourceMeta) {
+        val apply: () -> Unit = {
+            val old = sourceMeta[photoView]
+            if (old != next) {
+                sourceMeta[photoView] = next
+                dropTiles(photoView, photoView.drawable as? FilterCrossfadeBitmapDrawable)
+                if (old != null && old.uri != next.uri) {
+                    // 旧来源的瓦片内容与新几何不再对应，缓存必须丢掉，否则又会张冠李戴。
+                    RegionTileLoader.release(old.uri.toString())
+                }
+                refreshScalingForNewCanvas(photoView)
+                maybeLoadTiles(photoView)
+            }
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) apply() else photoView.post { apply() }
     }
 
     /**
@@ -3368,10 +3418,7 @@ class PhotoViewerActivity : AppCompatActivity() {
 
         val displayRect = photoView.displayRect ?: return
         // 想切哪几块、从哪张图解码，都只认这一份来源（ViewerTileSource）。
-        val source = ViewerTilePlanner.upgrade(
-            current = ViewerTileSource(meta.uri.toString(), meta.width, meta.height),
-            original = null,
-        )
+        val source = ViewerTileSource(meta.uri.toString(), meta.width, meta.height)
         val plan = ViewerTilePlanner.plan(
             source = source,
             display = CanvasRect(
@@ -3452,10 +3499,8 @@ class PhotoViewerActivity : AppCompatActivity() {
 
     /** 打开一张源图的区域解码器。不支持区域解码的格式（HEIF 等）返回 null，调用方静默退回整幅。 */
     private fun openRegionDecoder(source: ViewerTileSource): android.graphics.BitmapRegionDecoder? {
-        val sourceArg = Uri.parse(source.uri)
-        val sourceFile = cloudOriginalResolver?.invoke(sourceArg)
-        val sourceUri: Uri = sourceFile?.let { Uri.fromFile(it) } ?: sourceArg
-        return contentResolver.openInputStream(sourceUri)?.use { stream ->
+        // 只读来源自己指的那张图：原图该不该换、什么时候换，由 resolveSource 一处决定。
+        return contentResolver.openInputStream(Uri.parse(source.uri))?.use { stream ->
             android.graphics.BitmapRegionDecoder.newInstance(stream, false)
         }
     }
@@ -3491,11 +3536,11 @@ class PhotoViewerActivity : AppCompatActivity() {
         return out
     }
 
-    private fun dropTiles(photoView: PhotoView, drawable: FilterCrossfadeBitmapDrawable) {
+    private fun dropTiles(photoView: PhotoView, drawable: FilterCrossfadeBitmapDrawable?) {
         val state = tileStates.remove(photoView) ?: return
         state.generation++
         tileBitmaps.remove(photoView)
-        drawable.clearTiles()
+        drawable?.clearTiles()
     }
 
     /**

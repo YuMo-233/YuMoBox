@@ -104,5 +104,7 @@ object ViewerTilePlanner {
      * @param original 解析出的原图来源（几何 + 地址都是原图）
      */
     fun upgrade(current: ViewerTileSource, original: ViewerTileSource?): ViewerTileSource =
-        if (original == null) current else current.copy(uri = original.uri)
+        // 整份替换：几何（宽高）与地址一起换成原图的。只换地址 = 按缩略图切块、
+        // 从原图读像素，解出来的那块是原图左上角，铺满画布就是「只剩左上角」（ADR 0058）。
+        original ?: current
 }
