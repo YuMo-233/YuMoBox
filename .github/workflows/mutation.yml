@@ -11,8 +11,15 @@ on:
         type: string
   schedule:
     - cron: '0 19 * * 1'      # 每周一 19:00 UTC（北京时间凌晨 3 点），避开白天
-  pull_request:
-    branches: [ master ]
+  # 任意非 master 分支的 push 都跑：不依赖 pull_request 事件（PR 未开、PR 有冲突时也跑）。
+  # master 的合入不重跑（每周一全量 + 发版前手动全量兜底）。
+  push:
+    branches-ignore: [ master ]
+
+# 同一个 ref 只保留最新一次运行：新 push 取消过时 run。
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
   mutation:
@@ -21,13 +28,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # 作用域要 diff 到 base sha，必须取全量历史，否则 base 对象不存在。
+          # 作用域要 diff 到 base（origin/master 或 PR base sha），必须取全量历史。
           fetch-depth: 0
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
+          # 缓存 ~/.gradle：冷启动配置/下载依赖约 2 分钟，命中后省掉。
+          cache: gradle
 
       - name: prefer-official-repos
         run: |
@@ -51,11 +60,14 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             BASE="${{ github.event.pull_request.base.sha }}"
+          elif [ "${{ github.event_name }}" = "push" ]; then
+            # push 触发（主路径）：基准取远端默认分支的当前头，作用域 = 分支相对 master 的改动。
+            BASE="origin/${{ github.event.repository.default_branch }}"
           else
             BASE="${{ inputs.base_ref }}"
           fi
           if [ -z "$BASE" ]; then
-            echo "::error::作用域跑需要基准 ref（PR base sha，或 workflow_dispatch 的 base_ref 输入）。取不到就明确失败，不退回 HEAD。"
+            echo "::error::作用域跑需要基准 ref（push 的 origin/master，或 workflow_dispatch 的 base_ref 输入）。取不到就明确失败，不退回 HEAD。"
             exit 1
           fi
           if ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
