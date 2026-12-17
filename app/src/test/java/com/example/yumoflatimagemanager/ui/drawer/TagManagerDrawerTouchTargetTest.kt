@@ -92,7 +92,17 @@ class TagManagerDrawerTouchTargetTest {
         }
         // 等画面真出控件（标题行 1 + 组导航 2 + 组管理 0 + 未分类 1 + 4 行标签各自 3~4 个 + 搜索 1 + 新建 1），
         // 比等某个具体文字稳：文字匹配要穿透合并后的语义树，偶发假红。
-        compose.waitUntil(20_000) {
+        // Robolectric 下纯 waitUntil 轮询偶发不推帧/不排空主线程消息（1374 个用例里偶挂这一处）：
+        // 先手动推时钟把滑入动画走完、waitForIdle 排空消息，再交给 waitUntil 断言。
+        val deadline = System.currentTimeMillis() + 20_000
+        while (System.currentTimeMillis() < deadline &&
+            compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size < 12
+        ) {
+            compose.mainClock.advanceTimeBy(100)
+            compose.waitForIdle()
+            Thread.sleep(30)
+        }
+        compose.waitUntil(10_000) {
             compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size >= 12
         }
         compose.waitForIdle()
