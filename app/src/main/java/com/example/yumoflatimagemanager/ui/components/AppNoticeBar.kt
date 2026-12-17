@@ -56,7 +56,13 @@ fun AppNoticeBarHost(
     /** 用户点击提示条本体关掉（主动，可能登记同操作链抑制）。 */
     onUserDismiss: () -> Unit,
     /** 用户点击动作按钮（如"撤回"）；调用方负责触发动作并清空提示。 */
-    onAction: () -> Unit
+    onAction: () -> Unit,
+    /**
+     * 仅供截图基线：固定倒计时进度。倒计时进度用 [System.currentTimeMillis] 计算，
+     * 录基线时会因机器快慢差出几像素而假红，因此基线测试传固定值绕过墙钟。
+     * 生产调用一律不传（null = 真实倒计时）。
+     */
+    timeProgressOverride: Float? = null
 ) {
     val countdownMillis = NoticeDurations.countdownMillis
     val running = remember { mutableStateOf(true) }
@@ -79,7 +85,8 @@ fun AppNoticeBarHost(
         }
     }
 
-    val timeProgress = (remaining.longValue.toFloat() / countdownMillis).coerceIn(0f, 1f)
+    val timeProgress = timeProgressOverride
+        ?: (remaining.longValue.toFloat() / countdownMillis).coerceIn(0f, 1f)
 
     Box(
         // zIndex 必须高于所有业务覆盖层（标签全屏页 300、相册编辑 1000），否则在标签抽屉里

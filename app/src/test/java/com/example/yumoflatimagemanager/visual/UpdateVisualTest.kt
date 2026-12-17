@@ -4,8 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
@@ -52,31 +50,29 @@ class UpdateVisualTest {
 
     @Test
     fun `更新提示条与撤回同形基线`() {
-        // 提示条有入场动画与 5 秒自动消失：手动推时钟到「入场结束、尚未消失」的固定一帧，
-        // 否则不同机器/不同运行会录到动画中间态，基线抖动（实测 CI 一次红一次绿）。
-        compose.mainClock.autoAdvance = false
-        AppMessageBus.showAction(
+        // 倒计时进度基于 System.currentTimeMillis，机器快慢会让白条差几像素 → 基线假红。
+        // 基线里固定进度 1f（刚出现时满条），生产路径不传该参数、仍走真实倒计时。
+        val notice = AppMessageBus.Notice(
+            id = 1L,
             text = "有新版本 1.2.0",
             actionLabel = "查看",
             opToken = "update-check"
-        ) {}
+        )
         compose.setContent {
             MaterialTheme {
-                val notice by AppMessageBus.notice.collectAsState()
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                     AppNoticeBarHost(
                         notice = notice,
                         onTimeout = {},
                         onUserDismiss = {},
-                        onAction = {}
+                        onAction = {},
+                        timeProgressOverride = 1f
                     )
                 }
             }
         }
-        compose.mainClock.advanceTimeBy(1_000L)
-        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
         compose.onRoot().captureRoboImage(RoborazziMode.baselineFile("update_notice_bar.png"))
-        AppMessageBus.dismiss()
     }
 
     @Test
