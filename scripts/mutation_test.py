@@ -2241,8 +2241,8 @@ TARGETS = {
         "test_class": "*SettingsIndexScreenTest*",
         "description": "云媒体「删除云端备份」的危险动作必须走二次确认：点菜单项只弹确认、点确认才删",
         "mutations": [
-            ("                onClick = {\n                    menuOpen = false\n                    confirmOpen = true\n                },",
-             "                onClick = {\n                    menuOpen = false\n                    onDelete()\n                    confirmOpen = true\n                },",
+            ("                        onClick = {\n                            menuOpen = false\n                            confirmOpen = true\n                        },",
+             "                        onClick = {\n                            menuOpen = false\n                            onDelete()\n                            confirmOpen = true\n                        },",
              "点菜单项就直接删、不等确认 → 应被『确认前不得执行删除』抓住"),
             ("                        confirmOpen = false\n                        onDelete()",
              "                        confirmOpen = false",
