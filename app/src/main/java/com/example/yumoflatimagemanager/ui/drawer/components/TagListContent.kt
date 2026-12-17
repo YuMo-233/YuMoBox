@@ -7,15 +7,23 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Sell
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import com.example.yumoflatimagemanager.ui.theme.FontSizes
+import com.example.yumoflatimagemanager.ui.theme.Sizes
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.example.yumoflatimagemanager.ui.theme.Spacing
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
 import kotlinx.coroutines.channels.Channel
@@ -80,10 +88,10 @@ private fun SearchResultTagList(
     onOpenTagAlbum: ((Long) -> Unit)? = null
 ) {
     if (tags.isEmpty()) {
-        Text(
-            text = "暂无匹配标签",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = modifier.padding(8.dp)
+        DrawerEmptyState(
+            title = "没有匹配的标签",
+            description = "换个关键词，或清空搜索框看看全部标签",
+            modifier = modifier,
         )
         return
     }
@@ -249,7 +257,7 @@ private fun ReorderableSectionedTagList(
     ) {
         if (localWithRefs.isNotEmpty()) {
             stickyHeader {
-                SectionHeader(text = "有引用标签")
+                DrawerSectionHeader(title = "有引用标签", count = localWithRefs.size)
             }
             items(
                 items = localWithRefs,
@@ -274,20 +282,15 @@ private fun ReorderableSectionedTagList(
         }
 
         if (localWithRefs.isNotEmpty() && localWithoutRefs.isNotEmpty()) {
+            // 分区之间只留 8dp 呼吸：分隔线已由 DrawerSectionHeader 自带，不再画第二条线
             item {
-                HorizontalDivider(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
-                    thickness = 1.dp
-                )
+                Spacer(modifier = Modifier.height(Spacing.sm))
             }
         }
 
         if (localWithoutRefs.isNotEmpty()) {
             stickyHeader {
-                SectionHeader(text = "无引用标签")
+                DrawerSectionHeader(title = "未引用标签", count = localWithoutRefs.size)
             }
             items(
                 items = localWithoutRefs,
@@ -313,10 +316,10 @@ private fun ReorderableSectionedTagList(
 
         if (localWithRefs.isEmpty() && localWithoutRefs.isEmpty()) {
             item {
-                Text(
-                    text = "暂无标签",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(8.dp)
+                DrawerEmptyState(
+                    title = "还没有标签",
+                    description = "在下方输入名称，点「新建标签」创建第一个标签",
+                    modifier = Modifier.fillParentMaxHeight(0.6f),
                 )
             }
         }
@@ -356,17 +359,45 @@ private fun buildFlatList(
     return result
 }
 
+/**
+ * 列表空态：图标 + 主标题 + 一句可执行说明。
+ *
+ * 空态必须告诉用户"下一步能做什么"，只说「暂无」等于把用户丢在原地。
+ */
 @Composable
-private fun SectionHeader(text: String) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth()
+fun DrawerEmptyState(
+    title: String,
+    description: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = drawerColors()
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = Spacing.xxl, vertical = Spacing.xxl),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
+        Icon(
+            imageVector = Icons.Filled.Sell,
+            contentDescription = null,
+            tint = colors.secondary,
+            modifier = Modifier.size(Sizes.iconXl),
+        )
+        Spacer(modifier = Modifier.height(Spacing.md))
         Text(
-            text = text,
-            style = MaterialTheme.typography.titleSmall,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            text = title,
+            fontSize = FontSizes.body,
+            fontWeight = FontWeight.Medium,
+            color = colors.body,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(modifier = Modifier.height(Spacing.xs))
+        Text(
+            text = description,
+            fontSize = FontSizes.meta,
+            color = colors.secondary,
+            textAlign = TextAlign.Center,
         )
     }
 }
