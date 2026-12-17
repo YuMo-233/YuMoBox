@@ -72,7 +72,7 @@ class TagManagerDrawerScreenshotTest {
         listOf("旅行", "人像", "美食", "风景", "宠物", "工作").forEach { vm.tagViewModel.createTagGroup(it) }
         showDrawer(vm)
         waitForText("山")
-        compose.waitUntil(5_000) {
+        compose.waitUntil(15_000) {
             compose.onAllNodesWithText("旅行").fetchSemanticsNodes().isNotEmpty()
         }
         compose.waitForIdle()
@@ -86,11 +86,11 @@ class TagManagerDrawerScreenshotTest {
         listOf("旅行", "人像", "美食").forEach { vm.tagViewModel.createTagGroup(it) }
         showDrawer(vm)
         waitForText("山")
-        compose.waitUntil(5_000) {
+        compose.waitUntil(15_000) {
             compose.onAllNodesWithText("旅行").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithContentDescription("展开标签组管理").performClick()
-        compose.waitUntil(5_000) {
+        compose.waitUntil(15_000) {
             compose.onAllNodesWithText("标签组管理").fetchSemanticsNodes().isNotEmpty()
         }
         compose.waitForIdle()
@@ -126,7 +126,7 @@ class TagManagerDrawerScreenshotTest {
         RoborazziMode
         val vm = viewModelWithTags(emptyList())
         showDrawer(vm)
-        compose.waitUntil(5_000) {
+        compose.waitUntil(15_000) {
             compose.onAllNodesWithText("还没有标签").fetchSemanticsNodes().isNotEmpty()
         }
         capture("drawer_empty.png")
@@ -138,7 +138,7 @@ class TagManagerDrawerScreenshotTest {
     }
 
     private fun waitForText(text: String) {
-        compose.waitUntil(5_000) {
+        compose.waitUntil(15_000) {
             compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
         }
         compose.waitForIdle()

@@ -196,8 +196,9 @@ fun TagManagerDrawer(
                 .navigationBarsPadding()
                 .imePadding(),
             shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp), // 改为右边圆角
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 8.dp
+            // 不加 tonalElevation：M3 的 tonal 叠色会把白底染成淡紫，行内白卡片/透明行就不统一了。
+            // 浮起感交给上面的 shadow。
+            color = MaterialTheme.colorScheme.surface
         ) {
             TagManagerContent(
                 viewModel = viewModel,

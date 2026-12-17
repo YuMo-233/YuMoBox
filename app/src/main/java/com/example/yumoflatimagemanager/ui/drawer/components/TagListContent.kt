@@ -97,8 +97,7 @@ private fun SearchResultTagList(
     }
     LazyColumn(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        contentPadding = PaddingValues(vertical = 8.dp)
+        contentPadding = PaddingValues(vertical = Spacing.xs)
     ) {
         items(
             items = tags,
@@ -252,8 +251,7 @@ private fun ReorderableSectionedTagList(
     LazyColumn(
         state = listState,
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        contentPadding = PaddingValues(vertical = 8.dp)
+        contentPadding = PaddingValues(vertical = Spacing.xs)
     ) {
         if (localWithRefs.isNotEmpty()) {
             stickyHeader {
@@ -318,7 +316,7 @@ private fun ReorderableSectionedTagList(
             item {
                 DrawerEmptyState(
                     title = "还没有标签",
-                    description = "在下方输入名称，点「新建标签」创建第一个标签",
+                    description = "在下方输入名称，点「新建标签」即可创建",
                     modifier = Modifier.fillParentMaxHeight(0.6f),
                 )
             }

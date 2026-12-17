@@ -182,24 +182,42 @@ fun TagGroupNavigationBar(
                 }
             }
 
-            LazyRow(
-                state = rowState,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(Sizes.rowNav),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-                verticalAlignment = Alignment.CenterVertically,
-                contentPadding = PaddingValues(start = Spacing.lg, end = Spacing.sm),
-            ) {
-                items(tagGroups, key = { it.id }) { group ->
-                    TagGroupChip(
-                        name = group.name,
-                        isSelected = group.id == selectedTagGroupId,
-                        onClick = { tagViewModel.selectTagGroup(group.id) },
-                        onDoubleClick = {
-                            if (!group.isDefault) openGroupEditor(group)
-                        },
+            if (tagGroups.isEmpty()) {
+                // 一个分组都没有时，空白一行会让人以为导航坏了——给一句指路文案占位。
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(Sizes.rowNav)
+                        .padding(start = Spacing.lg),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(
+                        text = "点 ＋ 新建分组",
+                        fontSize = FontSizes.section,
+                        color = colors.secondary,
+                        maxLines = 1,
                     )
+                }
+            } else {
+                LazyRow(
+                    state = rowState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(Sizes.rowNav),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                    contentPadding = PaddingValues(start = Spacing.lg, end = Spacing.sm),
+                ) {
+                    items(tagGroups, key = { it.id }) { group ->
+                        TagGroupChip(
+                            name = group.name,
+                            isSelected = group.id == selectedTagGroupId,
+                            onClick = { tagViewModel.selectTagGroup(group.id) },
+                            onDoubleClick = {
+                                if (!group.isDefault) openGroupEditor(group)
+                            },
+                        )
+                    }
                 }
             }
 

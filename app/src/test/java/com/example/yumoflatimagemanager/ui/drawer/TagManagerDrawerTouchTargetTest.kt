@@ -20,7 +20,9 @@ import com.example.yumoflatimagemanager.testutil.TempExternalStorageRule
 import com.example.yumoflatimagemanager.ui.theme.YuMoFlatImageManagerTheme
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -64,6 +66,8 @@ class TagManagerDrawerTouchTargetTest {
     }
 
     private fun showDrawer(vm: MainViewModel) {
+        // 先等 Room 真把标签吐出来，再挂 UI：录基线等慢机器上曾出现 5s 内首帧还没到（假红）。
+        runBlocking { withTimeout(15_000) { vm.tagsFlow.first { it.isNotEmpty() } } }
         compose.setContent {
             YuMoFlatImageManagerTheme(selectedPresetId = "lavender_dream") {
                 Box(modifier = Modifier.width(drawerWidthDp.dp).fillMaxHeight()) {
@@ -77,7 +81,7 @@ class TagManagerDrawerTouchTargetTest {
                 }
             }
         }
-        compose.waitUntil(5_000) {
+        compose.waitUntil(20_000) {
             compose.onAllNodesWithText("风景").fetchSemanticsNodes().isNotEmpty()
         }
         compose.waitForIdle()
@@ -144,7 +148,7 @@ class TagManagerDrawerTouchTargetTest {
         showDrawer(buildViewModel())
         compose.onNodeWithContentDescription("展开标签组管理").performClick()
         compose.waitForIdle()
-        compose.waitUntil(5_000) {
+        compose.waitUntil(20_000) {
             compose.onAllNodesWithText("标签组管理").fetchSemanticsNodes().isNotEmpty()
         }
         assertTouchTargets("管理区展开")
@@ -154,7 +158,7 @@ class TagManagerDrawerTouchTargetTest {
     fun `组导航两个固定按钮与组胶囊不相交且不出右边界`() {
         showDrawer(buildViewModel())
         // 组是异步从库里读出来的：等胶囊真的出现再做几何断言
-        compose.waitUntil(5_000) {
+        compose.waitUntil(20_000) {
             compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().any { node ->
                 node.config.getOrNull(SemanticsProperties.ContentDescription)
                     ?.any { it.startsWith("标签组 ") } == true
