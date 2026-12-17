@@ -378,9 +378,11 @@ object ConfigManager {
      *
      * 兼容旧单份文件：旧文件是扁平 `{albums,...}`，由 [readMediaSyncStateRoot] 自动迁移。
      */
-    fun readMediaSyncState(): MediaSyncStateFile {
+    fun readMediaSyncState(accountId: String? = null): MediaSyncStateFile {
         synchronized(mediaSyncStateLock) {
             val root = readMediaSyncStateRoot()
+            // 显式按账号（cloud_accounts.id）读它那一片；null 走旧的「默认账号」口径。
+            if (accountId != null) return readShard(root, accountId)
             val realId = com.example.yumoflatimagemanager.auth.MsalAuthManager.defaultAccountIdSync()
             val realKey = realId?.takeIf { it.isNotBlank() }?.let { shardKeyFor(CloudProvider.ONEDRIVE, it) }
             // 认领 legacy 片：首次拿到真实账号 id 且该账号还没有自己的片 → 把旧单份数据迁给它。
@@ -407,9 +409,17 @@ object ConfigManager {
     }
 
     /** 写入当前账号那一片（未登录且有最后活动账号时写回该账号，否则放弃写入）。 */
-    fun writeMediaSyncState(state: MediaSyncStateFile): Boolean {
+    fun writeMediaSyncState(state: MediaSyncStateFile, accountId: String? = null): Boolean {
         synchronized(mediaSyncStateLock) {
             val root = readMediaSyncStateRoot()
+            if (accountId != null) {
+                val home = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.homeAccountIdOf(accountId)
+                    ?: return false
+                val key = shardKeyFor(CloudProvider.ONEDRIVE, home)
+                if (key != home) root.accounts.remove(home)
+                root.accounts[key] = state
+                return writeConfig(FILE_NAME_MEDIA_SYNC_STATE, root)
+            }
             val realId = com.example.yumoflatimagemanager.auth.MsalAuthManager.defaultAccountIdSync()
             val rawId = realId ?: rawAccountIdOf(root.currentAccountId)
             val key = if (rawId == null) {
@@ -431,6 +441,15 @@ object ConfigManager {
     private fun shardKeyFor(provider: CloudProvider, providerAccountId: String): String =
         provider.wire + ":" + providerAccountId
 
+    /** 显式按账号读分片（不认领 legacy、不改写文件）：账号无云端身份 → 空片。 */
+    private fun readShard(root: MediaSyncStateRoot, accountId: String): MediaSyncStateFile {
+        val home = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.homeAccountIdOf(accountId)
+            ?: return MediaSyncStateFile()
+        return root.accounts[shardKeyFor(CloudProvider.ONEDRIVE, home)]
+            ?: root.accounts[home]
+            ?: MediaSyncStateFile()
+    }
+
     /** 从分片 key 还原裸 accountId（新 key 去前缀，旧裸 key 原样；哨兵/空返回 null）。 */
     private fun rawAccountIdOf(key: String?): String? {
         if (key.isNullOrBlank() || key == LEGACY_ACCOUNT_ID) return null
@@ -448,9 +467,28 @@ object ConfigManager {
      *
      * @return 是否写入成功
      */
-    fun updateMediaSyncState(block: (MediaSyncStateFile) -> Unit): Boolean {
+    fun updateMediaSyncState(accountId: String? = null, block: (MediaSyncStateFile) -> Unit): Boolean {
         synchronized(mediaSyncStateLock) {
             val root = readMediaSyncStateRoot()
+            // 显式按账号更新它那一片（后台任务/相册动作链路带 accountId，不读全局默认账号）。
+            if (accountId != null) {
+                val home = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.homeAccountIdOf(accountId)
+                if (home == null) {
+                    Log.w(TAG, "updateMediaSyncState: 账号 $accountId 无云端身份，放弃写入")
+                    return false
+                }
+                val key = shardKeyFor(CloudProvider.ONEDRIVE, home)
+                if (key != home && root.accounts.containsKey(home)) {
+                    val old = root.accounts.remove(home)
+                    if (!root.accounts.containsKey(key) && old != null) root.accounts[key] = old
+                }
+                val shard = root.accounts.getOrPut(key) { MediaSyncStateFile() }
+                block(shard)
+                root.currentAccountId = key
+                val ok = writeConfig(FILE_NAME_MEDIA_SYNC_STATE, root)
+                Log.i(TAG, "updateMediaSyncState: id=$key pending=${shard.pendingAttach.keys} write=$ok")
+                return ok
+            }
             // 认领 legacy 片（与 readMediaSyncState 同策略），拿到当前账号分片
             val realId = com.example.yumoflatimagemanager.auth.MsalAuthManager.defaultAccountIdSync()
             val realKey = realId?.takeIf { it.isNotBlank() }?.let { shardKeyFor(CloudProvider.ONEDRIVE, it) }
@@ -486,12 +524,17 @@ object ConfigManager {
     // ==================== 接入进度（pendingAttach）便捷读写 ==================== //
 
     /** 读当前账号未完成的接入进度（相册名 → 进度）。只读，不写入。 */
-    fun readPendingAttach(): Map<String, PendingAttach> =
-        readMediaSyncState().pendingAttach.toMap()
+    fun readPendingAttach(accountId: String? = null): Map<String, PendingAttach> =
+        readMediaSyncState(accountId).pendingAttach.toMap()
 
     /** 标记某相册开始/继续接入（phase=UPLOADING）。 */
-    fun markAttachUploading(albumName: String, total: Int, done: Int = 0): Boolean =
-        updateMediaSyncState { st ->
+    fun markAttachUploading(
+        albumName: String,
+        total: Int,
+        done: Int = 0,
+        accountId: String? = null
+    ): Boolean =
+        updateMediaSyncState(accountId) { st ->
             st.pendingAttach[albumName] = PendingAttach(
                 phase = PendingAttach.PHASE_UPLOADING,
                 total = total,
@@ -501,8 +544,8 @@ object ConfigManager {
         }
 
     /** 更新某相册接入进度（已处理张数）。 */
-    fun updateAttachProgress(albumName: String, done: Int): Boolean =
-        updateMediaSyncState { st ->
+    fun updateAttachProgress(albumName: String, done: Int, accountId: String? = null): Boolean =
+        updateMediaSyncState(accountId) { st ->
             val cur = st.pendingAttach[albumName] ?: PendingAttach(
                 phase = PendingAttach.PHASE_UPLOADING, total = done, done = 0
             )
@@ -514,8 +557,8 @@ object ConfigManager {
         }
 
     /** 把某相册的接入标成暂停（取消/中断）：保留 done/total 供 UI 显示"继续接入 X/Y"。 */
-    fun pauseAttach(albumName: String, done: Int? = null): Boolean =
-        updateMediaSyncState { st ->
+    fun pauseAttach(albumName: String, done: Int? = null, accountId: String? = null): Boolean =
+        updateMediaSyncState(accountId) { st ->
             val cur = st.pendingAttach[albumName] ?: return@updateMediaSyncState
             st.pendingAttach[albumName] = cur.copy(
                 phase = PendingAttach.PHASE_PAUSED,
@@ -525,15 +568,15 @@ object ConfigManager {
         }
 
     /** 某相册接入已完成：从 pending 移除（不再显示"继续接入"）。 */
-    fun clearAttach(albumName: String): Boolean =
-        updateMediaSyncState { st -> st.pendingAttach.remove(albumName) }
+    fun clearAttach(albumName: String, accountId: String? = null): Boolean =
+        updateMediaSyncState(accountId) { st -> st.pendingAttach.remove(albumName) }
 
     /**
      * 启动归一化：把遗留的 UPLOADING 一律改判为 PAUSED。
      * 进程被杀时无法保证收尾代码执行，只要 phase 还停在 UPLOADING 就说明"上次没跑完"，
      * 按用户决策等同于"取消"——不自动续传，等用户点"继续接入"。
      */
-    fun normalizeStaleAttachPhases(): Boolean = updateMediaSyncState { st ->
+    fun normalizeStaleAttachPhases(accountId: String? = null): Boolean = updateMediaSyncState(accountId) { st ->
         var changed = false
         st.pendingAttach.replaceAll { _, p ->
             if (p.phase == PendingAttach.PHASE_UPLOADING) {

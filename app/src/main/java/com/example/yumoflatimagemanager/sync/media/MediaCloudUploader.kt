@@ -2,6 +2,7 @@ package com.example.yumoflatimagemanager.sync.media
 
 import android.content.Context
 import android.util.Log
+import com.example.yumoflatimagemanager.auth.CloudTokenSource
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
 import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.ImageItem
@@ -100,6 +101,10 @@ class MediaCloudUploader(
         fresh.keys.forEach { name ->
             MediaActivityTracker.begin("attach_$name", MediaActivityTracker.Kind.ATTACH, fresh.getValue(name).size)
         }
+        // 按相册归属账号路由（Item 377 阶段 2b）：每本相册用自己的账号取令牌/写分片，不读全局默认账号。
+        val accountByAlbum: Map<String, String?> = fresh.keys.associateWith { name ->
+            com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.accountIdForAlbum(name)
+        }
         // 先建 LAZY Job、按相册登记，再统一 start：保证 cancelAttach 一定能找到 Job（哪怕刚启动还没跑）。
         lateinit var job: kotlinx.coroutines.Job
         job = scope.launch(Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.LAZY) {
@@ -112,17 +117,23 @@ class MediaCloudUploader(
             // 重启显示"继续接入"。放前面正是为了防止"取消发生在建目录/拿 token 阶段 → 完全无痕"。
             fresh.keys.forEach { name ->
                 com.example.yumoflatimagemanager.data.ConfigManager.markAttachUploading(
-                    name, fresh.getValue(name).size, 0
+                    name, fresh.getValue(name).size, 0, accountByAlbum[name]
                 )
             }
-            val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
+            // 旧档无账号行（accountId=null）时保持默认 MSAL 账号口径；有账号行则逐相册用各自账号令牌。
+            var anyToken = false
+            for (name in fresh.keys) {
+                val acct = accountByAlbum[name]
+                val t = if (acct == null) MsalAuthManager.acquireTokenSilentSuspend()
+                        else CloudTokenSource.accessTokenOrNull(acct)
+                if (t != null) { anyToken = true; break }
+            }
+            if (!anyToken) {
                 withContext(Dispatchers.Main) {
                     AppMessageBus.show("请先登录 Microsoft 账户")
                 }
                 return@launch
             }
-            GraphClientManager.ensureFolder(token, "", SyncRoot.ROOT_NAME)
-            GraphClientManager.ensureFolder(token, SyncRoot.ROOT_NAME, "album")
 
             val uploaded = AtomicInteger(0)
             val skipped = AtomicInteger(0)
@@ -138,7 +149,18 @@ class MediaCloudUploader(
 
             for ((albumName, images) in fresh) {
                 currentCoroutineContext().ensureActive()
+                val accountId = accountByAlbum[albumName]
+                val token = if (accountId == null) MsalAuthManager.acquireTokenSilentSuspend()
+                            else CloudTokenSource.accessTokenOrNull(accountId)
+                if (token == null) {
+                    Log.w(TAG, "接入跳过：相册 $albumName 无可用账号令牌（accountId=$accountId）")
+                    failed.addAndGet(images.size)
+                    com.example.yumoflatimagemanager.data.ConfigManager.pauseAttach(albumName, 0, accountId)
+                    continue
+                }
                 val folderPath = "${SyncRoot.ROOT_NAME}/album/$albumName"
+                GraphClientManager.ensureFolder(token, "", SyncRoot.ROOT_NAME)
+                GraphClientManager.ensureFolder(token, SyncRoot.ROOT_NAME, "album")
                 GraphClientManager.ensureFolder(token, "${SyncRoot.ROOT_NAME}/album", albumName)
                 // 云端已有文件名，用于跳过。并发下改并发集合 + add 原子去重（先到者才上传，避免重复）。
                 // 用 expanded 版拿 `fileSystemInfo.createdDateTime`：已存在文件若缺拍摄时间，需按本机补写
@@ -163,7 +185,7 @@ class MediaCloudUploader(
                     currentCoroutineContext().ensureActive()
                     if (img.isCloudOnly) {
                         skipped.incrementAndGet()
-                        bumpProgress(albumName, processedByAlbum, totalByAlbum)
+                        bumpProgress(albumName, processedByAlbum, totalByAlbum, accountId)
                         return@forEachConcurrent
                     }
                     val name = img.name ?: "img_${img.id}.jpg"
@@ -185,7 +207,7 @@ class MediaCloudUploader(
                             }
                         }
                         skipped.incrementAndGet()
-                        bumpProgress(albumName, processedByAlbum, totalByAlbum)
+                        bumpProgress(albumName, processedByAlbum, totalByAlbum, accountId)
                         return@forEachConcurrent
                     }
 
@@ -234,8 +256,9 @@ class MediaCloudUploader(
                             failed.incrementAndGet()
                         }
                     }
-                    bumpProgress(albumName, processedByAlbum, totalByAlbum)
+                    bumpProgress(albumName, processedByAlbum, totalByAlbum, accountId)
                 }
+
 
                 // 本相册图片全部传完后，一次 $batch 回写时间（内部按 20 切批、逐条核对并单条重试）。
                 if (capturePatch.isNotEmpty()) {
@@ -262,7 +285,7 @@ class MediaCloudUploader(
 
             // 全部跑完：清掉 pendingAttach（该相册不再显示"继续接入"）。
             ackdKeys.forEach { name ->
-                runCatching { com.example.yumoflatimagemanager.data.ConfigManager.clearAttach(name) }
+                runCatching { com.example.yumoflatimagemanager.data.ConfigManager.clearAttach(name, accountByAlbum[name]) }
             }
 
             withContext(Dispatchers.Main) {
@@ -282,7 +305,7 @@ class MediaCloudUploader(
             withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
                 ackdKeys.forEach { name ->
                     val done = _attachProgress.value[name]?.done ?: 0
-                    val r = runCatching { com.example.yumoflatimagemanager.data.ConfigManager.pauseAttach(name, done) }
+                    val r = runCatching { com.example.yumoflatimagemanager.data.ConfigManager.pauseAttach(name, done, accountByAlbum[name]) }
                     Log.i(TAG, "取消落盘 pauseAttach($name, $done) -> ${r.getOrNull()} (err=${r.exceptionOrNull()?.message})")
                 }
             }
@@ -293,7 +316,7 @@ class MediaCloudUploader(
             withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
                 ackdKeys.forEach { name ->
                     val done = _attachProgress.value[name]?.done ?: 0
-                    runCatching { com.example.yumoflatimagemanager.data.ConfigManager.pauseAttach(name, done) }
+                    runCatching { com.example.yumoflatimagemanager.data.ConfigManager.pauseAttach(name, done, accountByAlbum[name]) }
                 }
             }
             withContext(Dispatchers.Main) {
@@ -327,7 +350,12 @@ class MediaCloudUploader(
     }
 
     /** 推进某个相册的已处理数并发布（只影响该相册那一条，不覆盖别的相册）。并行下计数用 AtomicInteger。 */
-    private fun bumpProgress(albumName: String, processed: ConcurrentHashMap<String, AtomicInteger>, totals: Map<String, Int>) {
+    private fun bumpProgress(
+        albumName: String,
+        processed: ConcurrentHashMap<String, AtomicInteger>,
+        totals: Map<String, Int>,
+        accountId: String? = null
+    ) {
         val done = processed[albumName]?.incrementAndGet() ?: 0
         // 只更新这一条（CAS），不重建整表——并行下避免互相覆盖其它相册的进度。
         _attachProgress.update { cur -> cur + (albumName to AttachProgress(done, totals[albumName] ?: 0)) }
@@ -335,7 +363,7 @@ class MediaCloudUploader(
         // 限流落盘进度（每 20 张一次），供被杀重启后显示"继续接入 X/Y"。不逐张写，避免密集 IO → ANR。
         if (done % 20 == 0) {
             runCatching {
-                com.example.yumoflatimagemanager.data.ConfigManager.updateAttachProgress(albumName, done)
+                com.example.yumoflatimagemanager.data.ConfigManager.updateAttachProgress(albumName, done, accountId)
             }
         }
     }

@@ -62,7 +62,10 @@ object CloudMediaMover {
     ): Outcome = withContext(Dispatchers.IO) {
         val token = gateway.acquireToken()
             ?: return@withContext Outcome(0, 0, snapshot.size, 0)
-        val state = ConfigManager.readMediaSyncState()
+        // 按目标相册归属账号读写同步状态（Item 377 阶段 2b）；CloudMoveGateway 接口签名不动，令牌由它提供。
+        val acct = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting
+            .accountIdForAlbum(targetAlbumName, null)
+        val state = ConfigManager.readMediaSyncState(acct)
         val keyToRemote = state.downloadedLocations.entries.associate { (rid, loc) ->
             CloudTagLinker.pathKeyOf(context, loc) to rid
         }
@@ -120,11 +123,11 @@ object CloudMediaMover {
         val doneIds = exec.doneIds
         if (doneIds.isNotEmpty()) {
             // 源相册这几张已不再属于本机源：清落点记录，并摘内存占位；刷新清单/仓储重建两侧。
-            ConfigManager.updateMediaSyncState { st ->
+            ConfigManager.updateMediaSyncState(acct) { st ->
                 doneIds.forEach { st.downloadedIds.remove(it); st.downloadedLocations.remove(it) }
             }
             withContext(Dispatchers.Main) { doneIds.forEach { mediaContentManager.removeCloudImage(it) } }
-            runCatching { MediaCloudInventory.refresh(context) }
+            runCatching { MediaCloudInventory.refresh(context, acct) }
             runCatching { MediaCloudRepository(context, mediaContentManager).refresh() }
         }
         Log.i(

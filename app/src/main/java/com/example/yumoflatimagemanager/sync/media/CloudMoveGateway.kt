@@ -27,7 +27,12 @@ internal interface CloudMoveGateway {
 
 /** 生产实现：全部转给 GraphClientManager / MsalAuthManager。 */
 internal object GraphCloudMoveGateway : CloudMoveGateway {
-    override suspend fun acquireToken(): String? = MsalAuthManager.acquireTokenSilentSuspend()
+    // 接口签名保持不变（测试注入假桩重写它）；生产实现走默认 OneDrive 账号的令牌源（Item 377 阶段 2b）。
+    override suspend fun acquireToken(): String? {
+        val acct = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.defaultOneDriveAccountId()
+        return if (acct == null) MsalAuthManager.acquireTokenSilentSuspend()
+        else com.example.yumoflatimagemanager.auth.CloudTokenSource.accessTokenOrNull(acct)
+    }
 
     override suspend fun ensureAlbumFolder(token: String, albumName: String): String? =
         GraphClientManager.ensureAlbumFolderId(token, albumName)

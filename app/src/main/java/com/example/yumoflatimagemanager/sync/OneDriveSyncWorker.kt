@@ -10,7 +10,9 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.example.yumoflatimagemanager.auth.CloudTokenSource
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
+import com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
@@ -27,32 +29,62 @@ class OneDriveSyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         MsalAuthManager.initialize(applicationContext)
 
-        // 未登录时静默跳过：不调 runOnce，避免把 Failed("请先登录") 写进全局状态污染设置页。
-        if (MsalAuthManager.acquireTokenSilentSuspend() == null) {
-            Log.d(TAG, "自动同步跳过：未登录或无法静默获取令牌")
-            return@withContext Result.success()
+        // 多账号（Item 377 阶段 2b）：按 ACTIVE 账号逐条跑，每步显式带 accountId；
+        // 逐账号串行（同一时刻只处理一个账号的任务）。
+        val accounts = CloudAccountRouting.activeOneDriveAccountIds(applicationContext)
+        if (accounts.isEmpty()) {
+            // 旧档兜底：库里还没有账号行时保持旧的默认账号口径。
+            // 未登录时静默跳过：不调 runOnce，避免把 Failed("请先登录") 写进全局状态污染设置页。
+            if (MsalAuthManager.acquireTokenSilentSuspend() == null) {
+                Log.d(TAG, "自动同步跳过：未登录或无法静默获取令牌")
+                return@withContext Result.success()
+            }
+            runMediaSync(null)
+            return@withContext if (finishRun(null)) Result.retry() else Result.success()
         }
 
-        // 媒体同步（阶段二 P2c/P3a）：先刷新云端相册清单，再对已接入相册跑一次双向 reconcile
-        // （本地增→上传、云端增→下拉（固定/自动下载）、冲突时间新者赢）。
+        var ran = false
+        var needRetry = false
+        for (accountId in accounts) {
+            if (CloudTokenSource.accessTokenOrNull(accountId) == null) {
+                Log.d(TAG, "自动同步跳过账号 $accountId：无可用令牌")
+                continue
+            }
+            ran = true
+            runMediaSync(accountId)
+            if (finishRun(accountId)) needRetry = true
+        }
+        if (!ran) {
+            Log.d(TAG, "自动同步跳过：无可用账号令牌")
+            return@withContext Result.success()
+        }
+        return@withContext if (needRetry) Result.retry() else Result.success()
+    }
+
+    /** 媒体同步（阶段二 P2c/P3a）：先刷新云端相册清单，再对已接入相册跑一次双向 reconcile（按账号）。 */
+    private suspend fun runMediaSync(accountId: String?) {
         try {
-            com.example.yumoflatimagemanager.sync.media.MediaCloudInventory.refresh(applicationContext)
+            com.example.yumoflatimagemanager.sync.media.MediaCloudInventory
+                .refresh(applicationContext, accountId)
             val images = com.example.yumoflatimagemanager.media.MediaManager
                 .loadImagesFromDevice(applicationContext)
             com.example.yumoflatimagemanager.sync.media.MediaSyncReconciler(applicationContext, null)
-                .runOnce(images)
+                .runOnce(images, accountId = accountId)
         } catch (e: Exception) {
-            Log.w(TAG, "媒体同步失败: ${e.message}")
+            Log.w(TAG, "媒体同步失败(account=$accountId): ${e.message}")
         }
+    }
 
-        when (val terminal = com.example.yumoflatimagemanager.sync.engine.SyncEngine.runOnce()) {
-            null -> Result.success() // 撞上手动同步，本次已被覆盖
-            is com.example.yumoflatimagemanager.sync.engine.SyncState.Finished -> Result.success()
+    /** 配置同步（按账号）；返回是否需要重试。 */
+    private suspend fun finishRun(accountId: String?): Boolean {
+        return when (val terminal = com.example.yumoflatimagemanager.sync.engine.SyncEngine.runOnce(accountId = accountId)) {
+            null -> false // 撞上手动同步，本次已被覆盖
+            is com.example.yumoflatimagemanager.sync.engine.SyncState.Finished -> false
             is com.example.yumoflatimagemanager.sync.engine.SyncState.Failed -> {
-                Log.w(TAG, "自动同步失败: ${terminal.message}")
-                if (terminal.retryable && runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.success()
+                Log.w(TAG, "自动同步失败(account=$accountId): ${terminal.message}")
+                terminal.retryable && runAttemptCount < MAX_ATTEMPTS
             }
-            else -> Result.success()
+            else -> false
         }
     }
 
