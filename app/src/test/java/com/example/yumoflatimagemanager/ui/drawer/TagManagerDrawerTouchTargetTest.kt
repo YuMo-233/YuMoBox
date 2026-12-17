@@ -81,8 +81,10 @@ class TagManagerDrawerTouchTargetTest {
                 }
             }
         }
+        // 等画面真出控件（标题行 1 + 组导航 2 + 组管理 0 + 未分类 1 + 4 行标签各自 3~4 个 + 搜索 1 + 新建 1），
+        // 比等某个具体文字稳：文字匹配要穿透合并后的语义树，偶发假红。
         compose.waitUntil(20_000) {
-            compose.onAllNodesWithText("风景").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size >= 12
         }
         compose.waitForIdle()
     }
