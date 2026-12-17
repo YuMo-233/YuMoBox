@@ -60,6 +60,30 @@ class CloudStore(context: Context, dbName: String? = DB_NAME) :
             arrayOf(provider.wire, providerAccountId), null, null, null
         ).use { c -> if (c.moveToFirst()) c.toAccount() else null }
 
+    /** 某服务商当前可用的账号（status = ACTIVE），按默认优先排序（Item 377 阶段 2b 后台任务按账号跑）。 */
+    fun activeAccounts(provider: CloudProvider): List<CloudAccount> = readableDatabase.query(
+        "cloud_accounts", null, "provider = ? AND status = ?",
+        arrayOf(provider.wire, CloudAccountStatus.ACTIVE.wire), null, null, "sort_order ASC, created_at ASC"
+    ).use { c -> buildList { while (c.moveToNext()) add(c.toAccount()) } }
+
+    /** 云图 remote_id → 归属账号行 id（cloud_images.account_id）；未登记返回 null。 */
+    fun accountIdOfCloudImage(remoteId: String): String? = readableDatabase.query(
+        "cloud_images", arrayOf("account_id"), "remote_id = ?", arrayOf(remoteId), null, null, null, "1"
+    ).use { c -> if (c.moveToFirst()) c.getString(0) else null }
+
+    /** 相册名（logical_albums.name）→ 归属账号：优先 PRIMARY 落点，其次最早一条；无落点返回 null。 */
+    fun primaryAccountIdOfAlbumName(name: String): String? =
+        primaryAccountIdOfLanding("la.album_id IN (SELECT id FROM logical_albums WHERE name = ?)", arrayOf(name))
+
+    /** 云端目录 id（album_landings.remote_dir_id）→ 归属账号。 */
+    fun primaryAccountIdOfAlbumDrive(driveId: String): String? =
+        primaryAccountIdOfLanding("la.remote_dir_id = ?", arrayOf(driveId))
+
+    private fun primaryAccountIdOfLanding(where: String, args: Array<String>): String? = readableDatabase.query(
+        "album_landings la", arrayOf("la.account_id"), where, args, null, null,
+        "CASE WHEN la.role = 'PRIMARY' THEN 0 ELSE 1 END ASC, la.created_at ASC, la.id ASC", "1"
+    ).use { c -> if (c.moveToFirst()) c.getString(0) else null }
+
     /** 认领：把临时账号的 providerAccountId 更新为登录后的稳定 id（UNIQUE(provider, provider_account_id) 前置检查由调用方做）。 */
     fun updateAccountIdentity(id: String, providerAccountId: String, status: CloudAccountStatus) {
         val cv = ContentValues().apply {

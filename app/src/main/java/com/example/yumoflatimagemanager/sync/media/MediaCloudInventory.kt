@@ -2,6 +2,7 @@ package com.example.yumoflatimagemanager.sync.media
 
 import android.content.Context
 import android.util.Log
+import com.example.yumoflatimagemanager.auth.CloudTokenSource
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
 import com.example.yumoflatimagemanager.data.CachedCloudAlbum
 import com.example.yumoflatimagemanager.data.ConfigManager
@@ -35,17 +36,19 @@ object MediaCloudInventory {
      * 无 deltaLink（首轮）或 deltaLink 过期（410）→ 全量拉一次建立基线并落新 deltaLink。
      * 这样 1 万张的稳态刷新从"约 50 次分页"降到"通常 1 次请求只拿变更"。
      *
-     * @return 是否成功刷新（false = 未登录 / config 关闭 / 网络失败，缓存保持不变）
-     */
-    suspend fun refresh(context: Context): Boolean = withContext(Dispatchers.IO) {
+    * @return 是否成功刷新（false = 未登录 / config 关闭 / 网络失败，缓存保持不变）
+    */
+    suspend fun refresh(context: Context, accountId: String? = null): Boolean = withContext(Dispatchers.IO) {
       refreshMutex.withLock {
         if (!ConfigManager.readCloudMediaSyncConfig().enabled) return@withLock false
-        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
-            Log.d(TAG, "未登录，跳过云端清单刷新")
+        // 有账号走按账号令牌源；无账号行（旧档单账号）保持旧的默认 MSAL 账号口径。
+        val token = (if (accountId.isNullOrBlank()) MsalAuthManager.acquireTokenSilentSuspend()
+                     else CloudTokenSource.accessTokenOrNull(accountId)) ?: run {
+            Log.d(TAG, "账号 $accountId 无可用令牌，跳过云端清单刷新")
             return@withLock false
         }
         val root = SyncRoot.ROOT_NAME
-        val state = ConfigManager.readMediaSyncState()
+        val state = ConfigManager.readMediaSyncState(accountId)
         val hadDelta = !state.deltaLink.isNullOrBlank()
 
         var page = when (val r = GraphClientManager.listAlbumDelta(token, root, state.deltaLink)) {
@@ -77,7 +80,7 @@ object MediaCloudInventory {
         // （否则会把中途写入的 pendingAttach/downloadedLocations 抹掉——真机 bug 的一半就在这里）。
         var albumsSize = 0
         var imagesSize = 0
-        ConfigManager.updateMediaSyncState { st ->
+        ConfigManager.updateMediaSyncState(accountId) { st ->
             val base = if (hadDelta) st.albums else LinkedHashMap()
             val detailed = MediaCloudScanner.applyDeltaDetailed(base, page.items, page.scopeRootId)
             st.albums = LinkedHashMap(detailed.albums)
@@ -91,7 +94,7 @@ object MediaCloudInventory {
 
         // 缩略图索引与缓存清理基于落盘后的权威清单。
         val idToETag = HashMap<String, String>()
-        ConfigManager.readMediaSyncState().albums.values.forEach { a ->
+        ConfigManager.readMediaSyncState(accountId).albums.values.forEach { a ->
             a.images.forEach { idToETag[it.remoteId] = it.eTag }
         }
         CloudThumbIndex.update(idToETag)

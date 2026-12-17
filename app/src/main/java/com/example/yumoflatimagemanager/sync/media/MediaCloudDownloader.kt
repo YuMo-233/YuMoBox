@@ -3,7 +3,9 @@ package com.example.yumoflatimagemanager.sync.media
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import com.example.yumoflatimagemanager.auth.CloudTokenSource
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
+import com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting
 import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.ImageItem
@@ -81,7 +83,19 @@ class MediaCloudDownloader(
           val failCount = java.util.concurrent.atomic.AtomicInteger(0)
           val processed = java.util.concurrent.atomic.AtomicInteger(0)
           try {
-            val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
+            // 按账号路由（Item 377 阶段 2b）：选中图可能来自多个账号，各用各自账号的令牌与缓存清单。
+            val accounts = fresh.map { CloudAccountRouting.accountIdForRemoteId(it.remoteId, context) }.distinct()
+            val tokensByAccount = java.util.concurrent.ConcurrentHashMap<String?, String?>()
+            suspend fun tokenForAccount(acct: String?): String? {
+                val key = acct ?: ""
+                tokensByAccount[key]?.let { return it }
+                val t = if (acct == null) MsalAuthManager.acquireTokenSilentSuspend()
+                else CloudTokenSource.accessTokenOrNull(acct)
+                tokensByAccount[key] = t
+                return t
+            }
+            val anyToken = accounts.any { tokenForAccount(it) != null }
+            if (accounts.isNotEmpty() && !anyToken) {
                 withContext(Dispatchers.Main) {
                     AppMessageBus.show("请先登录 Microsoft 账户")
                 }
@@ -89,7 +103,9 @@ class MediaCloudDownloader(
             }
             // 下载目标只由「条目自带的 remoteId + 本地缓存清单」解析：**不列云端目录**
             // （旧实现按相册名重列 album/ 再按 id 反查，任何偏差就整批判失败；见 CloudDownloadPlan）。
-            val cachedById = CloudDownloadPlan.index(ConfigManager.readMediaSyncState().albums)
+            val cachedById = CloudDownloadPlan.index(
+                accounts.flatMap { ConfigManager.readMediaSyncState(it).albums }
+            )
 
             // 落点收集（并发安全）：循环后一次批量写盘，取代每张 2 次整份 JSON 读写。
             val locations = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -106,6 +122,7 @@ class MediaCloudDownloader(
                 val hint = plan.hint
 
                 val (albumDir, isPrivate) = CloudMediaDownloadCore.albumDir(context, albumName)
+                val token = tokenForAccount(CloudAccountRouting.accountIdForRemoteId(remoteId, context))
                 // 按需下载：**遇重名加序号另存**，绝不覆盖本地已有文件。
                 when (val r = CloudMediaDownloadCore.downloadOne(
                     context = context, token = token, remoteId = remoteId, dir = albumDir,
@@ -197,14 +214,24 @@ class MediaCloudDownloader(
         /** 无登录态时的回调（调用方据此提示「请先登录云账号」，而不是误报「云图下载失败」）。 */
         onNotLoggedIn: (() -> Unit)? = null
     ): List<ImageItem> = withContext(Dispatchers.IO) {
-        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
-            Log.w(TAG, "未登录：云图无法下载（${orderedItems.count { it.isCloudOnly }} 张）")
-            onNotLoggedIn?.invoke()
-            return@withContext orderedItems.filterNot { it.isCloudOnly }
-        }
         // 同 downloadSelected：目标由 remoteId + 缓存清单解析，不列云端目录（旧实现列失败/找不到
         // 直接静默丢弃这项 → 分享/复制少图，且页面上没有任何提示）。
-        val cachedById = CloudDownloadPlan.index(ConfigManager.readMediaSyncState().albums)
+        // 按账号路由（Item 377 阶段 2b）：逐账号取令牌并按账号合并缓存清单。
+        val accounts = orderedItems.filter { it.isCloudOnly && it.remoteId != null }
+            .map { CloudAccountRouting.accountIdForRemoteId(it.remoteId, context) }.distinct()
+        val tokensByAccount = java.util.concurrent.ConcurrentHashMap<String?, String?>()
+        suspend fun tokenForAccount(acct: String?): String? {
+            val key = acct ?: ""
+            tokensByAccount[key]?.let { return it }
+            val t = if (acct == null) MsalAuthManager.acquireTokenSilentSuspend()
+            else CloudTokenSource.accessTokenOrNull(acct)
+            tokensByAccount[key] = t
+            return t
+        }
+        val cachedById = CloudDownloadPlan.index(
+            accounts.flatMap { ConfigManager.readMediaSyncState(it).albums }
+        )
+        var notifiedNotLoggedIn = false
 
         val locations = java.util.concurrent.ConcurrentHashMap<String, String>()
         val removedIds = java.util.concurrent.ConcurrentLinkedQueue<String>()
@@ -222,6 +249,14 @@ class MediaCloudDownloader(
             val fileName = plan.fileName
             val hint = plan.hint
             val (dir, isPrivate) = CloudMediaDownloadCore.albumDir(context, albumName)
+            val token = tokenForAccount(CloudAccountRouting.accountIdForRemoteId(remoteId, context)) ?: run {
+                if (!notifiedNotLoggedIn) {
+                    notifiedNotLoggedIn = true
+                    Log.w(TAG, "未登录：云图无法下载（${item.albumId}/${item.name}）")
+                    onNotLoggedIn?.invoke()
+                }
+                return@mapConcurrent null
+            }
             // 按需下载：遇重名加序号另存，绝不覆盖本地已有文件。
             when (val r = CloudMediaDownloadCore.downloadOne(
                 context = context, token = token, remoteId = remoteId, dir = dir,

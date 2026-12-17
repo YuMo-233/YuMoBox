@@ -5,7 +5,9 @@ import android.util.Log
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import com.example.yumoflatimagemanager.auth.CloudTokenSource
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
+import com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting
 import com.example.yumoflatimagemanager.data.PreferencesManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,18 +41,39 @@ object CloudSyncForegroundTrigger {
                     val now = System.currentTimeMillis()
                     if (now - prefs.getLastAutoRunAt() < THROTTLE_MS) return@launch
 
-                    // 未登录静默跳过，不把 Failed 写进全局状态（否则设置页会弹红字）
-                    if (MsalAuthManager.acquireTokenSilentSuspend() == null) {
-                        Log.d(TAG, "前台补跑跳过：未登录")
+                    // 多账号（Item 377 阶段 2b）：逐个 ACTIVE 账号跑；每账号显式带 accountId，不读全局默认账号。
+                    val accounts = CloudAccountRouting.activeOneDriveAccountIds(app)
+                    if (accounts.isEmpty()) {
+                        // 旧档兜底：库里还没有账号行时保持旧的默认账号口径。
+                        // 未登录静默跳过，不把 Failed 写进全局状态（否则设置页会弹红字）
+                        if (MsalAuthManager.acquireTokenSilentSuspend() == null) {
+                            Log.d(TAG, "前台补跑跳过：未登录")
+                            return@launch
+                        }
+                        // 只在实际触发时才盖时间戳：未登录不占用节流窗口
+                        prefs.putLastAutoRunAt(now)
+                        com.example.yumoflatimagemanager.sync.engine.SyncEngine.start()
+                        // 媒体：先刷云端清单到缓存（无 UI），下次开相册即从缓存重建
+                        runCatching {
+                            com.example.yumoflatimagemanager.sync.media.MediaCloudInventory
+                                .refresh(app)
+                        }
                         return@launch
                     }
-                    // 只在实际触发时才盖时间戳：未登录不占用节流窗口
+                    val usable = accounts.filter { CloudTokenSource.accessTokenOrNull(it) != null }
+                    if (usable.isEmpty()) {
+                        Log.d(TAG, "前台补跑跳过：无可用账号令牌")
+                        return@launch
+                    }
                     prefs.putLastAutoRunAt(now)
-                    com.example.yumoflatimagemanager.sync.engine.SyncEngine.start()
-                    // 媒体：先刷云端清单到缓存（无 UI），下次开相册即从缓存重建
-                    runCatching {
-                        com.example.yumoflatimagemanager.sync.media.MediaCloudInventory
-                            .refresh(app)
+                    for (accountId in usable) {
+                        com.example.yumoflatimagemanager.sync.engine.SyncEngine
+                            .start(accountId = accountId)
+                        // 媒体：先刷该账号的云端清单到缓存（无 UI），下次开相册即从缓存重建
+                        runCatching {
+                            com.example.yumoflatimagemanager.sync.media.MediaCloudInventory
+                                .refresh(app, accountId)
+                        }
                     }
                 }
             }

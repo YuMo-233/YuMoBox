@@ -65,7 +65,12 @@ object CloudThumbCache {
      */
     suspend fun ensure(ctx: Context, remoteId: String, eTag: String, size: String = SIZE_GRID): File? {
         cached(ctx, remoteId, eTag, size)?.let { return it }
-        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: return null
+        // 缩略图按 remoteId 归属账号取令牌（Item 377 阶段 2b）；无账号行时退回默认账号口径。
+        val acct = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting
+            .accountIdForRemoteId(remoteId, ctx)
+        val token = if (acct == null) MsalAuthManager.acquireTokenSilentSuspend()
+        else com.example.yumoflatimagemanager.auth.CloudTokenSource.accessTokenOrNull(acct)
+        token ?: return null
         val sink = file(ctx, remoteId, eTag, size)
         return when (val r = GraphClientManager.downloadThumbnail(token, remoteId, size, sink)) {
             is GraphResult.Ok -> {

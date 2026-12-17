@@ -316,9 +316,12 @@ class CloudMediaOrchestrator(
         val dir = java.io.File(context.cacheDir, "cloud_view").apply { mkdirs() }
         val sink = java.io.File(dir, "full_${remoteId.hashCode()}.img")
         if (sink.exists() && sink.length() > 0) return sink
+        // 原图按 remoteId 归属账号取令牌（Item 377 阶段 2b）；无账号行时退回默认账号口径。
+        val acct = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.accountIdForRemoteId(remoteId, context)
         val token = runCatching {
             runBlocking {
-                com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
+                if (acct == null) com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
+                else com.example.yumoflatimagemanager.auth.CloudTokenSource.accessTokenOrNull(acct)
             }
         }.getOrNull() ?: return null
         // 大原图（查看器放大才拉）：直链 + 按大小自动 Range 并行（>10MB 才真并行，小图单流无额外开销）。
@@ -333,7 +336,9 @@ class CloudMediaOrchestrator(
     fun openCloudVideo(image: ImageItem, onReady: (Uri?) -> Unit) {
         scope.launch(Dispatchers.IO) {
             val remoteId = image.remoteId
-            val token = com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
+            val acct = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.accountIdForRemoteId(remoteId, context)
+            val token = if (acct == null) com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
+                        else com.example.yumoflatimagemanager.auth.CloudTokenSource.accessTokenOrNull(acct)
             if (remoteId == null || token == null) {
                 withContext(Dispatchers.Main) { onReady(null) }
                 return@launch
@@ -404,7 +409,9 @@ class CloudMediaOrchestrator(
 
             // 4) 原图：仅当调用方**确实要**（wantFull）才后台拉，避免白占带宽。
             if (wantFull) {
-                val token = com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
+                val acct = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.accountIdForRemoteId(remoteId, context)
+                val token = if (acct == null) com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
+                            else com.example.yumoflatimagemanager.auth.CloudTokenSource.accessTokenOrNull(acct)
                 if (token != null) {
                     val dir = java.io.File(context.cacheDir, "cloud_view").apply { mkdirs() }
                     val sink = java.io.File(dir, "full_${remoteId.hashCode()}.img")

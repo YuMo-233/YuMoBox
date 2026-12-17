@@ -275,6 +275,7 @@ object MsalAuthManager : OneDriveAccountSession {
         }
         if (removed) {
             tokenCache.remove(homeAccountId)
+            CloudTokenSource.invalidateByHomeAccountId(homeAccountId)
             if (defaultAccountId == homeAccountId) defaultAccountId = null
             Log.d(TAG, "账号 $homeAccountId 已登出")
             linkSignedOut(homeAccountId)
@@ -321,6 +322,7 @@ object MsalAuthManager : OneDriveAccountSession {
                         val exp = authenticationResult.expiresOn?.time ?: 0L
                         account?.id?.let { id ->
                             tokenCache[id] = CachedToken(authenticationResult.accessToken, exp)
+                            CloudTokenSource.invalidateByHomeAccountId(id)
                             linkSignedIn(account)
                         }
                         authResultChannel.trySend(AuthResultWrapper.Success(authenticationResult))
@@ -474,6 +476,7 @@ object MsalAuthManager : OneDriveAccountSession {
     /** 静默刷新需重新授权：该账号的行置 NEEDS_REAUTH，并清掉它的令牌缓存。 */
     private fun needsReauth(homeAccountId: String, errorCode: String?): OneDriveTokenResult {
         tokenCache.remove(homeAccountId)
+        CloudTokenSource.invalidateByHomeAccountId(homeAccountId)
         val ctx = appContext
         if (ctx != null) {
             linkScope.launch {
