@@ -46,7 +46,7 @@ TARGETS = {
         "description": "进度百分比映射与完成淡出（验收：百分比→宽度、完成态淡出时机、减少动效分支）",
         "mutations": [
             ("return minOf(99, floor(clamped * 100f).toInt())",
-             "return minOf(100, ceil(clamped * 100f).toInt())",
+             "return minOf(100, floor(clamped * 100f).toInt() + 1)",
              "未跑满也允许 100 且向上取整 → 99.9% 显示成 100% 却还差一截，应被『未跑满最多显示99』抓住"),
             ("if (clamped >= 1f) return 100",
              "if (clamped > 1f) return 100",
