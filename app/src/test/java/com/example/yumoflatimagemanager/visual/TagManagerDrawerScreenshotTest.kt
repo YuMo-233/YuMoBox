@@ -72,6 +72,7 @@ class TagManagerDrawerScreenshotTest {
         RoborazziMode
         val vm = viewModelWithTags(listOf("山", "海", "花", "云"))
         seedGroups(listOf("旅行", "人像", "美食", "风景", "宠物", "工作"))
+        vm.tagViewModel.setTagGroupSelection(null)
         showDrawer(vm)
         waitForText("山")
         compose.waitUntil(15_000) {
@@ -86,6 +87,7 @@ class TagManagerDrawerScreenshotTest {
         RoborazziMode
         val vm = viewModelWithTags(listOf("山", "海", "花", "云"))
         seedGroups(listOf("旅行", "人像", "美食"))
+        vm.tagViewModel.setTagGroupSelection(null)
         showDrawer(vm)
         waitForText("山")
         compose.waitUntil(15_000) {

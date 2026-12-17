@@ -68,6 +68,9 @@ class TagManagerDrawerTouchTargetTest {
                 TagGroupData(id = 1001L + i, name = name, sortOrder = (i + 1) * 1000)
             )
         }
+        // 同步写组后，ViewModel 初始化可能把「上次选中的组」回退到第一个种子组，导致标签列表按该组过滤成全空；
+        // 这里显式清掉组筛选，保持「全部标签」视图。
+        vm.tagViewModel.setTagGroupSelection(null)
         return vm
     }
 
@@ -89,16 +92,9 @@ class TagManagerDrawerTouchTargetTest {
         }
         // 等画面真出控件（标题行 1 + 组导航 2 + 组管理 0 + 未分类 1 + 4 行标签各自 3~4 个 + 搜索 1 + 新建 1），
         // 比等某个具体文字稳：文字匹配要穿透合并后的语义树，偶发假红。
-        // 用 waitForIdle 主动排空主线程消息（Robolectric 下纯 waitUntil 轮询偶发不推帧，曾三次里挂两次）。
-        val deadline = System.currentTimeMillis() + 20_000
-        while (System.currentTimeMillis() < deadline &&
-            compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size < 12
-        ) {
-            compose.waitForIdle()
-            Thread.sleep(50)
+        compose.waitUntil(20_000) {
+            compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size >= 12
         }
-        assertWithMessage("抽屉未在 20s 内渲染出标签行")
-            .that(compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size).isAtLeast(12)
         compose.waitForIdle()
     }
 
