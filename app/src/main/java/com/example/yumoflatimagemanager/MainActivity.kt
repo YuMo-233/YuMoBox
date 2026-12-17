@@ -421,6 +421,8 @@ class MainActivity : AppCompatActivity() {
 
         // 获取当前屏幕状态
         val currentScreen = viewModel.currentScreen
+        // 本次导航方向：所有屏幕的 enter/exit 都按它从 ScreenTransitions 取
+        val navDirection = viewModel.navDirection
         // 获取是否处于相册详情页顶部的状态
         val isAlbumDetailNearTop = viewModel.isAlbumDetailNearTop
         // 获取是否处于选择模式的状态
@@ -568,8 +570,8 @@ class MainActivity : AppCompatActivity() {
             // 相册列表屏幕 - 添加进入和退出动画
             AnimatedVisibility(
                 visible = currentScreen is Screen.Albums,
-                enter = ScreenTransitions.backEnter,
-                exit = ScreenTransitions.backExit,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
                 modifier = Modifier.fillMaxSize()
             ) {
                 AlbumsScreen(
@@ -594,8 +596,8 @@ class MainActivity : AppCompatActivity() {
             // 设置页面
             AnimatedVisibility(
                 visible = currentScreen is Screen.Settings,
-                enter = ScreenTransitions.forwardEnter,
-                exit = ScreenTransitions.forwardExit,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
                 modifier = Modifier.fillMaxSize()
             ) {
                 com.example.yumoflatimagemanager.ui.screens.SettingsScreen(
@@ -607,8 +609,8 @@ class MainActivity : AppCompatActivity() {
             // 设置二级页（Item 349 方案 B）：6 个入口各一页，返回键/左上角返回回一级页
             AnimatedVisibility(
                 visible = currentScreen is Screen.SettingsAccounts,
-                enter = ScreenTransitions.forwardEnter,
-                exit = ScreenTransitions.forwardExit,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
                 modifier = Modifier.fillMaxSize()
             ) {
                 com.example.yumoflatimagemanager.ui.screens.SettingsAccountsScreen(
@@ -618,8 +620,8 @@ class MainActivity : AppCompatActivity() {
             }
             AnimatedVisibility(
                 visible = currentScreen is Screen.SettingsCloudMedia,
-                enter = ScreenTransitions.forwardEnter,
-                exit = ScreenTransitions.forwardExit,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
                 modifier = Modifier.fillMaxSize()
             ) {
                 com.example.yumoflatimagemanager.ui.screens.SettingsCloudMediaScreen(
@@ -629,8 +631,8 @@ class MainActivity : AppCompatActivity() {
             }
             AnimatedVisibility(
                 visible = currentScreen is Screen.SettingsRandomSort,
-                enter = ScreenTransitions.forwardEnter,
-                exit = ScreenTransitions.forwardExit,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
                 modifier = Modifier.fillMaxSize()
             ) {
                 com.example.yumoflatimagemanager.ui.screens.SettingsRandomSortScreen(
@@ -640,8 +642,8 @@ class MainActivity : AppCompatActivity() {
             }
             AnimatedVisibility(
                 visible = currentScreen is Screen.SettingsTagRecycle,
-                enter = ScreenTransitions.forwardEnter,
-                exit = ScreenTransitions.forwardExit,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
                 modifier = Modifier.fillMaxSize()
             ) {
                 com.example.yumoflatimagemanager.ui.screens.SettingsTagRecycleScreen(
@@ -651,8 +653,8 @@ class MainActivity : AppCompatActivity() {
             }
             AnimatedVisibility(
                 visible = currentScreen is Screen.SettingsPixelArt,
-                enter = ScreenTransitions.forwardEnter,
-                exit = ScreenTransitions.forwardExit,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
                 modifier = Modifier.fillMaxSize()
             ) {
                 com.example.yumoflatimagemanager.ui.screens.SettingsPixelArtScreen(
@@ -662,8 +664,8 @@ class MainActivity : AppCompatActivity() {
             }
             AnimatedVisibility(
                 visible = currentScreen is Screen.SettingsAppearance,
-                enter = ScreenTransitions.forwardEnter,
-                exit = ScreenTransitions.forwardExit,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
                 modifier = Modifier.fillMaxSize()
             ) {
                 com.example.yumoflatimagemanager.ui.screens.SettingsAppearanceScreen(
@@ -674,8 +676,8 @@ class MainActivity : AppCompatActivity() {
             // 关于页面
             AnimatedVisibility(
                 visible = currentScreen is Screen.About,
-                enter = ScreenTransitions.forwardEnter,
-                exit = ScreenTransitions.forwardExit,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
                 modifier = Modifier.fillMaxSize()
             ) {
                 AboutScreen(
@@ -686,8 +688,8 @@ class MainActivity : AppCompatActivity() {
             // 软件内更新页（GitHub Releases 详情 + APK 下载安装）
             AnimatedVisibility(
                 visible = currentScreen is Screen.Update,
-                enter = ScreenTransitions.forwardEnter,
-                exit = ScreenTransitions.forwardExit,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
                 modifier = Modifier.fillMaxSize()
             ) {
                 com.example.yumoflatimagemanager.ui.screens.UpdateScreen(
@@ -698,8 +700,8 @@ class MainActivity : AppCompatActivity() {
             // 相册详情页布局 - 添加进入和退出动画
             AnimatedVisibility(
                 visible = currentScreen is Screen.AlbumDetail,
-                enter = ScreenTransitions.forwardEnter,
-                exit = ScreenTransitions.forwardExit,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
                 modifier = Modifier.fillMaxSize()
             ) {
                 AlbumDetailLayout(
@@ -777,8 +779,8 @@ class MainActivity : AppCompatActivity() {
             // 分类相册编辑页面
             AnimatedVisibility(
                 visible = currentScreen is Screen.AlbumEdit,
-                enter = ScreenTransitions.forwardEnter,
-                exit = ScreenTransitions.forwardExit,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
                 modifier = Modifier
                     .fillMaxSize()
                     .zIndex(1000f)
@@ -901,11 +903,11 @@ class MainActivity : AppCompatActivity() {
             onClose = { drawerController.closeTagManager() }
         )
         
-        // 子标签相册全屏页面 - 叠加层，从右侧滑入滑出
+        // 子标签相册全屏页面 - 叠加层：打开按前进从右入，关闭按返回向右出
         AnimatedVisibility(
             visible = drawerController.isSubTagAlbumOpen,
-            enter = ScreenTransitions.forwardEnter,
-            exit = ScreenTransitions.forwardExit,
+            enter = ScreenTransitions.enter(drawerController.subTagAlbumNavDirection),
+            exit = ScreenTransitions.exit(drawerController.subTagAlbumNavDirection),
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(200f)
@@ -924,8 +926,8 @@ class MainActivity : AppCompatActivity() {
         // 虚拟相册全屏页面 - 叠加在子标签相册之上，独立标签抽屉
         AnimatedVisibility(
             visible = drawerController.isVirtualAlbumOpen,
-            enter = ScreenTransitions.forwardEnter,
-            exit = ScreenTransitions.forwardExit,
+            enter = ScreenTransitions.enter(drawerController.virtualAlbumNavDirection),
+            exit = ScreenTransitions.exit(drawerController.virtualAlbumNavDirection),
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(250f)
