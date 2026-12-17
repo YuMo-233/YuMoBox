@@ -14,6 +14,8 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.example.yumoflatimagemanager.MainViewModel
+import com.example.yumoflatimagemanager.data.model.TagGroupData
+import com.example.yumoflatimagemanager.data.model.TagGroupFileManager
 import com.example.yumoflatimagemanager.testutil.RoborazziMode
 import com.example.yumoflatimagemanager.testutil.SingletonResetRule
 import com.example.yumoflatimagemanager.testutil.TempExternalStorageRule
@@ -69,7 +71,7 @@ class TagManagerDrawerScreenshotTest {
     fun `抽屉组导航基线`() {
         RoborazziMode
         val vm = viewModelWithTags(listOf("山", "海", "花", "云"))
-        listOf("旅行", "人像", "美食", "风景", "宠物", "工作").forEach { vm.tagViewModel.createTagGroup(it) }
+        seedGroups(listOf("旅行", "人像", "美食", "风景", "宠物", "工作"))
         showDrawer(vm)
         waitForText("山")
         compose.waitUntil(15_000) {
@@ -83,7 +85,7 @@ class TagManagerDrawerScreenshotTest {
     fun `抽屉组管理区基线`() {
         RoborazziMode
         val vm = viewModelWithTags(listOf("山", "海", "花", "云"))
-        listOf("旅行", "人像", "美食").forEach { vm.tagViewModel.createTagGroup(it) }
+        seedGroups(listOf("旅行", "人像", "美食"))
         showDrawer(vm)
         waitForText("山")
         compose.waitUntil(15_000) {
@@ -130,6 +132,15 @@ class TagManagerDrawerScreenshotTest {
             compose.onAllNodesWithText("还没有标签").fetchSemanticsNodes().isNotEmpty()
         }
         capture("drawer_empty.png")
+    }
+
+    /** 同步写组文件：异步 createTagGroup 会让截图抓到「组还没写全」的中间态，录制与复核两跑不一致。 */
+    private fun seedGroups(names: List<String>) {
+        names.forEachIndexed { i, name ->
+            TagGroupFileManager.writeTagGroup(
+                TagGroupData(id = 1001L + i, name = name, sortOrder = (i + 1) * 1000)
+            )
+        }
     }
 
     private fun capture(name: String) {

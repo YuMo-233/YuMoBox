@@ -15,6 +15,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.example.yumoflatimagemanager.MainViewModel
+import com.example.yumoflatimagemanager.data.model.TagGroupData
+import com.example.yumoflatimagemanager.data.model.TagGroupFileManager
 import com.example.yumoflatimagemanager.testutil.SingletonResetRule
 import com.example.yumoflatimagemanager.testutil.TempExternalStorageRule
 import com.example.yumoflatimagemanager.ui.theme.YuMoFlatImageManagerTheme
@@ -60,8 +62,12 @@ class TagManagerDrawerTouchTargetTest {
         runBlocking {
             listOf("风景", "旅行风景照片", "人像", "美食").forEach { vm.tagRepo.createTag(it) }
         }
-        vm.tagViewModel.createTagGroup("旅行")
-        vm.tagViewModel.createTagGroup("人像合集")
+        // 组数据直接同步落盘：走 viewModel.createTagGroup 是异步 IO，第三例曾因组还没写完而迟迟不出现胶囊。
+        listOf("旅行", "人像合集").forEachIndexed { i, name ->
+            TagGroupFileManager.writeTagGroup(
+                TagGroupData(id = 1001L + i, name = name, sortOrder = (i + 1) * 1000)
+            )
+        }
         return vm
     }
 
@@ -83,9 +89,16 @@ class TagManagerDrawerTouchTargetTest {
         }
         // 等画面真出控件（标题行 1 + 组导航 2 + 组管理 0 + 未分类 1 + 4 行标签各自 3~4 个 + 搜索 1 + 新建 1），
         // 比等某个具体文字稳：文字匹配要穿透合并后的语义树，偶发假红。
-        compose.waitUntil(20_000) {
-            compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size >= 12
+        // 用 waitForIdle 主动排空主线程消息（Robolectric 下纯 waitUntil 轮询偶发不推帧，曾三次里挂两次）。
+        val deadline = System.currentTimeMillis() + 20_000
+        while (System.currentTimeMillis() < deadline &&
+            compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size < 12
+        ) {
+            compose.waitForIdle()
+            Thread.sleep(50)
         }
+        assertWithMessage("抽屉未在 20s 内渲染出标签行")
+            .that(compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size).isAtLeast(12)
         compose.waitForIdle()
     }
 
