@@ -67,7 +67,7 @@ object CloudFoundationMigrator {
             }
 
             // 2) 默认 OneDrive 账号（承接旧档与旧格式 URI）
-            val loggedHome = runCatching { MsalAuthManager.currentAccountIdSync() }.getOrNull()
+            val loggedHome = runCatching { MsalAuthManager.defaultAccountIdSync() }.getOrNull()
             val defaultAccountId = ensureDefaultOneDriveAccount(store, loggedHome, now)
 
             // 3) 逐分片：账号承接 + 落点 + 意图键

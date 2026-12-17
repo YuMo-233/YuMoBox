@@ -20,7 +20,7 @@ import java.io.File
  * 媒体同步状态按账号分片（审查 P0-9）：各账号只读自己那片，切号不串号；
  * 旧扁平单份自动迁移成 legacy 片并在首次拿到真实账号时认领。
  *
- * 通过反射设置 MsalAuthManager.cachedAccountId 模拟"当前登录账号"。
+ * 通过反射设置 MsalAuthManager.defaultAccountId 模拟"当前登录账号"。
  */
 @RunWith(RobolectricTestRunner::class)
 class ConfigManagerMediaSyncAccountTest {
@@ -36,7 +36,7 @@ class ConfigManagerMediaSyncAccountTest {
     }
 
     private fun setAccount(id: String?) {
-        ReflectionHelpers.setStaticField(MsalAuthManager::class.java, "cachedAccountId", id)
+        ReflectionHelpers.setStaticField(MsalAuthManager::class.java, "defaultAccountId", id)
     }
 
     private fun stateFile(): File =

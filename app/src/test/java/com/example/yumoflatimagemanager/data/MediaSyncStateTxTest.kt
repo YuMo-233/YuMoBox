@@ -34,7 +34,7 @@ class MediaSyncStateTxTest {
     @Before
     fun setup() {
         ConfigManager.createConfigDirectory()
-        ReflectionHelpers.setStaticField(MsalAuthManager::class.java, "cachedAccountId", "acct")
+        ReflectionHelpers.setStaticField(MsalAuthManager::class.java, "defaultAccountId", "acct")
     }
 
     private fun stateFile(): File =
