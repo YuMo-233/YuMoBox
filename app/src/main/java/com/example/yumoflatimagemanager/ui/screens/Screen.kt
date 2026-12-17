@@ -29,6 +29,11 @@ sealed class Screen {
      */
     object AlbumEdit : Screen()
 
+    /**
+     * 软件内更新页面（Item 357）
+     */
+    object Update : Screen()
+
     // ---- 设置二级页（Item 349 方案 B）：每个入口一页，返回键回 [Settings] ----
 
     /** 账户与同步（微软账户 + 云端同步） */

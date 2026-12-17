@@ -156,6 +156,10 @@ class SelectionActionsImpl(
         screen.navigateToAbout()
     }
 
+    override fun navigateToUpdate() {
+        screen.navigateToUpdate()
+    }
+
     override fun navigateToAlbumEdit() {
         refresh.refreshSelectionMode()
         screen.navigateToAlbumEdit()
