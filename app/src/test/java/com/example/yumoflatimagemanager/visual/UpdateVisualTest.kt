@@ -52,6 +52,9 @@ class UpdateVisualTest {
 
     @Test
     fun `更新提示条与撤回同形基线`() {
+        // 提示条有入场动画与 5 秒自动消失：手动推时钟到「入场结束、尚未消失」的固定一帧，
+        // 否则不同机器/不同运行会录到动画中间态，基线抖动（实测 CI 一次红一次绿）。
+        compose.mainClock.autoAdvance = false
         AppMessageBus.showAction(
             text = "有新版本 1.2.0",
             actionLabel = "查看",
@@ -70,7 +73,8 @@ class UpdateVisualTest {
                 }
             }
         }
-        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1_000L)
+        compose.mainClock.advanceTimeByFrame()
         compose.onRoot().captureRoboImage(RoborazziMode.baselineFile("update_notice_bar.png"))
         AppMessageBus.dismiss()
     }
