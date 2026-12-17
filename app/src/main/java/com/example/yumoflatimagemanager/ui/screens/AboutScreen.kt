@@ -101,7 +101,7 @@ fun AboutScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, bottom = 12.dp)
+                .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .clickable { viewModel.navigateToUpdate() }
                 .padding(vertical = 10.dp)
