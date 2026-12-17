@@ -30,6 +30,7 @@ import coil.load
 import com.example.yumoflatimagemanager.R
 import com.example.yumoflatimagemanager.BuildConfig
 import com.example.yumoflatimagemanager.feature.viewer.BlurPolicy
+import com.example.yumoflatimagemanager.feature.viewer.CanvasRect
 import com.example.yumoflatimagemanager.feature.viewer.CanvasTransitionPlan
 import com.example.yumoflatimagemanager.feature.viewer.HdCanvasTransition
 import com.example.yumoflatimagemanager.feature.viewer.PlaceholderBlur
@@ -40,6 +41,8 @@ import com.example.yumoflatimagemanager.feature.viewer.ViewerDecodeQueue
 import com.example.yumoflatimagemanager.feature.viewer.ViewerLevelPolicy
 import com.example.yumoflatimagemanager.feature.viewer.ViewerPlaceholderPolicy
 import com.example.yumoflatimagemanager.feature.viewer.ViewerProgressOverlay
+import com.example.yumoflatimagemanager.feature.viewer.ViewerTilePlanner
+import com.example.yumoflatimagemanager.feature.viewer.ViewerTileSource
 import com.example.yumoflatimagemanager.feature.viewer.ViewerTrimPolicy
 import com.example.yumoflatimagemanager.feature.viewer.WritingWindowPolicy
 import com.example.yumoflatimagemanager.media.LargeImageGate
@@ -3359,92 +3362,56 @@ class PhotoViewerActivity : AppCompatActivity() {
      */
     private fun maybeLoadTiles(photoView: PhotoView) {
         val meta = sourceMeta[photoView] ?: return
-        if (meta.width <= 0 || meta.height <= 0) return
         val drawable = photoView.drawable as? FilterCrossfadeBitmapDrawable ?: return
         // 像素画本就是最近邻放大，不需要"更清晰的局部"
         if (drawable.forceNearest) return
 
         val displayRect = photoView.displayRect ?: return
-        if (displayRect.width() <= 0f || displayRect.height() <= 0f) return
-        val viewWidth = photoView.width.toFloat()
-        val viewHeight = photoView.height.toFloat()
-        if (viewWidth <= 0f || viewHeight <= 0f) return
-
-        val pixelRatio = displayRect.width() / meta.width
-        if (!ViewerLevelPolicy.shouldPreferRegion(pixelRatio)) {
+        // 想切哪几块、从哪张图解码，都只认这一份来源（ViewerTileSource）。
+        val source = ViewerTilePlanner.upgrade(
+            current = ViewerTileSource(meta.uri.toString(), meta.width, meta.height),
+            original = null,
+        )
+        val plan = ViewerTilePlanner.plan(
+            source = source,
+            display = CanvasRect(
+                left = displayRect.left,
+                top = displayRect.top,
+                width = displayRect.width(),
+                height = displayRect.height(),
+            ),
+            viewWidth = photoView.width.toFloat(),
+            viewHeight = photoView.height.toFloat(),
+        )
+        if (plan == null) {
             dropTiles(photoView, drawable)
             return
         }
-
-        val level = TileGeometry.levelFor(1f / pixelRatio)
-        // 相邻粗层（同时准备当前层 + 一层更粗）。粗层块数只有精层的 1/4，
-        // 解出来快得多，先铺上去让"这一块"不至于和周围观感不一致；0 表示已到最粗档。
-        val coarseLevel = TileGeometry.coarseLevelOf(level)
-
-        // 可见视口 → 源图坐标。displayRect 是图片在视图坐标系里的位置，
-        // 所以 (视图坐标 − displayRect.left) / displayRect.width × 源宽 = 源坐标。
-        val scaleX = meta.width / displayRect.width()
-        val scaleY = meta.height / displayRect.height()
-        val srcLeft = (-displayRect.left * scaleX)
-        val srcTop = (-displayRect.top * scaleY)
-        val srcRight = ((viewWidth - displayRect.left) * scaleX)
-        val srcBottom = ((viewHeight - displayRect.top) * scaleY)
-
-        val srcLeftI = kotlin.math.floor(srcLeft).toInt()
-        val srcTopI = kotlin.math.floor(srcTop).toInt()
-        val srcRightI = kotlin.math.ceil(srcRight).toInt()
-        val srcBottomI = kotlin.math.ceil(srcBottom).toInt()
-
-        val keys = TileGeometry.tilesCovering(
-            level = level,
-            sourceWidth = meta.width,
-            sourceHeight = meta.height,
-            srcLeft = srcLeftI,
-            srcTop = srcTopI,
-            srcRight = srcRightI,
-            srcBottom = srcBottomI,
-            marginTiles = 1,
-        )
-        if (keys.isEmpty()) return
-
-        // 粗层同样覆盖可见区（外扩同量）。粗层方块边长是精层的 2 倍，块数约为 1/4。
-        val coarseKeys = if (coarseLevel > 0) {
-            TileGeometry.tilesCovering(
-                level = coarseLevel,
-                sourceWidth = meta.width,
-                sourceHeight = meta.height,
-                srcLeft = srcLeftI,
-                srcTop = srcTopI,
-                srcRight = srcRightI,
-                srcBottom = srcBottomI,
-                marginTiles = 1,
-            )
-        } else {
-            emptyList()
-        }
+        val keys = plan.keys
+        val coarseKeys = plan.coarseKeys
 
         val state = tileStates.getOrPut(photoView) { TileRequestState() }
-        if (state.lastLevel == level && state.lastKeys == keys.toSet()) return
+        if (state.lastLevel == plan.level && state.lastKeys == keys.toSet()) return
 
-        state.lastLevel = level
+        state.lastLevel = plan.level
         state.lastKeys = keys.toSet()
         val generation = ++state.generation
 
-        val sourceKey = meta.uri.toString()
+        val sourceKey = source.uri
         android.util.Log.d(
             "PhotoViewer",
-            "Tiles requested: level=$level coarse=$coarseLevel fine=${keys.size} coarseCount=${coarseKeys.size} ratio=$pixelRatio src=${meta.width}x${meta.height}"
+            "Tiles requested: level=${plan.level} coarse=${plan.coarseLevel} fine=${keys.size} coarseCount=${coarseKeys.size} src=${source.width}x${source.height} uri=${source.uri}"
         )
         val store = tileBitmaps.getOrPut(photoView) { HashMap() }
         // 丢掉已不在窗口里的瓦片，避免长期放大后越攒越多。
         // 保留条件是"精层或粗层任一在窗口内"——粗层块覆盖面积更大，不能按精层键清。
         val keep = (keys + coarseKeys).toSet()
         store.keys.retainAll(keep)
-        drawable.setTiles(buildTileList(meta, store))
+        drawable.setTiles(buildTileList(source, store))
 
         // 先投粗层：它的块数只有精层的 1/4，几乎总能更早回来，先铺上避免该区域观感断层。
-        submitTileRequests(photoView, drawable, meta, sourceKey, coarseKeys, store, generation)
-        submitTileRequests(photoView, drawable, meta, sourceKey, keys, store, generation)
+        submitTileRequests(photoView, drawable, source, sourceKey, coarseKeys, store, generation)
+        submitTileRequests(photoView, drawable, source, sourceKey, keys, store, generation)
     }
 
     /**
@@ -3453,7 +3420,7 @@ class PhotoViewerActivity : AppCompatActivity() {
     private fun submitTileRequests(
         photoView: PhotoView,
         drawable: FilterCrossfadeBitmapDrawable,
-        meta: SourceMeta,
+        source: ViewerTileSource,
         sourceKey: String,
         tileKeys: List<TileKey>,
         store: MutableMap<TileKey, Bitmap>,
@@ -3468,16 +3435,14 @@ class PhotoViewerActivity : AppCompatActivity() {
                 if (bitmap != null && photoView.drawable === drawable) {
                     val target = tileBitmaps.getOrPut(photoView) { HashMap() }
                     target[key] = bitmap
-                    drawable.setTiles(buildTileList(meta, target))
+                    drawable.setTiles(buildTileList(source, target))
                 }
             }) {
-                val srcRect = TileGeometry
-                    .tileSrcRect(key.level, key.row, key.col, meta.width, meta.height)
-                    ?: return@submit null
+                val srcRect = source.tileRect(key) ?: return@submit null
                 // 首次进入时打开解码器（内部幂等，已开过直接返回）。
                 // 云端缩略图要换原图才有全分辨率可解，这里沿用深解码的解析逻辑。
                 val opened = RegionTileLoader.openSource(sourceKey) {
-                    openRegionDecoder(meta)
+                    openRegionDecoder(source)
                 }
                 if (!opened) return@submit null
                 RegionTileLoader.decodeTile(sourceKey, key, srcRect)
@@ -3486,16 +3451,17 @@ class PhotoViewerActivity : AppCompatActivity() {
     }
 
     /** 打开一张源图的区域解码器。不支持区域解码的格式（HEIF 等）返回 null，调用方静默退回整幅。 */
-    private fun openRegionDecoder(meta: SourceMeta): android.graphics.BitmapRegionDecoder? {
-        val sourceFile = cloudOriginalResolver?.invoke(meta.uri)
-        val sourceUri: Uri = sourceFile?.let { Uri.fromFile(it) } ?: meta.uri
+    private fun openRegionDecoder(source: ViewerTileSource): android.graphics.BitmapRegionDecoder? {
+        val sourceArg = Uri.parse(source.uri)
+        val sourceFile = cloudOriginalResolver?.invoke(sourceArg)
+        val sourceUri: Uri = sourceFile?.let { Uri.fromFile(it) } ?: sourceArg
         return contentResolver.openInputStream(sourceUri)?.use { stream ->
             android.graphics.BitmapRegionDecoder.newInstance(stream, false)
         }
     }
 
     private fun buildTileList(
-        meta: SourceMeta,
+        source: ViewerTileSource,
         store: Map<TileKey, Bitmap>,
     ): List<FilterCrossfadeBitmapDrawable.Tile> {
         if (store.isEmpty()) return emptyList()
@@ -3511,14 +3477,14 @@ class PhotoViewerActivity : AppCompatActivity() {
             )
             .forEach { (key, bitmap) ->
                 val rect = TileGeometry
-                    .tileSrcRect(key.level, key.row, key.col, meta.width, meta.height)
+                    .tileSrcRect(key.level, key.row, key.col, source.width, source.height)
                     ?: return@forEach
                 out.add(
                     FilterCrossfadeBitmapDrawable.Tile(
                         bitmap = bitmap,
                         srcRect = rect,
-                        sourceWidth = meta.width,
-                        sourceHeight = meta.height,
+                        sourceWidth = source.width,
+                        sourceHeight = source.height,
                     )
                 )
             }
