@@ -77,6 +77,7 @@ class CloudTokenSourceTest {
             source.tokenFor(accountIdA)                                  // 缓存命中
             assertThat(fake.tokenCalls).containsExactly("home-A")
             now += 6 * 60 * 1000L                                        // 剩余 4 分钟 < 5 分钟窗口 → 过期重取
+            fake.setToken("home-A", OneDriveTokenResult.Success("token-A", now + 10 * 60 * 1000L))
             source.tokenFor(accountIdA)
             assertThat(fake.tokenCalls).containsExactly("home-A", "home-A")
             source.tokenFor(accountIdA)                                  // 重取后再次命中
