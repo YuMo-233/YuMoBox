@@ -68,6 +68,10 @@ import com.example.yumoflatimagemanager.ui.drawer.components.TagGroupNavigationB
 import com.example.yumoflatimagemanager.ui.drawer.components.UntaggedTagItem
 import com.example.yumoflatimagemanager.ui.drawer.components.TagDialogsContainer
 import com.example.yumoflatimagemanager.ui.drawer.components.TagListContent
+import com.example.yumoflatimagemanager.ui.drawer.components.DrawerSectionHeader
+import com.example.yumoflatimagemanager.ui.drawer.components.DrawerSearchField
+import com.example.yumoflatimagemanager.ui.drawer.components.DrawerTextButton
+import com.example.yumoflatimagemanager.ui.theme.Spacing
 import com.example.yumoflatimagemanager.ui.screens.components.SelectedTagBar
 import com.example.yumoflatimagemanager.ui.screens.components.buildSelectedChips
 import com.example.yumoflatimagemanager.ui.screens.components.missingSelectedTagIds
@@ -192,8 +196,9 @@ fun TagManagerDrawer(
                 .navigationBarsPadding()
                 .imePadding(),
             shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp), // 改为右边圆角
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 8.dp
+            // 不加 tonalElevation：M3 的 tonal 叠色会把白底染成淡紫，行内白卡片/透明行就不统一了。
+            // 浮起感交给上面的 shadow。
+            color = MaterialTheme.colorScheme.surface
         ) {
             TagManagerContent(
                 viewModel = viewModel,
@@ -302,7 +307,8 @@ private fun TagManagerContent(
         Column(
             modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp)
+            // 不再给整列加 16dp 内边距：标题行、分区头、标签行各自持有 16dp 水平内边距，
+            // 这样分区头的 1px 分隔线和行的选中底色可以铺满整宽（旧写法两边各留白，底色像"贴片"）。
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
                     onHorizontalDrag = { change, dragAmount ->
@@ -327,46 +333,32 @@ private fun TagManagerContent(
                 )
             }
         ) {
-            // CompositionLocal 必须在 composable 作用域读取；onResetClick 回调里只能用这个值
-            val virtualAlbumScope = LocalVirtualAlbumTagFilterScope.current
-            // 标题栏
+            // ① 标题行 56dp：左「标签管理」16sp/600，右关闭按钮（视觉 40dp / 触控 48dp）
+            // 关闭 = 收起抽屉并收键盘；旧版标题右侧的「重置标签状态」已按要求去掉
+            // （取消某几个标签的勾选、再点一次组胶囊回到全部组，都能达到原来重置的目的）。
             TagManagerHeader(
-                onResetClick = {
-                    val scope = virtualAlbumScope
-                    if (scope != null) {
-                        // 虚拟相册抽屉里：只清临时集合，不碰外部 activeTagFilterIds，也不折叠全局标签树
-                        scope.onClearAll()
-                    } else {
-                        // 检查当前是否有标签被选择（激活或排除的标签）
-                        val hasSelectedTags = viewModel.tagViewModel.activeTagFilterIds.isNotEmpty() || viewModel.tagViewModel.excludedTagIds.isNotEmpty()
-                        if (hasSelectedTags) {
-                            // 清除所有标签选择
-                            viewModel.clearTagFilters()
-                        } else {
-                            // 折叠所有标签树
-                            viewModel.tagViewModel.clearAllTagFilters()
-                        }
-                    }
+                onClose = {
+                    keyboardController?.hide()
+                    onClose()
                 }
             )
-            
-            // 标签组导航栏
+
+            // ② 组导航行 44dp：可横滑的组胶囊（weight 1f）+ 右侧固定两个 40dp 图标按钮
             TagGroupNavigationBar(viewModel = viewModel)
 
-            // 已选标签条（与标签选择页共用 SelectedTagBar），放在标签组下方、未分类之前
-            DrawerSelectedTagBar(viewModel = viewModel, tags = tags)
-            
-            Spacer(modifier = Modifier.height(16.dp))
-            
-            // 未分类标签（虚拟标签）
+            // 已选标签条：SelectedTagBar 自身 contentPadding 为 0（依赖外层 16dp 缩进），这里补上
+            Box(modifier = Modifier.padding(horizontal = Spacing.lg)) {
+                DrawerSelectedTagBar(viewModel = viewModel, tags = tags)
+            }
+
+            // ③ 未分类分区：36dp 分区头（自带 1px 分隔线）+ 56dp 未分类行
+            DrawerSectionHeader(title = "未分类")
+
             UntaggedTagItem(
                 viewModel = viewModel,
                 lastClickTime = lastClickTime,
                 onClickTimeUpdate = { lastClickTime = it }
             )
-            
-            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-            
             // 标签列表 - 根据当前选中的标签组和搜索关键词过滤
             TagListContent(
                 viewModel = viewModel,
@@ -391,42 +383,25 @@ private fun TagManagerContent(
                 } } else null
             )
             
-            Spacer(modifier = Modifier.height(16.dp))
-            
-            // 搜索栏和创建标签按钮
+            // ⑤ 底部操作条：48dp 搜索框（weight 1f）+「＋ 新建标签」文字按钮 40dp
+            // 两者是 Row 的兄弟节点，间距 8dp，各自 ≥40dp，矩形不相交；不再是一个孤零零的 40dp 圆加号。
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = Spacing.lg, vertical = Spacing.sm),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
+                DrawerSearchField(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text("搜索标签…") },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(
-                                    imageVector = Icons.Filled.Clear,
-                                    contentDescription = "清除搜索"
-                                )
-                            }
-                        }
-                    },
-                    singleLine = true
                 )
-                
-                // 创建标签按钮
-                IconButton(
+                DrawerTextButton(
+                    text = "新建标签",
+                    icon = Icons.Filled.Add,
                     onClick = { handleCreateTag() },
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Add,
-                        contentDescription = "创建标签"
-                    )
-                }
+                )
             }
         }
         

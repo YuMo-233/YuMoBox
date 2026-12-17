@@ -1,22 +1,48 @@
 package com.example.yumoflatimagemanager.ui.drawer.components
 
-import androidx.compose.animation.*
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DragIndicator
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Tag
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,25 +50,29 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.yumoflatimagemanager.ui.theme.Spacing
-import com.example.yumoflatimagemanager.ui.theme.StatusColors
-import com.example.yumoflatimagemanager.ui.components.progress.CircularProgressIndeterminate
-import com.example.yumoflatimagemanager.ui.components.progress.ProgressColors
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagReferenceEntity
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
+import com.example.yumoflatimagemanager.ui.components.progress.CircularProgressIndeterminate
+import com.example.yumoflatimagemanager.ui.components.progress.ProgressColors
+import com.example.yumoflatimagemanager.ui.components.rememberReduceMotion
+import com.example.yumoflatimagemanager.ui.theme.FontSizes
+import com.example.yumoflatimagemanager.ui.theme.MotionMillis
+import com.example.yumoflatimagemanager.ui.theme.Sizes
+import com.example.yumoflatimagemanager.ui.theme.Spacing
+import com.example.yumoflatimagemanager.ui.theme.StatusColors
 import sh.calvin.reorderable.ReorderableCollectionItemScope
-import sh.calvin.reorderable.ReorderableListItemScope
 import sh.calvin.reorderable.ReorderableColumn
 import sh.calvin.reorderable.ReorderableItem
-import kotlinx.coroutines.launch
+import sh.calvin.reorderable.ReorderableListItemScope
 import kotlin.math.roundToInt
 
 /**
@@ -61,10 +91,23 @@ internal data class VirtualAlbumTagFilterScope(
 )
 
 internal val LocalVirtualAlbumTagFilterScope =
-    staticCompositionLocalOf<VirtualAlbumTagFilterScope?> { null }
+    androidx.compose.runtime.staticCompositionLocalOf<VirtualAlbumTagFilterScope?> { null }
 
 /**
- * 标签项组件
+ * 标签行（56dp）。
+ *
+ * 行内从左到右：
+ * ① 点击区（勾选圈 20dp + 标签名 16sp 单行省略）——筛选/排除的唯一点击入口；
+ * ② 计数列（48dp）：有引用标签时 = 展开/收起引用树（带方向指示），否则 = 进入相册（子标签相册/标签相册）；
+ * ③ 铅笔（40dp 触控，图标 24dp）= 重命名；
+ * ④ 加号（40dp 触控，图标 24dp）= 添加引用。
+ *
+ * 为什么把"相册入口"和"展开"合并到计数列：设计规范给定的一行只有这四个位置，
+ * 而 320dp 抽屉扣掉左右内边距后，每多一个 40dp 按钮就吃掉 2.5 个汉字的名字宽度。
+ * 合并规则按"这一列表达这个标签包含什么"来定——有引用的标签点开看引用树（引用树里每个
+ * 子标签照样能进自己的相册），没有引用的标签点开就是它的相册；语义一致，且仍然只有一个可点控件。
+ *
+ * 可点控件一律是兄弟节点（点击区 / 计数列 / 铅笔 / 加号），不嵌套，故矩形天然不相交。
  */
 @Composable
 fun TagItem(
@@ -73,354 +116,360 @@ fun TagItem(
     level: Int = 0,
     onClickOutside: (() -> Unit)? = null,
     useReferencedTagExpansion: Boolean = false,
-    reorderableScope: Any? = null,  // 支持 ReorderableCollectionItemScope 或 ReorderableListItemScope
+    reorderableScope: Any? = null,
     onOpenSubTagAlbum: ((Long) -> Unit)? = null,
     onOpenTagAlbum: ((Long) -> Unit)? = null
 ) {
-    
     val tag = tagWithChildren.tag
-    // CompositionLocal 必须在 composable 作用域读取；clickable 等普通 lambda 里只能用这个值
     val virtualAlbumScope = LocalVirtualAlbumTagFilterScope.current
+    val colors = drawerColors()
+    val reduceMotion = rememberReduceMotion()
+
+    val isTagActive = virtualAlbumScope?.activeTagIds?.contains(tag.id)
+        ?: viewModel.tagViewModel.activeTagFilterIds.contains(tag.id)
+    val isTagExcluded = virtualAlbumScope?.excludedTagIds?.contains(tag.id)
+        ?: viewModel.tagViewModel.excludedTagIds.contains(tag.id)
     val isExpanded = if (useReferencedTagExpansion) {
         viewModel.tagViewModel.expandedReferencedTagIds.contains(tag.id)
     } else {
         viewModel.tagViewModel.expandedTagIds.contains(tag.id)
     }
     val hasChildren = tagWithChildren.children.isNotEmpty() || tagWithChildren.referencedTags.isNotEmpty()
-    
-    // 双击检测状态
-    var lastClickTime by remember { mutableStateOf(0L) }
-    val coroutineScope = rememberCoroutineScope()
-    
-    // 获取标签统计信息
-    val tagStats = remember(tag.id) {
-        derivedStateOf {
-            viewModel.tagViewModel.tagStatistics[tag.id]
-        }
-    }
-    
-    // 关键：为"本体/引用"两类同 id 标签提供不同的组合键，防止 Compose 复用状态导致两者联动
-    androidx.compose.runtime.key("${if (useReferencedTagExpansion) "ref" else "base"}-${tag.id}") {
-    // 状态在组合期读取：驱动行容器/文字/尾部指示的绘制，两页（主页 + 虚拟相册）共用同一套。
-    val rowSelectionScope = virtualAlbumScope
-    val isTagActive = rowSelectionScope?.activeTagIds?.contains(tag.id)
-        ?: viewModel.tagViewModel.activeTagFilterIds.contains(tag.id)
-    val isTagExcluded = rowSelectionScope?.excludedTagIds?.contains(tag.id)
-        ?: viewModel.tagViewModel.excludedTagIds.contains(tag.id)
-    Column(modifier = Modifier.padding(vertical = Spacing.xs)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .background(
-                    if (isTagActive) MaterialTheme.colorScheme.primaryContainer
-                    else Color.Transparent
-                )
-                .clickable {
-                    onClickOutside?.invoke() // 先处理外部点击事件
-                    
-                    val currentTime = System.currentTimeMillis()
-                    val isDoubleClick = currentTime - lastClickTime < 300 // 300ms内为双击
-                    lastClickTime = currentTime
-                    
-                    val scope = virtualAlbumScope
-                    val isExcluded = scope?.excludedTagIds?.contains(tag.id)
-                        ?: viewModel.tagViewModel.excludedTagIds.contains(tag.id)
-                    val isActive = scope?.activeTagIds?.contains(tag.id)
-                        ?: viewModel.tagViewModel.activeTagFilterIds.contains(tag.id)
+    val canExpandReferences = tagWithChildren.referencedTags.isNotEmpty()
+    val stats = viewModel.tagViewModel.tagStatistics[tag.id]
 
-                    if (isDoubleClick) {
-                        // 双击：切换排除模式
-                        scope?.onToggleExclusion?.invoke(tag.id)
-                            ?: viewModel.toggleTagExclusion(tag.id)
-                    } else if (isExcluded || isActive) {
-                        // 单击：如果已处于排除或激活状态，取消选择
-                        scope?.onToggleActive?.invoke(tag.id)
-                            ?: viewModel.toggleTagFilter(tag.id)
-                    } else {
-                        // 单击：未选择状态，进入激活模式
-                        scope?.onToggleActive?.invoke(tag.id)
-                            ?: viewModel.toggleTagFilter(tag.id)
-                    }
-                }
-                .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+    var lastClickTime by remember { mutableStateOf(0L) }
+
+    // 关键：为"本体/引用"两类同 id 标签提供不同的组合键，防止 Compose 复用状态导致两者联动
+    key("${if (useReferencedTagExpansion) "ref" else "base"}-${tag.id}") {
+        val rowBackground = when {
+            isTagExcluded -> colors.excludedRowBg
+            isTagActive -> colors.activeRowBg
+            else -> Color.Transparent
+        }
+        val nameColor = when {
+            isTagExcluded -> colors.secondary
+            isTagActive -> colors.accentText
+            else -> colors.body
+        }
+
+        val dragModifier: Modifier = when (reorderableScope) {
+            is ReorderableCollectionItemScope -> reorderableScope.run { Modifier.longPressDraggableHandle() }
+            is ReorderableListItemScope -> reorderableScope.run { Modifier.longPressDraggableHandle() }
+            else -> Modifier
+        }
+
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(Sizes.rowTag)
+                    .background(rowBackground),
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
             ) {
-                // 网格入口按钮（任意标签都可打开：有子标签进入子标签相册，无引用标签直接打开标签虚拟相册）
-                if (onOpenSubTagAlbum != null) {
-                    IconButton(
-                        onClick = {
-                            if (hasChildren) {
-                                onOpenSubTagAlbum?.invoke(tag.id)
-                            } else {
-                                onOpenTagAlbum?.invoke(tag.id)
-                            }
-                        },
-                        modifier = Modifier.size(20.dp)
+                // ① 拖拽手柄：统一固定在最左（手势区，不是可点控件）
+                if (reorderableScope != null) {
+                    Box(
+                        modifier = Modifier
+                            .width(Sizes.dragHandleSlot)
+                            .fillMaxHeight()
+                            .then(dragModifier),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.GridView,
-                            contentDescription = if (hasChildren) "子标签相册" else "标签相册",
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.primary
+                            imageVector = Icons.Filled.DragIndicator,
+                            contentDescription = "拖拽排序 ${tag.name}",
+                            tint = colors.secondary,
+                            modifier = Modifier.size(Sizes.iconXl),
                         )
                     }
                 } else {
-                    Spacer(modifier = Modifier.width(20.dp))
+                    Spacer(modifier = Modifier.width(Sizes.dragHandleSlot))
                 }
 
-                // 展开/折叠图标
-                if (hasChildren) {
-                    IconButton(
-                        onClick = { 
-                            // 阻止点击事件冒泡到父容器
-                            if (useReferencedTagExpansion) {
-                                viewModel.tagViewModel.toggleReferencedTagExpanded(tag.id)
+                // ② 点击区：名称（整块可点，>=40dp）
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable {
+                            onClickOutside?.invoke()
+
+                            val currentTime = System.currentTimeMillis()
+                            val isDoubleClick = currentTime - lastClickTime < DoubleClickWindowMillis
+                            lastClickTime = currentTime
+
+                            val scope = virtualAlbumScope
+                            val excludedNow = scope?.excludedTagIds?.contains(tag.id)
+                                ?: viewModel.tagViewModel.excludedTagIds.contains(tag.id)
+                            if (isDoubleClick) {
+                                // 双击：切换排除
+                                scope?.onToggleExclusion?.invoke(tag.id)
+                                    ?: viewModel.toggleTagExclusion(tag.id)
                             } else {
-                                viewModel.tagViewModel.toggleTagExpanded(tag.id)
+                                // 单击：激活/取消激活（排除态点一下也回到激活选择，与原行为一致）
+                                if (excludedNow) {
+                                    scope?.onToggleExclusion?.invoke(tag.id)
+                                        ?: viewModel.toggleTagExclusion(tag.id)
+                                }
+                                scope?.onToggleActive?.invoke(tag.id)
+                                    ?: viewModel.toggleTagFilter(tag.id)
+                            }
+                        }
+                        .padding(
+                            start = Spacing.xs + Spacing.md * level,
+                            end = Spacing.sm,
+                        )
+                        .semantics {
+                            contentDescription = when {
+                                isTagExcluded -> "${tag.name}，已排除"
+                                isTagActive -> "${tag.name}，已选中"
+                                else -> tag.name
                             }
                         },
-                        modifier = Modifier.size(20.dp)
-                    ) {
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = tag.name,
+                        fontSize = FontSizes.title,
+                        fontWeight = if (isTagActive) FontWeight.Medium else FontWeight.Normal,
+                        color = nameColor,
+                        textDecoration = if (isTagExcluded) TextDecoration.LineThrough else null,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                // ② 计数列：有引用 = 展开/收起引用树；否则 = 进入相册（不可用时只展示数字）
+                val countsContent: @Composable () -> Unit = {
+                    DrawerCountsColumn(
+                        primary = stats?.referencedCount ?: 0,
+                        total = stats?.totalImageCount ?: 0,
+                    )
+                }
+                when {
+                    canExpandReferences -> {
                         val rotation by animateFloatAsState(
                             targetValue = if (isExpanded) 90f else 0f,
-                            animationSpec = tween(300, easing = FastOutSlowInEasing),
-                            label = "arrow_rotation"
+                            animationSpec = tween(
+                                durationMillis = if (reduceMotion) 0 else MotionMillis.EXPAND,
+                                easing = FastOutSlowInEasing,
+                            ),
+                            label = "reference_arrow_rotation",
                         )
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = if (isExpanded) "折叠" else "展开",
+                        Box(
                             modifier = Modifier
-                                .size(16.dp)
-                                .rotate(rotation)
-                        )
-                    }
-                } else {
-                    Spacer(modifier = Modifier.width(20.dp))
-                }
-                
-                // 拖拽手柄（如果有 reorderableScope）
-                if (reorderableScope != null) {
-                    when (reorderableScope) {
-                        is ReorderableCollectionItemScope -> {
-                            Icon(
-                                imageVector = Icons.Filled.DragIndicator,
-                                contentDescription = "拖拽排序",
-                                modifier = with(reorderableScope) {
-                                    Modifier
-                                        .size(20.dp)
-                                        .padding(end = 8.dp)
-                                        .longPressDraggableHandle()
-                                },
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                            )
-                        }
-                        is ReorderableListItemScope -> {
-                            Icon(
-                                imageVector = Icons.Filled.DragIndicator,
-                                contentDescription = "拖拽排序",
-                                modifier = with(reorderableScope) {
-                                    Modifier
-                                        .size(20.dp)
-                                        .padding(end = 8.dp)
-                                        .longPressDraggableHandle()
-                                },
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                            )
-                        }
-                    }
-                }
-                
-                // 标签名称
-                Text(
-                    text = tag.name,
-                    fontSize = if (level == 0) 16.sp else 14.sp,
-                    fontWeight = when {
-                        isTagActive -> FontWeight.Medium
-                        level == 0 -> FontWeight.Normal
-                        else -> FontWeight.Light
-                    },
-                    color = when {
-                        isTagExcluded -> MaterialTheme.colorScheme.onSurfaceVariant
-                        isTagActive -> MaterialTheme.colorScheme.primary
-                        level == 0 -> MaterialTheme.colorScheme.onSurface
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    textDecoration = if (isTagExcluded) TextDecoration.LineThrough else null,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                
-                // 图片数量统计
-                val directImageCount = tagStats.value?.directImageCount ?: 0
-                val totalImageCount = tagStats.value?.totalImageCount ?: 0
-                
-                // 显示直接图片数量（金黄色括号）
-                if (directImageCount > 0) {
-                    Text(
-                        text = "($directImageCount)",
-                        fontSize = MaterialTheme.typography.labelMedium.fontSize,
-                        color = StatusColors.Gold, // 使用固定的金黄色
-                        modifier = Modifier.padding(end = 4.dp)
-                    )
-                }
-                
-                // 显示总图片数量（灰色括号）
-                if (totalImageCount > 0) {
-                    Text(
-                        text = "($totalImageCount)",
-                        fontSize = MaterialTheme.typography.labelMedium.fontSize,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.padding(horizontal = 4.dp)
-                    )
-                }
-            }
-            
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // 重命名按钮
-                IconButton(
-                        onClick = { viewModel.tagViewModel.showRenameTagDialog(tag.id) },
-                        modifier = Modifier.size(20.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Edit,
-                            contentDescription = "重命名",
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                
-                // 添加引用按钮（+号）
-                IconButton(
-                        onClick = { viewModel.tagViewModel.showAddTagReferenceDialog(tag.id) },
-                        modifier = Modifier.size(20.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Add,
-                            contentDescription = "添加引用",
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                
-                // 激活状态图标
-                if (isTagExcluded) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "已排除",
-                        tint = StatusColors.Danger,
-                        modifier = Modifier.size(16.dp)
-                    )
-                } else if (isTagActive) {
-                    Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = "已激活",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-                
-                // 引用标签展开/收起指示器
-
-            }
-        }
-        
-        // 引用标签列表（带动画）
-        AnimatedVisibility(
-            visible = isExpanded && hasChildren,
-            enter = expandVertically(
-                animationSpec = tween(300, easing = FastOutSlowInEasing),
-                expandFrom = Alignment.Top
-            ) + fadeIn(animationSpec = tween(300)),
-            exit = shrinkVertically(
-                animationSpec = tween(300, easing = FastOutSlowInEasing),
-                shrinkTowards = Alignment.Top
-            ) + fadeOut(animationSpec = tween(300))
-        ) {
-            // 使用 ReorderableColumn 实现引用标签的拖拽排序
-            Column(modifier = Modifier.padding(start = 24.dp)) {
-                val referencedTagsList = remember(tagWithChildren.referencedTags) {
-                    tagWithChildren.referencedTags.sortedBy { it.sortOrder }
-                }
-                
-                // 合并pending引用（乐观更新）
-                val pendingRefs = viewModel.tagViewModel.tagState.pendingTagReferences[tagWithChildren.tag.id] ?: emptyList()
-                val combinedList = remember(referencedTagsList, pendingRefs) {
-                    referencedTagsList + pendingRefs.map { pending ->
-                        TagReferenceEntity(
-                            parentTagId = tagWithChildren.tag.id,
-                            childTagId = pending.id,
-                            sortOrder = Int.MAX_VALUE
-                        )
-                    }
-                }
-                
-                ReorderableColumn(
-                    list = combinedList,
-                    onSettle = { fromIndex, toIndex ->
-                        // 更新引用标签的排序
-                        viewModel.moveChildTag(tagWithChildren.tag.id, fromIndex, toIndex)
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) { index, ref, isDragging ->
-                    key(ref.childTagId) {
-                        ReorderableItem {
-                            if (ref.childTagId < 0) {
-                                // Pending引用：显示loading态
-                                PendingReferenceItem(
-                                    name = pendingRefs.find { it.id == ref.childTagId }?.name ?: "加载中...",
-                                    level = level + 1
-                                )
-                            } else {
-                                ReferencedTagTreeItem(
-                                    parentTagId = tagWithChildren.tag.id,
-                                    childTagId = ref.childTagId,
-                                    viewModel = viewModel,
-                                    level = level + 1,
-                                    useReferencedTagExpansion = true,
-                                    reorderableScope = this@ReorderableItem,
-                                    onOpenSubTagAlbum = onOpenSubTagAlbum,
-                                    onOpenTagAlbum = onOpenTagAlbum
+                                .width(Sizes.countsColumn)
+                                .fillMaxHeight()
+                                .clickable {
+                                    if (useReferencedTagExpansion) {
+                                        viewModel.tagViewModel.toggleReferencedTagExpanded(tag.id)
+                                    } else {
+                                        viewModel.tagViewModel.toggleTagExpanded(tag.id)
+                                    }
+                                }
+                                .padding(end = Spacing.sm),
+                            contentAlignment = Alignment.CenterEnd,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                countsContent()
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = if (isExpanded) "折叠引用" else "展开引用",
+                                    tint = colors.secondary,
+                                    modifier = Modifier
+                                        .size(Sizes.iconSm)
+                                        .rotate(rotation),
                                 )
                             }
                         }
                     }
+
+                    onOpenSubTagAlbum != null -> Box(
+                        modifier = Modifier
+                            .width(Sizes.countsColumn)
+                            .fillMaxHeight()
+                            .semantics {
+                                contentDescription = if (hasChildren) "子标签相册 ${tag.name}" else "标签相册 ${tag.name}"
+                            }
+                            .clickable {
+                                if (hasChildren) onOpenSubTagAlbum.invoke(tag.id)
+                                else onOpenTagAlbum?.invoke(tag.id)
+                            }
+                            .padding(end = Spacing.sm),
+                        contentAlignment = Alignment.CenterEnd,
+                    ) {
+                        countsContent()
+                    }
+
+                    else -> Box(
+                        modifier = Modifier
+                            .width(Sizes.countsColumn)
+                            .fillMaxHeight()
+                            .padding(end = Spacing.sm),
+                        contentAlignment = Alignment.CenterEnd,
+                    ) {
+                        countsContent()
+                    }
+                }
+
+                // ③ 重命名
+                DrawerIconButton(
+                    icon = Icons.Filled.Edit,
+                    contentDescription = "重命名标签 ${tag.name}",
+                    onClick = { viewModel.tagViewModel.showRenameTagDialog(tag.id) },
+                    size = Sizes.touchMin,
+                    iconSize = Sizes.iconXl,
+                    contentColor = colors.secondary,
+                )
+
+                // ④ 添加引用
+                DrawerIconButton(
+                    icon = Icons.Filled.Add,
+                    contentDescription = "添加引用到 ${tag.name}",
+                    onClick = { viewModel.tagViewModel.showAddTagReferenceDialog(tag.id) },
+                    size = Sizes.touchMin,
+                    iconSize = Sizes.iconXl,
+                    contentColor = colors.accentText,
+                )
+
+                // ⑤ 最右：选中/排除确认状态（展示用，不是可点控件；全行对齐）
+                Box(
+                    modifier = Modifier
+                        .width(Sizes.selectionSlot)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    DrawerSelectionMark(active = isTagActive, excluded = isTagExcluded)
+                }
+            }
+
+            // 引用标签列表（带动画；减少动效时直接出现，不做展开位移）
+            AnimatedVisibility(
+                visible = isExpanded && hasChildren,
+                enter = if (reduceMotion) {
+                    fadeIn(animationSpec = tween(0))
+                } else {
+                    expandVertically(
+                        animationSpec = tween(MotionMillis.EXPAND, easing = FastOutSlowInEasing),
+                        expandFrom = Alignment.Top,
+                    ) + fadeIn(animationSpec = tween(MotionMillis.EXPAND))
+                },
+                exit = if (reduceMotion) {
+                    fadeOut(animationSpec = tween(0))
+                } else {
+                    shrinkVertically(
+                        animationSpec = tween(MotionMillis.EXPAND, easing = FastOutSlowInEasing),
+                        shrinkTowards = Alignment.Top,
+                    ) + fadeOut(animationSpec = tween(MotionMillis.EXPAND))
+                },
+            ) {
+                if (canExpandReferences) {
+                    ReferencedTagList(
+                        parentTagId = tag.id,
+                        tagWithChildren = tagWithChildren,
+                        viewModel = viewModel,
+                        level = level,
+                        useReferencedTagExpansion = useReferencedTagExpansion,
+                        onOpenSubTagAlbum = onOpenSubTagAlbum,
+                        onOpenTagAlbum = onOpenTagAlbum,
+                    )
                 }
             }
         }
-    }
     }
 }
 
+/** 双击判定窗口（毫秒）：与原实现一致。 */
+private const val DoubleClickWindowMillis = 300L
+
+/** 父标签展开后的引用标签列表（可长按拖拽排序）。 */
+@Composable
+private fun ReferencedTagList(
+    parentTagId: Long,
+    tagWithChildren: TagWithChildren,
+    viewModel: MainViewModel,
+    level: Int,
+    useReferencedTagExpansion: Boolean,
+    onOpenSubTagAlbum: ((Long) -> Unit)?,
+    onOpenTagAlbum: ((Long) -> Unit)?,
+) {
+    val referencedTagsList = remember(tagWithChildren.referencedTags) {
+        tagWithChildren.referencedTags.sortedBy { it.sortOrder }
+    }
+    // 合并 pending 引用（乐观更新）
+    val pendingRefs = viewModel.tagViewModel.tagState.pendingTagReferences[parentTagId] ?: emptyList()
+    val combinedList = remember(referencedTagsList, pendingRefs) {
+        referencedTagsList + pendingRefs.map { pending ->
+            TagReferenceEntity(
+                parentTagId = parentTagId,
+                childTagId = pending.id,
+                sortOrder = Int.MAX_VALUE,
+            )
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        ReorderableColumn(
+            list = combinedList,
+            onSettle = { fromIndex, toIndex -> viewModel.moveChildTag(parentTagId, fromIndex, toIndex) },
+            modifier = Modifier.fillMaxWidth(),
+        ) { _, ref, _ ->
+            key(ref.childTagId) {
+                ReorderableItem {
+                    if (ref.childTagId < 0) {
+                        PendingReferenceItem(
+                            name = pendingRefs.firstOrNull { it.id == ref.childTagId }?.name ?: "加载中…",
+                            level = level + 1,
+                        )
+                    } else {
+                        ReferencedTagTreeItem(
+                            parentTagId = parentTagId,
+                            childTagId = ref.childTagId,
+                            viewModel = viewModel,
+                            level = level + 1,
+                            useReferencedTagExpansion = useReferencedTagExpansion,
+                            reorderableScope = this@ReorderableItem,
+                            onOpenSubTagAlbum = onOpenSubTagAlbum,
+                            onOpenTagAlbum = onOpenTagAlbum,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 引用标签仍在加载时占位（乐观更新）。 */
 @Composable
 fun PendingReferenceItem(name: String, level: Int) {
+    val colors = drawerColors()
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = (level * 24).dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .height(Sizes.rowTag)
+            .padding(start = Spacing.lg + Spacing.lg * level, end = Spacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         CircularProgressIndeterminate(
-            size = 12.dp,
+            size = Sizes.iconSm,
             strokeWidth = 1.5.dp,
-            colors = ProgressColors.monochrome(MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
+            colors = ProgressColors.monochrome(colors.accentText),
         )
-        Spacer(modifier = Modifier.width(4.dp))
+        Spacer(modifier = Modifier.width(Spacing.sm))
         Text(
             text = name,
-            fontSize = MaterialTheme.typography.bodyMedium.fontSize,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-            fontStyle = FontStyle.Italic
+            fontSize = FontSizes.body,
+            color = colors.secondary,
+            fontStyle = FontStyle.Italic,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
+/** 引用标签行：先取回子标签树，取不到时降级成占位文本。 */
 @Composable
 fun ReferencedTagTreeItem(
     parentTagId: Long,
@@ -432,32 +481,36 @@ fun ReferencedTagTreeItem(
     onOpenSubTagAlbum: ((Long) -> Unit)? = null,
     onOpenTagAlbum: ((Long) -> Unit)? = null
 ) {
-    var childWithChildren by remember(childTagId) { mutableStateOf<TagWithChildren?>(null) }
-    // 监听标签引用刷新触发器，当添加或移除引用时重新加载数据
-    LaunchedEffect(childTagId, viewModel.tagViewModel.tagReferenceRefreshTrigger) {
+    val colors = drawerColors()
+    var childWithChildren by remember(childTagId) { androidx.compose.runtime.mutableStateOf<TagWithChildren?>(null) }
+    androidx.compose.runtime.LaunchedEffect(
+        childTagId,
+        viewModel.tagViewModel.tagReferenceRefreshTrigger,
+    ) {
         childWithChildren = viewModel.getTagWithChildrenForUi(childTagId)
     }
 
-    if (childWithChildren == null) {
-        // 回退：仅展示占位文本
+    val loaded = childWithChildren
+    if (loaded == null) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 24.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .height(Sizes.rowTag)
+                .padding(start = Spacing.lg + Spacing.lg * level, end = Spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
                 imageVector = Icons.Filled.Tag,
                 contentDescription = null,
-                modifier = Modifier.size(12.dp),
-                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                modifier = Modifier.size(Sizes.iconSm),
+                tint = colors.accentText,
             )
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(modifier = Modifier.width(Spacing.sm))
             Text(
-                text = "#${childTagId}",
-                fontSize = MaterialTheme.typography.labelMedium.fontSize,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                fontStyle = FontStyle.Italic
+                text = "#$childTagId",
+                fontSize = FontSizes.body,
+                color = colors.secondary,
+                fontStyle = FontStyle.Italic,
             )
         }
         return
@@ -465,15 +518,21 @@ fun ReferencedTagTreeItem(
 
     SwipeToRemoveReferenceItem(
         parentTagId = parentTagId,
-        tagWithChildren = childWithChildren!!,
+        tagWithChildren = loaded,
         viewModel = viewModel,
         useReferencedTagExpansion = useReferencedTagExpansion,
         reorderableScope = reorderableScope,
         onOpenSubTagAlbum = onOpenSubTagAlbum,
-        onOpenTagAlbum = onOpenTagAlbum
+        onOpenTagAlbum = onOpenTagAlbum,
     )
 }
 
+/**
+ * 引用标签行 + 左滑露出「移除引用」。
+ *
+ * 移除引用是引用关系上唯一的删除入口（添加引用在对话框里做，移除只能在这里），
+ * 所以左滑动作要保留；露出区用警告色 + 48dp 图标按钮。
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SwipeToRemoveReferenceItem(
@@ -483,12 +542,13 @@ fun SwipeToRemoveReferenceItem(
     useReferencedTagExpansion: Boolean = false,
     reorderableScope: ReorderableListItemScope? = null,
     onOpenSubTagAlbum: ((Long) -> Unit)? = null,
-    onOpenTagAlbum: ((Long) -> Unit)? = null
+    onOpenTagAlbum: ((Long) -> Unit)? = null,
 ) {
     var offsetX by remember { mutableStateOf(0f) }
     var isReveal by remember { mutableStateOf(false) }
     val density = LocalDensity.current
     val btnWidth = with(density) { 80.dp.toPx() }
+    val colors = drawerColors()
 
     fun reset() {
         offsetX = 0f
@@ -510,30 +570,30 @@ fun SwipeToRemoveReferenceItem(
                     },
                     onHorizontalDrag = { change, dragAmount ->
                         change.consume()
-                        val newOffset = offsetX + dragAmount
-                        offsetX = newOffset.coerceIn(-btnWidth, 0f)
-                    }
+                        offsetX = (offsetX + dragAmount).coerceIn(-btnWidth, 0f)
+                    },
                 )
-            }
+            },
     ) {
         if (isReveal || offsetX < -10) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(StatusColors.Warning)
-                    .padding(end = 16.dp),
-                contentAlignment = Alignment.CenterEnd
+                    .background(colors.dangerFill)
+                    .padding(end = Spacing.lg),
+                contentAlignment = Alignment.CenterEnd,
             ) {
-                IconButton(onClick = {
-                    viewModel.removeTagReference(parentTagId, tagWithChildren.tag.id)
-                    reset()
-                }) {
-                    Icon(
-                        imageVector = Icons.Filled.Delete,
-                        contentDescription = "移除引用",
-                        tint = Color.White
-                    )
-                }
+                DrawerIconButton(
+                    icon = Icons.Filled.Delete,
+                    contentDescription = "移除引用 ${tagWithChildren.tag.name}",
+                    onClick = {
+                        viewModel.removeTagReference(parentTagId, tagWithChildren.tag.id)
+                        reset()
+                    },
+                    size = Sizes.touchComfort,
+                    iconSize = Sizes.iconXl,
+                    contentColor = Color.White,
+                )
             }
         }
 
@@ -541,8 +601,8 @@ fun SwipeToRemoveReferenceItem(
             modifier = Modifier
                 .offset { IntOffset(offsetX.roundToInt(), 0) }
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(4.dp))
-                .background(MaterialTheme.colorScheme.surface)
+                .clip(RoundedCornerShape(0.dp))
+                .background(colors.surface),
         ) {
             TagItem(
                 tagWithChildren = tagWithChildren,
@@ -551,9 +611,8 @@ fun SwipeToRemoveReferenceItem(
                 useReferencedTagExpansion = useReferencedTagExpansion,
                 reorderableScope = reorderableScope,
                 onOpenSubTagAlbum = onOpenSubTagAlbum,
-                onOpenTagAlbum = onOpenTagAlbum
+                onOpenTagAlbum = onOpenTagAlbum,
             )
         }
     }
 }
-

@@ -1,76 +1,111 @@
 package com.example.yumoflatimagemanager.ui.drawer.components
 
-import androidx.compose.animation.*
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.background
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DragHandle
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DragIndicator
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.yumoflatimagemanager.ui.theme.Elevation
-import com.example.yumoflatimagemanager.ui.theme.Radius
-import com.example.yumoflatimagemanager.ui.theme.Spacing
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.data.model.TagGroupData
 import com.example.yumoflatimagemanager.feature.tag.TagViewModelNew
 import com.example.yumoflatimagemanager.ui.components.AppMessageBus
+import com.example.yumoflatimagemanager.ui.components.rememberReduceMotion
+import com.example.yumoflatimagemanager.ui.theme.Elevation
+import com.example.yumoflatimagemanager.ui.theme.FontSizes
+import com.example.yumoflatimagemanager.ui.theme.MotionMillis
+import com.example.yumoflatimagemanager.ui.theme.Radius
+import com.example.yumoflatimagemanager.ui.theme.Sizes
+import com.example.yumoflatimagemanager.ui.theme.Spacing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.ReorderableCollectionItemScope
-import sh.calvin.reorderable.rememberReorderableLazyGridState
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 
+/** 标签组的识别色（每个组一个，用于管理列表左侧的色条）。 */
 private val tagGroupColors = listOf(
-    0xFF5B8DEF to 0xFFE8EEFF,
-    0xFF34C759 to 0xFFE3F7E8,
-    0xFFFF9500 to 0xFFFFF0E0,
-    0xFFAF5DE8 to 0xFFF0E3FF,
-    0xFFFF2D55 to 0xFFFFE3E8,
-    0xFF00C7BE to 0xFFE0F7F5,
-    0xFFFF6480 to 0xFFFFE8EC,
-    0xFF5856D6 to 0xFFE8E8FF,
-    0xFF007AFF to 0xFFE0F0FF,
-    0xFFE86D1A to 0xFFFFF0E0
+    0xFF5B8DEF, 0xFF34C759, 0xFFFF9500, 0xFFAF5DE8, 0xFFFF2D55,
+    0xFF00C7BE, 0xFFFF6480, 0xFF5856D6, 0xFF007AFF, 0xFFE86D1A
 )
 
-private fun tagGroupColor(index: Int): Pair<Color, Color> {
-    val (accent, bg) = tagGroupColors[index % tagGroupColors.size]
-    return Color(accent) to Color(bg)
-}
+private fun tagGroupColor(index: Int): Color = Color(tagGroupColors[index % tagGroupColors.size])
 
+/**
+ * 标签组导航：一行可横滑的组胶囊（44dp）+ 固定在右侧的「＋ 新建组 / ▾ 组管理」两个 40dp 按钮。
+ *
+ * 布局上把胶囊列和按钮列做成 Row 里的兄弟节点：胶囊列 `weight(1f)` 只吃剩余宽度，
+ * 按钮列固定宽度贴右——所以无论组有多少个、名字多长，两个按钮都**不可能**压到胶囊上
+ * （旧实现用 IconButton 的 32dp 圆 + min-touch 扩展，视觉上互相叠、还压住最后一个胶囊）。
+ */
 @Composable
 fun TagGroupNavigationBar(
     viewModel: MainViewModel,
@@ -98,17 +133,45 @@ fun TagGroupNavigationBar(
     var showHelpDialog by remember { mutableStateOf(false) }
 
     val coroutineScope = rememberCoroutineScope()
+    val colors = drawerColors()
+    val reduceMotion = rememberReduceMotion()
 
     val expandButtonRotation by animateFloatAsState(
         targetValue = if (isManagementExpanded) 180f else 0f,
-        animationSpec = tween(durationMillis = 300)
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else MotionMillis.STATE),
+        label = "group_manage_chevron",
     )
 
+    /** 双击（或管理列表点击）标签组 → 打开编辑弹窗并预加载可选标签。 */
+    fun openGroupEditor(group: TagGroupData) {
+        selectedTagGroup = group
+        renameGroupName = group.name
+        coroutineScope.launch {
+            try {
+                val tagsWithChildren = viewModel.tagsFlow.first()
+                val tagEntities = mutableListOf<TagEntity>()
+                tagsWithChildren.forEach { tagWithChild -> tagEntities.add(tagWithChild.tag) }
+                allTags = tagEntities.distinctBy { it.id }.sortedBy { it.name }
+                val tagsInGroup = tagViewModel.getTagsByTagGroupId(group.id)
+                selectedTags = tagsInGroup.map { it.id }.toSet()
+            } catch (e: Exception) {
+                allTags = emptyList()
+                selectedTags = emptySet()
+            }
+        }
+        showRenameDialog = true
+    }
+
     Column(modifier = modifier) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        // ── 组导航行（44dp）：胶囊列 weight(1f) + 右侧两个固定 40dp 按钮 ──
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(Sizes.rowNav),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             val rowState = rememberLazyListState()
             var hasInitialized by remember { mutableStateOf(false) }
-
             LaunchedEffect(selectedTagGroupId, tagGroups) {
                 if (!hasInitialized && selectedTagGroupId != null && tagGroups.isNotEmpty()) {
                     val targetIndex = tagGroups.indexOfFirst { it.id == selectedTagGroupId }
@@ -119,161 +182,134 @@ fun TagGroupNavigationBar(
                 }
             }
 
-            LazyRow(
-                state = rowState,
-                modifier = Modifier.weight(1f).height(48.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                contentPadding = PaddingValues(start = 16.dp, end = 8.dp)
-            ) {
-                items(tagGroups, key = { it.id }) {
-                    TagGroupChip(
-                        tagGroup = it,
-                        isSelected = it.id == selectedTagGroupId,
-                        onClick = {
-                            tagViewModel.selectTagGroup(it.id)
-                        },
-                        onDoubleClick = {
-                            if (it.isDefault) return@TagGroupChip
-                            selectedTagGroup = it
-                            renameGroupName = it.name
-                            coroutineScope.launch {
-                                try {
-                                    val tagsWithChildren = viewModel.tagsFlow.first()
-                                    val tagEntities = mutableListOf<TagEntity>()
-                                    tagsWithChildren.forEach { tagWithChild ->
-                                        tagEntities.add(tagWithChild.tag)
-                                    }
-                                    allTags = tagEntities.distinctBy { it.id }.sortedBy { it.name }
-                                    val tagsInGroup = tagViewModel.getTagsByTagGroupId(it.id)
-                                    val tagIdsInGroup = tagsInGroup.map { it.id }.toSet()
-                                    selectedTags = tagIdsInGroup
-                                } catch (e: Exception) {
-                                    allTags = emptyList()
-                                    selectedTags = emptySet()
-                                }
-                            }
-                            showRenameDialog = true
-                        }
+            if (tagGroups.isEmpty()) {
+                // 一个分组都没有时，空白一行会让人以为导航坏了——给一句指路文案占位。
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(Sizes.rowNav)
+                        .padding(start = Spacing.lg),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(
+                        text = "点 ＋ 新建分组",
+                        fontSize = FontSizes.section,
+                        color = colors.secondary,
+                        maxLines = 1,
                     )
+                }
+            } else {
+                LazyRow(
+                    state = rowState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(Sizes.rowNav),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                    contentPadding = PaddingValues(start = Spacing.lg, end = Spacing.sm),
+                ) {
+                    items(tagGroups, key = { it.id }) { group ->
+                        TagGroupChip(
+                            name = group.name,
+                            isSelected = group.id == selectedTagGroupId,
+                            onClick = { tagViewModel.selectTagGroup(group.id) },
+                            onDoubleClick = {
+                                if (!group.isDefault) openGroupEditor(group)
+                            },
+                        )
+                    }
                 }
             }
 
             Row(
-                modifier = Modifier.padding(end = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier.padding(end = Spacing.lg),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(
+                DrawerIconButton(
+                    icon = Icons.Filled.Add,
+                    contentDescription = "新建标签组",
                     onClick = { showCreateDialog = true },
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Add,
-                        contentDescription = "新建标签组",
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
-
-                IconButton(
+                    size = Sizes.touchMin,
+                    iconSize = Sizes.iconLg,
+                    containerColor = colors.chipBg,
+                    contentColor = colors.body,
+                )
+                DrawerIconButton(
+                    icon = Icons.Filled.ExpandMore,
+                    contentDescription = if (isManagementExpanded) "收起标签组管理" else "展开标签组管理",
                     onClick = { isManagementExpanded = !isManagementExpanded },
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.ExpandMore,
-                        contentDescription = if (isManagementExpanded) "收起管理" else "展开管理",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.rotate(expandButtonRotation)
-                    )
-                }
+                    size = Sizes.touchMin,
+                    iconSize = Sizes.iconLg,
+                    containerColor = if (isManagementExpanded) colors.selectedChipBg else colors.chipBg,
+                    contentColor = if (isManagementExpanded) colors.accentText else colors.body,
+                    modifier = Modifier.rotate(expandButtonRotation),
+                )
             }
         }
 
+        // ── 组管理区（可折叠）：40dp 头部 + 56dp 组行列表（长按手柄拖拽排序） ──
         AnimatedVisibility(
             visible = isManagementExpanded,
-            enter = expandVertically(animationSpec = tween(300)) + fadeIn(animationSpec = tween(200)),
-            exit = shrinkVertically(animationSpec = tween(300)) + fadeOut(animationSpec = tween(200))
+            enter = if (reduceMotion) {
+                fadeIn(animationSpec = tween(0))
+            } else {
+                expandVertically(animationSpec = tween(MotionMillis.EXPAND, easing = FastOutSlowInEasing)) +
+                    fadeIn(animationSpec = tween(MotionMillis.EXPAND))
+            },
+            exit = if (reduceMotion) {
+                fadeOut(animationSpec = tween(0))
+            } else {
+                shrinkVertically(animationSpec = tween(MotionMillis.EXPAND, easing = FastOutSlowInEasing)) +
+                    fadeOut(animationSpec = tween(MotionMillis.EXPAND))
+            },
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
-                    .padding(bottom = 8.dp)
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // 头部 40dp：标题 13sp 次要色 weight(1f) + 帮助 40dp + 「完成」文字按钮 40dp
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = Spacing.xs, vertical = Spacing.sm),
-                    verticalAlignment = Alignment.CenterVertically
+                        .height(Sizes.rowGroupManageHeader)
+                        .padding(start = Spacing.lg),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = "标签组管理",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f)
+                        fontSize = FontSizes.section,
+                        color = colors.secondary,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f),
                     )
-                    IconButton(
+                    DrawerIconButton(
+                        icon = Icons.AutoMirrored.Filled.HelpOutline,
+                        contentDescription = "标签组管理帮助",
                         onClick = { showHelpDialog = true },
-                        modifier = Modifier.size(24.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.HelpOutline,
-                            contentDescription = "帮助",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    TextButton(
-                        onClick = { isManagementExpanded = false }
-                    ) {
-                        Text("完成", style = MaterialTheme.typography.labelLarge)
-                    }
+                        size = Sizes.touchMin,
+                        iconSize = Sizes.iconLg,
+                        contentColor = colors.secondary,
+                    )
+                    DrawerTextButton(
+                        text = "完成",
+                        onClick = { isManagementExpanded = false },
+                        contentColor = colors.accentText,
+                        modifier = Modifier.padding(end = Spacing.sm),
+                    )
                 }
 
-                ReorderableTagGroupGrid(
+                ReorderableGroupList(
                     tagGroups = tagGroups,
                     tagViewModel = tagViewModel,
                     selectedTagGroupId = selectedTagGroupId,
-                    onTagGroupClick = { tagGroup ->
-                        tagViewModel.selectTagGroup(tagGroup.id)
-                    },
-                    onTagGroupDoubleClick = { tagGroup ->
-                        if (!tagGroup.isDefault) {
-                            selectedTagGroup = tagGroup
-                            renameGroupName = tagGroup.name
-                            coroutineScope.launch {
-                                try {
-                                    val tagsWithChildren = viewModel.tagsFlow.first()
-                                    val tagEntities = mutableListOf<TagEntity>()
-                                    tagsWithChildren.forEach { tagWithChild ->
-                                        tagEntities.add(tagWithChild.tag)
-                                    }
-                                    allTags = tagEntities.distinctBy { it.id }.sortedBy { it.name }
-                                    val tagsInGroup = tagViewModel.getTagsByTagGroupId(tagGroup.id)
-                                    val tagIdsInGroup = tagsInGroup.map { it.id }.toSet()
-                                    selectedTags = tagIdsInGroup
-                                } catch (e: Exception) {
-                                    allTags = emptyList()
-                                    selectedTags = emptySet()
-                                }
-                            }
-                            showRenameDialog = true
-                        }
-                    },
+                    onGroupClick = { group -> openGroupEditor(group) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 280.dp)
+                        .heightIn(max = Sizes.groupManageListMax),
                 )
             }
         }
     }
 
+    // ── 弹窗（保持原行为不变） ──
     if (showCreateDialog) {
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
@@ -344,7 +380,6 @@ fun TagGroupNavigationBar(
 
                     val tagScrollState = rememberScrollState()
 
-                    // 拼音搜索匹配
                     val matchedTags = remember(tagSearchQuery, allTags) {
                         if (tagSearchQuery.isBlank()) {
                             allTags
@@ -365,42 +400,42 @@ fun TagGroupNavigationBar(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         matchedTags.forEach { tag ->
-                                val isSelected = selectedTags.contains(tag.id)
-                                val backgroundColor = if (isSelected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                }
-                                val contentColor = if (isSelected) {
-                                    MaterialTheme.colorScheme.onPrimary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
+                            val isSelected = selectedTags.contains(tag.id)
+                            val backgroundColor = if (isSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            }
+                            val contentColor = if (isSelected) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
 
-                                Surface(
-                                    shape = MaterialTheme.shapes.medium,
-                                    color = backgroundColor,
-                                    contentColor = contentColor,
-                                    tonalElevation = Elevation.Flat,
-                                    shadowElevation = Elevation.Flat,
-                                    border = if (isSelected) {
-                                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
-                                    } else null,
-                                    onClick = {
-                                        selectedTags = if (isSelected) {
-                                            selectedTags - tag.id
-                                        } else {
-                                            selectedTags + tag.id
-                                        }
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = backgroundColor,
+                                contentColor = contentColor,
+                                tonalElevation = Elevation.Flat,
+                                shadowElevation = Elevation.Flat,
+                                border = if (isSelected) {
+                                    BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                                } else null,
+                                onClick = {
+                                    selectedTags = if (isSelected) {
+                                        selectedTags - tag.id
+                                    } else {
+                                        selectedTags + tag.id
                                     }
-                                ) {
-                                    Text(
-                                        text = tag.name,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                                    )
                                 }
+                            ) {
+                                Text(
+                                    text = tag.name,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                )
                             }
                         }
+                    }
 
                     Spacer(modifier = Modifier.height(12.dp))
                 }
@@ -409,7 +444,7 @@ fun TagGroupNavigationBar(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TextButton(
                         onClick = {
@@ -466,7 +501,6 @@ fun TagGroupNavigationBar(
                                                 }
                                             } catch (e: Exception) {
                                                 withContext(Dispatchers.Main) {
-                                                    // 走全应用唯一提示条（AppMessageBus），不再用页面级 Snackbar。
                                                     AppMessageBus.show("保存标签组失败: ${e.message}")
                                                 }
                                                 e.printStackTrace()
@@ -504,11 +538,11 @@ fun TagGroupNavigationBar(
                     )
                     HelpItem(
                         title = "管理标签组",
-                        description = "面板中可拖拽排序、新建、重命名或删除"
+                        description = "展开管理面板后，可拖拽排序、新建、重命名或删除"
                     )
                     HelpItem(
                         title = "编辑标签组",
-                        description = "双击标签组（默认组除外），可分配或移除标签"
+                        description = "双击标签组（默认组除外），或在管理面板点一下，可分配或移除标签"
                     )
                 }
             },
@@ -518,6 +552,198 @@ fun TagGroupNavigationBar(
                 }
             }
         )
+    }
+}
+
+/**
+ * 组胶囊：外层 40dp 触控区（高 40dp、宽至少 40dp），内层 32dp 高的可见药丸。
+ *
+ * 选中态三重表达（不只靠颜色）：品牌 12% 底 + 1dp 品牌描边 + 字重加粗；
+ * 未选中：中性 6% 底 + 1dp 发丝线。文字色用 [DrawerColors.accentText]，保证在 12% 品牌底上仍 ≥4.5:1。
+ * 双击（300ms 内两下）保留旧交互：非默认组 → 编辑弹窗。
+ */
+@Composable
+private fun TagGroupChip(
+    name: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    onDoubleClick: () -> Unit,
+) {
+    val colors = drawerColors()
+    // 圆角矩形（8dp）而非全圆药丸：全圆太「胶囊」，与按钮/搜索框的圆角阶梯不统一。
+    val pill = RoundedCornerShape(Radius.sm)
+    var lastClickTime by remember { mutableStateOf(0L) }
+
+    Box(
+        modifier = Modifier
+            .height(Sizes.chipTouch)
+            .clip(pill)
+            .clickable {
+                val now = System.currentTimeMillis()
+                val isDouble = now - lastClickTime < ChipDoubleClickWindowMillis
+                lastClickTime = now
+                if (isDouble) onDoubleClick() else onClick()
+            }
+            .semantics {
+                contentDescription = "标签组 $name"
+                stateDescription = if (isSelected) "已选中" else "未选中"
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .widthIn(min = Sizes.touchMin)
+                .height(Sizes.chipVisual)
+                .clip(pill)
+                .background(if (isSelected) colors.selectedChipBg else colors.chipBg)
+                .border(
+                    width = 1.dp,
+                    color = if (isSelected) colors.accentText else colors.hairline,
+                    shape = pill,
+                )
+                .padding(horizontal = Spacing.md),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = name,
+                fontSize = FontSizes.body,
+                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                color = if (isSelected) colors.accentText else colors.body,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+private const val ChipDoubleClickWindowMillis = 300L
+
+/**
+ * 组管理列表：56dp 组行，长按右侧手柄拖拽排序（持久化或内存重排都走 [TagViewModelNew.reorderTagGroups]）。
+ */
+@Composable
+private fun ReorderableGroupList(
+    tagGroups: List<TagGroupData>,
+    tagViewModel: TagViewModelNew,
+    selectedTagGroupId: Long?,
+    onGroupClick: (TagGroupData) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    var localTagGroups by remember(tagGroups) { mutableStateOf(tagGroups) }
+    val listUpdatedChannel = remember { Channel<Unit>(Channel.CONFLATED) }
+
+    val reorderableState = rememberReorderableLazyListState(listState) { from, to ->
+        if (from.index in localTagGroups.indices && to.index in localTagGroups.indices) {
+            val newGroups = localTagGroups.toMutableList().apply {
+                add(to.index, removeAt(from.index))
+            }
+            localTagGroups = newGroups
+            coroutineScope.launch {
+                tagViewModel.reorderTagGroups(localTagGroups)
+                listUpdatedChannel.send(Unit)
+            }
+        }
+    }
+
+    LaunchedEffect(tagGroups) {
+        val localIds = localTagGroups.map { it.id }
+        val newIds = tagGroups.map { it.id }
+        if (localIds != newIds) {
+            withTimeoutOrNull(100) { listUpdatedChannel.receive() }
+            localTagGroups = tagGroups
+        }
+    }
+
+    LazyColumn(state = listState, modifier = modifier) {
+        items(items = localTagGroups, key = { it.id }) { group ->
+            ReorderableItem(reorderableState, key = group.id) {
+                TagGroupManageRow(
+                    group = group,
+                    index = localTagGroups.indexOf(group),
+                    isSelected = group.id == selectedTagGroupId,
+                    onClick = { onGroupClick(group) },
+                    dragScope = this,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 组管理行（56dp）：4×32dp 圆角色条 → 名称 16sp + 「N 个标签」12sp → 拖拽手柄（48dp 触控，图标 24dp）。
+ *
+ * 点击区与拖拽手柄是兄弟节点、互不嵌套：点整行编辑，长按手柄拖拽。
+ */
+@Composable
+private fun TagGroupManageRow(
+    group: TagGroupData,
+    index: Int,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    dragScope: ReorderableCollectionItemScope,
+) {
+    val colors = drawerColors()
+    val bar = tagGroupColor(index)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(Sizes.rowGroup)
+            .background(if (isSelected) colors.activeRowBg else Color.Transparent),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .clickable(onClick = onClick)
+                .padding(start = Spacing.lg, end = Spacing.sm)
+                .semantics {
+                    contentDescription = "${group.name}，${group.tagIds.size} 个标签"
+                },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(Sizes.groupSwatchWidth)
+                    .height(Sizes.groupSwatchHeight)
+                    .clip(RoundedCornerShape(Radius.xs))
+                    .background(bar),
+            )
+            Spacer(modifier = Modifier.width(Spacing.md))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = group.name,
+                    fontSize = FontSizes.title,
+                    fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                    color = if (isSelected) colors.accentText else colors.body,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (group.isDefault) "默认标签组" else "${group.tagIds.size} 个标签",
+                    fontSize = FontSizes.meta,
+                    color = colors.secondary,
+                    maxLines = 1,
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .size(Sizes.touchComfort)
+                .then(dragScope.run { Modifier.longPressDraggableHandle() }),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.DragIndicator,
+                contentDescription = "拖拽排序 ${group.name}",
+                tint = colors.secondary,
+                modifier = Modifier.size(Sizes.iconXl),
+            )
+        }
+        Spacer(modifier = Modifier.width(Spacing.xs))
     }
 }
 
@@ -540,274 +766,4 @@ private fun HelpItem(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
-}
-
-@Composable
-private fun ReorderableTagGroupGrid(
-    tagGroups: List<TagGroupData>,
-    tagViewModel: TagViewModelNew,
-    selectedTagGroupId: Long?,
-    onTagGroupClick: (TagGroupData) -> Unit,
-    onTagGroupDoubleClick: (TagGroupData) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val gridState = rememberLazyGridState()
-    val coroutineScope = rememberCoroutineScope()
-
-    var localTagGroups by remember(tagGroups) { mutableStateOf(tagGroups) }
-
-    val listUpdatedChannel = remember { Channel<Unit>(Channel.CONFLATED) }
-
-    val reorderableState = rememberReorderableLazyGridState(gridState) { from, to ->
-        if (from.index in localTagGroups.indices && to.index in localTagGroups.indices) {
-            val newTagGroups = localTagGroups.toMutableList().apply {
-                add(to.index, removeAt(from.index))
-            }
-            localTagGroups = newTagGroups
-
-            coroutineScope.launch {
-                tagViewModel.reorderTagGroups(localTagGroups)
-                listUpdatedChannel.send(Unit)
-            }
-        }
-    }
-
-    LaunchedEffect(tagGroups) {
-        val localTagGroupIds = localTagGroups.map { it.id }
-        val newTagGroupIds = tagGroups.map { it.id }
-        if (localTagGroupIds != newTagGroupIds) {
-            withTimeoutOrNull(100) {
-                listUpdatedChannel.receive()
-            }
-            localTagGroups = tagGroups
-        }
-    }
-
-    LazyVerticalGrid(
-        state = gridState,
-        columns = GridCells.Fixed(3),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
-        modifier = modifier
-    ) {
-        items(
-            items = localTagGroups,
-            key = { tagGroup -> tagGroup.id }
-        ) { tagGroup ->
-            ReorderableItem(
-                reorderableState,
-                key = tagGroup.id
-            ) { isDragging ->
-                TagGroupCard(
-                    tagGroup = tagGroup,
-                    index = localTagGroups.indexOf(tagGroup),
-                    isSelected = tagGroup.id == selectedTagGroupId,
-                    onClick = { onTagGroupClick(tagGroup) },
-                    onDoubleClick = { onTagGroupDoubleClick(tagGroup) },
-                    isDragging = isDragging,
-                    reorderableScope = this
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TagGroupCard(
-    tagGroup: TagGroupData,
-    index: Int,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-    onDoubleClick: (() -> Unit)? = null,
-    isDragging: Boolean = false,
-    reorderableScope: ReorderableCollectionItemScope? = null
-) {
-    var lastClickTime by remember { mutableStateOf(0L) }
-    val DOUBLE_CLICK_DELAY = 300L
-
-    val (accentColor, bgColor) = remember(index) { tagGroupColor(index) }
-
-    // 选中不再改变层级（改用边框表达）；只有拖拽时浮起，凸显"正在移动"
-    val cardElevation by animateDpAsState(
-        targetValue = if (isDragging) Elevation.Overlay else Elevation.Raised,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
-    )
-
-    val cardScale by animateFloatAsState(
-        targetValue = if (isDragging) 1.05f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
-    )
-
-    Surface(
-        modifier = Modifier
-            .graphicsLayer(
-                scaleX = cardScale,
-                scaleY = cardScale
-            )
-            .shadow(
-                elevation = cardElevation,
-                shape = RoundedCornerShape(Radius.lg),
-                ambientColor = if (isSelected) accentColor.copy(alpha = 0.3f) else Color.Black.copy(alpha = 0.15f),
-                spotColor = if (isSelected) accentColor.copy(alpha = 0.3f) else Color.Black.copy(alpha = 0.15f)
-            ),
-        shape = RoundedCornerShape(Radius.lg),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = Elevation.Flat,
-        shadowElevation = Elevation.Flat,
-        border = if (isSelected) {
-            BorderStroke(1.dp, accentColor)
-        } else null
-    ) {
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(Radius.lg))
-                .then(
-                    if (reorderableScope != null) {
-                        with(reorderableScope) {
-                            Modifier.longPressDraggableHandle()
-                        }
-                    } else Modifier
-                )
-                .clickable {
-                    val currentTime = System.currentTimeMillis()
-                    if (currentTime - lastClickTime < DOUBLE_CLICK_DELAY && onDoubleClick != null) {
-                        onDoubleClick()
-                    } else {
-                        onClick()
-                    }
-                    lastClickTime = currentTime
-                }
-        ) {
-            Column {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .background(accentColor)
-                )
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = tagGroup.name,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = MaterialTheme.typography.bodyMedium.fontSize,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth(),
-                        textAlign = TextAlign.Start
-                    )
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "${tagGroup.tagIds.size} 标签",
-                            fontSize = MaterialTheme.typography.labelSmall.fontSize,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                        )
-
-                        if (reorderableScope != null) {
-                            Icon(
-                                imageVector = Icons.Filled.DragHandle,
-                                contentDescription = "拖拽排序",
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (isSelected) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(Spacing.xs)
-                        .size(20.dp)
-                        .clip(CircleShape)
-                        .background(accentColor),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = "已选中",
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun TagGroupChip(
-    tagGroup: TagGroupData,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-    onDoubleClick: (() -> Unit)? = null
-) {
-    var lastClickTime by remember { mutableStateOf(0L) }
-    val DOUBLE_CLICK_DELAY = 300L
-
-    // Item 345：与方案 A 同语言的 Material 3 FilterChip。
-    // 选中 = 淡紫容器 + 主色文字；未选中 = 透明容器 + 1dp 描边。高度 32dp，不高于原 36dp。
-    val labelColor = if (isSelected) MaterialTheme.colorScheme.primary
-    else MaterialTheme.colorScheme.onSurfaceVariant
-
-    FilterChip(
-        selected = isSelected,
-        onClick = {
-            val currentTime = System.currentTimeMillis()
-            if (currentTime - lastClickTime < DOUBLE_CLICK_DELAY && onDoubleClick != null) {
-                onDoubleClick()
-            } else {
-                onClick()
-            }
-            lastClickTime = currentTime
-        },
-        label = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
-            ) {
-                Text(
-                    text = tagGroup.name,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                    fontSize = MaterialTheme.typography.bodyMedium.fontSize,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${tagGroup.tagIds.size}",
-                    fontSize = MaterialTheme.typography.labelSmall.fontSize,
-                    color = labelColor.copy(alpha = 0.6f)
-                )
-            }
-        },
-        modifier = Modifier.height(32.dp),
-        shape = RoundedCornerShape(8.dp),
-        colors = FilterChipDefaults.filterChipColors(
-            containerColor = Color.Transparent,
-            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            selectedLabelColor = MaterialTheme.colorScheme.primary
-        ),
-        border = FilterChipDefaults.filterChipBorder(
-            enabled = true,
-            selected = isSelected,
-            borderColor = MaterialTheme.colorScheme.outline,
-            selectedBorderColor = Color.Transparent
-        )
-    )
 }
