@@ -105,6 +105,27 @@ class AlbumFilterGuideBarComposeTest {
     }
 
     @Test
+    fun `exiting时引导条仍在原处渲染以播放先闪后淡`() {
+        // exiting=true 但筛选态仍为 LOCAL：引导条留在原位播「先闪后淡」，直到淡完才被网格摘掉。
+        compose.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    AlbumFilterGuideBar(
+                        state = CustomAlbumFilter.LOCAL,
+                        hiddenCount = 2,
+                        onShowAll = {},
+                        reduceMotion = true,
+                        exiting = true,
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("显示全部").assertIsDisplayed()
+    }
+
+    @Test
     fun `筛选行只在闪光计数大于零时给位置提示`() {
         compose.setContent {
             MaterialTheme {
