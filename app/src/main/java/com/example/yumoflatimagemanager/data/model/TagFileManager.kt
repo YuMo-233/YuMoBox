@@ -136,6 +136,37 @@ object TagFileManager {
             tagsByParentSnapshot = emptyMap()
             tagsSnapshotVersion = -1L
         }
+        readTagCount = 0
+        writeTagCount = 0
+        diskScanCount = 0
+    }
+
+    /**
+     * 测试专用计数器：读盘/写盘次数（Item 356 验收探针）。生产代码不依赖它做逻辑。
+     */
+    @androidx.annotation.VisibleForTesting
+    internal var readTagCount: Int = 0
+        private set
+    @androidx.annotation.VisibleForTesting
+    internal var writeTagCount: Int = 0
+        private set
+    @androidx.annotation.VisibleForTesting
+    internal var diskScanCount: Int = 0
+        private set
+
+    @androidx.annotation.VisibleForTesting
+    internal fun recordRead() {
+        readTagCount++
+    }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun recordWrite() {
+        writeTagCount++
+    }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun recordDiskScan() {
+        diskScanCount++
     }
 
     // 标签变化通知流，用于通知标签数据变化
@@ -180,6 +211,7 @@ object TagFileManager {
      * @return 标签数据，如果文件不存在或读取失败则返回null
      */
     fun readTag(tagId: Long, forceRefresh: Boolean = false): TagData? {
+        recordRead()
         // 检查缓存是否存在且未过期
         val cachedData = tagCache[tagId]
         val lastUpdateTime = cacheUpdateTimes[tagId]
@@ -223,6 +255,20 @@ object TagFileManager {
     }
     
     /**
+     * 写盘用的深拷贝：批量写（[TagRepository.addTagToMediaBatch]）在副本上改，
+     * 只有 `writeTag` 成功才让副本进缓存。写失败时磁盘与内存都还是旧数据，
+     * 不会出现「内存已加、磁盘没加」的半截状态（Item 356-B 的原子性要求）。
+     *
+     * 注意 `TagData.copy()` 是浅拷贝，images / mediaPaths / 引用列表必须逐个重建。
+     */
+    fun copyForWrite(tagData: TagData): TagData = tagData.copy(
+        images = tagData.images.mapValuesTo(mutableMapOf()) { (_, identity) -> identity.copy() },
+        mediaPaths = tagData.mediaPaths.toMutableList(),
+        referencedTags = tagData.referencedTags.mapTo(mutableListOf()) { it.copy() },
+        parentReferences = tagData.parentReferences.mapTo(mutableListOf()) { it.copy() }
+    )
+
+    /**
      * 写入标签数据
      * @param tagData 标签数据
      * @param notifyChange 是否作废快照并广播标签变化。懒迁移的格式升级传 false——
@@ -230,6 +276,7 @@ object TagFileManager {
      * @return 是否写入成功
      */
     fun writeTag(tagData: TagData, notifyChange: Boolean = true): Boolean {
+        recordWrite()
         val tagFile = getTagFile(tagData.id)
         return try {
             val adapter: JsonAdapter<TagData> = tagDataAdapter
@@ -335,6 +382,7 @@ object TagFileManager {
             val current = contentVersion.get()
             if (tagsSnapshotVersion == current) return tagsSnapshot
 
+            recordDiskScan()
             val loaded = getAllTagsPaged(0, Int.MAX_VALUE)
             tagsByIdSnapshot = loaded.associateBy { it.id }
             tagsByParentSnapshot = loaded

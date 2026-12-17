@@ -91,11 +91,11 @@ class CopyMoveOperations(
         snapshot: List<ImageItem>,
         sourceAlbumNames: Set<String>,
         targetAlbum: Album
-    ): String {
-        val mcm = mediaContentManagerProvider?.invoke() ?: return ""
+    ): Pair<String, Int> {
+        val mcm = mediaContentManagerProvider?.invoke() ?: return "" to 0
         // 纯本地移动（snapshot 无任何云端句柄）直接跳过，既不删云端也不会误报「未定位」。
         val hasCloud = snapshot.any { it.isCloudOnly || it.remoteId != null }
-        if (!hasCloud) return ""
+        if (!hasCloud) return "" to 0
         val targetCloudLinked = isCloudLinkedProvider?.invoke(targetAlbum) == true ||
             targetAlbum.type == com.example.yumoflatimagemanager.data.AlbumType.CLOUD
         val outcome = com.example.yumoflatimagemanager.sync.media.CloudMediaMover.applyCloudSideAfterMove(
@@ -106,8 +106,13 @@ class CopyMoveOperations(
             targetAlbumName = targetAlbum.name,
             targetCloudLinked = targetCloudLinked
         )
-        return cloudOutcomeNote(outcome)
+        // 删源失败单独返回：调用方要把它变成「部分失败」的明确提示，不能只当成功文案的括号注。
+        return cloudUnresolvedNote(outcome) to outcome.failed
     }
+
+    /** 只翻译「未定位」这一半：这些项云端**根本没动**，源云端照旧保留。 */
+    private fun cloudUnresolvedNote(outcome: com.example.yumoflatimagemanager.sync.media.CloudMediaMover.Outcome): String =
+        if (outcome.unresolved > 0) "（${outcome.unresolved} 张未定位到云端对应项，未删源）" else ""
 
     /**
      * 把云端收尾结果翻译成提示尾巴：**未定位**与**失败**分开说，不合并成「云端处理失败」。
@@ -393,8 +398,9 @@ class CopyMoveOperations(
                 val downloadFailed = (imagesToMoveLocally.size - localImages.size).coerceAtLeast(0)
                 val localMoveFailed = localImages.size - cloudSnapshot.size
                 var cloudNote = ""
+                var cloudFailed = 0
                 if (result.success) {
-                    cloudNote = runCatching {
+                    val cleanup = runCatching {
                         cloudMoveSideAfterLocal(
                             snapshot = cloudSnapshot,
                             sourceAlbumNames = sourceAlbumNames,
@@ -402,8 +408,10 @@ class CopyMoveOperations(
                         )
                     }.getOrElse { e ->
                         android.util.Log.w("MainViewModel", "移动后云端收尾失败", e)
-                        "（云端处理失败，源相册云端可能仍保留）"
+                        "" to cloudSnapshot.size
                     }
+                    cloudNote = cleanup.first
+                    cloudFailed = cleanup.second
                 }
                 // 下载失败/本地未移动的项：云端源都保持不动，必须分别让用户看见，不能笼统「已移动 N 张」。
                 val downloadFailNote = if (downloadFailed > 0) "（${downloadFailed} 张云图下载失败，未移动）" else ""
@@ -423,9 +431,14 @@ class CopyMoveOperations(
                         // 与 finalNames.size 恒等（成功才会写入 finalNames），但用 successCount 语义更直白。
                         val movedCount = result.successCount
                         val allNote = directCloudNote + downloadFailNote + localFailNote + cloudNote
+                        // 删源失败**不许静默成功**：明说「已移动，但云端原件没删掉、源云相册仍保留」。
+                        val head = if (cloudFailed > 0)
+                            "已移动${movedCount}张图片到${targetAlbum.name}，但云端原件删除失败${cloudFailed}张（源云相册仍保留）"
+                        else
+                            "已移动${movedCount}张图片到${targetAlbum.name}"
                         AppMessageBus.show(
-                            "已移动${movedCount}张图片到${targetAlbum.name}$allNote",
-                            opToken = if (allNote.isEmpty()) opToken else null
+                            head + allNote,
+                            opToken = if (allNote.isEmpty() && cloudFailed == 0) opToken else null
                         )
                     } else {
                         if (leavingIds.isNotEmpty()) onRemovePendingOperationImageIds(leavingIds)

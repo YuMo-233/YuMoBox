@@ -201,6 +201,8 @@ class MainViewModel private constructor(
     val privateAlbumConfirmAlbumsInfo: List<com.example.yumoflatimagemanager.ui.components.AlbumSubFoldersInfo> get() = _privateAlbumConfirmAlbumsInfo
     private var _privateAlbumConfirmAction by mutableStateOf<(() -> Unit)?>(null)
     val privateAlbumConfirmAction: (() -> Unit)? get() = _privateAlbumConfirmAction
+    private var _privateAlbumConfirmCancelAction by mutableStateOf<(() -> Unit)?>(null)
+    val privateAlbumConfirmCancelAction: (() -> Unit)? get() = _privateAlbumConfirmCancelAction
 
     // ==================== 水印委托对象 + 水印 UI 状态转发 ====================
     // 说明：水印的具体方法在文件末尾「水印方法」段，此处只是转发
@@ -514,9 +516,14 @@ class MainViewModel private constructor(
     /**
      * 显示私有相册确认对话框
      */
-    internal fun showPrivateAlbumConfirmDialog(albumsInfo: List<com.example.yumoflatimagemanager.ui.components.AlbumSubFoldersInfo>, onConfirm: () -> Unit) {
+    internal fun showPrivateAlbumConfirmDialog(
+        albumsInfo: List<com.example.yumoflatimagemanager.ui.components.AlbumSubFoldersInfo>,
+        onConfirm: () -> Unit,
+        onCancel: () -> Unit
+    ) {
         _privateAlbumConfirmAlbumsInfo = albumsInfo
         _privateAlbumConfirmAction = onConfirm
+        _privateAlbumConfirmCancelAction = onCancel
         showPrivateAlbumConfirmDialog = true
     }
 
@@ -526,6 +533,7 @@ class MainViewModel private constructor(
     fun hidePrivateAlbumConfirmDialog() {
         showPrivateAlbumConfirmDialog = false
         _privateAlbumConfirmAction = null
+        _privateAlbumConfirmCancelAction = null
     }
     
     // ==================== 相册元数据与配置（委托到 albumMetaManager，见 ADR 0022 ⑤3a） ====================
@@ -557,7 +565,39 @@ class MainViewModel private constructor(
     fun updateAlbumGridColumns(album: Album, columns: Int) = albumMetaManager.updateAlbumGridColumns(album, columns)
     /** 当前全局随机排序配置（设置页维护）。排序菜单只读取它，不写全局配置。 */
     fun currentRandomConfig(): com.example.yumoflatimagemanager.data.RandomConfig =
+        randomConfig
+
+    /**
+     * 设置域全局状态（Item 349 方案 B）：一级页 6 行副标题与二级页控件都读这里，改完立即落盘。
+     * 做成 ViewModel 状态而不是二级页各自 remember：否则返回一级页时副标题不会刷新。
+     */
+    var randomConfig: com.example.yumoflatimagemanager.data.RandomConfig by mutableStateOf(
         ConfigManager.readAlbumConfig().randomConfig ?: com.example.yumoflatimagemanager.data.RandomConfig()
+    )
+        private set
+
+    var tagRecycleConfig: TagConfig by mutableStateOf(ConfigManager.readTagConfig())
+        private set
+
+    /** 随机排序总开关（二级页开关 → 一级页副标题 → 相册排序菜单/排序计算三处共读）。 */
+    fun updateRandomConfig(config: com.example.yumoflatimagemanager.data.RandomConfig) {
+        randomConfig = config
+        val albumConfig = ConfigManager.readAlbumConfig()
+        albumConfig.randomConfig = config
+        ConfigManager.writeAlbumConfig(albumConfig)
+    }
+
+    /** 标签回收站失效时间（二级页选项 → 一级页副标题）。 */
+    fun updateTagRecycleConfig(config: TagConfig) {
+        tagRecycleConfig = config
+        ConfigManager.writeTagConfig(config)
+    }
+
+    // ---- 设置导航（Item 349 方案 B）：设置一级页为落地页，6 个二级页返回一级页 ----
+    // navigateToAlbums / navigateToSettings 已由 SelectionActions 委托提供（进入设置时会顺带
+    // 刷新选择模式），这里只补设置域新增的「按入口进二级页」。
+    fun navigateToSettingsEntry(entry: com.example.yumoflatimagemanager.ui.screens.SettingsEntry) =
+        screenManager.navigateToSettingsEntry(entry)
     fun updateAlbumsGridColumns(columns: Int) = albumMetaManager.updateAlbumsGridColumns(columns)
     
     /**

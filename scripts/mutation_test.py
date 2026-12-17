@@ -2112,6 +2112,31 @@ TARGETS = {
         ],
         "auto": False,
     },
+    # ── item355：移动 = 源消失（云端删源 / 复制不删） ──
+    "cloud_move_source_gone": {
+        "source": f"{PKG}/sync/media/CloudSideExecution.kt",
+        "test_class": "*CloudMoveSemanticsTest*",
+        "description": "移动=源消失：纯云→纯本地删源、三条云端 move 路径、复制零删除、删源失败部分失败",
+        "mutations": [
+            # 删源那步被跳过（当成成功）→ 云端源永远删不掉，移动退化成复制。
+            ("                val r = gateway.deleteItem(token, remoteId)",
+             "                val r = CloudCallResult(true)",
+             "删源调用被跳过 → 应被『纯云图移动到纯本地相册 云端删源恰好一次』抓住"),
+            # 目标纯本地却走云端 move 分支 → 源没删，目标云端目录凭空多一份。
+            ("    else -> CloudSourceDisposition.DELETE_SOURCE",
+             "    else -> CloudSourceDisposition.MOVE_TO_CLOUD_TARGET",
+             "纯本地目标误走云端 move → 应被『纯云图移动到纯本地相册 云端删源恰好一次』抓住"),
+            # 复制也删源 → 复制后源消失（复制红线：两边都在）。
+            ("    isCopy -> CloudSourceDisposition.KEEP",
+             "    isCopy -> CloudSourceDisposition.DELETE_SOURCE",
+             "复制也删源 → 应被『复制到纯本地相册 云端删源零次』抓住"),
+            # 删源失败被当成成功 → 提示变成静默成功，用户不知道云端原件还在。
+            ("                    Log.w(CLOUD_SIDE_TAG, \"删除源云端文件失败 $remoteId: ${r.code} ${r.message}\"); failed++",
+             "                    doneIds.add(remoteId); deleted++",
+             "删源失败被当成功 → 应被『删源失败 结果为部分失败且只尝试一次』抓住"),
+        ],
+        "auto": False,
+    },
     # ── item347：编辑标签页搜索框键盘「确定」的三分支 ──
     "tag_selection_ime_done": {
         "source": f"{PKG}/ui/screens/TagSelectionScreen.kt",
@@ -2130,6 +2155,63 @@ TARGETS = {
             ("if (searchQuery.isNotEmpty()) {\n                                // 有搜索词",
              "if (searchQuery.isEmpty()) {\n                                // 有搜索词",
              "清词分支条件写反 → 带搜索词按 Done 会滑进确认分支，应被『搜索词非空按 Done 只清空搜索不触发确认』抓住"),
+        ],
+        "auto": False,
+    },
+    # ── item349：设置一级页 + 6 个二级页（方案 B）──
+    "settings_back_to_index": {
+        "source": f"{PKG}/ui/ScreenManager.kt",
+        "test_class": "*SettingsNavigationTest*",
+        "description": "设置二级页的返回目标必须是一级页入口列表；6 个入口必须各进自己的二级页",
+        "mutations": [
+            ("                // 设置二级页：返回一级页入口列表（Item 349）\n                navigateToSettings()",
+             "                // 设置二级页：返回一级页入口列表（Item 349）\n                navigateToAlbums()",
+             "二级页返回改成直接回相册列表（跳过一级页）→ 应被『六个二级页按系统返回键都回到一级页』抓住"),
+            ("            SettingsEntry.CLOUD_MEDIA -> Screen.SettingsCloudMedia",
+             "            SettingsEntry.CLOUD_MEDIA -> Screen.Settings",
+             "云媒体入口不跳二级页、停在原地 → 应被『六个入口分别进入对应二级页』抓住"),
+        ],
+        "auto": False,
+    },
+    "settings_index_rows": {
+        "source": f"{PKG}/ui/screens/SettingsScreen.kt",
+        "test_class": "*SettingsIndexScreenTest*",
+        "description": "一级页 6 行入口与每行副标题（行数少一条或多条、副标题掉锚点都要红）",
+        "mutations": [
+            ("SettingsGroups.forEach { (groupTitle, entries) ->",
+             "SettingsGroups.drop(1).forEach { (groupTitle, entries) ->",
+             "漏掉一组入口（账户组整块不画）→ 应被『一级页渲染出六行入口且每行都有副标题』抓住"),
+            ("                modifier = Modifier.testTag(\"settings_entry_subtitle_\" + entry.name),",
+             "                modifier = Modifier.testTag(\"subtitle_\" + entry.name),",
+             "副标题测试锚点改名 → 每行副标题断言取不到节点，应被抓住"),
+        ],
+        "auto": False,
+    },
+    "settings_cloud_delete_confirm": {
+        "source": f"{PKG}/ui/screens/SettingsSecondaryScreens.kt",
+        "test_class": "*SettingsIndexScreenTest*",
+        "description": "云媒体「删除云端备份」的危险动作必须走二次确认：点菜单项只弹确认、点确认才删",
+        "mutations": [
+            ("                onClick = {\n                    menuOpen = false\n                    confirmOpen = true\n                },",
+             "                onClick = {\n                    menuOpen = false\n                    onDelete()\n                    confirmOpen = true\n                },",
+             "点菜单项就直接删、不等确认 → 应被『确认前不得执行删除』抓住"),
+            ("                        confirmOpen = false\n                        onDelete()",
+             "                        confirmOpen = false",
+             "确认按钮空实现、不执行删除 → 应被『点确认才真正删除该行』抓住"),
+        ],
+        "auto": False,
+    },
+    "settings_vm_state": {
+        "source": f"{PKG}/MainViewModel.kt",
+        "test_class": "*SettingsViewModelStateTest*",
+        "description": "设置二级页控件改的是 ViewModel 状态且已落盘（一级页副标题/排序菜单共读同一处）",
+        "mutations": [
+            ("    fun updateRandomConfig(config: com.example.yumoflatimagemanager.data.RandomConfig) {\n        randomConfig = config",
+             "    fun updateRandomConfig(config: com.example.yumoflatimagemanager.data.RandomConfig) {\n        randomConfig = config.copy(enabled = true)",
+             "关掉随机排序后状态仍是开启 → 应被『随机排序开关切换后状态与落盘一致』抓住"),
+            ("        tagRecycleConfig = config\n        ConfigManager.writeTagConfig(config)",
+             "        tagRecycleConfig = config",
+             "回收站档位只改内存不落盘 → 应被『标签回收站档位切换后状态与落盘一致』抓住"),
         ],
         "auto": False,
     },

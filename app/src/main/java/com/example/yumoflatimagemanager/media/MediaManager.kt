@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.MediaStore
 import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.data.AlbumType
+import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.NewImagePosition
 import com.example.yumoflatimagemanager.data.RandomConfig
@@ -294,7 +295,9 @@ object MediaManager {
      * 根据排序配置对图片列表进行排序
      */
     fun sortImages(images: List<ImageItem>, sortConfig: SortConfig): List<ImageItem> {
-        if (sortConfig.type == SortType.RANDOM) {
+        // 设置页「随机排序」总开关关闭时，历史已设为随机的相册退回普通排序，不再打乱（Item 349 方案 B）
+        val randomSortEnabled = ConfigManager.readAlbumConfig().randomConfig?.enabled != false
+        if (sortConfig.type == SortType.RANDOM && randomSortEnabled) {
             val randomConfig = sortConfig.randomConfig ?: RandomConfig()
             return when (randomConfig.mode) {
                 RandomMode.FULL_RANDOM -> shuffleFullRandom(images, randomConfig)
