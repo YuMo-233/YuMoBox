@@ -33,6 +33,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.yumoflatimagemanager.ui.theme.Spacing
 import com.example.yumoflatimagemanager.ui.theme.StatusColors
+import com.example.yumoflatimagemanager.ui.components.progress.CircularProgressIndeterminate
+import com.example.yumoflatimagemanager.ui.components.progress.ProgressColors
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagReferenceEntity
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
@@ -404,10 +406,10 @@ fun PendingReferenceItem(name: String, level: Int) {
             .padding(start = (level * 24).dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        CircularProgressIndicator(
-            modifier = Modifier.size(12.dp),
+        CircularProgressIndeterminate(
+            size = 12.dp,
             strokeWidth = 1.5.dp,
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+            colors = ProgressColors.monochrome(MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
         )
         Spacer(modifier = Modifier.width(4.dp))
         Text(

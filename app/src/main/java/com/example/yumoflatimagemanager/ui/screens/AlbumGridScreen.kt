@@ -29,6 +29,7 @@ import com.example.yumoflatimagemanager.ui.components.prewarmRowsBlocking
 import com.example.yumoflatimagemanager.ui.components.GridLowResPreloader
 import com.example.yumoflatimagemanager.ui.components.GridPrefetchHint
 import com.example.yumoflatimagemanager.ui.components.ScrollProgressBar
+import com.example.yumoflatimagemanager.ui.components.progress.CircularProgressIndeterminate
 import com.example.yumoflatimagemanager.ui.components.MenuEntry
 import com.example.yumoflatimagemanager.ui.components.SelectionActionGrid
 import com.example.yumoflatimagemanager.ui.components.SelectionSetTimeConfirmDialog
@@ -254,7 +255,10 @@ fun AlbumGridScreen(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center
                         ) {
-                            CircularProgressIndicator()
+                            CircularProgressIndeterminate(
+                                size = 40.dp,
+                                strokeWidth = 4.dp
+                            )
                         }
                     } else if (images.isEmpty()) {
                         Box(

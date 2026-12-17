@@ -40,6 +40,7 @@ import com.example.yumoflatimagemanager.data.SortType
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
 import com.example.yumoflatimagemanager.ui.components.CustomIcons
 import com.example.yumoflatimagemanager.ui.components.PixelArtAsyncImage
+import com.example.yumoflatimagemanager.ui.components.progress.CircularProgressIndeterminate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -139,7 +140,10 @@ fun TagSelectionGridScreen(
         when {
             isLoading -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+                    CircularProgressIndeterminate(
+                        size = 40.dp,
+                        strokeWidth = 4.dp
+                    )
                 }
             }
             childTags.isEmpty() -> {
