@@ -103,72 +103,90 @@ fun AppNoticeBarHost(
                 fadeOut(animationSpec = tween(200, easing = FastOutSlowInEasing)) +
                 scaleOut(targetScale = 0.95f, animationSpec = tween(200, easing = FastOutSlowInEasing))
         ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 20.dp)
-                    .clickable {
-                        running.value = false
-                        onUserDismiss()
-                    },
-                shape = RoundedCornerShape(14.dp),
-                color = Color(0xFF1C1C1E).copy(alpha = 0.85f),
-                tonalElevation = 6.dp
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    // 固定行高：带"撤回"按钮与不带按钮、带进度与不带进度，四条路径高度一致，
-                    // 不再出现"标签撤回弹窗比别人高"。
-                    Row(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = notice?.text.orEmpty(),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.92f),
-                            modifier = Modifier.weight(1f)
-                        )
-                        val actionLabel = notice?.actionLabel
-                        if (!actionLabel.isNullOrBlank()) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            // 用可点击 Text 而非 TextButton：Material3 TextButton 自带
-                            // defaultMinSize(minHeight = 40.dp)，contentPadding 压不下去，
-                            // 会把整行从 ~20dp 撑到 40dp，导致带按钮的提示条比不带的明显更高。
-                            Text(
-                                text = actionLabel,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Color.White.copy(alpha = 0.85f),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        running.value = false
-                                        onAction()
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    val progress = notice?.progress
-                    if (progress != null) {
-                        // 有业务进度（接入/下载）：画确定的业务进度，用户看的是"任务完成多少"。
-                        LinearProgressIndicator(
-                            progress = { progress },
-                            modifier = Modifier.fillMaxWidth().height(2.dp),
-                            color = Color.White.copy(alpha = 0.5f),
-                            trackColor = Color.Transparent
-                        )
-                    } else {
-                        // 无业务进度（普通成功/失败/撤回提示）：画**倒计时**，白条从满走到空，
-                        // 用户一眼知道"还有多久这条提示会自己消失"。
-                        LinearProgressIndicator(
-                            progress = { timeProgress },
-                            modifier = Modifier.fillMaxWidth().height(2.dp),
-                            color = Color.White.copy(alpha = 0.5f),
-                            trackColor = Color.Transparent
-                        )
-                    }
+            NoticeBarContent(
+                notice = notice,
+                timeProgress = timeProgress,
+                onUserDismiss = {
+                    running.value = false
+                    onUserDismiss()
+                },
+                onAction = {
+                    running.value = false
+                    onAction()
                 }
+            )
+        }
+    }
+}
+/**
+ * 提示条的纯展示层：无动画、无墙钟、无副作用。
+ * 宿主 [AppNoticeBarHost] 与截图基线共用，保证基线像素不受倒计时/入场动画影响。
+ */
+@Composable
+internal fun NoticeBarContent(
+    notice: AppMessageBus.Notice?,
+    timeProgress: Float,
+    onUserDismiss: () -> Unit,
+    onAction: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 20.dp)
+            .clickable { onUserDismiss() },
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xFF1C1C1E).copy(alpha = 0.85f),
+        tonalElevation = 6.dp
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            // 固定行高：带"撤回"按钮与不带按钮、带进度与不带进度，四条路径高度一致，
+            // 不再出现"标签撤回弹窗比别人高"。
+            Row(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = notice?.text.orEmpty(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.92f),
+                    modifier = Modifier.weight(1f)
+                )
+                val actionLabel = notice?.actionLabel
+                if (!actionLabel.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    // 用可点击 Text 而非 TextButton：Material3 TextButton 自带
+                    // defaultMinSize(minHeight = 40.dp)，contentPadding 压不下去，
+                    // 会把整行从 ~20dp 撑到 40dp，导致带按钮的提示条比不带的明显更高。
+                    Text(
+                        text = actionLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onAction() }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            val progress = notice?.progress
+            if (progress != null) {
+                // 有业务进度（接入/下载）：画确定的业务进度，用户看的是"任务完成多少"。
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth().height(2.dp),
+                    color = Color.White.copy(alpha = 0.5f),
+                    trackColor = Color.Transparent
+                )
+            } else {
+                // 无业务进度（普通成功/失败/撤回提示）：画**倒计时**，白条从满走到空，
+                // 用户一眼知道"还有多久这条提示会自己消失"。
+                LinearProgressIndicator(
+                    progress = { timeProgress },
+                    modifier = Modifier.fillMaxWidth().height(2.dp),
+                    color = Color.White.copy(alpha = 0.5f),
+                    trackColor = Color.Transparent
+                )
             }
         }
     }

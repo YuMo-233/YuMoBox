@@ -4,12 +4,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import com.example.yumoflatimagemanager.testutil.RoborazziMode
 import com.example.yumoflatimagemanager.ui.components.AppMessageBus
-import com.example.yumoflatimagemanager.ui.components.AppNoticeBarHost
+import com.example.yumoflatimagemanager.ui.components.NoticeBarContent
 import com.example.yumoflatimagemanager.ui.screens.UpdateScreenContent
 import com.example.yumoflatimagemanager.update.ReleaseInfo
 import com.example.yumoflatimagemanager.update.UpdateDownloadController
@@ -23,8 +24,9 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * 更新提示条 + 更新页截图基线（Item 357 验收第 2 条）。
- * 提示条直接渲染全应用唯一的 [AppNoticeBarHost]，与「撤回」提示同位置同形状，
- * 只有文案和动作按钮不同；更新页渲染纯展示层，下载进度条为 Item 358 的占位实现。
+ * 提示条渲染 [NoticeBarContent]（宿主 [com.example.yumoflatimagemanager.ui.components.AppNoticeBarHost]
+ * 的纯展示层）：与「撤回」提示同位置同形状，只有文案和动作按钮不同；不带倒计时与入场动画，
+ * 基线像素稳定。更新页渲染纯展示层，下载进度条为 Item 358 的占位实现。
  * 录制：ROBORAZZI_RECORD=true ./gradlew :app:testDebugUnitTest --tests "*UpdateVisualTest*"
  */
 @RunWith(RobolectricTestRunner::class)
@@ -50,8 +52,6 @@ class UpdateVisualTest {
 
     @Test
     fun `更新提示条与撤回同形基线`() {
-        // 倒计时进度基于 System.currentTimeMillis，机器快慢会让白条差几像素 → 基线假红。
-        // 基线里固定进度 1f（刚出现时满条），生产路径不传该参数、仍走真实倒计时。
         val notice = AppMessageBus.Notice(
             id = 1L,
             text = "有新版本 1.2.0",
@@ -60,13 +60,15 @@ class UpdateVisualTest {
         )
         compose.setContent {
             MaterialTheme {
-                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                    AppNoticeBarHost(
+                Box(
+                    modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+                    contentAlignment = Alignment.BottomCenter
+                ) {
+                    NoticeBarContent(
                         notice = notice,
-                        onTimeout = {},
+                        timeProgress = 1f,
                         onUserDismiss = {},
-                        onAction = {},
-                        timeProgressOverride = 1f
+                        onAction = {}
                     )
                 }
             }

@@ -1,6 +1,6 @@
 name: DiagVisual
 
-# 临时诊断：全量跑（CI 口径）与单类跑分别录基线，比较是否一致。
+# 临时：录制更新相关视觉基线（本机无 JVM，云端生成）。用完即删。
 on:
   push:
     branches: [ feature/update-check ]
@@ -25,21 +25,13 @@ jobs:
           open(p,'w',encoding='utf-8').write(s)
           PY
       - run: chmod +x gradlew
-      - name: record-class-only
+      - name: record
         run: |
           ROBORAZZI_RECORD=true ./gradlew :app:testDebugUnitTest --tests '*UpdateVisualTest*' --rerun-tasks --console=plain
-          mkdir -p out_class && cp app/src/test/roborazzi-baselines/update_*.png out_class/
-      - name: record-full-suite
-        continue-on-error: true
-        run: |
-          ROBORAZZI_RECORD=true ./gradlew :app:testDebugUnitTest --rerun-tasks --console=plain
-          mkdir -p out_full && cp app/src/test/roborazzi-baselines/update_*.png out_full/
-      - name: md5
-        run: md5sum out_class/*.png out_full/*.png
+      - name: verify-full
+        run: ./gradlew :app:testDebugUnitTest --rerun-tasks --console=plain
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: diag3
-          path: |
-            out_class
-            out_full
+          name: baselines
+          path: app/src/test/roborazzi-baselines
