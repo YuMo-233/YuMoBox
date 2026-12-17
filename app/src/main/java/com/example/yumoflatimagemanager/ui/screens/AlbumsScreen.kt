@@ -48,6 +48,9 @@ import com.example.yumoflatimagemanager.ui.components.ConfirmActionDialog
 import com.example.yumoflatimagemanager.ui.components.AlbumFilterGuide
 import com.example.yumoflatimagemanager.ui.components.AlbumFilterGuideBar
 import com.example.yumoflatimagemanager.ui.components.AlbumFilterGuideBarHeightDp
+import com.example.yumoflatimagemanager.ui.components.AlbumFilterGuideExitTiming
+import com.example.yumoflatimagemanager.ui.components.AlbumFilterGuideScrollMarginDp
+import com.example.yumoflatimagemanager.ui.components.AlbumFilterGuideScrollTarget
 import com.example.yumoflatimagemanager.ui.components.AlbumFilterFlashTiming
 import com.example.yumoflatimagemanager.ui.components.AlbumFilterHeaderRow
 import com.example.yumoflatimagemanager.ui.components.rememberReduceMotion
@@ -430,6 +433,8 @@ fun AlbumsScreen(
     var filterFlashCount by remember { mutableIntStateOf(0) }
     // 闪光期间才亮「筛选开关」位置提示（D4）；闪完即收回，避免常驻改变筛选行观感（D3）。
     var filterHintVisible by remember { mutableStateOf(false) }
+    // 点「显示全部」后提示条的退出态：true 时提示条先闪一下（强调脉冲）再慢慢淡出（D5）。
+    var guideExiting by remember { mutableStateOf(false) }
     val reduceMotion = rememberReduceMotion()
     val showAllScope = rememberCoroutineScope()
     // 点「显示全部」的顺序（不能颠倒）：① 平滑滚回筛选行 ② 到位后闪光 ③ 最后才清筛选。
@@ -439,18 +444,26 @@ fun AlbumsScreen(
             // 主动滚动即视为用户当前位置已确定，放闸「恢复滚动位」，否则清筛选后列表一增多
             // 可能触发恢复 effect 把页面拽回旧保存位。
             pendingRestore = false
+            // ① 先让提示条自己「先闪一下（强调脉冲）→ 再慢慢淡出」，点击反馈可见（D5）。
+            //    提示条留在筛选态里，等淡完才清筛选；否则一清筛选它就被整条摘掉，用户看不到淡出。
+            guideExiting = true
+            kotlinx.coroutines.delay(AlbumFilterGuideExitTiming.TOTAL_MILLIS)
+            // ② 回位：滚到筛选行 → 闪光（Item 354 顺序保留，让用户看清是哪个开关把相册藏起来的）。
             gridState.animateScrollToItem(AlbumsGridScrollAnchor.filterRowIndex(mainAlbums.size))
             filterFlashCount += 1
             filterHintVisible = true
             kotlinx.coroutines.delay(AlbumFilterFlashTiming.TOTAL_MILLIS)
             filterHintVisible = false
+            // ③ 最后才清筛选，提示条淡出后顺势从列表末尾撤下。
             customFilter.value = CustomAlbumFilter.ALL
             prefs.putString("albums_custom_filter_state", CustomAlbumFilter.ALL.toPersisted())
+            guideExiting = false
         }
     }
-    // 网格底部为引导条让位（最后一格不被贴底条盖住）；未筛选时不占高度、不改密度。
+    // 列表末尾给提示条多留滑动距离（要求 2）：提示条变成列表最后一项后，底部留出足够的滚动余量，
+    // 保证它能完整滚进视野、不被导航栏/底部操作条/创建相册卡挡住；未筛选时不占高度、不改密度。
     val filterGuideBottomPadding by animateDpAsState(
-        targetValue = if (filterGuideVisible) AlbumFilterGuideBarHeightDp.dp else 0.dp,
+        targetValue = if (filterGuideVisible) AlbumFilterGuideScrollMarginDp.dp else 0.dp,
         animationSpec = tween(
             durationMillis = if (reduceMotion) 0 else AlbumFilterGuide.ANIM_MILLIS,
         ),
@@ -745,6 +758,53 @@ fun AlbumsScreen(
                 message = "点击右下角按钮创建第一个相册"
             )
         }
+        // 提示条的滚动落点（要求 5）：切到筛选态时把列表滚到提示条处，落点取「屏幕最佳阅读位」——
+        // 提示条中心停在视口高度的 80%（偏下的舒适阅读区），而不是刚露出一半就停。
+        // 只在用户主动切换筛选时滚（首次 composition 不滚），避免覆盖恢复的滚动位。
+        val guideDensity = androidx.compose.ui.platform.LocalDensity.current
+        val guideBarHeightPx = remember(guideDensity) {
+            with(guideDensity) {
+                AlbumFilterGuideBarHeightDp.dp.toPx()
+            }
+        }
+        val guideItemIndex = remember(
+            mainAlbums.size,
+            visibleCustomAlbums.size,
+            isSelectionMode,
+        ) {
+            AlbumsGridScrollAnchor.filterRowIndex(mainAlbums.size)
+                    + 1
+                    + visibleCustomAlbums.size
+                    + (if (!isSelectionMode) 1 else 0)
+        }
+        var lastRevealedFilter by remember { mutableStateOf<CustomAlbumFilter?>(null) }
+        var guideRevealReady by remember { mutableStateOf(false) }
+        LaunchedEffect(customFilter.value, guideItemIndex) {
+            val current = customFilter.value
+            if (!guideRevealReady) {
+                guideRevealReady = true
+                lastRevealedFilter = current
+                return@LaunchedEffect
+            }
+            if (current == lastRevealedFilter) return@LaunchedEffect
+            lastRevealedFilter = current
+            if (!filterGuideVisible) return@LaunchedEffect
+            // 等引导条这一 item 进入布局（totalItemsCount 覆盖到它）再滚，否则会滚到上一个末尾项。
+            androidx.compose.runtime.snapshotFlow { gridState.layoutInfo.totalItemsCount }
+                    .first { it > guideItemIndex }
+            val viewportHeightPx = gridState.layoutInfo.viewportSize.height.toFloat()
+            if (viewportHeightPx > 0f) {
+                gridState.animateScrollToItem(
+                    index = guideItemIndex,
+                    scrollOffset = AlbumFilterGuideScrollTarget
+                            .targetScrollOffset(
+                                viewportHeightPx,
+                                guideBarHeightPx.toFloat(),
+                            )
+                            .toInt(),
+                )
+            }
+        }
         LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Fixed(viewModel.albumsGridColumnCount),
@@ -863,23 +923,30 @@ fun AlbumsScreen(
                         }
                     }
                 }
+                // Item 385：筛选态引导条作为列表**最后一项**（不再是贴底浮层）。
+                // 只有筛选态才占一格，未筛选时整条不渲染、不留占位。
+                if (filterGuideVisible) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp),
+                        ) {
+                            AlbumFilterGuideBar(
+                                state = customFilter.value,
+                                hiddenCount = hiddenCustomAlbumCount,
+                                onShowAll = onShowAllAlbums,
+                                reduceMotion = reduceMotion,
+                                exiting = guideExiting,
+                            )
+                        }
+                    }
+                }
             }
         )
 
-            // Item 354：筛选态底部引导条（贴底、安全区内、不挡最后一格）。
-            AlbumFilterGuideBar(
-                state = customFilter.value,
-                hiddenCount = hiddenCustomAlbumCount,
-                onShowAll = onShowAllAlbums,
-                reduceMotion = reduceMotion,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(horizontal = 16.dp)
-                    .padding(
-                        bottom = outerBottomInset
-                            .coerceAtLeast(paddingValues.calculateBottomPadding()) + 12.dp,
-                    ),
-            )
+            // Item 385：引导条已改为相册列表的**最后一项**（见上方网格末尾的 item），不再作为贴底浮层，
+            // 因此这里不再渲染贴底的 AlbumFilterGuideBar。
 
             // 与相册详情页同款的顶部渐变遮罩（共用 TopGradientScrim，参数完全一致）
             TopGradientScrim(isNearTop = nearTopForGradient.value)

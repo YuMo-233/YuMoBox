@@ -185,6 +185,82 @@ class AlbumFilterGuideTest {
         )
     }
 
+    // ---- 点击反馈：先闪一下再慢慢淡出（D5：闪在淡之前，闪峰值 > 淡出起始值） ----
+
+    @Test
+    fun 先闪后淡的相位顺序固定且总时长落在规范区间() {
+        assertEquals(AlbumFilterGuideExitTiming.FLASH_MILLIS + AlbumFilterGuideExitTiming.FADE_MILLIS, AlbumFilterGuideExitTiming.TOTAL_MILLIS)
+        assertTrue(AlbumFilterGuideExitTiming.FLASH_MILLIS in 80..150) // 闪一次，落在 D5 区间
+        assertTrue(AlbumFilterGuideExitTiming.FADE_MILLIS in 150..250) // 慢淡，比原 120ms 明显更慢
+        assertEquals(AlbumFilterGuideExitTiming.Phase.FLASH, AlbumFilterGuideExitTiming.phase(0L))
+        assertEquals(AlbumFilterGuideExitTiming.Phase.FLASH, AlbumFilterGuideExitTiming.phase(AlbumFilterGuideExitTiming.FLASH_MILLIS - 1))
+        assertEquals(AlbumFilterGuideExitTiming.Phase.FADE, AlbumFilterGuideExitTiming.phase(AlbumFilterGuideExitTiming.FLASH_MILLIS))
+        assertEquals(AlbumFilterGuideExitTiming.Phase.DONE, AlbumFilterGuideExitTiming.phase(AlbumFilterGuideExitTiming.TOTAL_MILLIS))
+    }
+
+    @Test
+    fun 强调脉冲在淡出之前结束且首尾都归零() {
+        // 淡出相位开始时，闪已经归零（闪在淡之前，互不重叠）
+        assertEquals(0f, AlbumFilterGuideExitTiming.flashAlpha(AlbumFilterGuideExitTiming.FLASH_MILLIS), 1e-6f)
+        assertEquals(0f, AlbumFilterGuideExitTiming.flashAlpha(AlbumFilterGuideExitTiming.TOTAL_MILLIS), 1e-6f)
+        // 脉冲中途到达峰值
+        assertEquals(AlbumFilterGuideExitTiming.FLASH_PEAK_ALPHA, AlbumFilterGuideExitTiming.flashAlpha(AlbumFilterGuideExitTiming.FLASH_MILLIS / 2), 1e-6f)
+    }
+
+    @Test
+    fun 闪的峰值大于淡出起始值() {
+        assertTrue(AlbumFilterGuideExitTiming.FLASH_PEAK_ALPHA > AlbumFilterGuideExitTiming.FADE_START_ALPHA)
+        // 淡出起始值 < 1（不是「先完整显示」），说明淡出是从一个已经减弱的透明度开始
+        assertTrue(AlbumFilterGuideExitTiming.FADE_START_ALPHA < 1f)
+    }
+
+    @Test
+    fun 慢淡从起始值缓出到零() {
+        assertEquals(1f, AlbumFilterGuideExitTiming.fadeAlpha(0L), 1e-6f) // 闪相仍完整可见
+        val mid = AlbumFilterGuideExitTiming.FLASH_MILLIS + AlbumFilterGuideExitTiming.FADE_MILLIS / 2
+        val midAlpha = AlbumFilterGuideExitTiming.fadeAlpha(mid)
+        assertTrue(midAlpha < AlbumFilterGuideExitTiming.FADE_START_ALPHA)
+        assertTrue(midAlpha > 0f)
+        assertEquals(0f, AlbumFilterGuideExitTiming.fadeAlpha(AlbumFilterGuideExitTiming.TOTAL_MILLIS), 1e-6f)
+    }
+
+    @Test
+    fun 减少动效时退化为静态不闪不抖() {
+        // 静态描边透明度窗口内恒定、低于脉冲峰值，窗口外为 0（不随时间抖动）
+        val inside = AlbumFilterGuideExitTiming.staticAlpha(AlbumFilterGuideExitTiming.STATIC_MILLIS / 2)
+        assertEquals(AlbumFilterGuideExitTiming.STATIC_ALPHA, inside, 1e-6f)
+        assertEquals(inside, AlbumFilterGuideExitTiming.staticAlpha(AlbumFilterGuideExitTiming.STATIC_MILLIS / 2), 0f)
+        assertEquals(AlbumFilterGuideExitTiming.STATIC_ALPHA, AlbumFilterGuideExitTiming.staticAlpha(0L), 1e-6f)
+        assertEquals(AlbumFilterGuideExitTiming.STATIC_ALPHA, AlbumFilterGuideExitTiming.staticAlpha(AlbumFilterGuideExitTiming.STATIC_MILLIS), 1e-6f)
+        assertEquals(0f, AlbumFilterGuideExitTiming.staticAlpha(AlbumFilterGuideExitTiming.STATIC_MILLIS + 1), 1e-6f)
+        assertTrue(AlbumFilterGuideExitTiming.STATIC_ALPHA < AlbumFilterGuideExitTiming.FLASH_PEAK_ALPHA)
+    }
+
+    @Test
+    fun 列表底部滚动余量足够大避免被底部按钮挡住() {
+        // 余量明显大于一条提示条高度，保证能完整滚进视野
+        assertTrue(AlbumFilterGuideScrollMarginDp >= AlbumFilterGuideBarHeightDp)
+        assertTrue(AlbumFilterGuideScrollMarginDp >= 96)
+    }
+
+    // ---- 滚动落点：停在屏幕最佳阅读位，而不是刚露出一半就停 ----
+
+    @Test
+    fun 滚动落点停在偏下舒适阅读区() {
+        val viewportHeight = 1000f
+        val offset = AlbumFilterGuideScrollTarget.targetScrollOffset(viewportHeight, AlbumFilterGuideBarHeightDp.toFloat())
+        val centerFraction = (offset + AlbumFilterGuideBarHeightDp.toFloat() / 2f) / viewportHeight
+        assertTrue(AlbumFilterGuideScrollTarget.isInComfortZone(centerFraction))
+    }
+
+    @Test
+    fun 落点下提示条完整可见而非只露一半() {
+        val viewportHeight = 891f
+        val offset = AlbumFilterGuideScrollTarget.targetScrollOffset(viewportHeight, AlbumFilterGuideBarHeightDp.toFloat())
+        assertTrue(AlbumFilterGuideScrollTarget.isFullyVisible(offset, viewportHeight, AlbumFilterGuideBarHeightDp.toFloat()))
+        assertFalse(AlbumFilterGuideScrollTarget.isHalfRevealed(offset, viewportHeight, AlbumFilterGuideBarHeightDp.toFloat()))
+    }
+
     // ---- 数据一致性回归：闪光/回位不改相册数据 ----
 
     @Test
