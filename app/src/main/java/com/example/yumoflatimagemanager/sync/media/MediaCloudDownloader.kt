@@ -103,9 +103,9 @@ class MediaCloudDownloader(
             }
             // 下载目标只由「条目自带的 remoteId + 本地缓存清单」解析：**不列云端目录**
             // （旧实现按相册名重列 album/ 再按 id 反查，任何偏差就整批判失败；见 CloudDownloadPlan）。
-            val cachedById = CloudDownloadPlan.index(
-                accounts.flatMap { ConfigManager.readMediaSyncState(it).albums }
-            )
+            val mergedAlbums = HashMap<String, CachedCloudAlbum>()
+            for (acct in accounts) mergedAlbums.putAll(ConfigManager.readMediaSyncState(acct).albums)
+            val cachedById = CloudDownloadPlan.index(mergedAlbums)
 
             // 落点收集（并发安全）：循环后一次批量写盘，取代每张 2 次整份 JSON 读写。
             val locations = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -122,7 +122,11 @@ class MediaCloudDownloader(
                 val hint = plan.hint
 
                 val (albumDir, isPrivate) = CloudMediaDownloadCore.albumDir(context, albumName)
-                val token = tokenForAccount(CloudAccountRouting.accountIdForRemoteId(remoteId, context))
+                val token = tokenForAccount(CloudAccountRouting.accountIdForRemoteId(remoteId, context)) ?: run {
+                    failedIds.add(remoteId)
+                    failCount.incrementAndGet()
+                    return@mapConcurrent null
+                }
                 // 按需下载：**遇重名加序号另存**，绝不覆盖本地已有文件。
                 when (val r = CloudMediaDownloadCore.downloadOne(
                     context = context, token = token, remoteId = remoteId, dir = albumDir,
@@ -228,9 +232,9 @@ class MediaCloudDownloader(
             tokensByAccount[key] = t
             return t
         }
-        val cachedById = CloudDownloadPlan.index(
-            accounts.flatMap { ConfigManager.readMediaSyncState(it).albums }
-        )
+        val mergedAlbums = HashMap<String, CachedCloudAlbum>()
+        for (acct in accounts) mergedAlbums.putAll(ConfigManager.readMediaSyncState(acct).albums)
+        val cachedById = CloudDownloadPlan.index(mergedAlbums)
         var notifiedNotLoggedIn = false
 
         val locations = java.util.concurrent.ConcurrentHashMap<String, String>()
