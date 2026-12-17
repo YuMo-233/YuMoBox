@@ -13,6 +13,7 @@ import androidx.compose.ui.window.Dialog
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
 import com.example.yumoflatimagemanager.ui.drawer.components.ReferencedTagTreeItem
+import com.example.yumoflatimagemanager.ui.components.progress.CircularProgressIndeterminate
 import sh.calvin.reorderable.ReorderableColumn
 import sh.calvin.reorderable.ReorderableItem
 
@@ -226,8 +227,8 @@ fun ReferenceTagSortDialog(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(32.dp),
+                            CircularProgressIndeterminate(
+                                size = 32.dp,
                                 strokeWidth = 3.dp
                             )
                             Text(

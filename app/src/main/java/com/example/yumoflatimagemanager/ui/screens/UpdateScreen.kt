@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,7 +24,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -46,6 +44,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.yumoflatimagemanager.ui.components.progress.LinearProgress
+import com.example.yumoflatimagemanager.ui.components.progress.ProgressHeight
+import com.example.yumoflatimagemanager.ui.components.progress.ProgressLabelPlacement
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.collectAsState
 import com.example.yumoflatimagemanager.BuildConfig
@@ -63,7 +64,7 @@ import kotlinx.coroutines.launch
  * 设计口径（大厂规范，见 docs/design 约定）：层次靠留白与材质而非描边（Apple HIG）、
  * 颜色全部取自 M3 语义角色（surface / onSurfaceVariant / primary）、触控目标 >= 24dp、
  * 正文字号 >= 13sp、动效短促（默认 AnimatedVisibility 时长）。
- * 进度条为**占位**组件（[UpdateProgressPlaceholder]），等 Item 358 的统一进度体系落地后替换。
+ * 进度条复用 Item 358 的统一进度组件 [LinearProgress]。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -276,7 +277,7 @@ private fun DownloadSection(
             Text("下载更新包", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             when (state) {
                 is UpdateDownloadController.State.Downloading -> {
-                    UpdateProgressPlaceholder(fraction = state.fraction)
+                    UpdateProgressBar(fraction = state.fraction)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = formatPercent(state.fraction) + "  " + formatBytes(state.bytes) + " / " + formatBytes(state.total),
@@ -289,7 +290,7 @@ private fun DownloadSection(
                     }
                 }
                 is UpdateDownloadController.State.Paused -> {
-                    UpdateProgressPlaceholder(fraction = state.fraction)
+                    UpdateProgressBar(fraction = state.fraction)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("已暂停", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(modifier = Modifier.weight(1f))
@@ -326,12 +327,13 @@ private fun DownloadSection(
     }
 }
 
-/** 占位实现：Item 358 统一进度组件落地后替换（不要在这里自造进度体系）。 */
+/** 走 Item 358 的统一进度组件（禁止另造进度体系）。 */
 @Composable
-private fun UpdateProgressPlaceholder(fraction: Float) {
-    LinearProgressIndicator(
-        progress = { fraction.coerceIn(0f, 1f) },
-        modifier = Modifier.fillMaxWidth().height(6.dp)
+private fun UpdateProgressBar(fraction: Float) {
+    LinearProgress(
+        progress = fraction,
+        height = ProgressHeight.Standard,
+        labelPlacement = ProgressLabelPlacement.None
     )
 }
 

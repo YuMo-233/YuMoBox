@@ -45,6 +45,16 @@ import com.example.yumoflatimagemanager.ui.components.SelectionActionGrid
 import com.example.yumoflatimagemanager.ui.components.rememberMenuOrderState
 import com.example.yumoflatimagemanager.ui.components.sortByIds
 import com.example.yumoflatimagemanager.ui.components.ConfirmActionDialog
+import com.example.yumoflatimagemanager.ui.components.AlbumFilterGuide
+import com.example.yumoflatimagemanager.ui.components.AlbumFilterGuideBar
+import com.example.yumoflatimagemanager.ui.components.AlbumFilterGuideBarHeightDp
+import com.example.yumoflatimagemanager.ui.components.AlbumFilterFlashTiming
+import com.example.yumoflatimagemanager.ui.components.AlbumFilterHeaderRow
+import com.example.yumoflatimagemanager.ui.components.rememberReduceMotion
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableIntStateOf
+import kotlinx.coroutines.launch
 import com.example.yumoflatimagemanager.data.MenuOrderLogic
 import com.example.yumoflatimagemanager.data.PrefKeys
 import androidx.compose.material.icons.Icons
@@ -68,45 +78,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.clickable
 import com.example.yumoflatimagemanager.data.PreferencesManager
 
-/**
- * 景深标题字：颜色由调用方按选中态传入（选中=主文字色，未选中=次要文字色），
- * 远近只用缩放表现。
- * 缩放由调用方按三态算好传入（都开=1.0，只开一个=1.16 突出 + 另一个 0.82），
- * 切换走 spring 带回弹，像从屏幕里弹出来。
- * 用 graphicsLayer（不是改 fontSize），文字占位不变，两段位置不会左右跳。
- */
-@Composable
-private fun DepthTitleText(
-    label: String,
-    targetScale: Float,
-    baseStyle: TextStyle,
-    color: Color
-) {
-    val scale by animateFloatAsState(
-        targetValue = targetScale,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "depthTitleScale"
-    )
-    // graphicsLayer 缩放不参与布局，放大后会压到邻居。这里同步补等量横向 padding 预留空间，
-    // 让「/」和相邻段自动让位（放大越多，两侧留白越多）。
-    val reserve = ((scale - 1f).coerceAtLeast(0f) * 30f).dp
-    Text(
-        text = label,
-        color = color,
-        style = baseStyle,
-        fontWeight = FontWeight.Medium,
-        maxLines = 1,
-        modifier = Modifier
-            .padding(horizontal = reserve)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-    )
-}
 
 /** 列表页隐私按钮的可用态 + 当前是否全私密（原 PrivacyButtonState 四态的内联化，映射逐一对应）。 */
 private data class PrivacyUi(val enabled: Boolean, val isPrivate: Boolean)
@@ -445,7 +416,42 @@ fun AlbumsScreen(
         mutableStateOf(prefs.getLong(com.example.yumoflatimagemanager.data.PrefKeys.TAB_CLICK_HINT_COUNT, 0L))
     }
     val showTabHint = hasCloudAlbum && tabHintClicks < 3L
-
+    // ==== Item 354：筛选态底部引导条 + 「显示全部」回位闪光 ====
+    // 引导条只在筛选态 != ALL 时出现（未筛选时整条不渲染、不留占位）；隐藏数量只算自定义相册，
+    // 主要相册不受该筛选影响。状态源仍是 customFilter，不新建第二份筛选状态。
+    val filterGuideVisible = AlbumFilterGuide.isVisible(customFilter.value)
+    val hiddenCustomAlbumCount =
+        AlbumFilterGuide.hiddenCount(customAlbums.size, visibleCustomAlbums.size)
+    // 回位闪光计数器：每点一次「显示全部」、滚到筛选行后 +1；筛选行只看它递增（纯计数，不动相册数据）。
+    var filterFlashCount by remember { mutableIntStateOf(0) }
+    // 闪光期间才亮「筛选开关」位置提示（D4）；闪完即收回，避免常驻改变筛选行观感（D3）。
+    var filterHintVisible by remember { mutableStateOf(false) }
+    val reduceMotion = rememberReduceMotion()
+    val showAllScope = rememberCoroutineScope()
+    // 点「显示全部」的顺序（不能颠倒）：① 平滑滚回筛选行 ② 到位后闪光 ③ 最后才清筛选。
+    // 先清筛选会让网格整屏重排，用户看不到「就是这个开关把相册藏起来的」。
+    val onShowAllAlbums: () -> Unit = {
+        showAllScope.launch {
+            // 主动滚动即视为用户当前位置已确定，放闸「恢复滚动位」，否则清筛选后列表一增多
+            // 可能触发恢复 effect 把页面拽回旧保存位。
+            pendingRestore = false
+            gridState.animateScrollToItem(AlbumsGridScrollAnchor.filterRowIndex(mainAlbums.size))
+            filterFlashCount += 1
+            filterHintVisible = true
+            kotlinx.coroutines.delay(AlbumFilterFlashTiming.TOTAL_MILLIS)
+            filterHintVisible = false
+            customFilter.value = CustomAlbumFilter.ALL
+            prefs.putString("albums_custom_filter_state", CustomAlbumFilter.ALL.toPersisted())
+        }
+    }
+    // 网格底部为引导条让位（最后一格不被贴底条盖住）；未筛选时不占高度、不改密度。
+    val filterGuideBottomPadding by animateDpAsState(
+        targetValue = if (filterGuideVisible) AlbumFilterGuideBarHeightDp.dp else 0.dp,
+        animationSpec = tween(
+            durationMillis = if (reduceMotion) 0 else AlbumFilterGuide.ANIM_MILLIS,
+        ),
+        label = "albumFilterGuideBottomPadding",
+    )
     // 云相册全部消失（删除/取消接入）时回落 ALL，否则会停在 CLOUD 态看空网格且无入口切回。
     LaunchedEffect(hasCloudAlbum) {
         if (!hasCloudAlbum && customFilter.value != CustomAlbumFilter.ALL) {
@@ -751,7 +757,7 @@ fun AlbumsScreen(
                 // 展开「更多」时 bottomBar 变高，这里必须同步跟着变，否则抽屉会盖住内容。
                 // 非多选态 bottomBar 为空、内层 padding 为 0，故与外层导航栏 inset 取较大值，
                 // 避免内容钻到导航栏下面（收起态取到的就是 outerBottomInset，与改动前等价）。
-                bottom = outerBottomInset.coerceAtLeast(paddingValues.calculateBottomPadding()) + 12.dp
+                bottom = outerBottomInset.coerceAtLeast(paddingValues.calculateBottomPadding()) + 12.dp + filterGuideBottomPadding
             ),
             modifier = modifier
                 .fillMaxSize()
@@ -800,87 +806,31 @@ fun AlbumsScreen(
                 }
 
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    Row(
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    // 三态筛选行（Item 354 抽成组件，行为/位置不变）：整行可点切下一态；
+                    // flashCount 由「显示全部」的回位流程 +1，触发一次强调色描边脉冲。
+                    AlbumFilterHeaderRow(
+                        state = customFilter.value,
+                        hasCloudAlbum = hasCloudAlbum,
+                        showToggleHint = showTabHint,
+                        flashCount = filterFlashCount,
+                        showFilterHint = filterHintVisible,
+                        reduceMotion = reduceMotion,
+                        onToggle = {
+                            val next = nextCustomAlbumFilter(customFilter.value, hasCloudAlbum)
+                            customFilter.value = next
+                            prefs.putString("albums_custom_filter_state", next.toPersisted())
+                            // 每点一次计一次，满 3 次后暗示不再出现（持久化）。
+                            if (tabHintClicks < 3L) {
+                                val n = tabHintClicks + 1
+                                tabHintClicks = n
+                                prefs.putLong(PrefKeys.TAB_CLICK_HINT_COUNT, n)
+                            }
+                        },
+                        // 位置与内边距与抽出前逐字一致（top 24 / bottom 12）
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 12.dp, top = 24.dp)
-                            .then(
-                                // 有云相册才可点：整行切三态；无云相册时不设 clickable（标题保持静态）
-                                if (hasCloudAlbum) {
-                                    Modifier.clickable {
-                                        val next = nextCustomAlbumFilter(customFilter.value, hasCloudAlbum)
-                                        customFilter.value = next
-                                        prefs.putString("albums_custom_filter_state", next.toPersisted())
-                                        // 每点一次计一次，满 3 次后暗示不再出现（持久化）。
-                                        if (tabHintClicks < 3L) {
-                                            val n = tabHintClicks + 1
-                                            tabHintClicks = n
-                                            prefs.putLong(
-                                                com.example.yumoflatimagemanager.data.PrefKeys.TAB_CLICK_HINT_COUNT,
-                                                n
-                                            )
-                                        }
-                                    }
-                                } else Modifier
-                            )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Image,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        if (!hasCloudAlbum) {
-                            // 无云相册：标题保持现样式（单段「我的相册」，onSurfaceVariant 灰）。
-                            Text(
-                                text = "我的相册",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontWeight = FontWeight.Medium
-                            )
-                        } else {
-                            // 三态过滤：整行可点循环 ALL→LOCAL→CLOUD。
-                            // 选中段（当前过滤包含的那段）用主文字色、未选中段用次要文字色
-                            // （与「主要相册」标签同源，保证灰色一致）；远近另用字号区分：
-                            // 启用段大（贴近屏幕）、关闭段小（远离屏幕），切换时 spring 回弹。
-                            val onColor = MaterialTheme.colorScheme.onSurface
-                            val offColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            val titleStyle = MaterialTheme.typography.titleSmall
-                            val strongOn = customFilter.value == CustomAlbumFilter.ALL || customFilter.value == CustomAlbumFilter.LOCAL
-                            val strongCloud = customFilter.value == CustomAlbumFilter.ALL || customFilter.value == CustomAlbumFilter.CLOUD
-                            // 都开启 = 默认大小(1.0)；只有一个开启时，开启的那个放大突出(1.16)，另一个缩小。
-                            val onlyOne = customFilter.value != CustomAlbumFilter.ALL
-                            val onScale = if (onlyOne && strongOn) 1.16f else if (strongOn) 1f else 0.82f
-                            val cloudScale = if (onlyOne && strongCloud) 1.16f else if (strongCloud) 1f else 0.82f
-                            Row(
-                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                DepthTitleText(
-                                    "我的相册", onScale, titleStyle,
-                                    if (strongOn) onColor else offColor
-                                )
-                                // 斜杠只作分隔，恒用次要色，不参与选中态。
-                                DepthTitleText("/", 0.76f, titleStyle, offColor)
-                                DepthTitleText(
-                                    "云相册", cloudScale, titleStyle,
-                                    if (strongCloud) onColor else offColor
-                                )
-                                // 可点暗示：轻量 ⇄ 图标，仅在头几次点击前出现；不显示时不占位。
-                                if (showTabHint) {
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Icon(
-                                        imageVector = Icons.Filled.SwapHoriz,
-                                        contentDescription = "点击切换相册筛选",
-                                        tint = offColor,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
+                            .padding(bottom = 12.dp, top = 24.dp),
+                    )
                 }
 
                 items(visibleCustomAlbums, key = { it.id }, contentType = { "album" }) {
@@ -909,6 +859,21 @@ fun AlbumsScreen(
                 }
             }
         )
+
+            // Item 354：筛选态底部引导条（贴底、安全区内、不挡最后一格）。
+            AlbumFilterGuideBar(
+                state = customFilter.value,
+                hiddenCount = hiddenCustomAlbumCount,
+                onShowAll = onShowAllAlbums,
+                reduceMotion = reduceMotion,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp)
+                    .padding(
+                        bottom = outerBottomInset
+                            .coerceAtLeast(paddingValues.calculateBottomPadding()) + 12.dp,
+                    ),
+            )
 
             // 与相册详情页同款的顶部渐变遮罩（共用 TopGradientScrim，参数完全一致）
             TopGradientScrim(isNearTop = nearTopForGradient.value)
