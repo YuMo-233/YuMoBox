@@ -1,6 +1,9 @@
 package com.example.yumoflatimagemanager.graph
 
 import android.util.Log
+import com.example.yumoflatimagemanager.net.AtomicReplace
+import com.example.yumoflatimagemanager.net.HttpRetry
+import com.example.yumoflatimagemanager.net.StreamDownloader
 import com.example.yumoflatimagemanager.sync.mapConcurrent
 import com.squareup.moshi.Moshi
 import kotlinx.coroutines.Dispatchers
@@ -87,8 +90,8 @@ object GraphClientManager {
     /** 小于此大小的文件不做 Range 分片（并行开销大于收益）。 */
     private const val RANGE_MIN_BYTES = 10L * 1024 * 1024
 
-    /** HTTP 状态码是否值得重试：429 限流、5xx 服务端、网络异常（code=0）。 */
-    private fun isRetryable(code: Int): Boolean = code == 0 || code == 429 || code >= 500
+    /** HTTP 状态码是否值得重试：429 限流、5xx 服务端、网络异常（code=0）。全应用共用 [HttpRetry]。 */
+    private fun isRetryable(code: Int): Boolean = HttpRetry.isRetryable(code)
 
     /**
      * 出错时读响应体里的**真实报错**（Graph 的错误码与 message，如 `{"error":{"code":"invalidRequest",
@@ -105,24 +108,15 @@ object GraphClientManager {
      * 解析 429 的 `Retry-After` 头（秒或 HTTP-date），转毫秒；缺省返回 [defaultMillis]。
      * 上层重试时据此退避，尊重服务端限流窗口（个人版限流按账号算）。
      */
-    fun retryAfterMillis(responseCode: Int, retryAfterHeader: String?, defaultMillis: Long = 30_000L): Long {
-        if (responseCode != 429 || retryAfterHeader.isNullOrBlank()) return defaultMillis
-        retryAfterHeader.trim().toLongOrNull()?.let { seconds ->
-            return (seconds * 1000L).coerceIn(1_000L, 300_000L)
-        }
-        return defaultMillis
-    }
+    fun retryAfterMillis(responseCode: Int, retryAfterHeader: String?, defaultMillis: Long = 30_000L): Long =
+        HttpRetry.retryAfterMillis(responseCode, retryAfterHeader, defaultMillis)
 
     /**
      * 5xx/网络异常的指数退避：`base * 2^attempt`，上限 [capMillis]。
      * 纯函数、无随机——便于单测按确定序列锁定（抖动放到 [retrying] 里加，避免污染可测逻辑）。
      */
-    fun backoffDelay(attempt: Int, baseMillis: Long = 500L, capMillis: Long = 8_000L): Long {
-        val safe = attempt.coerceAtLeast(0)
-        // 1L shl safe 对超大 attempt 会移位溢出；先按 cap 截断（base*2^n >= cap 时直接返回 cap）
-        if (safe >= 31) return capMillis
-        return (baseMillis shl safe).coerceAtMost(capMillis)
-    }
+    fun backoffDelay(attempt: Int, baseMillis: Long = 500L, capMillis: Long = 8_000L): Long =
+        HttpRetry.backoffDelay(attempt, baseMillis, capMillis)
 
     /**
      * 通用重试包装：`body` 返回可重试的 [GraphResult.Err] 时退避后重试，最多 [maxAttempts] 次（含首次）。
@@ -139,23 +133,17 @@ object GraphClientManager {
         maxAttempts: Int = MAX_ATTEMPTS,
         retryAfterOf: () -> Long? = { null },
         body: suspend () -> GraphResult<T>
-    ): GraphResult<T> {
-        var last: GraphResult<T> = GraphResult.Err(0, "$op 未执行", false)
-        for (attempt in 0 until maxAttempts.coerceAtLeast(1)) {
-            last = body()
-            if (last is GraphResult.Ok) return last
-            val err = last as GraphResult.Err
-            if (!err.retryable || attempt >= maxAttempts - 1) return err
-            val wait = retryAfterOf() ?: jitter(backoffDelay(attempt))
-            Log.w(TAG, "$op 可重试失败(${err.code})，${wait}ms 后重试（第 ${attempt + 1}/${maxAttempts - 1} 次）")
-            delay(wait)
-        }
-        return last
-    }
+    ): GraphResult<T> = HttpRetry.retrying(
+        op = op,
+        maxAttempts = maxAttempts,
+        retryAfterOf = retryAfterOf,
+        // 业务结果适配器：只有 GraphResult.Err 才算失败，可重试性由 Err 自带
+        failureOf = { result -> (result as? GraphResult.Err)?.let { HttpRetry.Failure(it.code, it.retryable) } },
+        body = body
+    )
 
     /** 抖动：返回 base 的 50%..100%（并发重试错开，避免同步尖峰）。 */
-    private fun jitter(baseMillis: Long): Long =
-        (baseMillis / 2 + (Math.random() * baseMillis / 2).toLong()).coerceAtLeast(1L)
+    private fun jitter(baseMillis: Long): Long = HttpRetry.jitter(baseMillis)
 
     /**
      * 确保目录存在。
@@ -812,48 +800,28 @@ object GraphClientManager {
         // 普通下载走 /content（Graph 会 302 到 CDN，OkHttp 自动跟随）。**不预取 downloadUrl**：
         // 那要多一次元数据 GET，对配置同步的成百上千个小 JSON 是纯亏（一个 302 换个 GET 无收益）。
         // 大文件的直链 + Range 并行另见 [downloadFileRanged]。
+        //
+        // 实现委派 [StreamDownloader]（全应用唯一流式下载器）：重试/429 退避/长度校验/原子替换
+        // 与「应用内更新」APK 下载共用同一条代码路径；此处不传 control/onProgress，云图行为不变。
         val url = "$GRAPH_API_ENDPOINT/me/drive/items/$id/content"
-        val tmp = java.io.File(sink.parentFile, sink.name + ".tmp")
-        var retryAfter: Long? = null
-        // 重试只重建 .tmp 再 rename（幂等）；rename 失败是不可重试错误，不会进重试。
-        retrying("下载文件", retryAfterOf = { retryAfter }) {
-            retryAfter = null
-            try {
-                val request = Request.Builder()
-                    .url(url)
-                    .addHeader("Authorization", "Bearer $token")
-                    .get()
-                    .build()
-                fileHttpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        if (response.code == 429) {
-                            retryAfter = retryAfterMillis(429, response.header("Retry-After"))
-                        }
-                        GraphResult.Err(
-                            response.code,
-                            "下载失败 ${response.code}: ${errorBodyText(response)}",
-                            isRetryable(response.code)
-                        )
-                    } else {
-                        val body = response.body
-                        if (body == null) {
-                            GraphResult.Err(0, "下载响应为空", false)
-                        } else {
-                            sink.parentFile?.mkdirs()
-                            body.byteStream().use { input ->
-                                tmp.outputStream().use { output -> input.copyTo(output) }
-                            }
-                            // 原子替换（.bak 中转）：失败时旧文件仍在，绝不"两端皆失"
-                            val err = replaceWithBackup(tmp, sink)
-                            if (err != null) GraphResult.Err(0, err, false)
-                            else GraphResult.Ok(Unit)
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                tmp.delete()
-                GraphResult.Err(0, "下载网络异常: ${e.message}", true)
-            }
+        when (
+            val result = StreamDownloader.download(
+                client = fileHttpClient,
+                requestBuilder = {
+                    Request.Builder()
+                        .url(url)
+                        .addHeader("Authorization", "Bearer $token")
+                        .get()
+                        .build()
+                },
+                sink = sink,
+                op = "下载文件",
+                maxAttempts = MAX_ATTEMPTS,
+                errorBody = { response -> errorBodyText(response) }
+            )
+        ) {
+            is StreamDownloader.Result.Ok -> GraphResult.Ok(Unit)
+            is StreamDownloader.Result.Failed -> GraphResult.Err(result.code, result.message, result.retryable)
         }
     }
 
@@ -1377,29 +1345,8 @@ object GraphClientManager {
      *
      * @return null = 成功；否则是需要返回给调用方的错误描述
      */
-    internal fun replaceWithBackup(tmp: java.io.File, sink: java.io.File): String? {
-        val backup = java.io.File(sink.parentFile, sink.name + ".bak")
-        val hadOld = sink.exists()
-        if (hadOld) {
-            backup.delete() // 清掉上一轮可能残留的 .bak
-            if (!sink.renameTo(backup)) {
-                // 连改名都失败：退回原地覆盖写。此时旧内容会被新内容替换，
-                // 但至少结果是"完整的新文件"，而不是"旧的被删、新的没到"。
-                Log.w(TAG, "旧文件改名 .bak 失败，退回覆盖写：${sink.name}")
-                tmp.copyTo(sink, overwrite = true)
-                tmp.delete()
-                return null
-            }
-        }
-        if (!tmp.renameTo(sink)) {
-            // tmp 没到位：把旧文件改回去，保证"失败后旧内容仍在"
-            if (hadOld) backup.renameTo(sink)
-            tmp.delete()
-            return "下载后重命名失败"
-        }
-        if (hadOld) backup.delete()
-        return null
-    }
+    internal fun replaceWithBackup(tmp: java.io.File, sink: java.io.File): String? =
+        AtomicReplace.replaceWithBackup(tmp, sink)
 
     /**
      * 格式化字节大小为可读格式

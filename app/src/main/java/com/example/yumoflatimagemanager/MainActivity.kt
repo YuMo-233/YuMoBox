@@ -66,6 +66,7 @@ import androidx.core.view.doOnNextLayout
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.example.yumoflatimagemanager.update.UpdateManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.example.yumoflatimagemanager.permissions.PermissionsManager
@@ -553,6 +554,17 @@ class MainActivity : AppCompatActivity() {
             // 移除重复的BackHandler，使用Activity级别的OnBackPressedCallback统一处理
             // 根据当前屏幕显示不同内容，使用AnimatedVisibility添加切换动画
             
+            // 更新检查：进相册时先弹上次留下的结果，再低优先级后台查一次
+            // （结果本轮不弹，写进 pending，下次进入相册才提示一次，见 UpdateManager）
+            val updateContext = LocalContext.current
+            val updateScope = rememberCoroutineScope()
+            LaunchedEffect(currentScreen) {
+                if (currentScreen is Screen.Albums) {
+                    UpdateManager.presentPending(updateContext) { viewModel.navigateToUpdate() }
+                    UpdateManager.checkInBackground(updateContext, updateScope)
+                }
+            }
+
             // 相册列表屏幕 - 添加进入和退出动画
             AnimatedVisibility(
                 visible = currentScreen is Screen.Albums,
@@ -667,6 +679,18 @@ class MainActivity : AppCompatActivity() {
                 modifier = Modifier.fillMaxSize()
             ) {
                 AboutScreen(
+                    viewModel = viewModel,
+                    modifier = Modifier.padding(innerPadding)
+                )
+            }
+            // 软件内更新页（GitHub Releases 详情 + APK 下载安装）
+            AnimatedVisibility(
+                visible = currentScreen is Screen.Update,
+                enter = ScreenTransitions.forwardEnter,
+                exit = ScreenTransitions.forwardExit,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                com.example.yumoflatimagemanager.ui.screens.UpdateScreen(
                     viewModel = viewModel,
                     modifier = Modifier.padding(innerPadding)
                 )
@@ -1058,6 +1082,7 @@ class MainActivity : AppCompatActivity() {
             Screen.AlbumDetail -> "相册详情"
             Screen.Settings -> "设置"
             Screen.About -> "关于"
+            Screen.Update -> "更新"
             Screen.AlbumEdit -> "分类编辑"
             else -> currentScreen.toString()
         }
