@@ -521,10 +521,11 @@ class FilterEngine(
         for (tagData in tags) {
             for (identity in tagData.images.values) {
                 val size = identity.size ?: continue
-                identity.uri?.let { map[it] = size }
+                identity.uri?.let { map[it] = size; CloudUri.canonical(it)?.let { c -> map[c] = size } }
                 identity.path?.let { map[it] = size }
-                // 云图地址槽：与 ImageItem.uri 的 yumocloud:// 形态逐字一致，用于云图按地址命中复核
-                identity.cloudId?.let { map[it] = size }
+                // 云图地址槽：与 ImageItem.uri 的 yumocloud:// 形态逐字一致，用于云图按地址命中复核；
+                // 旧单段地址与新三段地址互为别名（ADR 0057），两种写法都收
+                identity.cloudId?.let { map[it] = size; CloudUri.canonical(it)?.let { c -> map[c] = size } }
             }
         }
         return map
@@ -621,8 +622,10 @@ class FilterEngine(
         ): AddressVerdict {
             val uriString = image.uri.toString()
             val plainPath = uriString.removePrefix("file://")
+            val cloudCanonical = if (CloudUri.isCloud(image.uri)) CloudUri.canonical(uriString) else null
             val hitKey = when {
                 uriSet.contains(uriString) -> uriString
+                cloudCanonical != null && uriSet.contains(cloudCanonical) -> cloudCanonical
                 plainPath != uriString && uriSet.contains(plainPath) -> plainPath
                 else -> return AddressVerdict.MISS
             }

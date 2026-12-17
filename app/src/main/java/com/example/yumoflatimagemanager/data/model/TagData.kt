@@ -1,5 +1,6 @@
 package com.example.yumoflatimagemanager.data.model
 
+import com.example.yumoflatimagemanager.data.CloudUri
 import com.example.yumoflatimagemanager.data.local.TagReferenceEntity
 import com.squareup.moshi.JsonClass
 
@@ -174,13 +175,31 @@ data class TagData(
      * `yumocloud://<remoteId>`（见 CloudUri），两边字符串逐字一致才能命中。
      */
     fun addressesOf(hash: String): List<String> =
-        images[hash]?.let { listOfNotNull(it.uri, it.path, it.cloudId) } ?: emptyList()
+        images[hash]?.let { withCloudAliases(listOf(it.uri, it.path, it.cloudId)) } ?: emptyList()
 
     /**
      * 全部身份的地址扁平化（媒体ID槽 + 文件路径槽 + 云图槽），供取址方复用。
      */
     fun allAddresses(): List<String> =
-        images.values.flatMap { listOfNotNull(it.uri, it.path, it.cloudId) }
+        images.values.flatMap { withCloudAliases(listOf(it.uri, it.path, it.cloudId)) }
+
+    /**
+     * 云图地址同时给出规范化形式（ADR 0057：旧 `yumocloud://<remoteId>` 与新
+     * `yumocloud://<provider>/<account>/<remoteId>` 指同一张图）。档案里存的旧串**原样不改**，
+     * 只在读路径补一个别名，避免旧档案与新 ImageItem.uri 失配。
+     */
+    private fun withCloudAliases(addresses: List<String?>): List<String> {
+        val out = ArrayList<String>(addresses.size)
+        for (address in addresses) {
+            if (address == null) continue
+            out.add(address)
+            if (address.startsWith("yumocloud://")) {
+                val canonical = CloudUri.canonical(address)
+                if (canonical != null && canonical != address) out.add(canonical)
+            }
+        }
+        return out
+    }
 
     /**
      * 移除图片身份（整张卡一起走）

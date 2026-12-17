@@ -38,7 +38,7 @@ class CloudImageItemTest {
         // 字符串完全一致，否则 FilterEngine 的 uriSet 匹配会落空、云图被静默丢。
         val id = "01ABC!s123"
         val image = cloudImage(id)
-        assertEquals("yumocloud://$id", image.uri.toString())
+        assertEquals("yumocloud://ONEDRIVE/od_default/$id", image.uri.toString())
 
         val tag = com.example.yumoflatimagemanager.data.model.TagData(id = 1, name = "t")
         tag.recordAddress("h1", image.uri.toString())
@@ -96,7 +96,7 @@ class CloudImageItemTest {
         assertEquals("旅行", item.albumId)
         assertEquals(42L, item.size)
         assertEquals(1577934245000L, item.captureTime)
-        assertEquals("yumocloud://I1", item.uri.toString())
+        assertEquals("yumocloud://ONEDRIVE/od_default/I1", item.uri.toString())
     }
 
     @Test

@@ -471,7 +471,7 @@ class CloudMediaOrchestrator(
             return
         }
         val albums = selected.associate { album ->
-            album.name to mediaContentManager.getImagesByAlbumId(album.id, SortConfig())
+            album.id to mediaContentManager.getImagesByAlbumId(album.id, SortConfig())
         }
         attachRunner(albums) {
             // 上传完成后必须**刷新云端清单**（只 loadAlbumData 只重扫本地，新云相册不会出现——
@@ -491,7 +491,7 @@ class CloudMediaOrchestrator(
     fun cancelSelectedAlbumsAttach() {
         val names = selectedAlbumsProvider()
             .filterNot { it.type == AlbumType.MAIN }
-            .map { it.name }
+            .map { it.id }
         if (names.isEmpty()) return
         // **立即**给反馈：按钮变"取消中…" + 提示条，别让用户以为没点上（真机反馈）。
         _cancellingAlbums.value = _cancellingAlbums.value + names.toSet()
@@ -534,7 +534,7 @@ class CloudMediaOrchestrator(
         }
         scope.launch(Dispatchers.IO) {
             // **先取消在飞接入**：否则上传器会把即将被删掉的云端目录又建回来。
-            val jobs = cancelAttachRunner(selected.map { it.name })
+            val jobs = cancelAttachRunner(selected.map { it.id })
             runCatching { jobs.joinAll() }
             var ok = 0
             for (album in selected) {

@@ -102,7 +102,7 @@ object MediaCloudScanner {
      */
     fun toImageItem(cached: CachedCloudImage, albumName: String): ImageItem = ImageItem(
         id = "cloud_${cached.remoteId}",
-        uri = CloudUri.of(cached.remoteId),
+        uri = CloudUri.of(CloudUri.oneDriveRef(cached.remoteId)),
         isVideo = cached.isVideo,
         albumId = albumName,
         name = cached.name,

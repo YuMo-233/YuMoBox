@@ -66,7 +66,7 @@ object CloudTagLinker {
             val addressByKey = HashMap<String, String>(links.size)
             for ((key, remoteId) in links) {
                 if (key.isNotBlank() && remoteId.isNotBlank()) {
-                    addressByKey[key] = CloudUri.of(remoteId).toString()
+                    addressByKey[key] = CloudUri.format(CloudUri.oneDriveRef(remoteId))
                 }
             }
             if (addressByKey.isEmpty()) return@withContext 0

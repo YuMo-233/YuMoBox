@@ -142,10 +142,10 @@ class CloudMediaOrchestratorTest {
         val orch = build(listOf(album("A")), t)
         orch.cancelSelectedAlbumsAttach()
         // 点下即：cancellingAlbums 置入 + 立即 notify（不等 joinAll）——这是"点了有反应"的核心。
-        assertTrue("应立即置取消中", orch.cancellingAlbums.value.contains("A"))
+        assertTrue("应立即置取消中", orch.cancellingAlbums.value.contains("id-A"))
         assertTrue("应立即发提示", t.calls.contains("notify"))
-        awaitUntil { !orch.cancellingAlbums.value.contains("A") }
-        assertTrue("收尾应清掉取消中", !orch.cancellingAlbums.value.contains("A"))
+        awaitUntil { !orch.cancellingAlbums.value.contains("id-A") }
+        assertTrue("收尾应清掉取消中", !orch.cancellingAlbums.value.contains("id-A"))
         assertTrue("应刷新清单", t.calls.contains("inventory"))
     }
 

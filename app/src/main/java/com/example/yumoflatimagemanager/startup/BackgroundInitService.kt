@@ -114,6 +114,13 @@ class BackgroundInitService : Service() {
                 MsalAuthManager.initialize(this@BackgroundInitService)
                 android.util.Log.d("BackgroundInitService", "MSAL初始化完成")
             }
+
+            // 6. 多云盘地基迁移（ADR 0057，一次性幂等）：旧分片 key / 云盘账号 / 相册落点 / 意图键
+            runCatching {
+                com.example.yumoflatimagemanager.data.cloud.CloudFoundationMigrator
+                    .runIfNeeded(this@BackgroundInitService)
+                android.util.Log.d("BackgroundInitService", "多云盘地基迁移完成")
+            }
             
             android.util.Log.d("BackgroundInitService", "所有后台初始化完成")
         } catch (e: Exception) {
