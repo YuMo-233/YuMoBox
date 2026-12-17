@@ -40,7 +40,7 @@ class CloudCenterModelsTest {
     fun `配额换算与剩余文案`() {
         val ui = cloudAccountUi(account("acc-1", name = "我的 OneDrive", email = "ming@outlook.com", quotaGb = 1024L, usedGb = 300L))
         assertEquals(724L * gb, ui.remainingBytes)
-        assertEquals(724f / 1024f, ui.usedFraction, 0.001f)
+        assertEquals(300f / 1024f, ui.usedFraction, 0.001f)
         assertEquals("剩余 724.0 GB", ui.remainingLabel)
         assertEquals("我的 OneDrive", ui.displayName)
         assertEquals("ming@outlook.com", ui.accountLabel)
@@ -59,7 +59,7 @@ class CloudCenterModelsTest {
         val ui = cloudAccountUi(account("acc-2", name = "工作账号", email = "work@contoso.com", quotaGb = 100L, usedGb = 160L))
         assertEquals(0L, ui.remainingBytes)
         assertEquals(1f, ui.usedFraction, 0.001f)
-        assertEquals("剩余 0.0 GB", ui.remainingLabel)
+        assertEquals("剩余 0 MB", ui.remainingLabel)
     }
 
     @Test
