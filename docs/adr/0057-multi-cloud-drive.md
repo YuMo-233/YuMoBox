@@ -34,7 +34,7 @@
 | D11 | 迁移完成立即后台删源（切主成功才删源）。 | 切主成功前源是唯一权威副本，删源是唯一数据丢失路径，顺序不能反。 |
 | D12 | 改名：默认同步改所属那份的云端目录名，多副本时弹窗问改哪份。 | 云端目录名要对得上逻辑名，多副本时用户必须指定改哪一份。 |
 | D13 | 云端身份升级 `CloudRef(provider, accountId, remoteId)`；新写 `yumocloud://<provider>/<accountShortId>/<remoteId>`，旧 `yumocloud://<remoteId>` 只读兼容并解析到默认 OneDrive 账号（标签档案里逐字一致，不能改字面）。 | 加服务商与账号两维才不会串号，同时不能破坏既有标签档案的逐字匹配不变量（ADR 0031）。 |
-| D14 | 数据模型：CloudAccount / LogicalAlbum / AlbumLanding / CloudImage + DuplicateGroup；一期 `UNIQUE(albumId) WHERE role=PRIMARY`；二期放开到 `(albumId, accountId)` 即可，不返工。 | 「一本相册只归属一朵云」由数据库约束兜底，二期只放宽约束不改表。 |
+| D14 | 数据模型：CloudAccount / LogicalAlbum / AlbumLanding / CloudImage + DuplicateGroup；一期 `UNIQUE(album_id) WHERE role='PRIMARY'`（不再加 state 的第二个唯一约束）；二期放开到 `(album_id, account_id)` 即可，不返工。 | 「一本相册只归属一朵云」由数据库约束兜底，二期只放宽约束不改表。 |
 | D15 | 不引入全局「当前云盘」状态：选择只发生在动作发起那一刻（云盘中心管账号 + 动作时选云）。 | 一本相册只属一朵云，不存在全局「当前云」，全局态会误导并串线。 |
 | D16 | 阿里云盘官方 Android SDK 已存在：GitHub `alibaba/aliyunpan-android-sdk`，JitPack `com.github.alibaba:aliyunpan-android-sdk:v0.2.3`（最后更新 2024-10-15）；开发者注册后面补。 | 优先用官方 SDK，开发者 key 由郁酱注册后补。 |
 
@@ -43,6 +43,17 @@
 采用规范化方案（调研报告方案 A/B）：把云端身份从裸 `remoteId` 升级为
 `CloudRef(provider, accountId, remoteId)`，拆出四张主表加去重组与迁移任务表。
 `Album.cloudDriveId` 降级为只读兼容字段，真实身份落在 `AlbumLanding`。
+
+**命名约定**：SQLite 物理表与列一律 snake_case，Kotlin 实体类 PascalCase；下文表格按 Kotlin 属性名（camelCase）书写，落库为对应 snake_case 列名。表名映射：
+
+| Kotlin 实体 | SQLite 物理表 |
+|---|---|
+| `CloudAccount` | `cloud_accounts` |
+| `LogicalAlbum` | `logical_albums` |
+| `AlbumLanding` | `album_landings` |
+| `CloudImage` | `cloud_images` |
+| `DuplicateGroup` | `duplicate_groups` |
+| `AlbumMigration` | `album_migrations` |
 
 ### CloudAccount（云盘账号）
 
@@ -56,7 +67,7 @@
 | emailOrPhone | TEXT? | 只用于展示/区分同名号，脱敏存储 |
 | authRef | TEXT | 指向凭证的引用，DB 不存 token |
 | quotaBytes / usedBytes | INTEGER? | 迁移前容量预估（拿不到就 null） |
-| status | TEXT | `ACTIVE` / `NEEDS_REAUTH` / `SIGNED_OUT`（软删档，见待确认） |
+| status | TEXT | `ACTIVE` / `NEEDS_REAUTH` / `REMOVED`（登出或移除即置 `REMOVED` 软删，保留落点历史） |
 | sortOrder / createdAt | INTEGER | 展示顺序与创建时间 |
 
 约束：`UNIQUE(provider, providerAccountId)`。存储池按 `provider` 维度组成，不跨 provider 组成池。
@@ -90,7 +101,7 @@
 | remoteDirId | TEXT | 云端目录 id（原 `cloudDriveId`：OneDrive driveItem.id / 阿里云盘 file_id）；改名不变 |
 | remoteName | TEXT | 云端目录当前名字（可能与逻辑名不同） |
 | role | TEXT | 一期恒为 `PRIMARY`；二期 `PRIMARY` / `REPLICA` |
-| state | TEXT | `ACTIVE` / `STAGING` / `PENDING_DELETE` / `ORPHAN`（迁移中的源侧状态见待确认） |
+| state | TEXT | `ACTIVE` / `STAGING` / `PENDING_DELETE` / `ORPHAN`（不引入 `MIGRATING_SRC`；迁移进度看 `album_migrations`） |
 | deltaLink | TEXT? | 可选：若按目录级增量则放这里；账号级游标仍放同步分片 |
 | lastSeenAt / lastScanAt | INTEGER | 扫描对账用 |
 | missingSince | INTEGER? | 云端清单连续 N 次找不到目录的起始时刻（判定被外部删除） |
@@ -98,9 +109,10 @@
 
 约束：
 - `UNIQUE(accountId, remoteDirId)`：同一账号内一个目录只能对应一条落点。
-- 部分唯一索引 `CREATE UNIQUE INDEX ux_landing_primary ON album_landings(albumId) WHERE role='PRIMARY'`：
-  **一期「一本相册只归属一朵云」的数据库硬保证**（SQLite 3.8+ 支持）。二期去掉该索引，改为
-  `UNIQUE(albumId, accountId) WHERE role IN ('PRIMARY','REPLICA')`。
+- 部分唯一索引 `CREATE UNIQUE INDEX ux_landing_primary ON album_landings(album_id) WHERE role='PRIMARY'`：
+  **一期「一本相册只归属一朵云」的数据库硬保证**（SQLite 3.8+ 支持）。按 D14 只保留这一条 `UNIQUE(album_id) WHERE role='PRIMARY'`，
+  **不再加 state 的第二个唯一约束**——落点状态与角色一致性统一走仓库写入方法 + 事务内校验。二期去掉该索引，改为
+  `UNIQUE(album_id, account_id) WHERE role IN ('PRIMARY','REPLICA')`。
 
 ### CloudImage（云图）
 
@@ -112,11 +124,11 @@
 | landingId | TEXT FK | → AlbumLanding.id |
 | remoteId | TEXT | 云端文件 id（不可变） |
 | contentHash | TEXT? | 内容哈希，**没有真实文件时允许 null** |
-| hashKind | TEXT? | `SHA256_FULL` / `IMAGE_DHASH` / `NONE`；跨算法不可直接比（见待确认） |
+| hashKind | TEXT? | `SHA256_FULL` / `IMAGE_DHASH` / `NONE`；跨算法不可直接比。L1 认定只用 `SHA256_FULL`（内容哈希），dHash 仅作候选/快速比对信号 |
 | sizeBytes | INTEGER | 字节大小（同图判定的硬护栏） |
 | captureMillis / captureTrusted / modifiedMillis | — | 沿用 CachedCloudImage 现有时间字段 |
 | eTag / mime / isVideo / name | — | 沿用现有云端文件字段 |
-| localState | TEXT | `PRESENT` / `RELEASED` / `ABSENT`，每设备独立，永不上传 |
+| localState | TEXT | `PRESENT` / `RELEASED` / `ABSENT`；落在 CloudImage 行上，本机 DB 即每设备一份，永不上传 |
 
 约束：`UNIQUE(accountId, remoteId)`。
 
@@ -140,11 +152,11 @@
 - `ImageItem.uri` 与标签档案 `cloudId` 必须由同一函数产出（`CloudUri.format()`），保持逐字一致；
   旧档案里的 `yumocloud://<remoteId>` 字面不改（D13）。
 
-### 迁移任务表 migration_jobs
+### 迁移任务表 album_migrations（实体 `AlbumMigration`）
 
 | 字段 | 说明 |
 |---|---|
-| id / albumId / sourceLandingId / targetAccountId | 任务锚点 |
+| id / albumId / sourceLandingId / targetAccountId | 任务锚点；迁移态挂在 album_migrations，不往落点状态里塞 |
 | phase | `COPYING` / `VERIFYING` / `SWITCHING` / `CLEANING` / `DONE` / `FAILED` / `CANCELED` |
 | total / copied / verified | 进度，供 UI 断点续传展示 |
 | manifest_json 或 migration_items 子表 | 每条：源 remoteId、目标 remoteId、大小、hash、状态 |
@@ -152,9 +164,9 @@
 
 ### 一期 / 二期的约束演进（只放宽约束，不返工）
 
-- 一期：`UNIQUE(albumId) WHERE role='PRIMARY'`；所有写路径只通过落点事务；云端动作（上传/改名/删）
-  只认 `state='ACTIVE'` 的落点，`STAGING` / 迁移源侧拒绝写。
-- 二期：去掉上述部分唯一索引，改为 `UNIQUE(albumId, accountId) WHERE role IN ('PRIMARY','REPLICA')`，
+- 一期：`UNIQUE(album_id) WHERE role='PRIMARY'`；所有写路径只通过落点仓库方法 + 事务；云端动作（上传/改名/删）
+ 只认 `state='ACTIVE'` 的落点，`STAGING` / 迁移源侧拒绝写。
+- 二期：去掉上述部分唯一索引，改为 `UNIQUE(album_id, account_id) WHERE role IN ('PRIMARY','REPLICA')`，
   启用 `REPLICA`，要求同一 `albumId` 的落点 provider 相同。表结构不加列、键不重写——所有动作/缓存键
   从第一天就用 `landingId` 或 `CloudRef`，身份卡 `cloudRefs` 本来就是列表。
 
@@ -162,13 +174,13 @@
 
 | 层 | 证据 | 判定 |
 |---|---|---|
-| L1 单图强证据 | 同 `hashKind` 且 `contentHash` 相同且 `sizeBytes` 相同 | **确认同一张图**，可合并展示；优先用云端返回的 hash，没有则按需下载后本地算 SHA-256 |
-| L2 候选 | `sizeBytes` 相同 + 归一化文件名相同（去扩展名/大小写/空格）+ 拍摄时间差 ≤2s | **疑似重复**，只提示不自动合并；用户点开时才下载算 L1 |
+| L1 单图强证据 | `hashKind=SHA256_FULL` 且 `contentHash` 相同且 `sizeBytes` 相同 | **确认同一张图**，可合并展示；优先用云端返回的 SHA-256，没有则按需下载后本地算 SHA-256 |
+| L2 候选 | `sizeBytes` 相同 + 归一化文件名相同（去扩展名/大小写/空格）+ 拍摄时间差 ≤2s（候选生成条件，不自动确认） | **疑似重复**，只提示不自动合并；用户点开时才下载算 L1 |
 | L3 相册级 | 两落点逐图配对，命中率 = 配对成员数 / 较大相册成员数 | `≥0.9` → `CONFIRMED`；`0.5~0.9` → `SUGGESTED` 只提示；`<0.5` 不算重复；同名/仅差 ` (2)` 序号优先纳入候选 |
 
 规则：
 - **无 hash 的旧缓存（`contentHash=null`）一律停在 L2，只标疑似，不算确认重复，不自动处理**；两边都只有大小没有 hash 也停在 L2。
-- 同算法才可比；异算法不算 L1（`hashKind` 不同则不可直接比）。
+- 同算法才可比；跨算法不可直接比，dHash（`IMAGE_DHASH`）只做候选/快速比对信号，不算 L1。
 - 去重只跨「相册/落点」做，不在同一落点内删图；用户刻意放的同内容两张不处理。
 - **一律不自动删、不自动合并**；合并存储永远要用户确认。
 
@@ -202,10 +214,10 @@ COPYING → VERIFYING → SWITCHING → CLEANING → DONE
   目标端已存在同哈希文件即跳过（幂等）。
 - **VERIFYING**：张数 + 每张大小 + 可用时的内容哈希全部一致（hash 为 NONE 时退化为大小 + 回读比对）才放行；
   不一致 → `FAILED`，源不动。
-- **SWITCHING**：单个本地 SQLite 事务内完成：源落点 `ACTIVE` → 迁移源侧状态，目标落点 `STAGING` → `ACTIVE(PRIMARY)`，
+- **SWITCHING**：单个本地 SQLite 事务内完成：源落点 `ACTIVE` → `PENDING_DELETE`，目标落点 `STAGING` → `ACTIVE(PRIMARY)`，
   `LogicalAlbum.provider/ownerAccountId` 改新，云图 `CloudRef` 地址槽批量改写；部分唯一索引保证任意时刻恰一条 `PRIMARY`，
   事务失败整体回退。
-- **CLEANING**：源落点 → `PENDING_DELETE`，按源 `remoteDirId` 删云端目录（逐文件或整目录）；
+- **CLEANING**：源落点为 `PENDING_DELETE`（不引入 `MIGRATING_SRC`），按源 `remoteDirId` 删云端目录（逐文件或整目录）；
   成功则删行并清源分片缓存；失败保持 `PENDING_DELETE`，后台重试或用户点「继续清理」，
   **绝不回滚已切换的目标**。**切主成功才删源（D11）**——删源是唯一数据丢失路径。
 - **DONE**：job 结束，清旧分片里的相册缓存与 `pendingAttach`，目标分片扫描一次确认。
@@ -219,7 +231,8 @@ COPYING → VERIFYING → SWITCHING → CLEANING → DONE
 
 ### 每账号一条同步轨道
 
-- `MediaSyncStateRoot.accounts` 保持「每账号一份」，key 明确带 provider 前缀（见待确认），value 增加 provider/accountId；
+- `MediaSyncStateRoot.accounts` 保持「每账号一份」，key 为 `<provider>:<providerAccountId>`（如 `ONEDRIVE:<homeAccountId>`、`ALIYUN:<uid>`；
+  不用 DB 自增 id——重装/迁移后仍稳定），value 增加 provider/accountId；
   每账号一条 delta 游标（OneDrive Graph delta / 阿里云盘增量各用自己的），独立任务、独立 410 重扫，失败只影响该账号分片。
 - 登出只清该分片状态 / 把对应落点置 `ORPHAN`，不删分片；删除账号提供「仅删除登录（保留缓存）」与「清除该账号云状态」两档。
 - 后台任务必须显式传 accountId，不能依赖全局「当前账号」单例（R4）。
@@ -243,9 +256,9 @@ COPYING → VERIFYING → SWITCHING → CLEANING → DONE
 
 ## 旧存档迁移（一次性、幂等、可重入）
 
-1. **同步分片 key 加 provider 前缀**：同步分片 key 从裸 `homeAccountId` 改带 provider 前缀（旧 key 保留别名读一次）；
+1. **同步分片 key 加 provider 前缀**：同步分片 key 从裸 `homeAccountId` 改为 `<provider>:<providerAccountId>`（`ONEDRIVE:<homeAccountId>` / `ALIYUN:<uid>`，不用 DB 自增 id；旧 key 保留别名读一次）；
    现有 OneDrive `homeAccountId` 片原位保留，生成 `CloudAccount` 行；未登录但有旧单份存档时建临时账号
-   （`provider=ONEDRIVE`, `status=SIGNED_OUT`）承接，登录后认领。迁移标记存 `migration.json`，可重入。
+   （`provider=ONEDRIVE`, `status=REMOVED`）承接，登录后认领。迁移标记存 `migration.json`，可重入。
 2. **落点生成**：对每个 `Album.cloudDriveId != null` → 生成 `AlbumLanding(accountId=当前 OneDrive 账号,
    remoteDirId=cloudDriveId, role=PRIMARY, state=ACTIVE, remoteName=album.name)`；本地已有同名但无 `cloudDriveId` 的相册
    按现有「身份统一」逻辑补成同一逻辑相册。
@@ -282,7 +295,7 @@ COPYING → VERIFYING → SWITCHING → CLEANING → DONE
   按用户点击再下载算本地 SHA-256，不全量下载。
 - **R2 误判重复**：仅凭同名+同大小会误合并。对策：L1 必须哈希+大小；L2/L3 只提示不自动删/不自动合并；合并要用户确认。
 - **R3 URI 字符串比较遍地**：现有直接比字符串/取 remoteId 的调用点改格式后会让标签匹配、过滤、Coil 加载器集体失效。
-  对策：全量走 `CloudUri` 解析器，读写兼容双格式、单写新格式，配单测覆盖各调用点。
+  对策：全量走 `CloudUri` 解析器，读写兼容双格式、单写新格式，配单测覆盖各调用点；调用点数量不写死进 ADR，实施前以代码实测为准。
 - **R4 账号切换串号**：现默认读「当前账号」分片；多账号下后台任务必须显式传 accountId，不依赖单例。
 - **R5 MSAL 单账号库**：需换多账号应用或自管 token 缓存；Graph 客户端单例需按账号获取。
 - **R6 迁移中断**：切换前失败留 STAGING 垃圾目录；切换后删源失败留两份。对策：staging 目录名带 job_id、可取消清理；
@@ -292,9 +305,8 @@ COPYING → VERIFYING → SWITCHING → CLEANING → DONE
 - **R9 状态文件不上传**：`media_sync_state.json` 每设备独立，账号分片扩多账号后仍不得进 `CONFIG_SYNC_WHITELIST`。
 - **R10 同 provider 两账号是隔离空间**：「跨账号可成池」只对迁移/放置策略成立，不能假设可跨账号访问同一文件。
 
-## 未决项 / 待确认
+## 未决项
 
 - **阿里云盘开发者 key**：待郁酱注册开发者后补（D16）。
 - **SDK 缺的能力清单**：待实机核对 SDK 后在实施 PR 前另列（D6）。
-- **两份调研材料冲突项**：本 ADR 不做裁定，统一记在 PR 正文《待确认》（表名/列名、一期约束写法、
-  相册级阈值、哈希算法、同步分片 key 取值、账号状态枚举、迁移源侧状态、删除默认项等）。
+- **调用点改动范围**：按 11 条裁定口径，调用点数量不写死，实施前以代码实测为准。
