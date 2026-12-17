@@ -2,7 +2,8 @@ name: DiagVisual
 
 # 临时诊断工作流：复刻 CI 的全量测试跑法，把 Roborazzi 的 compare/actual 图传出来。
 on:
-  workflow_dispatch:
+  push:
+    branches: [ feature/update-check ]
 
 jobs:
   diag:
