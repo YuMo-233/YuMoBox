@@ -99,3 +99,10 @@ Mutation（`49966120748`）：唯一跑任务 `run-mutation-scoped` 6m21s（`ass
 
 - worldbox：1024 档 GameTest 单次 21~40 分钟，若同样按 push 全量触发且无 concurrency/cache，等待形态与本节一致，建议另派一个同样的调研。
 - yumoai：同样缺 `concurrency` 与 Gradle 缓存，可按本次改法照搬。
+
+## 6. 改后验证记录（本 PR #42，首跑 = 缓存冷启动）
+
+- push `b9c27966`（未开 PR 时推）即生成 CI `49976739393`(push) 与 Mutation `49976739320`(push) 两个 run，改前这一步不会触发任何检查。
+- CI：`build` 8m51s、`lint` 6m49s 并行；总等待 8m51s（改前同型 9m37s）。日志显示首次 `gradle cache is not found`，属冷启动；build-and-test 内测试段 04:42:16→04:43:09 = **53s**（改前 ~2 分钟，`YUMO_TEST_FORKS=2` 生效）；lint 的 2m18s 已不在关键路径上。
+- Mutation：6m51s（改前成功 run 中位 7.0m）。
+- 热缓存收益（第 2 次 push 起）在 PR 评论里补实测；预期 build 再省 ~1.5m（冷配置 2m03s）。
