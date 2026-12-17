@@ -47,7 +47,6 @@ jobs:
           # runner 4 核，app/build.gradle.kts 的 auto 公式在这里只算出 1 个 fork；
           # 显式给 2 个 fork 并行跑测试类（每 fork 2g，不挤爆 16g runner）。
           YUMO_TEST_FORKS: '2'
-          ROBORAZZI_RECORD: 'true'
         run: ./gradlew assembleDebug testDebugUnitTest --console=plain
 
       - name: upload-reports
@@ -58,7 +57,6 @@ jobs:
           path: |
             app/build/reports/tests/testDebugUnitTest
             app/build/test-results/testDebugUnitTest
-            app/src/test/roborazzi-baselines
           if-no-files-found: ignore
 
   # lint 与 build 并行（改前串在 build 后面，白等 2m18s）。
