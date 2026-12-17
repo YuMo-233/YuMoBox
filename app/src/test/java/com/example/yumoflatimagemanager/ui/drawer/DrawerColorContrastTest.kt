@@ -46,8 +46,9 @@ class DrawerColorContrastTest {
                     listOf(false, true).forEach { dark ->
                         key(preset.id, dark) {
                             YuMoFlatImageManagerTheme(selectedPresetId = preset.id, darkTheme = dark) {
+                                val scheme = MaterialTheme.colorScheme
                                 SideEffect {
-                                    samples.add(Sample(preset.id, dark, drawerColorsFor(MaterialTheme.colorScheme)))
+                                    samples.add(Sample(preset.id, dark, drawerColorsFor(scheme)))
                                 }
                             }
                         }
