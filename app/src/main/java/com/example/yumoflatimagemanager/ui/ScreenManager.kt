@@ -6,12 +6,23 @@ import androidx.compose.runtime.setValue
 import com.example.yumoflatimagemanager.ui.screens.SettingsEntry
 import com.example.yumoflatimagemanager.ui.screens.Screen
 
+/** 本次页面切换的导航方向，决定 ScreenTransitions 用哪一组转场。 */
+enum class NavDirection {
+    /** 进入更深层级：新页从右入、旧页向左出 */
+    Forward,
+    /** 返回上层：新页从左入、旧页向右出 */
+    Back,
+}
+
 /**
  * 屏幕管理器，负责处理屏幕导航相关的逻辑
  */
 interface ScreenManager {
     // 当前显示的屏幕
     var currentScreen: Screen
+
+    // 本次导航方向（与 currentScreen 同一次写入，供 AnimatedVisibility 选择转场）
+    val navDirection: NavDirection
     
     // 切换到相册列表屏幕
     fun navigateToAlbums()
@@ -43,41 +54,73 @@ interface ScreenManager {
  */
 class ScreenManagerImpl : ScreenManager {
     override var currentScreen: Screen by mutableStateOf(Screen.Albums)
+
+    override var navDirection: NavDirection by mutableStateOf(NavDirection.Forward)
+        private set
+
+    /**
+     * 屏幕层级深度：方向由「目标比当前深 = 前进，否则 = 返回」推出。
+     * 不按 navigateToXxx 方法名硬编码，因为 navigateToSettings / navigateToAlbums / navigateToAbout
+     * 既可前进也可返回（设置二级页回一级页、更新页回关于页、相册详情回相册列表等）。
+     */
+    private fun depthOf(screen: Screen): Int = when (screen) {
+        is Screen.Albums -> 0
+        is Screen.AlbumDetail, is Screen.Settings, is Screen.About, is Screen.AlbumEdit -> 1
+        is Screen.Update -> 2
+        is Screen.SettingsAccounts,
+        is Screen.SettingsCloudMedia,
+        is Screen.SettingsRandomSort,
+        is Screen.SettingsTagRecycle,
+        is Screen.SettingsPixelArt,
+        is Screen.SettingsAppearance -> 2
+    }
+
+    /** 方向先写、屏幕后写：同一次状态更新里提交，AnimatedVisibility 读到的就是本次方向。 */
+    private fun navigate(target: Screen) {
+        navDirection = if (depthOf(target) >= depthOf(currentScreen)) {
+            NavDirection.Forward
+        } else {
+            NavDirection.Back
+        }
+        currentScreen = target
+    }
     
     override fun navigateToAlbums() {
-        currentScreen = Screen.Albums
+        navigate(Screen.Albums)
     }
     
     override fun navigateToAlbumDetail() {
-        currentScreen = Screen.AlbumDetail
+        navigate(Screen.AlbumDetail)
     }
 
     /** 进入设置的默认落地页 = 一级页入口列表（Item 349 方案 B） */
     override fun navigateToSettings() {
-        currentScreen = Screen.Settings
+        navigate(Screen.Settings)
     }
 
     override fun navigateToSettingsEntry(entry: SettingsEntry) {
-        currentScreen = when (entry) {
-            SettingsEntry.ACCOUNT -> Screen.SettingsAccounts
-            SettingsEntry.CLOUD_MEDIA -> Screen.SettingsCloudMedia
-            SettingsEntry.RANDOM_SORT -> Screen.SettingsRandomSort
-            SettingsEntry.TAG_RECYCLE -> Screen.SettingsTagRecycle
-            SettingsEntry.PIXEL_ART -> Screen.SettingsPixelArt
-            SettingsEntry.APPEARANCE -> Screen.SettingsAppearance
-        }
+        navigate(
+            when (entry) {
+                SettingsEntry.ACCOUNT -> Screen.SettingsAccounts
+                SettingsEntry.CLOUD_MEDIA -> Screen.SettingsCloudMedia
+                SettingsEntry.RANDOM_SORT -> Screen.SettingsRandomSort
+                SettingsEntry.TAG_RECYCLE -> Screen.SettingsTagRecycle
+                SettingsEntry.PIXEL_ART -> Screen.SettingsPixelArt
+                SettingsEntry.APPEARANCE -> Screen.SettingsAppearance
+            }
+        )
     }
     
     override fun navigateToAbout() {
-        currentScreen = Screen.About
+        navigate(Screen.About)
     }
     
     override fun navigateToAlbumEdit() {
-        currentScreen = Screen.AlbumEdit
+        navigate(Screen.AlbumEdit)
     }
 
     override fun navigateToUpdate() {
-        currentScreen = Screen.Update
+        navigate(Screen.Update)
     }
 
     override fun handleBackPress() {
@@ -105,7 +148,7 @@ class ScreenManagerImpl : ScreenManager {
             }
             is Screen.Update -> {
                 // 从更新页返回关于页（入口在「关于」页）
-                currentScreen = Screen.About
+                navigate(Screen.About)
             }
             is Screen.Albums -> {
                 // 在相册列表页，通常是退出应用或执行其他操作

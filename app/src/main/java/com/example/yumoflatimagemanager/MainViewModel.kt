@@ -335,6 +335,10 @@ class MainViewModel private constructor(
     // 当前显示的屏幕
     val currentScreen: Screen
         get() = screenManager.currentScreen
+
+    // 本次导航方向（决定屏幕转场用前进还是返回那一组）
+    val navDirection: com.example.yumoflatimagemanager.ui.NavDirection
+        get() = screenManager.navDirection
     
     // 获取相册列表 - 使用可观察的状态变量
     var mainAlbums: List<Album> by mutableStateOf(emptyList())
