@@ -570,7 +570,8 @@ private fun TagGroupChip(
     onDoubleClick: () -> Unit,
 ) {
     val colors = drawerColors()
-    val pill = RoundedCornerShape(Radius.full)
+    // 圆角矩形（8dp）而非全圆药丸：全圆太「胶囊」，与按钮/搜索框的圆角阶梯不统一。
+    val pill = RoundedCornerShape(Radius.sm)
     var lastClickTime by remember { mutableStateOf(0L) }
 
     Box(
@@ -707,7 +708,7 @@ private fun TagGroupManageRow(
                 modifier = Modifier
                     .width(Sizes.groupSwatchWidth)
                     .height(Sizes.groupSwatchHeight)
-                    .clip(RoundedCornerShape(Radius.full))
+                    .clip(RoundedCornerShape(Radius.xs))
                     .background(bar),
             )
             Spacer(modifier = Modifier.width(Spacing.md))

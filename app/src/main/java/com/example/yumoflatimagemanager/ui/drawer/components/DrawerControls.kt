@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -80,7 +79,7 @@ fun DrawerIconButton(
     iconSize: Dp = Sizes.iconXl,
     containerColor: Color = Color.Transparent,
     contentColor: Color = drawerColors().secondary,
-    shape: Shape = CircleShape,
+    shape: Shape = RoundedCornerShape(Radius.md),
 ) {
     val visible = visualSize ?: size
     Box(
@@ -207,15 +206,17 @@ fun DrawerSelectionMark(
     modifier: Modifier = Modifier,
 ) {
     val colors = drawerColors()
+    // 圆角方形（4dp 圆角）而非正圆：20dp 的圆点看起来像单选框，和整抽屉的圆角矩形语言也不搭。
+    val markShape = RoundedCornerShape(Radius.xs)
     val ring = when {
-        excluded -> Modifier.border(Stroke.checkboxRing, colors.danger, CircleShape)
+        excluded -> Modifier.border(Stroke.checkboxRing, colors.danger, markShape)
         active -> Modifier
-        else -> Modifier.border(Stroke.checkboxRing, colors.neutralRing, CircleShape)
+        else -> Modifier.border(Stroke.checkboxRing, colors.neutralRing, markShape)
     }
     Box(
         modifier = modifier
             .size(Sizes.iconLg)
-            .clip(CircleShape)
+            .clip(markShape)
             .background(if (active) colors.accentFill else Color.Transparent)
             .then(ring)
             .semantics {
