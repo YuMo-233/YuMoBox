@@ -2,12 +2,15 @@ package com.example.yumoflatimagemanager.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.runtime.Composable
@@ -20,6 +23,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.yumoflatimagemanager.MainViewModel
+import com.example.yumoflatimagemanager.BuildConfig
+import com.example.yumoflatimagemanager.update.UpdateState
+import com.example.yumoflatimagemanager.update.Version
 
 /**
  * 关于页面
@@ -87,6 +93,38 @@ fun AboutScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
                 fontSize = MaterialTheme.typography.labelMedium.fontSize,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
             )
+        }
+
+        // 检查更新（Item 357）：手动点立即查一次，进软件内更新页给「检查中 / 已是最新 / 有新版本」反馈
+        val lastKnown = remember { UpdateState.of(context).lastKnownVersion }.orEmpty()
+        val hasNewer = lastKnown.isNotBlank() && Version.isNewer(lastKnown, BuildConfig.VERSION_NAME)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, bottom = 12.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { viewModel.navigateToUpdate() }
+                .padding(vertical = 10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("检查更新", fontWeight = FontWeight.Medium)
+                    Text(
+                        text = if (hasNewer) {
+                            "当前 " + BuildConfig.VERSION_NAME + " · 有新版本 " + lastKnown
+                        } else {
+                            "当前版本 " + BuildConfig.VERSION_NAME
+                        },
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
         // 作者与链接

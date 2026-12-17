@@ -77,6 +77,7 @@ import com.example.yumoflatimagemanager.ui.screens.AlbumDetailScreen
 import com.example.yumoflatimagemanager.ui.components.AlbumsTopAppBar
 import com.example.yumoflatimagemanager.ui.screens.AlbumsScreen
 import com.example.yumoflatimagemanager.ui.screens.Screen
+import com.example.yumoflatimagemanager.ui.screens.isSettingsDomain
 import com.example.yumoflatimagemanager.ui.drawer.DrawerController
 import com.example.yumoflatimagemanager.ui.drawer.TagManagerDrawer
 import com.example.yumoflatimagemanager.ui.components.WatermarkPresetDialog
@@ -602,6 +603,74 @@ class MainActivity : AppCompatActivity() {
                     modifier = Modifier.padding(innerPadding)
                 )
             }
+
+            // 设置二级页（Item 349 方案 B）：6 个入口各一页，返回键/左上角返回回一级页
+            AnimatedVisibility(
+                visible = currentScreen is Screen.SettingsAccounts,
+                enter = ScreenTransitions.forwardEnter,
+                exit = ScreenTransitions.forwardExit,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                com.example.yumoflatimagemanager.ui.screens.SettingsAccountsScreen(
+                    viewModel = viewModel,
+                    modifier = Modifier.padding(innerPadding)
+                )
+            }
+            AnimatedVisibility(
+                visible = currentScreen is Screen.SettingsCloudMedia,
+                enter = ScreenTransitions.forwardEnter,
+                exit = ScreenTransitions.forwardExit,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                com.example.yumoflatimagemanager.ui.screens.SettingsCloudMediaScreen(
+                    viewModel = viewModel,
+                    modifier = Modifier.padding(innerPadding)
+                )
+            }
+            AnimatedVisibility(
+                visible = currentScreen is Screen.SettingsRandomSort,
+                enter = ScreenTransitions.forwardEnter,
+                exit = ScreenTransitions.forwardExit,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                com.example.yumoflatimagemanager.ui.screens.SettingsRandomSortScreen(
+                    viewModel = viewModel,
+                    modifier = Modifier.padding(innerPadding)
+                )
+            }
+            AnimatedVisibility(
+                visible = currentScreen is Screen.SettingsTagRecycle,
+                enter = ScreenTransitions.forwardEnter,
+                exit = ScreenTransitions.forwardExit,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                com.example.yumoflatimagemanager.ui.screens.SettingsTagRecycleScreen(
+                    viewModel = viewModel,
+                    modifier = Modifier.padding(innerPadding)
+                )
+            }
+            AnimatedVisibility(
+                visible = currentScreen is Screen.SettingsPixelArt,
+                enter = ScreenTransitions.forwardEnter,
+                exit = ScreenTransitions.forwardExit,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                com.example.yumoflatimagemanager.ui.screens.SettingsPixelArtScreen(
+                    viewModel = viewModel,
+                    modifier = Modifier.padding(innerPadding)
+                )
+            }
+            AnimatedVisibility(
+                visible = currentScreen is Screen.SettingsAppearance,
+                enter = ScreenTransitions.forwardEnter,
+                exit = ScreenTransitions.forwardExit,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                com.example.yumoflatimagemanager.ui.screens.SettingsAppearanceScreen(
+                    viewModel = viewModel,
+                    modifier = Modifier.padding(innerPadding)
+                )
+            }
             // 关于页面
             AnimatedVisibility(
                 visible = currentScreen is Screen.About,
@@ -697,6 +766,8 @@ class MainActivity : AppCompatActivity() {
                         viewModel.hidePrivateAlbumConfirmDialog()
                     },
                     onDismiss = {
+                        // 用户关掉确认框 = 放弃本次设为私密：撤掉乐观态并从磁盘重刷（不静默留脏状态）
+                        viewModel.privateAlbumConfirmCancelAction?.invoke()
                         viewModel.hidePrivateAlbumConfirmDialog()
                     }
                 )
@@ -802,7 +873,7 @@ class MainActivity : AppCompatActivity() {
         // 监听屏幕变化，切换到特定页面时自动关闭抽屉
         LaunchedEffect(viewModel.currentScreen) {
             if (viewModel.currentScreen is Screen.AlbumDetail ||
-                viewModel.currentScreen is Screen.Settings ||
+                viewModel.currentScreen.isSettingsDomain() ||
                 viewModel.currentScreen is Screen.About) {
                 drawerController.closeTagManager()
             }

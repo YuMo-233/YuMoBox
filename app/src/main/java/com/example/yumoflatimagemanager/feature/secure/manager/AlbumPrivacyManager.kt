@@ -10,8 +10,11 @@ import com.example.yumoflatimagemanager.secure.SecureModeManager
 import com.example.yumoflatimagemanager.ui.SelectionManager
 import com.example.yumoflatimagemanager.ui.components.AlbumSubFoldersInfo
 import com.example.yumoflatimagemanager.utils.StoragePathCompat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -37,7 +40,7 @@ class AlbumPrivacyManager(
     private val selectionManager: SelectionManager,
     private val mediaContentManager: MediaContentManager,
     private val findAlbumRealPath: (String) -> String?,
-    private val onRequestSubfolderConfirm: (List<AlbumSubFoldersInfo>, () -> Unit) -> Unit,
+    private val onRequestSubfolderConfirm: (List<AlbumSubFoldersInfo>, onConfirm: () -> Unit, onCancel: () -> Unit) -> Unit,
     private val onLoadAlbumData: () -> Unit
 ) {
 
@@ -49,36 +52,78 @@ class AlbumPrivacyManager(
 
     private class Targets(val albums: List<Album>, val allPrivate: Boolean)
 
+    /** 同一时刻只允许一个切换任务：后点覆盖前点（取消上一个），避免两次操作在同一批文件夹上互踩 */
+    private var activeToggleJob: Job? = null
+
+    /**
+     * 切换选中相册的私密状态。
+     *
+     * 交互口径（Item 356-A）：**点下去立刻生效**——先把切换后的状态在内存里置好并马上刷新相册列表，
+     * 真正的文件操作放后台继续；后台结束后做一次一致性校准（撤掉乐观状态、按磁盘配置重刷），
+     * 失败的相册由 showToggleResult 报出并随校准回滚（不静默失败）。
+     *
+     * 单飞：后点覆盖前点——新点击先取消上一个任务。文件改动段包在 [NonCancellable] 里，
+     * 因此被取消也不会停在「改了名却没登记」的半截状态；乐观状态按批次 owner 撤销，
+     * 旧批次收尾不会抹掉新批次刚盖上的状态。
+     */
     fun toggleSelectedAlbumsPrivacy() {
-        scope.launch {
+        val owner = SecureModeManager.beginPrivacyOverrideBatch()
+        activeToggleJob?.cancel()
+        activeToggleJob = scope.launch {
             val targets = collectTargets() ?: return@launch
             val secureModeEnabled = SecureModeManager.isSecureModeEnabled(context)
-
-            // ── 挂起 Observer，避免批量改名触发大量重载 ──
-            mediaContentManager.suspendReload = true
+            val keys = targets.albums.map { privateKeyOf(it) }
+            val goingPrivate = !targets.allPrivate
+            /** 收尾是否已做过（[finishAndRefresh] 已经重刷过一次就不再重刷） */
+            var settled = false
+            /** 需等用户在子文件夹确认框里点确定/取消 → 乐观状态延到回调结束时再撤 */
+            var deferredClear = false
 
             try {
+                // ① 点下去立刻生效：先置乐观状态并马上刷新相册列表（不动磁盘配置）
+                SecureModeManager.markPrivacyPending(keys, goingPrivate, owner)
+                withContext(Dispatchers.Main) { onLoadAlbumData() }
+
+                // ── 挂起 Observer，避免批量改名触发大量重载 ──
+                mediaContentManager.suspendReload = true
+
                 val tally = Tally()
                 if (targets.allPrivate) {
-                    withContext(Dispatchers.IO) {
+                    // 文件改动段不可取消：协程被取消也不许把某个相册改到一半
+                    withContext(Dispatchers.IO + NonCancellable) {
                         revertToPublic(targets.albums, secureModeEnabled, tally)
                     }
                     finishAndRefresh(true, tally)
+                    settled = true
                 } else {
-                    val pendingConfirm = withContext(Dispatchers.IO) {
+                    val pendingConfirm = withContext(Dispatchers.IO + NonCancellable) {
                         moveToPrivate(targets.albums, secureModeEnabled, tally)
                     }
                     if (pendingConfirm.isEmpty()) {
                         finishAndRefresh(false, tally)
+                        settled = true
                     } else {
-                        requestSubfolderConfirm(pendingConfirm, secureModeEnabled, tally)
+                        deferredClear = true
+                        requestSubfolderConfirm(pendingConfirm, secureModeEnabled, tally, keys, owner)
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                mediaContentManager.suspendReload = false
-                e.printStackTrace()
-                withContext(Dispatchers.Main) {
+                withContext(NonCancellable + Dispatchers.Main) {
                     AppMessageBus.show("设置失败：${e.message ?: "未知错误"}")
+                }
+            } finally {
+                // ② 一致性校准：撤掉本批乐观状态，状态回到磁盘配置；失败/被取消也要走到这里（不静默）
+                if (!deferredClear) {
+                    withContext(NonCancellable) {
+                        SecureModeManager.clearPrivacyPending(keys, owner)
+                        mediaContentManager.suspendReload = false
+                        // 没走到 finishAndRefresh 就已经重刷过：再补一次，让界面回到磁盘上的真实状态
+                        if (!settled) {
+                            withContext(Dispatchers.Main) { runCatching { onLoadAlbumData() } }
+                        }
+                    }
                 }
             }
         }
@@ -220,7 +265,9 @@ class AlbumPrivacyManager(
     private suspend fun requestSubfolderConfirm(
         pending: List<Pair<Album, String>>,
         secureModeEnabled: Boolean,
-        tally: Tally
+        tally: Tally,
+        keys: List<String>,
+        owner: Long
     ) {
         val albumsInfo = pending.map { (album, albumPath) ->
             val subFolders = SecureModeManager.getSubFolders(albumPath)
@@ -228,40 +275,58 @@ class AlbumPrivacyManager(
         }
 
         withContext(Dispatchers.Main) {
-            onRequestSubfolderConfirm(albumsInfo) {
-                scope.launch(Dispatchers.IO) {
-                    try {
-                        var innerSuccessCount = 0
-                        var innerFailureCount = 0
+            onRequestSubfolderConfirm(
+                albumsInfo,
+                {
+                    scope.launch(Dispatchers.IO) {
+                        try {
+                            var innerSuccessCount = 0
+                            var innerFailureCount = 0
 
-                        pending.forEach { (album, albumPath) ->
-                            var operationSuccess = true
-                            if (secureModeEnabled) {
-                                operationSuccess = SecureModeManager.makeAlbumPrivate(context, albumPath)
+                            pending.forEach { (album, albumPath) ->
+                                var operationSuccess = true
+                                if (secureModeEnabled) {
+                                    operationSuccess = SecureModeManager.makeAlbumPrivate(context, albumPath)
+                                }
+
+                                if (operationSuccess) {
+                                    SecureModeManager.addPrivateAlbum(context, privateKeyOf(album))
+                                    innerSuccessCount++
+                                } else {
+                                    innerFailureCount++
+                                }
                             }
 
-                            if (operationSuccess) {
-                                SecureModeManager.addPrivateAlbum(context, privateKeyOf(album))
-                                innerSuccessCount++
-                            } else {
-                                innerFailureCount++
+                            tally.success += innerSuccessCount
+                            tally.failure += innerFailureCount
+                            finishAndRefresh(false, tally)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            ando.file.core.FileLogger.e("Error making albums private: ${e.message}")
+                            withContext(NonCancellable + Dispatchers.Main) {
+                                AppMessageBus.show("操作失败：${e.message ?: "未知错误"}")
                             }
-                        }
-
-                        tally.success += innerSuccessCount
-                        tally.failure += innerFailureCount
-                        finishAndRefresh(false, tally)
-                    } catch (e: Exception) {
-                        ando.file.core.FileLogger.e("Error making albums private: ${e.message}")
-                        withContext(Dispatchers.Main) {
-                            AppMessageBus.show("操作失败：${e.message ?: "未知错误"}")
+                        } finally {
+                            // 确认流程结束（成功/失败）：撤本批乐观状态，之后一律以磁盘配置为准
+                            withContext(NonCancellable) {
+                                SecureModeManager.clearPrivacyPending(keys, owner)
+                                mediaContentManager.suspendReload = false
+                            }
                         }
                     }
+                },
+                {
+                    // 用户取消：撤掉乐观状态并从磁盘重刷，相册回到真实状态（不静默）
+                    scope.launch(Dispatchers.Main) {
+                        SecureModeManager.clearPrivacyPending(keys, owner)
+                        mediaContentManager.suspendReload = false
+                        runCatching { onLoadAlbumData() }
+                    }
                 }
-            }
+            )
         }
     }
-
     /** 步骤 4b：恢复媒体重载、刷新相册数据、退出选择模式、提示结果（全流程只走一次） */
     private suspend fun finishAndRefresh(allPrivate: Boolean, tally: Tally) {
         withContext(Dispatchers.IO) {

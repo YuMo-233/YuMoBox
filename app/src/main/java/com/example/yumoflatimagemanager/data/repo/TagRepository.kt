@@ -43,6 +43,15 @@ interface TagRepository {
 	suspend fun renameTag(id: Long, newName: String, parentId: Long? = null)
 	suspend fun deleteTag(id: Long)
 	suspend fun addTagToMedia(mediaPath: String, tagId: Long): Boolean
+
+    /**
+     * 批量加标签：一次读盘、内存里逐个追加、最后**一次**写盘（Item 356-B）。
+     * 返回与 mediaPaths 等长、按原顺序的「是否新加入」布尔列表。
+     *
+     * 默认实现是「逐张走 addTagToMedia」的慢路径，只给没有批量能力的实现兜底。
+     */
+    suspend fun addTagToMediaBatch(mediaPaths: List<String>, tagId: Long): List<Boolean> =
+        mediaPaths.map { addTagToMedia(it, tagId) }
 	suspend fun removeTagFromMedia(mediaPath: String, tagId: Long)
 	suspend fun removeAllTagsFromMedia(mediaPath: String)
 	
@@ -371,6 +380,101 @@ class FileTagRepositoryImpl(
         return@withContext added
     }
     
+    /**
+     * 批量加标签（Item 356-B）：**读一次 → 内存逐个追加 → 写一次**。
+     *
+     * 旧路径 addTagToMedia 每张图都 readTag→改→writeTag，N 张图 = N 次全量重写整个标签 JSON，
+     * 字节量 O(N²)（标签已含 1 万哈希时，加 100 张要重写 133 MB，外推 5000 张 ≈ 6.7 GB）。
+     * 这里把 N 次读压成 1 次、N 次写压成 1 次，字节量降到 O(标签体积)。
+     *
+     * **原子性**：所有改动落在 TagFileManager.copyForWrite 出的副本上，只有最后一次
+     * TagFileManager.writeTag 成功才让副本进缓存；写失败时磁盘与内存都保持原文件不变
+     *（底层 AtomicFile 先写 .tmp 再 rename，最坏情况旧文件原样还在，不会留半截 JSON）。
+     * 单张图的哈希/地址计算失败只影响那一张（返回 false），不影响其余。
+     *
+     * @return 与输入等长、按原顺序的「是否新加入」；mediaPaths 为空返回空列表；
+     *         标签不存在则全为 false；写盘失败抛 IOException（磁盘保持原样，由调用方按整批失败处理）。
+     */
+    override suspend fun addTagToMediaBatch(mediaPaths: List<String>, tagId: Long): List<Boolean> =
+        withContext(Dispatchers.IO) {
+            val results = MutableList(mediaPaths.size) { false }
+            if (mediaPaths.isEmpty()) return@withContext results
+
+            // 一次读回（命中缓存则不再落盘）
+            val source = TagFileManager.readTag(tagId) ?: return@withContext results
+            // 在副本上改：写盘失败时内存与磁盘都保持旧数据
+            val working = TagFileManager.copyForWrite(source)
+            var mutated = false
+
+            mediaPaths.forEachIndexed { index, mediaPath ->
+                try {
+                    // 1. 计算图片 SHA-256 哈希
+                    val uri = try {
+                        android.net.Uri.parse(mediaPath)
+                    } catch (e: Exception) {
+                        android.util.Log.e("TagRepository", "解析 URI 失败：$mediaPath", e)
+                        if (!working.mediaPaths.contains(mediaPath)) {
+                            @Suppress("DEPRECATION", "kotlin:S1874")
+                            working.mediaPaths.add(mediaPath)
+                            working.directImageCount = working.imageHashes.size
+                            mutated = true
+                        }
+                        return@forEachIndexed
+                    }
+
+                    var hash = ImageHashCache.getOrComputeHash(context, uri)
+                    if (hash == null) {
+                        // 视频算不出像素哈希：改用「封面帧 dHash」作为内容身份（见 ADR 0006）
+                        hash = com.example.yumoflatimagemanager.utils.VideoIdentityUtils.computeFrameDHash(context, uri)
+                    }
+
+                    if (hash != null) {
+                        // 2. 添加哈希到标签
+                        if (working.imageHashes.contains(hash)) {
+                            android.util.Log.d("TagRepository", "哈希已存在于标签：tagId=$tagId")
+                        } else {
+                            val size = com.example.yumoflatimagemanager.utils.MediaAddressUtils.fileSizeOf(context, uri)
+                            working.addImageHash(hash, mediaPath, if (size > 0) size else null)
+                            // 双地址写入：公开态下顺手记下文件路径槽，进安全模式后可零成本命中
+                            com.example.yumoflatimagemanager.utils.MediaAddressUtils.resolveFilePath(context, uri)
+                                ?.let { working.recordAddress(hash, it) }
+                            results[index] = true
+                            mutated = true
+                        }
+                    } else {
+                        // 哈希计算失败，回退到旧方法（向后兼容）
+                        android.util.Log.w("TagRepository", "哈希计算失败，回退到路径匹配：mediaPath=$mediaPath")
+                        if (!working.mediaPaths.contains(mediaPath)) {
+                            @Suppress("DEPRECATION", "kotlin:S1874")
+                            working.mediaPaths.add(mediaPath)
+                            // 记账按哈希口径（ADR 0014）：仅落 mediaPaths 的遗留成员不计入 directImageCount
+                            working.directImageCount = working.imageHashes.size
+                            results[index] = true
+                            mutated = true
+                        }
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.e("TagRepository", "添加标签失败：mediaPath=$mediaPath, tagId=$tagId", e)
+                    if (!working.mediaPaths.contains(mediaPath)) {
+                        @Suppress("DEPRECATION", "kotlin:S1874")
+                        working.mediaPaths.add(mediaPath)
+                        working.directImageCount = working.imageHashes.size
+                        results[index] = true
+                        mutated = true
+                    }
+                }
+            }
+
+            if (mutated) {
+                if (!TagFileManager.writeTag(working)) {
+                    // 写盘失败：磁盘与内存都保持原文件。抛出去让调用方按「整批失败」处理，
+                    // 不能返回全 false（那会被上层误算成「已存在、跳过」，等于静默失败）。
+                    android.util.Log.e("TagRepository", "批量写标签失败：tagId=$tagId，磁盘保持原样")
+                    throw java.io.IOException("批量写标签失败：tagId=$tagId，磁盘保持原样")
+                }
+            }
+            results
+        }
     override suspend fun removeTagFromMedia(mediaPath: String, tagId: Long) = withContext(Dispatchers.IO) {
         val tagData = TagFileManager.readTag(tagId)
         if (tagData == null) return@withContext
