@@ -58,6 +58,8 @@ fun UntaggedTagItem(
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // 与标签行的拖拽手柄位同宽的占位：未分类行不可拖拽，但名称起点要与上方统一
+        Spacer(modifier = Modifier.width(Sizes.dragHandleSlot))
         Row(
             modifier = Modifier
                 .weight(1f)
@@ -80,7 +82,7 @@ fun UntaggedTagItem(
                             ?: viewModel.toggleTagFilter(-1L)
                     }
                 }
-                .padding(start = Spacing.lg, end = Spacing.sm)
+                .padding(start = Spacing.xs, end = Spacing.sm)
                 .semantics {
                     contentDescription = when {
                         isExcluded -> "未分类，已排除"
@@ -90,8 +92,6 @@ fun UntaggedTagItem(
                 },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 与标签行的勾选圈同宽的空位：让「名称」起点与上方标签行对齐
-            Spacer(modifier = Modifier.width(Sizes.iconLg + Spacing.md))
             Text(
                 text = "未分类",
                 fontSize = FontSizes.title,
@@ -119,6 +119,14 @@ fun UntaggedTagItem(
         }
         // 与标签行的「重命名 + 添加引用」两个动作位同宽，保持计数列对齐
         Spacer(modifier = Modifier.width(Sizes.touchMin * 2))
+        Box(
+            modifier = Modifier
+                .width(Sizes.selectionSlot)
+                .fillMaxHeight(),
+            contentAlignment = Alignment.Center,
+        ) {
+            DrawerSelectionMark(active = isActive, excluded = isExcluded)
+        }
     }
 }
 

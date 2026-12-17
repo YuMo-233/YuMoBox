@@ -166,12 +166,31 @@ fun TagItem(
                     .background(rowBackground),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // ① 点击区：勾选圈 + 名称（整块可点，>=40dp；圈本身不是可点控件）
+                // ① 拖拽手柄：统一固定在最左（手势区，不是可点控件）
+                if (reorderableScope != null) {
+                    Box(
+                        modifier = Modifier
+                            .width(Sizes.dragHandleSlot)
+                            .fillMaxHeight()
+                            .then(dragModifier),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DragIndicator,
+                            contentDescription = "拖拽排序 ${tag.name}",
+                            tint = colors.secondary,
+                            modifier = Modifier.size(Sizes.iconXl),
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.width(Sizes.dragHandleSlot))
+                }
+
+                // ② 点击区：名称（整块可点，>=40dp）
                 Row(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .then(dragModifier)
                         .clickable {
                             onClickOutside?.invoke()
 
@@ -197,7 +216,7 @@ fun TagItem(
                             }
                         }
                         .padding(
-                            start = Spacing.lg + Spacing.lg * level,
+                            start = Spacing.xs + Spacing.md * level,
                             end = Spacing.sm,
                         )
                         .semantics {
@@ -209,8 +228,6 @@ fun TagItem(
                         },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    DrawerSelectionMark(active = isTagActive, excluded = isTagExcluded)
-                    Spacer(modifier = Modifier.width(Spacing.md))
                     Text(
                         text = tag.name,
                         fontSize = FontSizes.title,
@@ -311,8 +328,17 @@ fun TagItem(
                     size = Sizes.touchMin,
                     iconSize = Sizes.iconXl,
                     contentColor = colors.accentText,
-                    modifier = Modifier.padding(end = Spacing.sm),
                 )
+
+                // ⑤ 最右：选中/排除确认状态（展示用，不是可点控件；全行对齐）
+                Box(
+                    modifier = Modifier
+                        .width(Sizes.selectionSlot)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    DrawerSelectionMark(active = isTagActive, excluded = isTagExcluded)
+                }
             }
 
             // 引用标签列表（带动画；减少动效时直接出现，不做展开位移）

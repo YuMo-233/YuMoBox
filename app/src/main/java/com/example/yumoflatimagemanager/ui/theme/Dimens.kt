@@ -97,6 +97,12 @@ object Sizes {
     /** 标签行右侧计数列宽度（两行数字，右对齐）。 */
     val countsColumn = 48.dp
 
+    /** 标签行最左的拖拽手柄位（手势区，不是可点控件；统一贴左）。 */
+    val dragHandleSlot = 40.dp
+
+    /** 标签行最右的选中/排除确认标记位：20dp 圈 + 左右留白，行行对齐。 */
+    val selectionSlot = 32.dp
+
     /** 组管理区列表最大高度（超出后内部滚动，不挤占标签列表）。 */
     val groupManageListMax = 280.dp
 }
