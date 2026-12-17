@@ -290,6 +290,9 @@ fun TagItem(
                         modifier = Modifier
                             .width(Sizes.countsColumn)
                             .fillMaxHeight()
+                            .semantics {
+                                contentDescription = if (hasChildren) "子标签相册 ${tag.name}" else "标签相册 ${tag.name}"
+                            }
                             .clickable {
                                 if (hasChildren) onOpenSubTagAlbum.invoke(tag.id)
                                 else onOpenTagAlbum?.invoke(tag.id)
