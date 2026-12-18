@@ -24,6 +24,13 @@ const val ALIYUN_AUTH_RISK_NOTICE =
 const val ALIYUN_QR_FALLBACK_HINT =
     "当前登录被官方风控拦截，需用官方阿里云盘 App 扫码登录（默认仍为应用内账号密码登录）。"
 
+/** 网页登录成功时从官方网页登录态中截获的令牌（仅内存流转，不落日志/仓库）。 */
+data class CapturedAliyunTokens(
+    val refreshToken: String,
+    val accessToken: String = "",
+    val expiresInSeconds: Long = 0L
+)
+
 /** 换取令牌的结果：失败一律用返回值表达，不抛异常。 */
 sealed class AliyunTokenEndpointResult {
     data class Success(
@@ -294,6 +301,8 @@ class AliyunPanAuthSource(
         const val EXPIRY_SKEW_MS = 5 * 60 * 1000L
         const val DEFAULT_COOLDOWN_MS = 30 * 1000L
         const val DEFAULT_ACCESS_EXPIRES_SECONDS = 2 * 60 * 60L
+        /** 接入前展示的封号/隐私风险提示（与 [ALIYUN_AUTH_RISK_NOTICE] 同义，便于 UI 直接引用）。 */
+        const val RISK_WARNING = ALIYUN_AUTH_RISK_NOTICE
 
         /** 生产默认实例：加密令牌库 + 官方 OpenAPI 端点。 */
         val Default: AliyunPanAuthSource by lazy {

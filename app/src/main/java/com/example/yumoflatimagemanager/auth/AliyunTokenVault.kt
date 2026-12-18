@@ -91,10 +91,11 @@ object AndroidKeystoreAesKeyProvider {
  */
 class EncryptedAliyunTokenVault(
     context: Context,
-    private val cipher: AesGcmTokenCipher
+    private val cipher: AesGcmTokenCipher,
+    prefsName: String = PREFS_NAME
 ) : AliyunTokenStore {
 
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val prefs = context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
 
     override fun load(): AliyunStoredCredentials? {
         val blob = prefs.getString(KEY_CREDENTIALS, null) ?: return null
