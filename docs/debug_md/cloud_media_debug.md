@@ -34,12 +34,12 @@
 - **全功能（P0-P3）**：只读显示、按需下载 + 保序写回、接入上传、释放空间（云端保留）、固定到本机、删除云端备份、周期 reconcile、云端视频在线流播。
 - **未下载云图**：分享/复制/移动/删除/加水印/改时间等依赖本地文件的操作会**先下载再走原流程**（`MediaCloudDownloader.ensureLocal`）；失败则剔除并提示，不会崩、不会静默出错。
 - **移动 = 真移动（源相册含云端一起变少）**：想两边都留用「复制」。移动的路由由纯函数 `MoveRouting.routeMoveItem` 决定（`feature/mediaops/manager/MoveRouting.kt`），云端侧由 `CloudMediaMover.applyCloudSideAfterMove` 收尾，分档：
-  - **纯云图 + 目标是云相册（纯云**或**已接入云的本地相册）** → 只云端 `GraphClientManager.moveItem`（源云目录→目标云目录），**不下载不落本地**。这是修复点：早期只对"纯云相册"目标做云端直移，混合目标会把纯云图误下载到本地再搬文件。
+  - **纯云图 + 目标是云相册（纯云**或**已接入云的本地相册）** → 只经 `CloudDriveMoveGateway` 调用 `CloudDriveClient.move`（源云目录→目标云目录），**不下载不落本地**。这是修复点：早期只对"纯云相册"目标做云端直移，混合目标会把纯云图误下载到本地再搬文件。
   - 纯云图 + 目标是**纯本地相册（未接入云）** → 先下载到本地再搬 + **删除源云端文件**（进 OneDrive 回收站）——目标没有云端目录，只能落本地。
   - 本地图 → 本地搬；云端那份：目标是云相册则 move，否则删源云端文件（跨设备源云相册也少这张）。
   - **坑（已修，真机 ANR）**：早期 `CopyMoveOperations.resolveLocal` 用 `runBlocking` 在**主线程**等 `ensureLocal`；而 `ensureLocal` 内部要 `withContext(Dispatchers.Main){ removeCloudImage }`，主线程被 runBlocking 占住 → 那个派发永不执行 → 死锁 → ANR → 被杀。现改为下载在 IO 协程里挂起执行，主线程只做快照与乐观 UI。下载期 `showIndeterminate("正在下载云图…")`。
   - **坑（已修，云相册变空）**：下载会写 `downloadedIds`/落点并被 `MediaCloudRepository` 过滤掉云占位；若移动只把本地文件搬走、不清该账，源相册会「本地没有+占位被过滤」= 空。移动的云端收尾必须对成功的 remoteId 清 `downloadedIds`/落点并刷新清单。**验证**：`CloudMediaMover: 云端侧完成：移动 N，删除 0，失败 0` + 全程无 `ensureLocal`/`正在下载云图` 日志 + 本地无落盘。
-- 排序：云图按云端 `fileSystemInfo.createdDateTime`（上传时写入的**拍摄时间**）排序，不是上传时间。下载回本地后会经 EXIF/mtime 写回保序。
+- 排序：OneDrive 云图按云端 `fileSystemInfo.createdDateTime`（上传时写入的**拍摄时间**）排序，不是上传时间。下载回本地后会经 EXIF/mtime 写回保序。
 - **释放空间 = 先上传再释放（无需用户干预）**：图片级（选中几张）与相册级（整册）两个入口一致——本机有、云端没有的图**先把本机这份传上云**（`CloudMediaUploadCore.uploadMediaItem`，`ifMatch=null` 以本地为准覆盖），**传成功才删本地**；上传失败的本地文件**必须保留**（红线：本地删了云端又没有=永久丢失）。此前是弹"尚未上传到云端…已取消"，现已改为静默补传后再释放。上传期 `showIndeterminate("正在上传 N 张后释放…")`。
   - 判"云端是否已有"用 `MediaCloudActions.partitionReleasable`（三依据：图自带 remoteId / 名字命中云端清单 / 落点表）；**本地扫描的图 remoteId 恒为 null**（`MediaManager` 不设），且**接入上传只登记 cloudId 标签槽、不回填 remoteId/落点**，故清单没刷新或名字对不上就会误判"未上传"——这正是此前误弹提示的根因。
   - 新上传的 remoteId 走 `partitionsAfterUpload` 并入可释放集；顺序红线不变：**先算 remoteIdsToClear → linkBeforeRelease（登记 cloudId 槽）→ 删文件 → 清落点**。
@@ -50,15 +50,15 @@
 - **标签关联**：给云图打标签会**先静默下载**再打（合成 uri 算不出内容哈希）。把 `yumocloud://<id>` 写进标签身份卡 cloudId 槽的时机只有两个、且**都零哈希**（不解码、不算内容哈希）：**接入上传成功后**（批量写，remoteId 为上传返回值）、**释放空间删文件前**（remoteId 由落点表反查）。**下载/固定不写**（文件在本地靠路径命中，不需要 cloudId）。**释放空间后标签不丢**靠的就是这个槽。存量无 cloudId 的云图在过滤时归入**疑似分区**（"疑似 N 张，下载后可确认"），不影响正式结果。
 - **聚合视图**：`所有` 相册与标签虚拟相册均含云图（计数与封面一并纳入）。
 - **隔离**：Debug 根 `YuMoBox_Debug` / 正式 `YuMoBox`，云端目录同名、互不相通（同 `cloud_sync_debug.md`）。
-- **大文件上传（>4MB）走分片，小图走直传**：>4MB 走 `GraphClientManager.uploadLargeFile`（createUploadSession + 分片），
-  <4MB 走 `uploadSmallFile`。**两个坑（已修，真机实测）**：① `createUploadSession` 的 body `name` 必须取自**远端路径末段**，
+- **大文件上传（>4MB）走大文件接口，小图走直传**：`CloudMediaUploadCore` 按相册归属账号调用 `CloudDriveClient`，>4MB 走 `uploadLargeFile`，
+  ≤4MB 走 `uploadFile`。OneDrive 适配器分别委托 `GraphClientManager.uploadLargeFile`（createUploadSession + 分片）和 `uploadSmallFile`。**两个坑（已修，真机实测）**：① `createUploadSession` 的 body `name` 必须取自**远端路径末段**，
   不能取本地 `file.name`——大文件走 content:// 时先落临时文件 `upload_core_<id>.tmp`，名字对不上 → Graph 400
   「Name from path does not match name from body」；小图直传 body 不带 name 故不触发（真机"只有最大那张失败"即此）。
   ② **接入与自动同步是两条独立上传路径，无互斥时会同时对同一文件建上传会话 → 409 `resourceModified`**（大图慢、点接入时正好撞）。
   已加 `MediaUploadGate` 全局互斥：接入/释放前上传挂起等待、reconcile 拿不到即整轮让路。**验证**：探针 `--es mode gateReconcile`
   持锁时应 `uploaded=0 downloaded=0`；探针 `--es mode probeLarge --es race 1` 可复现旧 409。
-- **移动保持修改时间**：云端 `moveItem`（PATCH parentReference）会把 `lastModifiedDateTime` 刷成移动时刻；
-  `CloudMediaMover` 移动成功后按缓存原值回写（拍摄时间不可信时**不写** createdDateTime）。
+- **OneDrive 移动保持修改时间**：云端移动（PATCH parentReference）会把 `lastModifiedDateTime` 刷成移动时刻；
+  `CloudMediaMover` 移动成功后按缓存原值回写（拍摄时间不可信时**不写** createdDateTime）。阿里云盘不支持文件时间回写；回写失败记日志，不会回滚已成功的移动。
 - **报错可读性**：全仓云操作出错统一读响应体（`GraphClientManager.errorBodyText`）——OkHttp 在 HTTP/2 下
   `response.message` 恒空，只记它会让日志变成"失败 400: "（空），真因在 body 里。**排查云报错先看 body**。
 - **云占位过滤判据 = 落点文件是否真存在（不是账本）**：`MediaCloudRepository.applyCached` 隐藏"本地已有"的
@@ -432,7 +432,7 @@ adb logcat -d -s CloudSyncProbe | grep releaseGuard
 **写死图片表**（对视频无效）。
 
 **语义决策（用户拍板）**：
-- **拍摄时间与修改时间各自独立保真**：上传→云端→下载，两个时间都跟原来一样，不变成上传/下载时刻。
+- **OneDrive 拍摄时间与修改时间各自独立保真**：上传→云端→下载，两个时间都跟原来一样，不变成上传/下载时刻。阿里云盘不支持文件时间回写，不能保证同样的往返保真；上传成功不等于时间回写成功。
 - **创建时间不管**（云端只有两个可写时间格：`createdDateTime` 承载拍摄、`lastModifiedDateTime` 承载修改）。
 - **不造假**：没有真实拍摄时间时绝不拿上传时刻冒充拍摄时间（保留旧红线）。
 - **默认排序改「按修改时间」**，**相机相册仍按「拍摄时间」**；用户手动设过的不受影响；封面同步新默认序。
@@ -445,8 +445,7 @@ adb logcat -d -s CloudSyncProbe | grep releaseGuard
   ① EXIF 拍摄（自带优先、否则可信云端、否则不写）；② mtime 优先云端 `modifiedMillis`、退自带 EXIF、退可信 taken，**绝不退回下载时刻**；③ 视频显式写 MediaStore 的 **Video 表** `DATE_TAKEN`。
 - 新建 `media/MediaStoreTimeWriter`（从 `FileOperationManager.updateMediaStore` 抽出：scanFile+回调+Q+ update），
   按 `isVideo` 选表；`FileOperationManager.updateMediaStore` 改调它。
-- **上传侧回写云端修改时间**：`GraphClientManager.patchFileSystemTimesBatch`（`FsTimes{createdIso,modifiedIso}`，
-  `$batch` 双字段）取代只写 created 的旧批；上传/跳过自愈分支、`MediaSyncReconciler.uploadOne` 同步带上 `lastModifiedDateTime`。
+- **上传侧回写云端修改时间**：整册接入通过 `CloudDriveClient.patchFileTimesBatch` 提交拍摄和修改时间，OneDrive 适配器用 `GraphClientManager.patchFileSystemTimesBatch`（`$batch` 双字段）；上传/跳过自愈分支、`MediaSyncReconciler.uploadOne` 同步带上修改时间。
 - **私密相册账本**：新增 `SecureModeManager.upsertAlbumTimestampCache`（文件名键 upsert，`synchronized`），
   由 `TimeMetadataUpdater.syncPrivateCacheIfNeeded` 在私密落点后调用——否则 `.metadata_cache` 旧同名条目会盖掉写对的 mtime。
 - **默认排序**：`data/SortOrder.kt` 新增纯函数 `defaultSortConfigFor(id)`（相机→CAPTURE，其余→MODIFY）；

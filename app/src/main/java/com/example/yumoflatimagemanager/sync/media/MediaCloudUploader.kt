@@ -6,8 +6,6 @@ import com.example.yumoflatimagemanager.auth.CloudTokenSource
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
 import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.ImageItem
-import com.example.yumoflatimagemanager.graph.GraphClientManager
-import com.example.yumoflatimagemanager.graph.GraphResult
 import com.example.yumoflatimagemanager.sync.SyncConcurrency
 import com.example.yumoflatimagemanager.sync.forEachConcurrent
 import com.example.yumoflatimagemanager.utils.SyncRoot
@@ -159,27 +157,29 @@ class MediaCloudUploader(
                     continue
                 }
                 val folderPath = "${SyncRoot.ROOT_NAME}/album/$albumName"
-                GraphClientManager.ensureFolder(token, "", SyncRoot.ROOT_NAME)
-                GraphClientManager.ensureFolder(token, SyncRoot.ROOT_NAME, "album")
-                GraphClientManager.ensureFolder(token, "${SyncRoot.ROOT_NAME}/album", albumName)
+                val client = CloudDriveClients.forAccount(accountId, context)
+                client.ensureFolder("", SyncRoot.ROOT_NAME)
+                client.ensureFolder(SyncRoot.ROOT_NAME, "album")
+                client.ensureFolder("${SyncRoot.ROOT_NAME}/album", albumName)
                 // 云端已有文件名，用于跳过。并发下改并发集合 + add 原子去重（先到者才上传，避免重复）。
                 // 用 expanded 版拿 `fileSystemInfo.createdDateTime`：已存在文件若缺拍摄时间，需按本机补写
                 // （自愈历史数据/此前 PATCH 失败的图，否则下载回来日期会退成上传时间）。
-                val existingByName = java.util.concurrent.ConcurrentHashMap<String, com.example.yumoflatimagemanager.graph.DriveItemDto>()
-                val existing = when (val r = GraphClientManager.listChildrenExpanded(token, folderPath)) {
-                    is GraphResult.Ok -> ConcurrentHashMap.newKeySet<String>().apply {
-                        r.value.forEach { item ->
-                            item.name?.let { n ->
+                val existingByName = java.util.concurrent.ConcurrentHashMap<String, CloudDriveItem>()
+                val existing = when (val r = client.listChildren(folderPath)) {
+                    is CloudDriveResult.Ok -> ConcurrentHashMap.newKeySet<String>().apply {
+                        r.value.items.forEach { item ->
+                            val n = item.name
+                            if (n.isNotBlank()) {
                                 add(n)
                                 existingByName[n] = item
                             }
                         }
                     }
-                    is GraphResult.Err -> ConcurrentHashMap.newKeySet()
+                    is CloudDriveResult.Err -> ConcurrentHashMap.newKeySet()
                 }
                 // 本相册的「时间回写」攒批：id → (拍摄时间 createdDateTime, 修改时间 lastModifiedDateTime)。
                 // 本相册上传完后一次 $batch 刷掉。
-                val capturePatch = ConcurrentHashMap<String, GraphClientManager.FsTimes>()
+                val capturePatch = ConcurrentHashMap<String, CloudDriveTimePatch>()
 
                 images.forEachConcurrent(SyncConcurrency.MEDIA_UPLOAD) { img ->
                     currentCoroutineContext().ensureActive()
@@ -193,17 +193,17 @@ class MediaCloudUploader(
                     if (!existing.add(name)) {
                         // 已存在：仅当云端**缺**对应时间字段时按本机补写（不覆写已有值，避免脏数据反向传播，
                         // 也不覆盖别的设备对同名文件设置的时间）。
-                        val fsInfo = existingByName[name]?.fileSystemInfo
-                        val remoteId = existingByName[name]?.id
-                        if (remoteId != null) {
-                            val createdIso =
-                                if (fsInfo?.createdDateTime.isNullOrBlank() && img.captureTime > 0)
-                                    GraphClientManager.mtimeMillisToIso(img.captureTime) else null
-                            val modifiedIso =
-                                if (fsInfo?.lastModifiedDateTime.isNullOrBlank() && img.modifyTime > 0)
-                                    GraphClientManager.mtimeMillisToIso(img.modifyTime) else null
-                            if (createdIso != null || modifiedIso != null) {
-                                capturePatch[remoteId] = GraphClientManager.FsTimes(createdIso, modifiedIso)
+                        val existingItem = existingByName[name]
+                        val remoteId = existingItem?.id
+                        if (existingItem != null && !remoteId.isNullOrBlank()) {
+                            val created =
+                                if (existingItem.createdMillis == null && img.captureTime > 0)
+                                    img.captureTime else null
+                            val modified =
+                                if (existingItem.modifiedMillis == null && img.modifyTime > 0)
+                                    img.modifyTime else null
+                            if (created != null || modified != null) {
+                                capturePatch[remoteId] = CloudDriveTimePatch(created, modified)
                             }
                         }
                         skipped.incrementAndGet()
@@ -213,41 +213,39 @@ class MediaCloudUploader(
 
                     val remotePath = "$folderPath/$name"
                     // 传输（file/content + 4MB 分片 + 临时文件）统一走共享核心，与单张上传同源。
-                    val up = CloudMediaUploadCore.putImageBytes(context, token, remotePath, img)
+                    val up = CloudMediaUploadCore.putImageBytes(
+                        context, accountId, remotePath, img, clientFactory = { _, _ -> client }
+                    )
                     when (up) {
-                        is GraphResult.Ok -> {
+                        is CloudDriveResult.Ok -> {
                             // 时间回写**攒批**（本相册上传完后一次 $batch，内部每 20 个切成一批），
                             // 把「每张一次 PATCH」降到「每 20 张一次」。失败由
                             // patchFileSystemTimesBatch 内部逐条核对 status 并单条重试兜底。
                             // 拍摄时间 → createdDateTime（保序）；修改时间 → lastModifiedDateTime（两端一致，
                             // 否则 OneDrive 会把它填成"上传时刻"，下载回来修改时间就丢了）。
                             val id = up.value.id
-                            if (id != null) {
-                                capturePatch[id] = GraphClientManager.FsTimes(
-                                    createdIso = img.captureTime.takeIf { it > 0 }
-                                        ?.let { GraphClientManager.mtimeMillisToIso(it) },
-                                    modifiedIso = img.modifyTime.takeIf { it > 0 }
-                                        ?.let { GraphClientManager.mtimeMillisToIso(it) }
+                            if (id.isNotBlank()) {
+                                capturePatch[id] = CloudDriveTimePatch(
+                                    createdMillis = img.captureTime.takeIf { it > 0 },
+                                    modifiedMillis = img.modifyTime.takeIf { it > 0 }
                                 )
-                            }
-                            // 上传成功的图登记 cloudId 槽，**延后到循环结束统一批量做**（见下方 linkPending）。
-                            // 为什么不在每张后立刻登记：它会"读全部标签 + 每个标签写盘"，50 张逐张做
-                            // 会形成 100+ 秒的密集 IO，把主线程挤爆 → ANR（真机实测：点接入后 5s 超时）。
-                            if (id != null) {
+                                // 上传成功的图登记 cloudId 槽，**延后到循环结束统一批量做**（见下方 linkPending）。
+                                // 为什么不在每张后立刻登记：它会"读全部标签 + 每个标签写盘"，50 张逐张做
+                                // 会形成 100+ 秒的密集 IO，把主线程挤爆 → ANR（真机实测：点接入后 5s 超时）。
                                 linkPending.add(img to id)
                             }
                             uploaded.incrementAndGet()
                         }
-                        is GraphResult.Err -> {
+                        is CloudDriveResult.Err -> {
                             existing.remove(name) // 上传失败：从"已存在"撤掉，允许下次重试
                             // 409 = 云端已有同名文件（并发/重试撞名），按"已存在→跳过"处理，不算失败。
                             // （与 ensureFolder 对 409 的口径一致；旧实现把它计入 failed，误导用户以为接入失败。）
-                            if (up.code == 409) {
+                            if (up.error.httpCode() == 409) {
                                 Log.i(TAG, "跳过（云端已存在）$remotePath")
                                 existing.add(name)
                                 skipped.incrementAndGet()
                             } else {
-                                Log.w(TAG, "上传失败 $remotePath: ${up.code} ${up.message}")
+                                Log.w(TAG, "上传失败 $remotePath: ${up.error.describe()}")
                                 failed.incrementAndGet()
                             }
                         }
@@ -262,8 +260,13 @@ class MediaCloudUploader(
 
                 // 本相册图片全部传完后，一次 $batch 回写时间（内部按 20 切批、逐条核对并单条重试）。
                 if (capturePatch.isNotEmpty()) {
-                    val res = GraphClientManager.patchFileSystemTimesBatch(token, capturePatch)
-                    val failedCount = res.values.count { !it }
+                    val failedCount = when (val res = client.patchFileTimesBatch(capturePatch)) {
+                        is CloudDriveResult.Ok -> res.value.values.count { !it }
+                        is CloudDriveResult.Err -> {
+                            Log.w(TAG, "相册 $albumName 时间回写不被服务商支持/失败: ${res.error.describe()}")
+                            capturePatch.size
+                        }
+                    }
                     if (failedCount > 0) {
                         patchFailed.addAndGet(failedCount)
                         Log.w(TAG, "相册 $albumName 时间回写失败 $failedCount 张（保序/时间保真风险）")

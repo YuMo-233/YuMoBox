@@ -53,7 +53,9 @@ class AliyunCloudDriveClient(
         supportsVideoPreview = true,
         supportsPermanentDelete = true,
         // 开放平台当前无缩略图接口（ADR 0057 D6 能力缺口），显式登记不伪造。
-        supportsThumbnail = false
+        supportsThumbnail = false,
+        // 开放平台无 fileSystemInfo 时间回写接口（ADR 0057 D6 能力缺口），显式登记不伪造。
+        supportsFileTimePatch = false
     )
 
     private val moshi = Moshi.Builder().build()
@@ -426,6 +428,20 @@ class AliyunCloudDriveClient(
             }
         }
     }
+
+    override suspend fun patchFileTime(
+        fileId: String,
+        createdMillis: Long?,
+        modifiedMillis: Long?
+    ): CloudDriveResult<CloudDriveItem> = CloudDriveResult.Err(
+        CloudDriveError.Http(0, "阿里云盘开放平台无文件时间回写接口（能力缺口，未伪造）", retryable = false)
+    )
+
+    override suspend fun patchFileTimesBatch(
+        items: Map<String, CloudDriveTimePatch>
+    ): CloudDriveResult<Map<String, Boolean>> = CloudDriveResult.Err(
+        CloudDriveError.Http(0, "阿里云盘开放平台无文件时间回写接口（能力缺口，未伪造）", retryable = false)
+    )
 
     override suspend fun quota(): CloudDriveResult<CloudDriveQuota> {
         val raw = when (val result = postJson(PATH_SPACE_INFO, "{}")) {

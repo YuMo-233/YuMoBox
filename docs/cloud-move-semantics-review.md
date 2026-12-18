@@ -54,6 +54,8 @@
 
 **已修主因（`be1c323`，`dv6` 已含）**：`executeMoveOperation` 在 `result.success` 后调用 `cloudMoveSideAfterLocal`，内部按 `targetCloudLinked = isCloudLinkedProvider(target) == true || target.type == CLOUD` 分流；非云目标走 `CloudMediaMover.applyCloudSideAfterMove(targetCloudLinked=false)` → `GraphClientManager.deleteItem(token, remoteId)`（404 也算成功），成功后清落点表并刷新清单。
 
+生产路径由 `CloudDriveMoveGateway` 按账号路由到 `CloudDriveClient`：非云目标调用 `delete`，云目标调用 `move`。
+
 **残余缺口（master 仍有，按优先级）**：
 
 1. **【红线】本地部分成功会整批删云端**。`moveFilesToAlbum` 的成败判据是 `successCount > 0`（`FileOperationManager.kt:654`），`executeMoveOperation` 只在 `result.success` 时调用一次 `cloudMoveSideAfterLocal(snapshot = imagesToMoveLocally, …)`（`CopyMoveOperations.kt:360-369`），而这里传的是**整批** `imagesToMoveLocally`，不是成功的子集。只要有一张搬成功，没搬成功那张的云端源也会被删（本地没成功、云端又删了 = 丢图），直接违反「本地写入成功后才删云端」。
@@ -103,7 +105,7 @@
 2. **移动 → 普通本地相册（部分本地失败）**：成功项云端源删除；失败项云端源保留、本地原文件仍在源相册；完成提示分别给出成功/失败数量；失败项可重试。
 3. **移动 → 复制对照**：复制后云端源仍在、本地源仍在、目标多一份；复制路径不发起任何云端删除请求。
 4. **`remoteId` 缺失**：不发起云端删除/移动；只搬本地；提示「未定位到云端项，未删云端」。
-5. **纯云 → 纯云 / 混合云相册**：云端 move 到目标目录，目标照片不丢、时间写回（`restoreTimesAfterMove`）；本地不产生下载文件。
+5. **纯云 → 纯云 / 混合云相册**：云端 move 到目标目录，目标照片不丢；本地不产生下载文件。`restoreTimesAfterMove` 在有可用时间值时经网关请求回写：OneDrive 支持回写，阿里云盘返回不可重试错误；回写失败记日志，不影响已成功的移动。
 6. **私密相册**：本地落点是 `.相册名` 目录且含 `.nomedia`；云端删除/移动按 `album/相册名` 操作，不出现 `album/.相册名`。
 7. **云端删除失败**：本地移动不回滚；提示失败并可重试；不把该图重新下载回源相册。
 8. **云端 CI**：`assembleDebug` + `testDebugUnitTest` 绿（本机不跑 JVM）。

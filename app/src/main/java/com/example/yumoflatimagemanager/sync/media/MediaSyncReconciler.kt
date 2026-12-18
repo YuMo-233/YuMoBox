@@ -176,7 +176,7 @@ class MediaSyncReconciler(
                                 // 乐观锁：同名云端条目已有 eTag 时带 If-Match，云端若已被别处改则 412，
                                 // 不覆盖（以云端为准，审查 P0-8）。
                                 val cachedEtag = remoteByName[action.name]?.eTag?.takeIf { it.isNotBlank() }
-                                uploadOne(token, root, albumName, img, cachedEtag)?.let { newId ->
+                                uploadOne(acct, root, albumName, img, cachedEtag)?.let { newId ->
                                     up.incrementAndGet()
                                     uploadedLocations[newId] = img.uri.toString()
                                 }
@@ -231,8 +231,8 @@ class MediaSyncReconciler(
 
     /** 上传一张图；成功返回其云端 remoteId（供调用方登记落点），失败返回 null。 */
     private suspend fun uploadOne(
-        token: String, root: String, albumName: String, img: ImageItem, ifMatch: String? = null
-    ): String? = CloudMediaUploadCore.uploadMediaItem(context, token, root, albumName, img, ifMatch)
+        accountId: String?, root: String, albumName: String, img: ImageItem, ifMatch: String? = null
+    ): String? = CloudMediaUploadCore.uploadMediaItem(context, accountId, root, albumName, img, ifMatch)
 
     /**
      * 本地磁盘上该相册目录里实际存在的文件名（用于抑制"仅云端有→下载"的误判）。

@@ -291,7 +291,7 @@ COPYING → VERIFYING → SWITCHING → CLEANING → DONE
   目录改名/移动、配额查询、缩略图与视频流播、删除/恢复）。
 - **文件客户端**：`CloudDriveClient` 按服务商和账号分发；OneDrive 适配器复用 `GraphClientManager`，阿里云盘适配器走 OpenAPI。
   OpenAPI 请求使用 Bearer token，复用现有令牌来源与刷新机制；网页登录令牌能否直接调用 OpenAPI 文件接口仍待真机验证。
-  云媒体清单、下载、缩略图、查看器原图和视频直链按归属账号及服务商走适配器；旧单账号档保留 OneDrive Graph 兼容路径。
+  云媒体清单、下载、缩略图、查看器原图和视频直链、写入链路（上传/建目录/改名/移动/删除/时间回写）按归属账号及服务商走适配器；旧单账号档保留 OneDrive Graph 兼容路径。
   账号列表先展示本地记录，再异步用 `quota()` / `accountInfo()` 刷新活跃账号的配额与显示名；设置页 OneDrive 头像二进制仍走 Graph。
 - **适配器能力差异**：
   - 增量：OneDrive 通过 `listAlbumTree` 读取根级 delta，游标失效（410/404）时回退全量；阿里云盘每次全量重建清单，`marker` 只用于翻页，不保存为 `deltaLink`。
@@ -300,6 +300,7 @@ COPYING → VERIFYING → SWITCHING → CLEANING → DONE
   - 内容哈希：OneDrive 适配器不返回哈希；阿里云盘返回的 SHA-1 不作为 L1 所需的 SHA-256。
   - 删除：OneDrive 适配器只支持移入回收站；阿里云盘适配器支持移入回收站和永久删除。
   - 条件写：阿里云盘不支持 ETag 条件写；传入 `ifMatch` 时拒绝覆盖同名文件，不等同于 OneDrive 的 `If-Match`。
+  - 文件时间回写：OneDrive 通过 `fileSystemInfo` PATCH 回写拍摄/修改时间（支持单条与批量）；阿里云盘开放平台无对应接口，适配器返回显式错误（`supportsFileTimePatch=false`），不伪造成功。
 - 账号登录态：现有 OneDrive 侧是单账号 MSAL（`ISingleAccountPublicClientApplication`），多账号需换多账号应用或
   每账号独立 token 缓存；所有云端读写须由调用方显式传账号（R5）。
 

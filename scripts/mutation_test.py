@@ -1177,7 +1177,7 @@ TARGETS = {
              "        createdIso = captureMillis.takeIf { it > 0 }",
              "不管可信度就写拍摄时间 → 应被『拍摄时间不可信时绝不写 createdDateTime（红线）』抓住"),
             # 修改时间不回写 → 应被『修改时间总是回写（有值）』抓住
-            ("        modifiedIso = lastModifiedMillis.takeIf { it > 0 }\n            ?.let { GraphClientManager.mtimeMillisToIso(it) }",
+            ("        modifiedIso = lastModifiedMillis.takeIf { it > 0 }\n            ?.let { cloudMillisToIso(it) }",
              "        modifiedIso = null",
              "不写修改时间 → 应被『修改时间总是回写（有值）』抓住"),
         ],

@@ -13,6 +13,11 @@ import com.example.yumoflatimagemanager.data.SyncStateFile
 import com.example.yumoflatimagemanager.data.Tomb
 import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.GraphResult
+import com.example.yumoflatimagemanager.sync.media.CloudDriveClients
+import com.example.yumoflatimagemanager.sync.media.CloudDriveResult
+import com.example.yumoflatimagemanager.sync.media.describe
+import com.example.yumoflatimagemanager.sync.media.httpCode
+import com.example.yumoflatimagemanager.sync.media.retryable
 import com.example.yumoflatimagemanager.sync.SyncConcurrency
 import com.example.yumoflatimagemanager.sync.UploadTargets
 import com.example.yumoflatimagemanager.sync.mapConcurrent
@@ -112,7 +117,7 @@ object SyncEngine {
         runCatching { DeleteJournal.purgeExpired() }
 
         // 1) 建云端目录结构（幂等）
-        if (!ensureRemoteDirs(token)) {
+        if (!ensureRemoteDirs(token, accountId)) {
             _state.value = SyncState.Failed("创建云端目录失败，请检查网络后重试", retryable = true)
             return
         }
@@ -413,25 +418,29 @@ object SyncEngine {
         var currentToken = token
         var reauthed = false
         while (true) {
-            when (val r = GraphClientManager.uploadSmallFile(currentToken, remotePath, bytes, ifMatch = item.remoteEtag)) {
-                is GraphResult.Ok -> {
+            val client = CloudDriveClients.forAccountWithToken(accountId, currentToken)
+            when (val r = client.uploadFile(remotePath, bytes, ifMatch = item.remoteEtag)) {
+                is CloudDriveResult.Ok -> {
                     // 回写 mtime：让云端时间 = 本地真实时间，冲突策略才可比
-                    val patched = GraphClientManager.patchItemMtime(
-                        currentToken, r.value.id ?: return ItemOutcome.FAILED, localFile.lastModified()
-                    )
-                    val finalItem = (patched as? GraphResult.Ok)?.value ?: r.value
-                    finalItem.id?.let { id ->
-                        baselineUpdates[item.relPath] = BaselineEntry(
-                            localSize = localFile.length(),
-                            localMtime = localFile.lastModified(),
-                            remoteEtag = finalItem.eTag ?: "",
-                            remoteId = id
-                        )
+                    val id = r.value.id
+                    if (id.isBlank()) return ItemOutcome.FAILED
+                    val finalItem = when (val patched = client.patchFileTime(id, modifiedMillis = localFile.lastModified())) {
+                        is CloudDriveResult.Ok -> patched.value
+                        is CloudDriveResult.Err -> {
+                            Log.w(TAG, "上传后回写时间失败 ${item.relPath}: ${patched.error.describe()}")
+                            r.value
+                        }
                     }
+                    baselineUpdates[item.relPath] = BaselineEntry(
+                        localSize = localFile.length(),
+                        localMtime = localFile.lastModified(),
+                        remoteEtag = finalItem.eTag ?: "",
+                        remoteId = id
+                    )
                     return ItemOutcome.OK
                 }
-                is GraphResult.Err -> {
-                    if (r.code == 401 && !reauthed) {
+                is CloudDriveResult.Err -> {
+                    if (r.error.httpCode() == 401 && !reauthed) {
                         reauthed = true
                         val fresh = if (accountId.isNullOrBlank()) {
                             MsalAuthManager.acquireTokenSilentSuspend()
@@ -441,10 +450,10 @@ object SyncEngine {
                         if (fresh != null) { currentToken = fresh; updateToken(fresh); continue }
                         return ItemOutcome.FAILED
                     }
-                    if (r.retryable && attempt < MAX_RETRIES) {
+                    if (r.error.retryable && attempt < MAX_RETRIES) {
                         delay(RETRY_BASE_MS * (1L shl attempt)); attempt++; continue
                     }
-                    Log.w(TAG, "上传失败 ${item.relPath}: ${r.message}")
+                    Log.w(TAG, "上传失败 ${item.relPath}: ${r.error.describe()}")
                     return ItemOutcome.FAILED
                 }
             }
@@ -513,15 +522,16 @@ object SyncEngine {
         var currentToken = token
         var reauthed = false
         while (true) {
-            when (val r = GraphClientManager.deleteItem(currentToken, id)) {
-                is GraphResult.Ok -> {
+            val client = CloudDriveClients.forAccountWithToken(accountId, currentToken)
+            when (val r = client.delete(id)) {
+                is CloudDriveResult.Ok -> {
                     // 云端删除落实：清掉这条本地删除证据（否则会一直挂着，下轮重新判一次）
                     DeleteJournal.clear(item.relPath, Tomb.ORIGIN_LOCAL)
                     baselineUpdates[item.relPath] = null
                     return ItemOutcome.OK
                 }
-                is GraphResult.Err -> {
-                    if (r.code == 401 && !reauthed) {
+                is CloudDriveResult.Err -> {
+                    if (r.error.httpCode() == 401 && !reauthed) {
                         reauthed = true
                         val fresh = if (accountId.isNullOrBlank()) {
                             MsalAuthManager.acquireTokenSilentSuspend()
@@ -531,10 +541,10 @@ object SyncEngine {
                         if (fresh != null) { currentToken = fresh; updateToken(fresh); continue }
                         return ItemOutcome.FAILED
                     }
-                    if (r.retryable && attempt < MAX_RETRIES) {
+                    if (r.error.retryable && attempt < MAX_RETRIES) {
                         delay(RETRY_BASE_MS * (1L shl attempt)); attempt++; continue
                     }
-                    Log.w(TAG, "删除云端失败 ${item.relPath}: ${r.message}")
+                    Log.w(TAG, "删除云端失败 ${item.relPath}: ${r.error.describe()}")
                     return ItemOutcome.FAILED
                 }
             }
@@ -579,16 +589,17 @@ object SyncEngine {
         return result
     }
 
-    private suspend fun ensureRemoteDirs(token: String): Boolean {
-        if (GraphClientManager.ensureFolder(token, "", UploadTargets.REMOTE_ROOT) is GraphResult.Err) {
+    private suspend fun ensureRemoteDirs(token: String, accountId: String?): Boolean {
+        val client = CloudDriveClients.forAccountWithToken(accountId, token)
+        if (client.ensureFolder("", UploadTargets.REMOTE_ROOT) is CloudDriveResult.Err) {
             return false
         }
         // 5 个子目录互不依赖，并行创建（幂等；409=已存在视为就绪）。
         val results = UploadTargets.all.mapConcurrent(SyncConcurrency.LIST_PREFETCH) { target ->
-            target.dirName to GraphClientManager.ensureFolder(token, UploadTargets.REMOTE_ROOT, target.dirName)
+            target.dirName to client.ensureFolder(UploadTargets.REMOTE_ROOT, target.dirName)
         }
         for ((dirName, r) in results) {
-            if (r is GraphResult.Err) {
+            if (r is CloudDriveResult.Err) {
                 Log.w(TAG, "建云端子目录失败 $dirName")
                 return false
             }

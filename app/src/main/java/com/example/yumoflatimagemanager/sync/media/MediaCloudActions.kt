@@ -8,8 +8,6 @@ import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.ImageItem
-import com.example.yumoflatimagemanager.graph.GraphClientManager
-import com.example.yumoflatimagemanager.graph.GraphResult
 import com.example.yumoflatimagemanager.media.MediaContentManager
 import com.example.yumoflatimagemanager.media.TimeMetadataUpdater
 import com.example.yumoflatimagemanager.secure.SecureModeManager
@@ -54,6 +52,16 @@ class MediaCloudActions(
     /** 相册名 → 归属账号（云端目录 id 未知时按名字查落点表）。 */
     private fun accountIdOfAlbumName(albumName: String?): String? =
         CloudAccountRouting.accountIdForAlbum(albumName, null)
+
+    /** 只查云端相册目录 id；失败按既有口径当 null（调用方跳过/判失败）。 */
+    private suspend fun albumFolderIdOf(client: CloudDriveClient, albumName: String): String? =
+        when (val r = client.findAlbumFolderId(albumName)) {
+            is CloudDriveResult.Ok -> r.value
+            is CloudDriveResult.Err -> {
+                Log.w(TAG, "解析云端相册目录失败 $albumName: ${r.error.describe()}")
+                null
+            }
+        }
 
     companion object {
         const val STATE_RELEASED = "RELEASED"
@@ -144,8 +152,7 @@ class MediaCloudActions(
         if (pending.isEmpty()) return emptyMap()
         val uploaded = HashMap<String, String>(pending.size)
         val folderIdByAlbum = HashMap<String, String?>()
-        // 逐相册按归属账号取令牌（Item 377 阶段 2b：同一批里不同相册可能属不同账号）。
-        val tokenByAlbum = HashMap<String, String?>()
+        // 逐相册按归属账号路由客户端（Item 377 阶段 4c：同一批里不同相册可能属不同账号/服务商）。
         val activityId = "release_upload_${pending.size}_${pending.first().id}"
         MediaActivityTracker.begin(activityId, MediaActivityTracker.Kind.RELEASE, pending.size)
         var processed = 0
@@ -154,15 +161,16 @@ class MediaCloudActions(
         try {
         for (img in pending) {
             val albumName = albumNameOf(img)
-            val token = tokenByAlbum.getOrPut(albumName) {
-                tokenFor(accountIdOfAlbumName(albumName))
-            }
-            if (token == null) {
-                Log.w(TAG, "上传前释放：相册 $albumName 无可用账号令牌，跳过 ${img.name}")
-                continue
-            }
+            val albumAcct = accountIdOfAlbumName(albumName)
+            val client = CloudDriveClients.forAccount(albumAcct, context)
             val folderId = folderIdByAlbum.getOrPut(albumName) {
-                GraphClientManager.ensureAlbumFolderId(token, albumName)
+                when (val r = client.ensureAlbumFolderId(albumName)) {
+                    is CloudDriveResult.Ok -> r.value
+                    is CloudDriveResult.Err -> {
+                        Log.w(TAG, "上传前释放：无法解析/创建云端目录 $albumName: ${r.error.describe()}")
+                        null
+                    }
+                }
             }
             if (folderId == null) {
                 Log.w(TAG, "上传前释放：无法解析/创建云端目录 $albumName，跳过 ${img.name}")
@@ -170,11 +178,12 @@ class MediaCloudActions(
             }
             val rid = CloudMediaUploadCore.uploadMediaItem(
                 context = context,
-                token = token,
+                accountId = albumAcct,
                 root = SyncRoot.ROOT_NAME,
                 albumName = albumName,
                 img = img,
-                ifMatch = null
+                ifMatch = null,
+                clientFactory = { _, _ -> client }
             )
             if (rid != null) uploaded[img.id] = rid
             MediaActivityTracker.progress(activityId, ++processed)
@@ -524,8 +533,9 @@ class MediaCloudActions(
                 }
                 return@launch
             }
-            val driveId = album.cloudDriveId ?: GraphClientManager.findAlbumFolderId(token, album.name)
-            val ok = driveId != null && GraphClientManager.deleteItem(token, driveId) is GraphResult.Ok
+            val client = CloudDriveClients.forAccount(acct, context)
+            val driveId = album.cloudDriveId ?: albumFolderIdOf(client, album.name)
+            val ok = driveId != null && client.delete(driveId) is CloudDriveResult.Ok
             if (ok) {
                 ConfigManager.updateMediaSyncState(acct) { st ->
                     st.localCloudState.remove(CloudIntentKeys.intentKeyOf(album)) // 意图键=相册 id（ADR 0057）
@@ -569,18 +579,19 @@ class MediaCloudActions(
         remoteIds: Set<String>
     ) {
         if (names.isEmpty() && remoteIds.isEmpty()) return
-        // 相册名 → 归属账号（Item 377 阶段 2b）：删的是哪个账号的云端目录就用哪个账号的令牌。
-        val token = tokenFor(accountIdOfAlbumName(albumName)) ?: return
-        val folderId = GraphClientManager.findAlbumFolderId(token, albumName) ?: return
-        val children = when (val r = GraphClientManager.listChildren(token, "${SyncRoot.ROOT_NAME}/album/$albumName")) {
-            is GraphResult.Ok -> r.value
-            is GraphResult.Err -> return
+        // 相册名 → 归属账号（Item 377 阶段 4c）：删的是哪个账号的云端目录就用哪个账号/服务商客户端。
+        val client = CloudDriveClients.forAccount(accountIdOfAlbumName(albumName), context)
+        val folderId = albumFolderIdOf(client, albumName) ?: return
+        val children = when (val r = client.listChildren("${SyncRoot.ROOT_NAME}/album/$albumName")) {
+            is CloudDriveResult.Ok -> r.value.items
+            is CloudDriveResult.Err -> return
         }
         var deleted = 0
         for (c in children) {
-            val id = c.id ?: continue
+            val id = c.id
+            if (id.isBlank()) continue
             if (MediaCloudActions.shouldDeleteCloudChild(id, c.name, names, remoteIds)) {
-                GraphClientManager.deleteItem(token, id)
+                client.delete(id)
                 deleted++
             }
         }
@@ -656,8 +667,9 @@ class MediaCloudActions(
     suspend fun renameCloudAlbumAwait(album: Album, newName: String): Boolean = withContext(Dispatchers.IO) {
         val acct = accountIdOfAlbum(album)
         val token = tokenFor(acct) ?: return@withContext false
-        val driveId = album.cloudDriveId ?: GraphClientManager.findAlbumFolderId(token, album.name) ?: return@withContext false
-        val ok = GraphClientManager.renameItem(token, driveId, newName) is GraphResult.Ok
+        val client = CloudDriveClients.forAccount(acct, context)
+        val driveId = album.cloudDriveId ?: albumFolderIdOf(client, album.name) ?: return@withContext false
+        val ok = client.rename(driveId, newName) is CloudDriveResult.Ok
         if (ok) {
             ConfigManager.updateMediaSyncState(acct) { st ->
                 st.albums[driveId]?.let { a -> a.name = newName }
@@ -675,8 +687,9 @@ class MediaCloudActions(
     suspend fun deleteCloudAlbumAwait(album: Album): Boolean = withContext(Dispatchers.IO) {
         val acct = accountIdOfAlbum(album)
         val token = tokenFor(acct) ?: return@withContext false
-        val driveId = album.cloudDriveId ?: GraphClientManager.findAlbumFolderId(token, album.name) ?: return@withContext false
-        val ok = GraphClientManager.deleteItem(token, driveId) is GraphResult.Ok
+        val client = CloudDriveClients.forAccount(acct, context)
+        val driveId = album.cloudDriveId ?: albumFolderIdOf(client, album.name) ?: return@withContext false
+        val ok = client.delete(driveId) is CloudDriveResult.Ok
         if (ok) {
             ConfigManager.updateMediaSyncState(acct) { st ->
                 st.localCloudState.remove(CloudIntentKeys.intentKeyOf(album)) // 意图键=相册 id（ADR 0057）
@@ -688,7 +701,7 @@ class MediaCloudActions(
         ok
     }
 
-    // 相册名→云端目录 id 统一走 GraphClientManager.findAlbumFolderId（只查）/ensureAlbumFolderId（查+建），
+    // 相册名→云端目录 id 统一走 CloudDriveClient.findAlbumFolderId（只查）/ensureAlbumFolderId（查+建），
     // 原私有 findCloudFolderId 已删（重复实现）。
 
     /**
