@@ -189,7 +189,7 @@ class MediaSyncReconciler(
                                     token, albumName, action.name, action.remoteId,
                                     action.remoteCaptureMillis, cachedImg?.captureTrusted == true,
                                     cachedImg?.lastModifiedMillis ?: 0, cachedImg?.isVideo == true,
-                                    remoteSize, locations
+                                    remoteSize, locations, acct
                                 )
                             ) {
                                 down.incrementAndGet()
@@ -323,7 +323,8 @@ class MediaSyncReconciler(
     private suspend fun downloadOne(
         token: String, albumName: String, name: String, remoteId: String,
         captureMillis: Long, captureTrusted: Boolean, cloudModifiedMillis: Long, isVideo: Boolean,
-        @Suppress("UNUSED_PARAMETER") remoteSize: Long, locations: MutableMap<String, String>
+        @Suppress("UNUSED_PARAMETER") remoteSize: Long, locations: MutableMap<String, String>,
+        accountId: String? = null
     ): Boolean {
         // 私密相册的云图必须落 `.名` 目录（含 `.nomedia`）。写死 isPrivate=false 时会落 `Pictures/名`
         // （无 .nomedia，被系统图库索引）→ 私密内容外泄（审查 P0-1）。
@@ -334,7 +335,8 @@ class MediaSyncReconciler(
         )
         return when (val r = CloudMediaDownloadCore.downloadOne(
             context = context, token = token, remoteId = remoteId, dir = dir, fileName = name,
-            hint = hint, dirIsPrivate = isPrivate, policy = CloudMediaDownloadCore.DownloadPolicy.SKIP_IF_EXISTS
+            hint = hint, dirIsPrivate = isPrivate, policy = CloudMediaDownloadCore.DownloadPolicy.SKIP_IF_EXISTS,
+            accountId = accountId
         )) {
             is CloudMediaDownloadCore.Result.Ok -> {
                 // **不在此登记 cloudId 槽**（同上传）：文件在本地靠 path 命中。

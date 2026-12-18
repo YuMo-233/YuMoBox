@@ -415,7 +415,9 @@ object ConfigManager {
             if (accountId != null) {
                 val home = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.homeAccountIdOf(accountId)
                     ?: return false
-                val key = shardKeyFor(CloudProvider.ONEDRIVE, home)
+                val provider = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.providerOf(accountId)
+                    ?: CloudProvider.ONEDRIVE
+                val key = shardKeyFor(provider, home)
                 if (key != home) root.accounts.remove(home)
                 root.accounts[key] = state
                 return writeConfig(FILE_NAME_MEDIA_SYNC_STATE, root)
@@ -445,7 +447,9 @@ object ConfigManager {
     private fun readShard(root: MediaSyncStateRoot, accountId: String): MediaSyncStateFile {
         val home = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.homeAccountIdOf(accountId)
             ?: return MediaSyncStateFile()
-        return root.accounts[shardKeyFor(CloudProvider.ONEDRIVE, home)]
+        val provider = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.providerOf(accountId)
+            ?: CloudProvider.ONEDRIVE
+        return root.accounts[shardKeyFor(provider, home)]
             ?: root.accounts[home]
             ?: MediaSyncStateFile()
     }
@@ -477,7 +481,9 @@ object ConfigManager {
                     Log.w(TAG, "updateMediaSyncState: 账号 $accountId 无云端身份，放弃写入")
                     return false
                 }
-                val key = shardKeyFor(CloudProvider.ONEDRIVE, home)
+                val provider = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.providerOf(accountId)
+                    ?: CloudProvider.ONEDRIVE
+                val key = shardKeyFor(provider, home)
                 if (key != home && root.accounts.containsKey(home)) {
                     val old = root.accounts.remove(home)
                     if (!root.accounts.containsKey(key) && old != null) root.accounts[key] = old
