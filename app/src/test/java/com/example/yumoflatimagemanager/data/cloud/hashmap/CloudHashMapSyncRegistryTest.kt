@@ -51,3 +51,4 @@ class CloudHashMapSyncRegistryTest {
         assertFalse(file.exists())
         assertThat(sync.snapshot().entries).isEmpty()
     }
+}
