@@ -124,7 +124,7 @@
 | landingId | TEXT FK | → AlbumLanding.id |
 | remoteId | TEXT | 云端文件 id（不可变） |
 | contentHash | TEXT? | 内容哈希，**没有真实文件时允许 null** |
-| hashKind | TEXT? | `SHA256_FULL` / `IMAGE_DHASH` / `NONE`；跨算法不可直接比。L1 认定只用 `SHA256_FULL`（内容哈希），dHash 仅作候选/快速比对信号 |
+| hashKind | TEXT? | `SHA256_FULL` / `IMAGE_DHASH` / `NONE`；云端哈希映射表使用 `pixel-sha256-v1`（ADR 0059）。跨算法不可直接比，dHash 仅作候选/快速比对信号 |
 | sizeBytes | INTEGER | 字节大小（同图判定的硬护栏） |
 | captureMillis / captureTrusted / modifiedMillis | — | 沿用 CachedCloudImage 现有时间字段 |
 | eTag / mime / isVideo / name | — | 沿用现有云端文件字段 |
@@ -146,7 +146,7 @@
 
 ### 图片身份卡增量（ADR 0031 / 0010）
 
-- 身份卡键仍是内容哈希；`cloudId` 从单值扩展为 `cloudRefs: List<String>`（元素为 `CloudRef` 串），
+- 身份卡键仍是按解码像素计算的内容哈希（`pixel-sha256-v1`，见 ADR 0059），不是云盘返回的文件字节哈希；`cloudId` 从单值扩展为 `cloudRefs: List<String>`（元素为 `CloudRef` 串），
   旧 `cloudId` 保留只读兼容。
 - 仍遵守「内容哈希 + 至少一个地址 + 字节大小」的完整身份规则（ADR 0010）。
 - `ImageItem.uri` 与标签档案 `cloudId` 必须由同一函数产出（`CloudUri.format()`），保持逐字一致；
@@ -174,13 +174,14 @@
 
 | 层 | 证据 | 判定 |
 |---|---|---|
-| L1 单图强证据 | `hashKind=SHA256_FULL` 且 `contentHash` 相同且 `sizeBytes` 相同 | **确认同一张图**，可合并展示；优先用云端返回的 SHA-256，没有则按需下载后本地算 SHA-256 |
-| L2 候选 | `sizeBytes` 相同 + 归一化文件名相同（去扩展名/大小写/空格）+ 拍摄时间差 ≤2s（候选生成条件，不自动确认） | **疑似重复**，只提示不自动合并；用户点开时才下载算 L1 |
+| L1 单图强证据 | `hashKind=pixel-sha256-v1` 且 `contentHash` 相同且 `sizeBytes` 相同 | **确认同一张图**，可合并展示；按 ADR 0059 优先查按账号隔离的哈希索引（本地缓存优先），缺失时按需下载计算像素哈希并补录 |
+| L2 候选 | `sizeBytes` 相同 + 归一化文件名相同（去扩展名/大小写/空格）+ 拍摄时间差 ≤2s（候选生成条件，不自动确认） | **疑似重复**，只提示不自动合并 |
 | L3 相册级 | 两落点逐图配对，命中率 = 配对成员数 / 较大相册成员数 | `≥0.9` → `CONFIRMED`；`0.5~0.9` → `SUGGESTED` 只提示；`<0.5` 不算重复；同名/仅差 ` (2)` 序号优先纳入候选 |
 
 规则：
-- **无 hash 的旧缓存（`contentHash=null`）一律停在 L2，只标疑似，不算确认重复，不自动处理**；两边都只有大小没有 hash 也停在 L2。
-- 同算法才可比；跨算法不可直接比，dHash（`IMAGE_DHASH`）只做候选/快速比对信号，不算 L1。
+- **无像素哈希时停在 L2，只标疑似，不算确认重复，不自动处理**；旧缓存（`contentHash=null`）可由索引补足证据，两边都只有大小时也停在 L2。
+- 同算法才可比；跨算法不可直接比，dHash（`IMAGE_DHASH`）只做候选/快速比对信号，不算 L1。云盘列目录返回的文件哈希只做变更校验或去重候选。
+- ADR 0059 的索引仅有模型、编解码与合并等纯逻辑，尚未接入云端文件读写、标签或去重流程。
 - 去重只跨「相册/落点」做，不在同一落点内删图；用户刻意放的同内容两张不处理。
 - **一律不自动删、不自动合并**；合并存储永远要用户确认。
 
@@ -298,7 +299,7 @@ COPYING → VERIFYING → SWITCHING → CLEANING → DONE
   - 增量：OneDrive 通过 `listAlbumTree` 读取根级 delta，游标失效（410/404）时回退全量；阿里云盘每次全量重建清单，`marker` 只用于翻页，不保存为 `deltaLink`。
   - 缩略图：OneDrive 支持按 id 拉取；阿里云盘不支持，跳过缩略图拉取，不用原图替代。
   - 原图与视频直链：两者均提供原图下载和视频下载直链；OneDrive 的大原图保留 Range 并行下载，阿里云盘使用普通下载。
-  - 内容哈希：OneDrive 适配器不返回哈希；阿里云盘返回的 SHA-1 不作为 L1 所需的 SHA-256。
+  - 内容哈希：OneDrive 适配器不返回哈希；阿里云盘返回的 SHA-1 不作为 L1 所需的像素哈希。
   - 删除：OneDrive 适配器只支持移入回收站；阿里云盘适配器支持移入回收站和永久删除。
   - 条件写：阿里云盘不支持 ETag 条件写；传入 `ifMatch` 时拒绝覆盖同名文件，不等同于 OneDrive 的 `If-Match`。
   - 文件时间回写：OneDrive 通过 `fileSystemInfo` PATCH 回写拍摄/修改时间（支持单条与批量）；阿里云盘开放平台无对应接口，适配器返回显式错误（`supportsFileTimePatch=false`），不伪造成功。
@@ -307,8 +308,7 @@ COPYING → VERIFYING → SWITCHING → CLEANING → DONE
 
 ## 风险清单
 
-- **R1 哈希来源不齐**：两朵云返回的哈希算法可能不同或无哈希。对策：统一 `hashKind`，异算法不算 L1；无 hash 停在 L2，
-  按用户点击再下载算本地 SHA-256，不全量下载。
+- **R1 哈希来源不齐**：两朵云返回的哈希算法可能不同或无哈希。对策：L1 使用 ADR 0059 定义的像素哈希；索引缺失时只按需补录，不全量下载。
 - **R2 误判重复**：仅凭同名+同大小会误合并。对策：L1 必须哈希+大小；L2/L3 只提示不自动删/不自动合并；合并要用户确认。
 - **R3 URI 字符串比较遍地**：现有直接比字符串/取 remoteId 的调用点改格式后会让标签匹配、过滤、Coil 加载器集体失效。
   对策：全量走 `CloudUri` 解析器，读写兼容双格式、单写新格式，配单测覆盖各调用点；调用点数量不写死进 ADR，实施前以代码实测为准。
