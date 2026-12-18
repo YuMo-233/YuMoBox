@@ -37,7 +37,7 @@ class CloudTokenSource(
     private val openStore: () -> CloudStore = { CloudStore(AppApplication.appContext) },
     private val session: OneDriveAccountSession = MsalAuthManager,
     private val clock: () -> Long = { System.currentTimeMillis() },
-    private val cloudAuthSourceFor: (CloudProvider) -> CloudAuthSource? = { null }
+    private val cloudAuthSourceFor: (CloudProvider) -> CloudAuthSource? = ::defaultCloudAuthSourceFor
 ) {
 
     private data class CachedToken(val accessToken: String, val expiresAtMillis: Long)
@@ -98,7 +98,13 @@ class CloudTokenSource(
     private suspend fun dispatchToCloudAuthSource(account: CloudAccount): TokenOutcome {
         val source = cloudAuthSourceFor(account.provider) ?: return TokenOutcome.AccountNotFound
         val token = source.getAccessToken()
-        return if (token.isNullOrBlank()) TokenOutcome.AccountNotFound else TokenOutcome.Success(token)
+        if (!token.isNullOrBlank()) return TokenOutcome.Success(token)
+        // 失败要显式：失效要求手动刷新/重登；冷却要求等待重试；其它临时失败不装作“账号不存在”。
+        return when (source.health) {
+            CloudAuthSource.Health.INVALID_PENDING_RESCAN -> TokenOutcome.NeedsReauth
+            CloudAuthSource.Health.COOLDOWN -> TokenOutcome.TransientFailure("aliyun_cooldown")
+            CloudAuthSource.Health.AVAILABLE -> TokenOutcome.TransientFailure("aliyun_token_unavailable")
+        }
     }
 
     /** 清掉某账号的缓存（登出 / 改授权 / 令牌失效时调用）。 */
