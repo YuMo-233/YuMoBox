@@ -358,7 +358,8 @@ class AliyunCloudDriveClientTest {
 
         assertThat(client.delete("f1", permanent = false))
             .isInstanceOf(CloudDriveResult.Ok::class.java)
-        mockServer.takeRequest()
+        val notFoundReq = mockServer.takeRequest()
+        assertThat(notFoundReq.path).isEqualTo("/adrive/v1.0/openFile/recyclebin/trash")
     }
 
     @Test
