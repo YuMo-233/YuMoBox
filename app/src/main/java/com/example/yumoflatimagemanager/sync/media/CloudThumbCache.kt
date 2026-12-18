@@ -107,7 +107,6 @@ object CloudThumbCache {
         }
         return ok
     }
-    }
 
     /**
      * 裁剪最旧的文件（简易 LRU：按修改时间升序删）。
