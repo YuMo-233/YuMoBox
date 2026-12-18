@@ -2462,6 +2462,26 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "cloud_hash_map_sync": {
+        "source": f"{PKG}/data/cloud/hashmap/CloudHashMapSync.kt",
+        "test_class": "*CloudHashMapSyncTest*",
+        "description": "云端哈希映射表同步层（Item 404 阶段 2c）：If-Match 上传、读云合并、冲突重试一次、clean 不请求、dirty 清除",
+        "mutations": [
+            ("ifMatch = etag", "ifMatch = null",
+             "上传不带 If-Match → 应被『refresh 记住 eTag 后 flush 带 If-Match』抓住"),
+            ("val merged = store.mergeRemote(remote)", "val merged = remote",
+             "refresh 不合并本地 → 应被『refreshFromCloud 合并云端更新并落盘』抓住"),
+            ("                if (isConflict(result.error)) {\n                    retryAfterConflict()\n                } else {",
+             "                if (isConflict(result.error)) {\n                    false\n                } else {",
+             "冲突不重读重试 → 应被『冲突时重读远端合并并用新 eTag 重试一次』抓住"),
+            ("            if (!dirty) return true", "            if (!dirty && false) return true",
+             "clean 不跳过仍发上传 → 应被『再 flush 不发请求』抓住"),
+            ("                    dirty = false\n                    lastETag = result.value.eTag",
+             "                    lastETag = result.value.eTag",
+             "上传成功不清 dirty → 应被『再 flush 不发请求』抓住"),
+        ],
+        "auto": False,
+    },
 }
 
 

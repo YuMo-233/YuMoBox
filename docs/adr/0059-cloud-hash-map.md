@@ -53,6 +53,9 @@
   整份防抖覆盖上传（OneDrive If-Match；阿里云盘 version + 回读合并）。
 - 定期列目录对账（`reconcileWithListing`）与墓碑清理（`compact`）。
 - 标签 / 去重路径优先查索引拿哈希，缺失才走懒补队列；旧图不批量下载。
+ - 同步层：`CloudHashMapSync` 读写 `<SyncRoot.ROOT_NAME>/cloud-hash-map.json`（release 即 `YuMoBox/cloud-hash-map.json`）；
+   `refreshFromCloud` 拉取后与本地 LWW 合并，`flush` 整份上传并携带上次 eTag 的 If-Match；冲突时重读合并只重试一次；
+   `recordUpload` / `markDeleted` 只标脏不自动上传，`scheduleFlush` 在防抖窗口内合并为一次上传。
 
 ## 验证
 
