@@ -32,6 +32,9 @@ class CloudHashMapSync(
     private var dirty: Boolean = false
     private var lastETag: String? = null
     private var pendingFlush: Job? = null
+    @Volatile
+    var lastRefreshOk: Boolean = false
+        private set
 
     @Synchronized
     fun snapshot(): CloudHashMap = store.snapshot()
@@ -60,7 +63,10 @@ class CloudHashMapSync(
             is CloudDriveResult.Ok -> {
                 val file = result.value
                 if (file == null) {
-                    synchronized(this) { lastETag = null }
+                    synchronized(this) {
+                        lastETag = null
+                        lastRefreshOk = true
+                    }
                     store.snapshot()
                 } else {
                     synchronized(this) {
@@ -71,8 +77,10 @@ class CloudHashMapSync(
                             null
                         }
                         if (remote == null) {
+                            lastRefreshOk = false
                             store.snapshot()
                         } else {
+                            lastRefreshOk = true
                             val merged = store.mergeRemote(remote)
                             dirty = merged != remote
                             merged
@@ -80,7 +88,10 @@ class CloudHashMapSync(
                     }
                 }
             }
-            is CloudDriveResult.Err -> store.snapshot()
+            is CloudDriveResult.Err -> {
+                synchronized(this) { lastRefreshOk = false }
+                store.snapshot()
+            }
         }
     }
 

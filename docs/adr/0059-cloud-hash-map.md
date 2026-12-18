@@ -56,6 +56,9 @@
  - 同步层：`CloudHashMapSync` 读写 `<SyncRoot.ROOT_NAME>/cloud-hash-map.json`（release 即 `YuMoBox/cloud-hash-map.json`）；
    `refreshFromCloud` 拉取后与本地 LWW 合并，`flush` 整份上传并携带上次 eTag 的 If-Match；冲突时重读合并只重试一次；
    `recordUpload` / `markDeleted` 只标脏不自动上传，`scheduleFlush` 在防抖窗口内合并为一次上传。
+- 上传成功接线（阶段 2d）：`MediaCloudUploader.attachAlbums` 的新上传成功分支把 `(accountId, remoteId, img)` 攒批交给
+  `CloudHashMapUploadRecorder.enqueueUploadBatch` 异步算哈希入表（不阻塞接入收尾）；`CloudHashMapSyncRegistry`
+  按账号缓存同一 `CloudHashMapSync`，`lastRefreshOk` 为 false 时按需 refresh，refresh 失败仍写本地表但不调度 flush。
 
 ## 验证
 

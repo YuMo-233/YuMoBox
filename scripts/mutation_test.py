@@ -2482,6 +2482,29 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "cloud_hash_map_recorder": {
+        "source": f"{PKG}/data/cloud/hashmap/CloudHashMapUploadRecorder.kt",
+        "test_class": "*CloudHashMapUploadRecorderTest*",
+        "description": "上传成功写哈希入表 Recorder（Item 404 阶段 2d）：空白 remoteId/缺账号/空 hash 守卫、按需 refresh、批量顺序处理",
+        "mutations": [
+            ("        if (rid.isEmpty()) return false",
+             "        if (false) return false",
+             "remoteId 空白不拦 → 应被『remoteId 空白时拒绝且不写表』抓住"),
+            ("        val acct = accountId?.trim()?.takeIf { it.isNotEmpty() }\n            ?: defaultAccountProvider(context)?.trim()?.takeIf { it.isNotEmpty() }\n            ?: return false",
+             "        val acct = accountId?.trim()?.takeIf { it.isNotEmpty() }\n            ?: defaultAccountProvider(context)?.trim()?.takeIf { it.isNotEmpty() }\n            ?: \"\"",
+             "缺账号不拦 → 应被『无账号时拒绝而默认账号可用时入表』抓住"),
+            ("        val hash = hashProvider(context, img)?.trim()?.takeIf { it.isNotEmpty() } ?: return false",
+             "        val hash = hashProvider(context, img)?.trim()?.takeIf { it.isNotEmpty() } ?: \"\"",
+             "hash 空白不拦 → 应被『hash 为 null 或空白时拒绝』抓住"),
+            ("        if (!sync.lastRefreshOk) {\n            runCatching { sync.refreshFromCloud() }\n        }",
+             "        if (false) {\n            runCatching { sync.refreshFromCloud() }\n        }",
+             "不按需刷新同步表 → 应被『正常上传写入哈希条目并刷新同步表』抓住"),
+            ("            for ((accountId, remoteId, img) in entries) {",
+             "            for ((accountId, remoteId, img) in entries.take(1)) {",
+             "批量只处理第一条 → 应被『enqueueUploadBatch 顺序处理两条』抓住"),
+        ],
+        "auto": False,
+    },
 }
 
 
