@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.example.yumoflatimagemanager.ui.theme.Radius
 import kotlinx.coroutines.delay
 
 /**
@@ -68,7 +69,8 @@ fun Modifier.albumFilterFlash(
     } else {
         this.border(
             border = BorderStroke(width.dp, accentColor.copy(alpha = alpha)),
-            shape = RoundedCornerShape(AlbumFilterGuideBarCornerRadiusDp.dp),
+            // Item 385：圆角跟设计系统档位走（不另立常量）。
+            shape = RoundedCornerShape(Radius.lg),
         )
     }
 }

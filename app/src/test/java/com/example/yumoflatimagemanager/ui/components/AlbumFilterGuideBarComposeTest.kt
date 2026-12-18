@@ -66,7 +66,9 @@ class AlbumFilterGuideBarComposeTest {
     fun `仅本地时渲染引导条与正确文案`() {
         showBar(CustomAlbumFilter.LOCAL, hiddenCount = 3)
 
-        compose.onNodeWithText("当前仅显示 本地相册 · 有 3 个相册被隐藏").assertIsDisplayed()
+        // Item 385：两行版式——主标题只讲模式，次行讲数量，不再是一句拼死的单行长句。
+        compose.onNodeWithText("当前仅显示 本地相册").assertIsDisplayed()
+        compose.onNodeWithText("有 3 个相册被隐藏").assertIsDisplayed()
         compose.onNodeWithText("显示全部").assertIsDisplayed()
     }
 
@@ -74,7 +76,8 @@ class AlbumFilterGuideBarComposeTest {
     fun `仅云端时渲染引导条与正确文案`() {
         showBar(CustomAlbumFilter.CLOUD, hiddenCount = 2)
 
-        compose.onNodeWithText("当前仅显示 云端相册 · 有 2 个相册被隐藏").assertIsDisplayed()
+        compose.onNodeWithText("当前仅显示 云端相册").assertIsDisplayed()
+        compose.onNodeWithText("有 2 个相册被隐藏").assertIsDisplayed()
         compose.onNodeWithText("显示全部").assertIsDisplayed()
     }
 
@@ -101,7 +104,37 @@ class AlbumFilterGuideBarComposeTest {
         compose.waitForIdle()
 
         assertThat(compose.onAllNodesWithText("显示全部").fetchSemanticsNodes()).isEmpty()
-        assertThat(compose.onAllNodesWithText("当前仅显示 本地相册 · 有 2 个相册被隐藏").fetchSemanticsNodes()).isEmpty()
+        assertThat(compose.onAllNodesWithText("当前仅显示 本地相册").fetchSemanticsNodes()).isEmpty()
+    }
+
+    @Test
+    fun `点击后先闪后淡在动画结束前不回调`() {
+        var called = false
+        compose.setContent {
+            MaterialTheme {
+                AlbumFilterGuideBar(
+                    state = CustomAlbumFilter.LOCAL,
+                    hiddenCount = 3,
+                    onShowAll = { called = true },
+                    reduceMotion = false,
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithText("显示全部").performClick()
+
+        // 脉冲峰值（30ms）：先闪一下，此时绝不能已经回调。
+        compose.mainClock.advanceTimeBy(30)
+        compose.runOnIdle { assertThat(called).isFalse() }
+
+        // 淡出中段（FLASH 240 + FADE/2 200 = 440ms）：仍在淡，不应回调。
+        compose.mainClock.advanceTimeBy(410)
+        compose.runOnIdle { assertThat(called).isFalse() }
+
+        // 越过总时长（> 640ms）：退场结束，回调。
+        compose.mainClock.advanceTimeBy(250)
+        compose.runOnIdle { assertThat(called).isTrue() }
     }
 
     @Test
