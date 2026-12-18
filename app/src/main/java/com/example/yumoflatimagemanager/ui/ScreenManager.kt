@@ -35,6 +35,9 @@ interface ScreenManager {
 
     // 切换到设置二级页（Item 349 方案 B）
     fun navigateToSettingsEntry(entry: SettingsEntry)
+
+    // 从云盘中心进阿里云盘应用内登录页（Item 388 第 4 步）
+    fun navigateToAliyunLogin()
     
     // 切换到关于页面
     fun navigateToAbout()
@@ -67,6 +70,7 @@ class ScreenManagerImpl : ScreenManager {
         is Screen.Albums -> 0
         is Screen.AlbumDetail, is Screen.Settings, is Screen.About, is Screen.AlbumEdit -> 1
         is Screen.Update -> 2
+        is Screen.SettingsAliyunLogin -> 3
         is Screen.SettingsAccounts,
         is Screen.SettingsCloudMedia,
         is Screen.SettingsCloudCenter,
@@ -112,6 +116,10 @@ class ScreenManagerImpl : ScreenManager {
             }
         )
     }
+
+    override fun navigateToAliyunLogin() {
+        navigate(Screen.SettingsAliyunLogin)
+    }
     
     override fun navigateToAbout() {
         navigate(Screen.About)
@@ -128,6 +136,10 @@ class ScreenManagerImpl : ScreenManager {
     override fun handleBackPress() {
         // 根据当前屏幕决定返回行为
         when (currentScreen) {
+            is Screen.SettingsAliyunLogin -> {
+                // 阿里云盘登录页返回云盘中心（比回设置一级页更贴近入口）
+                navigate(Screen.SettingsCloudCenter)
+            }
             is Screen.AlbumDetail -> {
                 // 从相册详情页返回相册列表
                 navigateToAlbums()

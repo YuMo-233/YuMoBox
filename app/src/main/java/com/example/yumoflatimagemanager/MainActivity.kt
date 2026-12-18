@@ -641,6 +641,17 @@ class MainActivity : AppCompatActivity() {
                 )
             }
             AnimatedVisibility(
+                visible = currentScreen is Screen.SettingsAliyunLogin,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                com.example.yumoflatimagemanager.ui.screens.SettingsAliyunLoginScreen(
+                    viewModel = viewModel,
+                    modifier = Modifier.padding(innerPadding)
+                )
+            }
+            AnimatedVisibility(
                 visible = currentScreen is Screen.SettingsRandomSort,
                 enter = ScreenTransitions.enter(navDirection),
                 exit = ScreenTransitions.exit(navDirection),

@@ -24,8 +24,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
-import com.example.yumoflatimagemanager.ui.cloud.CLOUD_ADD_ALIYUN_DISABLED_NOTE
-import com.example.yumoflatimagemanager.ui.cloud.CLOUD_ADD_ALIYUN_DISABLED_REASON
 import com.example.yumoflatimagemanager.ui.cloud.CLOUD_ADD_ALIYUN_LABEL
 import com.example.yumoflatimagemanager.ui.cloud.CLOUD_ADD_ONEDRIVE_LABEL
 import com.example.yumoflatimagemanager.ui.cloud.CLOUD_CENTER_EMPTY_NOTE
@@ -76,7 +74,7 @@ fun SettingsCloudCenterScreen(viewModel: MainViewModel, modifier: Modifier = Mod
                     viewModel.refreshCloudAccounts()
                 }
             },
-            onAddAliyun = {},
+            onAddAliyun = { viewModel.navigateToAliyunLogin() },
             onOpenCloudMedia = { viewModel.navigateToSettingsEntry(SettingsEntry.CLOUD_MEDIA) },
             modifier = Modifier.fillMaxWidth(),
         )
@@ -193,18 +191,10 @@ internal fun CloudCenterContent(
         Spacer(modifier = Modifier.height(8.dp))
         OutlinedButton(
             onClick = onAddAliyun,
-            enabled = false,
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("cloudcenter_add_aliyun_disabled"),
-        ) { Text(CLOUD_ADD_ALIYUN_LABEL + " · " + CLOUD_ADD_ALIYUN_DISABLED_REASON) }
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = CLOUD_ADD_ALIYUN_DISABLED_NOTE,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.testTag("cloudcenter_add_aliyun_note"),
-        )
+                .testTag("cloudcenter_add_aliyun"),
+        ) { Text(CLOUD_ADD_ALIYUN_LABEL) }
 
         Spacer(modifier = Modifier.height(24.dp))
         Text(

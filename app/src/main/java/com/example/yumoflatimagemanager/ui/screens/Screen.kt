@@ -45,6 +45,9 @@ sealed class Screen {
     /** 云盘中心（多账号管理，ADR 0057 阶段 3） */
     object SettingsCloudCenter : Screen()
 
+    /** 阿里云盘应用内登录（Item 388 第 4 步：从云盘中心进入，返回回云盘中心） */
+    object SettingsAliyunLogin : Screen()
+
     /** 随机排序 */
     object SettingsRandomSort : Screen()
 
@@ -58,12 +61,13 @@ sealed class Screen {
     object SettingsAppearance : Screen()
 }
 
-/** 是否属于「设置」域（一级页 + 6 个二级页）：用于抽屉关闭、状态条标签等设置域判断。 */
+/** 是否属于「设置」域（一级页 + 二级页 + 云盘登录页）：用于抽屉关闭、状态条标签等设置域判断。 */
 fun Screen.isSettingsDomain(): Boolean = when (this) {
     is Screen.Settings,
     is Screen.SettingsAccounts,
     is Screen.SettingsCloudMedia,
     is Screen.SettingsCloudCenter,
+    is Screen.SettingsAliyunLogin,
     is Screen.SettingsRandomSort,
     is Screen.SettingsTagRecycle,
     is Screen.SettingsPixelArt,
@@ -71,6 +75,6 @@ fun Screen.isSettingsDomain(): Boolean = when (this) {
     else -> false
 }
 
-/** 是否设置二级页（返回目标是 [Screen.Settings] 一级页）。 */
+/** 是否设置域内子页（非一级页）。 */
 val Screen.isSettingsSubPage: Boolean
     get() = isSettingsDomain() && this !is Screen.Settings
