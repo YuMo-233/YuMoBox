@@ -26,7 +26,17 @@ import java.util.concurrent.TimeUnit
  */
 class OneDriveSyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
 
-    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+    override suspend fun doWork(): Result {
+        val result = runSyncPass()
+        // Item 404 阶段 2h：周期同步之后顺手对账云端哈希映射表并清过期墓碑（失败不影响 worker 结果）。
+        runCatching {
+            com.example.yumoflatimagemanager.data.cloud.hashmap.CloudHashMapReconcile
+                .refreshAll(applicationContext)
+        }.onFailure { Log.w(TAG, "哈希映射表对账失败: ${it.message}", it) }
+        return result
+    }
+
+    private suspend fun runSyncPass(): Result = withContext(Dispatchers.IO) {
         MsalAuthManager.initialize(applicationContext)
 
         // 多账号（Item 377 阶段 2b）：按 ACTIVE 账号逐条跑，每步显式带 accountId；

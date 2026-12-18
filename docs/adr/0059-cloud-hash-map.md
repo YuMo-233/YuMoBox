@@ -61,6 +61,7 @@
   按账号缓存同一 `CloudHashMapSync`，`lastRefreshOk` 为 false 时按需 refresh，refresh 失败仍写本地表但不调度 flush。
 - 旧云图懒补（阶段 2f）：标签路径查映射表仍无哈希时调度唯一一次性 WorkManager 任务（非计费网络 + 电量不低），由 `CloudHashMapBackfillWorker` 顺序一次一张下载算 `pixel-sha256-v1` 并写回本地表，单次最多 50 张、连续 3 张失败即停，已有映射条目不下载；不做清理/登出/对账，也不在正常下载时顺手补录。
 - 下载 / 删除 / 登出清理（阶段 2g）：正常下载成功后 `CloudHashMapUploadRecorder.enqueueFileHash` 在后台用本地文件补录 `pixel-sha256-v1`（已有像素哈希则连哈希都不算，不 await 主流程）；删云图 / 删云端相册成功后对删除成功的 remoteId 写墓碑并 `scheduleFlush`（失败只记日志，不影响删除语义）；删账号（`CloudStore.deleteAccountAndLandings`）与登出置 REMOVED（`CloudStore.updateAccountStatus`）清掉本机缓存文件与内存表（`CloudHashMapSyncRegistry.clearAccount`，无缓存实例时直接删文件）。不接对账 / compact / 启动刷新。
+- 对账 / 过期墓碑清理 / 启动与周期刷新（阶段 2h）：`CloudHashMapSync.reconcile(remoteIds, now)` 用列目录清单调 `CloudHashMapStore.reconcile`（本地有、清单没有的条目变墓碑，`deletedAt = now`），`CloudHashMapSync.compact(now, retentionMillis = 30 天)` 清掉 `deletedAt <= now - 30 天` 的旧墓碑；两者有变化才写脏标记并 `scheduleFlush`，返回是否变化。`CloudHashMapReconcile.refreshAll` 逐账号先 `refreshFromCloud` 合并云端表，再用该账号缓存的云图清单（跳过视频与空白 remoteId；清单为空不 reconcile，防把未扫描账号整表写成墓碑）对账并 compact，全程 runCatching 不抛。接入点：`MediaCloudInventory.refreshViaClient` 清单刷新成功后同步对账；`OneDriveSyncWorker` 周期同步结束后后台跑一次；`BackgroundInitService.initializeAll` 启动第 7 步跑一次。
 
 ## 验证
 
@@ -70,4 +71,5 @@
 - 变异测试目标 `cloud_hash_map`（Ops）与 `cloud_hash_map_codec`（Codec）注入 version 校验、
   merge 墓碑规则、reconcile 缺失删除、compact 边界等变更，均由该单测杀死。
 - 阶段 2g 单测 `CloudHashMapUploadRecorderTest`（下载补录：文件哈希入表、空哈希拒绝、已有像素哈希不重算）、`CloudHashMapStoreTest`（`deleteLocal` 删文件并重置内存）、`CloudHashMapSyncRegistryTest`（有 / 无缓存实例两种路径都删本机缓存）；变异目标 `cloud_hash_map_recorder` 新增空哈希返回成功、字节数恒 0、已有哈希仍重算三条，`cloud_hash_map_store` / `cloud_hash_map_registry` 覆盖 `deleteLocal` 与清理分支。
+- 阶段 2h 单测 `CloudHashMapReconcileTest`（对账保留清单内 / 清单外变墓碑 / 跳过视频与空 remoteId、compact 超 30 天删旧墓碑保留 30 天内、空清单跳过 reconcile 不误写墓碑、合并云端后对账并 flush 上传、读云失败不抛仍按本地清单对账）与 `CloudHashMapSyncTest` 追加 reconcile/compact 返回值语义；变异目标 `cloud_hash_map_reconcile` 新增空清单不跳过、不调 compact、不先读云三条，均由该单测杀死。
 - 本机不跑 Gradle，构建 / 单测 / lint / mutation 全部交给云端 CI。

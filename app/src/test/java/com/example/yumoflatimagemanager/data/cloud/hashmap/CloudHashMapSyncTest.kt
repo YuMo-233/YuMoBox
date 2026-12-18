@@ -13,6 +13,10 @@ import com.example.yumoflatimagemanager.sync.media.CloudDriveQuota
 import com.example.yumoflatimagemanager.data.cloud.CloudProvider
 import com.example.yumoflatimagemanager.utils.SyncRoot
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
@@ -437,5 +441,76 @@ class CloudHashMapSyncTest {
         assertNotSame(first, third)
         third.join()
         assertThat(client.uploadedPaths).hasSize(1)
+    }
+
+    @Test
+    fun `reconcile 清单内的条目保留、清单外的变墓碑且返回变化 true`: Unit = runBlocking {
+        val cacheDir = tempFolder.newFolder()
+        val store = CloudHashMapStore("acc", cacheDir)
+        val client = FakeCloudDriveClient()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val sync = CloudHashMapSync(store, client, scope, debounceMillis = 60_000L)
+        store.recordUpload("in", "h-in", 1L, updatedAt = 1L)
+        store.recordUpload("out", "h-out", 2L, updatedAt = 2L)
+
+        val changed = sync.reconcile(setOf("in"), now = 5_000L)
+
+        assertThat(changed).isTrue()
+        val snap = sync.snapshot()
+        assertThat(snap.entries).containsKey("in")
+        assertThat(snap.entries).doesNotContainKey("out")
+        assertThat(snap.tombstones).containsKey("out")
+        assertThat(snap.tombstones.getValue("out").deletedAt).isEqualTo(5_000L)
+        // 已变墓碑不再重复写（reconcileWithListing 的幂等语义）
+        assertFalse(sync.reconcile(setOf("in"), now = 6_000L))
+        scope.cancel()
+    }
+
+    @Test
+    fun `reconcile 清单与本地完全一致时返回 false 不触发上传`: Unit = runBlocking {
+        val cacheDir = tempFolder.newFolder()
+        val store = CloudHashMapStore("acc", cacheDir)
+        val client = FakeCloudDriveClient()
+        val sync = CloudHashMapSync(store, client, this, debounceMillis = 60_000L)
+        store.recordUpload("a", "h-a", 1L, updatedAt = 1L)
+
+        val changed = sync.reconcile(setOf("a"), now = 1_000L)
+
+        assertThat(changed).isFalse()
+        assertThat(client.uploadedPaths).isEmpty()
+    }
+
+    @Test
+    fun `compact 清掉超过保留期的墓碑并返回变化 true`: Unit = runBlocking {
+        val cacheDir = tempFolder.newFolder()
+        val store = CloudHashMapStore("acc", cacheDir)
+        val client = FakeCloudDriveClient()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val sync = CloudHashMapSync(store, client, scope, debounceMillis = 60_000L)
+        val now = 1_000_000L
+        store.markDeleted("old", deletedAt = now - 31L * 24 * 3600 * 1000)
+        store.markDeleted("fresh", deletedAt = now - 5L * 24 * 3600 * 1000)
+        store.recordUpload("keep", "h-keep", 1L, updatedAt = now)
+
+        val changed = sync.compact(now = now)
+
+        assertThat(changed).isTrue()
+        val snap = sync.snapshot()
+        assertThat(snap.tombstones).containsKey("fresh")
+        assertThat(snap.tombstones).doesNotContainKey("old")
+        assertThat(snap.entries).containsKey("keep")
+        scope.cancel()
+    }
+
+    @Test
+    fun `compact 没有过期墓碑时返回 false`: Unit = runBlocking {
+        val cacheDir = tempFolder.newFolder()
+        val store = CloudHashMapStore("acc", cacheDir)
+        val client = FakeCloudDriveClient()
+        val sync = CloudHashMapSync(store, client, this, debounceMillis = 60_000L)
+        store.recordUpload("a", "h-a", 1L, updatedAt = 1L)
+
+        assertThat(sync.compact(now = 5_000L)).isFalse()
+        assertThat(client.uploadedPaths).isEmpty()
     }
 }
