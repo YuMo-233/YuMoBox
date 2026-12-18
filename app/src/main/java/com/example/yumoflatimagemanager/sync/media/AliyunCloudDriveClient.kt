@@ -2,6 +2,7 @@ package com.example.yumoflatimagemanager.sync.media
 
 import com.example.yumoflatimagemanager.auth.TokenOutcome
 import com.example.yumoflatimagemanager.data.cloud.CloudProvider
+import com.example.yumoflatimagemanager.net.StreamDownloader
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.JsonClass
@@ -50,7 +51,9 @@ class AliyunCloudDriveClient(
         supportsDeltaSync = false,
         supportsContentHash = true,
         supportsVideoPreview = true,
-        supportsPermanentDelete = true
+        supportsPermanentDelete = true,
+        // 开放平台当前无缩略图接口（ADR 0057 D6 能力缺口），显式登记不伪造。
+        supportsThumbnail = false
     )
 
     private val moshi = Moshi.Builder().build()
@@ -111,6 +114,88 @@ class AliyunCloudDriveClient(
                 nextCursor = response.nextMarker?.takeIf { it.isNotBlank() }
             )
         )
+    }
+
+    /**
+     * 阿里云盘无 delta：忽略 [deltaCursor]，每次返回 `{root}/album/<相册>/` 的当前全量树。
+     * 只收顶层相册目录与其中的文件（不把嵌套目录当相册，与现有扫描口径一致）。
+     */
+    override suspend fun listAlbumTree(
+        rootName: String,
+        deltaCursor: String?
+    ): CloudDriveResult<CloudDriveAlbumTree> = withContext(Dispatchers.IO) {
+        val albumPath = "$rootName/album".trim('/')
+        val folders = mutableListOf<CloudDriveItem>()
+        var cursor: String? = null
+        var guard = 0
+        do {
+            val page = when (val result = listChildren(albumPath, cursor, CloudDriveClient.DEFAULT_PAGE_SIZE)) {
+                is CloudDriveResult.Ok -> result.value
+                is CloudDriveResult.Err -> return@withContext CloudDriveResult.Err(result.error)
+            }
+            folders.addAll(page.items.filter { it.isFolder && !it.deleted })
+            val next = page.nextCursor
+            // 防御错误服务端返回同一个 marker 导致死循环。
+            if (next != null && next == cursor) break
+            cursor = next
+            guard++
+        } while (cursor != null && guard < MAX_LIST_PAGES)
+
+        val items = ArrayList<CloudDriveItem>(folders.size)
+        items.addAll(folders)
+        for (folder in folders) {
+            val folderPath = "$albumPath/${folder.name}"
+            var childCursor: String? = null
+            var childGuard = 0
+            do {
+                val page = when (val result = listChildren(folderPath, childCursor, CloudDriveClient.DEFAULT_PAGE_SIZE)) {
+                    is CloudDriveResult.Ok -> result.value
+                    is CloudDriveResult.Err -> return@withContext CloudDriveResult.Err(result.error)
+                }
+                page.items.filter { !it.isFolder && !it.deleted }.forEach { file ->
+                    items.add(file.copy(parentId = file.parentId ?: folder.id))
+                }
+                val next = page.nextCursor
+                if (next != null && next == childCursor) break
+                childCursor = next
+                childGuard++
+            } while (childCursor != null && childGuard < MAX_LIST_PAGES)
+        }
+        CloudDriveResult.Ok(CloudDriveAlbumTree(items = items, deltaLink = null, scopeRootId = null))
+    }
+
+    override suspend fun downloadFile(fileId: String, sink: File): CloudDriveResult<Unit> {
+        val url = when (val result = getDownloadUrl(fileId)) {
+            is CloudDriveResult.Ok -> result.value
+            is CloudDriveResult.Err -> return CloudDriveResult.Err(result.error)
+        }
+        return when (val result = StreamDownloader.download(
+            client = httpClient,
+            requestBuilder = { Request.Builder().url(url).get().build() },
+            sink = sink,
+            op = "阿里云盘下载",
+            maxAttempts = 3
+        )) {
+            is StreamDownloader.Result.Ok -> CloudDriveResult.Ok(Unit)
+            is StreamDownloader.Result.Failed -> CloudDriveResult.Err(
+                downloadErrorOf(result.code, result.message, result.retryable)
+            )
+        }
+    }
+
+    override suspend fun downloadThumbnail(
+        fileId: String,
+        size: String,
+        sink: File
+    ): CloudDriveResult<Unit> = CloudDriveResult.Err(
+        CloudDriveError.Http(0, "阿里云盘开放平台无缩略图接口（能力缺口，未伪造）", retryable = false)
+    )
+
+    private fun downloadErrorOf(code: Int, message: String, retryable: Boolean): CloudDriveError = when (code) {
+        401 -> CloudDriveError.Unauthorized(401, message)
+        404 -> CloudDriveError.NotFound(message)
+        409 -> CloudDriveError.Conflict(message)
+        else -> CloudDriveError.Http(code, message, retryable)
     }
 
     override suspend fun getDownloadUrl(fileId: String): CloudDriveResult<String> {
@@ -703,6 +788,7 @@ class AliyunCloudDriveClient(
     companion object {
         const val DEFAULT_BASE_URL = "https://openapi.alipan.com"
         const val DEFAULT_PART_SIZE_BYTES = 8 * 1024 * 1024
+        private const val MAX_LIST_PAGES = 10_000
 
         private const val PATH_GET_BY_PATH = "/adrive/v1.0/openFile/get_by_path"
         private const val PATH_LIST = "/adrive/v1.0/openFile/list"

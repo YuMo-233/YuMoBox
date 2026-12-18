@@ -35,6 +35,12 @@ object CloudAccountRouting {
             ?: defaultAccountId(store)
     }
 
+    /** 账号行 id → 服务商；查不到返回 null。 */
+    fun providerOf(accountId: String?, context: Context = AppApplication.appContext): CloudProvider? {
+        if (accountId.isNullOrBlank()) return null
+        return withStore(context) { store -> store.accountById(accountId)?.provider }
+    }
+
     /** 服务商默认账号（优先 ACTIVE，其次最早创建；REMOVED 不返回）。 */
     fun defaultOneDriveAccountId(context: Context = AppApplication.appContext): String? =
         withStore(context) { defaultAccountId(it) }

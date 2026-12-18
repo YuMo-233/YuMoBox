@@ -21,8 +21,8 @@
 | 界面/组件 | 入口 |
 |---|---|
 | 云相册 | 主页「我的相册」区（与本地自定义相册同列），名字为云端目录名 |
-| 云图网格 | 点云相册进入详情页，格子显示云端缩略图 |
-| 云相册封面 | 主页相册卡片，封面取该相册第一张云图的缩略图 |
+| 云图网格 | 点云相册进入详情页；服务商支持缩略图时，格子显示云端缩略图 |
+| 云相册封面 | 主页相册卡片；服务商支持缩略图时，封面取该相册第一张云图的缩略图 |
 
 ### 1.2 锚点（源码 + 实机 dump 核实）
 - 云相册在主页「我的相册」区，卡片标题 = 云端 `album/` 下的目录名。
@@ -90,7 +90,7 @@
 ## 3. 无人调试 SOP（仅本模块）
 
 ### 3.1 前置
-见 `common_debug.md` §2.1；且**必须已登录 OneDrive**（登录流程见 `login_debug.md`）。
+见 `common_debug.md` §2.1。以下 Graph、播种和 delta 探针流程使用 **OneDrive**，需先登录（见 `login_debug.md`）。检查阿里云盘读取时，使用已登录的阿里云盘账号及该账号已有的云相册。
 
 ### 3.1b 用 PC 上的 OneDrive 镜像核对云端（强推）
 开发机装了 OneDrive 桌面客户端时，云端 `YuMoBox_Debug/` 会镜像到本地
@@ -197,24 +197,24 @@ adb shell am start -n <pkg>/<pkg>.CloudSyncProbeActivity --es mode checkTagMatch
 ```
 - 缺陷回归点：若"登记云图槽"未出现、或出现在删除之后 → cloudId 补不上，释放后标签静默丢图。
 
-### 3.4a delta 增量验证（ADR 0032）
+### 3.4a OneDrive delta 增量验证与阿里云盘全量刷新（ADR 0032）
 
 ```
-# 首轮：建立基线并落 deltaLink（日志应显示"全量"或"delta 0 项"，随后再刷为 delta N 项）
+# OneDrive 首轮（无 deltaLink）：建立基线并落 deltaLink（日志应显示"全量"，随后再刷为"增量 N 项"）
 adb shell am start -n <pkg>/<pkg>.CloudSyncProbeActivity --es mode dumpAlbums
 adb logcat -d -s MediaCloudInventory | grep 刷新完成
 
-# 增量：云端加一个相册/图（seed），再刷新 → 日志应为"delta N 项"（N 远小于全量）
+# 增量：云端加一个相册/图（seed），再刷新 → 日志应为"增量 N 项"（N 远小于全量）
 adb shell am start -n <pkg>/<pkg>.CloudSyncProbeActivity --es mode seed
 adb shell am start -n <pkg>/<pkg>.CloudSyncProbeActivity --es mode dumpAlbums
 
 # 删除传播：cleanAlbum 后刷新 → delta 项里含 deleted，相册数与图数应下降
 adb shell am start -n <pkg>/<pkg>.CloudSyncProbeActivity --es mode cleanAlbum --es name 云测试
 
-# 链过期自愈：把 media_sync_state.json 的 deltaLink 改成无效 URL → 刷新日志应
-#   "deltaLink 失效(410/404)，回退全量"，随后恢复正确
+# 链过期自愈：用返回 HTTP 410 或 404 的 deltaLink 刷新 → 日志应提示链失效并回退全量。
 ```
-- **期望**：稳态 `delta N 项`（通常只 1 次请求），不是 50 次分页；删除/新增都能传播；坏链自愈。
+- **OneDrive 期望**：稳态 `增量 N 项`（通常只 1 次请求），不是 50 次分页；删除/新增都能传播；坏链自愈。
+- **阿里云盘期望**：每次成功刷新都显示 `全量`，重建该账号的清单，不保存 `deltaLink`；不要求出现增量日志。
 - 刷新有 Mutex 串行化，日志出现两次刷新属首轮基线 + 前台补跑的先后，不是并发。
 
 ### 3.4b 双相册排序验收（阶段二 T4/T5，双端逐张比对）
@@ -271,7 +271,7 @@ adb shell am start -n <pkg>/.CloudSyncProbeActivity --es mode dumpAlbums
 ### 3.5 卡住判定（命中即暂停报告）
 1. 见 `common_debug.md` §5。
 2. 已登录、云端确有待显示相册，但主页无云相册 → 看 `MediaCloudRepository` 日志；若「0 个相册」而云端确有 → 列目录 `$select` 缺 `folder` 之类字段（会误判目录为文件），暂停报告。
-3. 云相册出现但缩略图全空 → 缩略图拉取失败（限流/鉴权）；看日志是否有 429/401。
+3. 云相册出现但缩略图全空 → 先核对服务商。阿里云盘无缩略图接口，`CloudThumbCache` 会跳过拉取，不用原图替代；OneDrive 则检查缩略图请求日志是否有 429/401。
 4. 长停在加载 → 网络/账号，报告。
 
 ### 3.6 黑名单

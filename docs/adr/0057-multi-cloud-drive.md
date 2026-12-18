@@ -291,9 +291,12 @@ COPYING → VERIFYING → SWITCHING → CLEANING → DONE
   目录改名/移动、配额查询、缩略图与视频流播、删除/恢复）。
 - **文件客户端**：`CloudDriveClient` 按服务商和账号分发；OneDrive 适配器复用 `GraphClientManager`，阿里云盘适配器走 OpenAPI。
   OpenAPI 请求使用 Bearer token，复用现有令牌来源与刷新机制；网页登录令牌能否直接调用 OpenAPI 文件接口仍待真机验证。
-  适配器未接入现有 UI 或同步调用点。
+  云媒体清单、下载、缩略图、查看器原图和视频直链按归属账号及服务商走适配器；旧单账号档保留 OneDrive Graph 兼容路径。
+  账号列表先展示本地记录，再异步用 `quota()` / `accountInfo()` 刷新活跃账号的配额与显示名；设置页 OneDrive 头像二进制仍走 Graph。
 - **适配器能力差异**：
-  - 增量：OneDrive 声明支持 delta，但适配器未提供 delta 调用，`listChildren` 聚合全部分页；阿里云盘的 `marker` 只用于翻页。
+  - 增量：OneDrive 通过 `listAlbumTree` 读取根级 delta，游标失效（410/404）时回退全量；阿里云盘每次全量重建清单，`marker` 只用于翻页，不保存为 `deltaLink`。
+  - 缩略图：OneDrive 支持按 id 拉取；阿里云盘不支持，跳过缩略图拉取，不用原图替代。
+  - 原图与视频直链：两者均提供原图下载和视频下载直链；OneDrive 的大原图保留 Range 并行下载，阿里云盘使用普通下载。
   - 内容哈希：OneDrive 适配器不返回哈希；阿里云盘返回的 SHA-1 不作为 L1 所需的 SHA-256。
   - 删除：OneDrive 适配器只支持移入回收站；阿里云盘适配器支持移入回收站和永久删除。
   - 条件写：阿里云盘不支持 ETag 条件写；传入 `ifMatch` 时拒绝覆盖同名文件，不等同于 OneDrive 的 `If-Match`。

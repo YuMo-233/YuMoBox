@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import com.example.yumoflatimagemanager.data.CachedCloudImage
+import com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting
+import com.example.yumoflatimagemanager.data.cloud.CloudProvider
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.graph.DriveItemDto
 import com.example.yumoflatimagemanager.graph.GraphClientManager
@@ -112,7 +114,11 @@ object CloudMediaDownloadCore {
         fileName: String,
         hint: TimeMetadataUpdater.CloudTimeHint,
         dirIsPrivate: Boolean,
-        policy: DownloadPolicy
+        policy: DownloadPolicy,
+        accountId: String? = null,
+        clientFactory: (CloudProvider, String) -> CloudDriveClient = { provider, id ->
+            CloudDriveClients.forProvider(provider, id)
+        }
     ): Result {
         dir.mkdirs()
         val sink = resolveSink(dir, fileName, policy)
@@ -120,18 +126,32 @@ object CloudMediaDownloadCore {
         if (policy == DownloadPolicy.SKIP_IF_EXISTS && sink.exists() && sink.length() > 0) {
             return Result.Skipped(sink)
         }
-        return when (val dl = GraphClientManager.downloadFile(token, remoteId, sink)) {
-            is GraphResult.Ok -> {
+        val download: CloudDriveResult<Unit> = if (accountId != null) {
+            val provider = CloudAccountRouting.providerOf(accountId, context) ?: CloudProvider.ONEDRIVE
+            clientFactory(provider, accountId).downloadFile(remoteId, sink)
+        } else {
+            // 旧单账号档（库里无账号行）保持 Graph 原路径。
+            when (val legacy = GraphClientManager.downloadFile(token, remoteId, sink)) {
+                is GraphResult.Ok -> CloudDriveResult.Ok(Unit)
+                is GraphResult.Err -> CloudDriveResult.Err(
+                    CloudDriveError.Http(legacy.code, legacy.message, retryable = false)
+                )
+            }
+        }
+        return when (download) {
+            is CloudDriveResult.Ok -> {
                 // 时间保真：拍摄时间（EXIF DateTimeOriginal + mtime）与修改时间各自对齐，
                 // 与 downloadFile 的 `.tmp→rename` 天然串行（同张内先落盘再写 EXIF），并行不影响。
                 TimeMetadataUpdater.finalizeDownloadedTime(context, sink, hint)
                 TimeMetadataUpdater.syncPrivateCacheIfNeeded(sink, dirIsPrivate, hint)
                 Result.Ok(sink)
             }
-            is GraphResult.Err -> {
-                Log.w(TAG, "下载失败 $remoteId: ${dl.code} ${dl.message}")
+            is CloudDriveResult.Err -> {
+                val code = download.error.httpCode()
+                val message = download.error.describe()
+                Log.w(TAG, "下载失败 $remoteId: $code $message")
                 sink.delete()
-                Result.Failed(dl.code, dl.message)
+                Result.Failed(code, message)
             }
         }
     }

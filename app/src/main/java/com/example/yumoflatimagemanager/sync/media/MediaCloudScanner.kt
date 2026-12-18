@@ -322,4 +322,88 @@ object MediaCloudScanner {
         }
         return DeltaResult(result, renamed)
     }
+
+    /**
+     * 服务商无关版 delta 应用：语义与 [applyDeltaDetailed] 完全一致，只是输入换成
+     * [CloudDriveItem]（OneDrive 适配器已保留 captureTrusted/childCount 等字段）。
+     */
+    fun applyDriveDeltaDetailed(
+        existing: Map<String, CachedCloudAlbum>,
+        delta: List<CloudDriveItem>,
+        scopeRootId: String? = null
+    ): DeltaResult {
+        val result = LinkedHashMap<String, CachedCloudAlbum>()
+        existing.forEach { (k, v) ->
+            result[k] = v.copy(images = v.images.toMutableList())
+        }
+        val renamed = LinkedHashMap<String, String>()
+
+        for (item in delta) {
+            val id = item.id.takeIf { it.isNotBlank() } ?: continue
+            if (id == scopeRootId) continue
+            if (item.deleted) {
+                if (result.containsKey(id)) result.remove(id)
+                continue
+            }
+            if (!item.isFolder) continue
+            val album = result[id]
+            val name = item.name.takeIf { it.isNotBlank() } ?: album?.name ?: continue
+            if (album != null && album.name.isNotEmpty() && album.name != name) {
+                renamed[album.cloudDriveId] = album.name
+            }
+            result[id] = CachedCloudAlbum(
+                cloudDriveId = id,
+                name = name,
+                childCount = item.childCount ?: album?.childCount ?: 0,
+                images = album?.images?.toMutableList() ?: mutableListOf()
+            )
+        }
+
+        val liveIds = delta.asSequence()
+            .filter { it.id.isNotBlank() && it.id != scopeRootId && !it.isFolder && !it.deleted }
+            .filter { it.parentId != null && result.containsKey(it.parentId) }
+            .map { it.id }
+            .toHashSet()
+        if (liveIds.isNotEmpty()) {
+            result.values.forEach { a ->
+                if (a.images.any { it.remoteId in liveIds }) {
+                    a.images = a.images.filter { it.remoteId !in liveIds }.toMutableList()
+                }
+            }
+        }
+
+        for (item in delta) {
+            val id = item.id.takeIf { it.isNotBlank() } ?: continue
+            if (item.isFolder) continue
+            if (item.deleted) {
+                val parentId = item.parentId
+                if (parentId != null && result.containsKey(parentId)) {
+                    val album = result[parentId]!!
+                    album.images = album.images.filter { it.remoteId != id }.toMutableList()
+                } else {
+                    result.values.forEach { a ->
+                        a.images = a.images.filter { it.remoteId != id }.toMutableList()
+                    }
+                }
+                continue
+            }
+            val parentId = item.parentId ?: continue
+            val album = result[parentId] ?: continue
+            val images = album.images
+            val cached = CachedCloudImage(
+                remoteId = id,
+                name = item.name.takeIf { it.isNotBlank() } ?: id,
+                size = item.sizeBytes,
+                eTag = item.eTag ?: "",
+                captureMillis = item.createdMillis ?: 0L,
+                captureTrusted = item.captureTrusted,
+                lastModifiedMillis = item.modifiedMillis ?: 0L
+            ).apply {
+                isVideo = item.isVideo || item.mimeType?.startsWith("video/") == true
+            }
+            val idx = images.indexOfFirst { it.remoteId == id }
+            if (idx >= 0) images[idx] = cached else images.add(cached)
+        }
+        return DeltaResult(result, renamed)
+    }
 }

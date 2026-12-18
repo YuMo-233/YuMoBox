@@ -26,7 +26,8 @@ class OneDriveCloudDriveClient(
         supportsDeltaSync = true,
         supportsContentHash = false,
         supportsVideoPreview = true,
-        supportsPermanentDelete = false
+        supportsPermanentDelete = false,
+        supportsThumbnail = true
     )
 
     private suspend fun token(): CloudDriveResult<String> =
@@ -57,6 +58,65 @@ class OneDriveCloudDriveClient(
             is GraphResult.Ok -> CloudDriveResult.Ok(
                 CloudDrivePage(items = result.value.map { mapItem(it) }, nextCursor = null)
             )
+            is GraphResult.Err -> CloudDriveResult.Err(errorOf(result))
+        }
+    }
+
+    override suspend fun listAlbumTree(
+        rootName: String,
+        deltaCursor: String?
+    ): CloudDriveResult<CloudDriveAlbumTree> {
+        val token = when (val t = token()) {
+            is CloudDriveResult.Ok -> t.value
+            is CloudDriveResult.Err -> return CloudDriveResult.Err(t.error)
+        }
+        return when (val result = GraphClientManager.listAlbumDelta(token, rootName, deltaCursor)) {
+            is GraphResult.Ok -> CloudDriveResult.Ok(
+                CloudDriveAlbumTree(
+                    items = result.value.items.map { mapItem(it) },
+                    deltaLink = result.value.deltaLink,
+                    scopeRootId = result.value.scopeRootId
+                )
+            )
+            is GraphResult.Err -> CloudDriveResult.Err(errorOf(result))
+        }
+    }
+
+    override suspend fun downloadFile(fileId: String, sink: File): CloudDriveResult<Unit> {
+        val token = when (val t = token()) {
+            is CloudDriveResult.Ok -> t.value
+            is CloudDriveResult.Err -> return CloudDriveResult.Err(t.error)
+        }
+        return when (val result = GraphClientManager.downloadFile(token, fileId, sink)) {
+            is GraphResult.Ok -> CloudDriveResult.Ok(Unit)
+            is GraphResult.Err -> CloudDriveResult.Err(errorOf(result))
+        }
+    }
+
+    override suspend fun downloadFileRanged(fileId: String, sink: File): CloudDriveResult<Unit> {
+        val token = when (val t = token()) {
+            is CloudDriveResult.Ok -> t.value
+            is CloudDriveResult.Err -> return CloudDriveResult.Err(t.error)
+        }
+        val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            GraphClientManager.downloadFileRangedBlocking(token, fileId, sink)
+        }
+        return if (ok) CloudDriveResult.Ok(Unit) else CloudDriveResult.Err(
+            CloudDriveError.Http(0, "OneDrive 大原图分段下载失败", retryable = true)
+        )
+    }
+
+    override suspend fun downloadThumbnail(
+        fileId: String,
+        size: String,
+        sink: File
+    ): CloudDriveResult<Unit> {
+        val token = when (val t = token()) {
+            is CloudDriveResult.Ok -> t.value
+            is CloudDriveResult.Err -> return CloudDriveResult.Err(t.error)
+        }
+        return when (val result = GraphClientManager.downloadThumbnail(token, fileId, size, sink)) {
+            is GraphResult.Ok -> CloudDriveResult.Ok(Unit)
             is GraphResult.Err -> CloudDriveResult.Err(errorOf(result))
         }
     }
@@ -200,8 +260,10 @@ class OneDriveCloudDriveClient(
             name = dto.name.orEmpty(),
             isFolder = dto.folder != null,
             sizeBytes = dto.size ?: 0L,
-            createdMillis = parseIsoMillis(dto.fileSystemInfo?.createdDateTime),
-            modifiedMillis = parseIsoMillis(dto.lastModifiedDateTime),
+            // 与 MediaCloudScanner 同口径：拍摄时间优先 fileSystemInfo.createdDateTime，缺则退顶层
+            // lastModifiedDateTime；修改时间优先 fileSystemInfo.lastModifiedDateTime。
+            createdMillis = parseIsoMillis(dto.fileSystemInfo?.createdDateTime ?: dto.lastModifiedDateTime),
+            modifiedMillis = parseIsoMillis(dto.fileSystemInfo?.lastModifiedDateTime ?: dto.lastModifiedDateTime),
             // 现有 Graph select 未取内容哈希：不假装有，留给上层按 R1 走无哈希分支。
             contentHash = null,
             hashAlgorithm = null,
@@ -209,7 +271,11 @@ class OneDriveCloudDriveClient(
             parentId = dto.parentReference?.id,
             mimeType = mime,
             deleted = dto.deleted != null,
-            isVideo = mime?.startsWith("video/") == true
+            isVideo = mime?.startsWith("video/") == true,
+            childCount = dto.folder?.childCount,
+            captureTrusted = dto.fileSystemInfo?.createdDateTime?.let {
+                runCatching { Instant.parse(it) }.isSuccess
+            } == true
         )
     }
 

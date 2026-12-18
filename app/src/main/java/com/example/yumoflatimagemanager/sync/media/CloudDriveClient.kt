@@ -42,7 +42,11 @@ data class CloudDriveItem(
     val parentId: String? = null,
     val mimeType: String? = null,
     val deleted: Boolean = false,
-    val isVideo: Boolean = false
+    val isVideo: Boolean = false,
+    /** 目录子项数（服务商给出时）；不给出为 null。 */
+    val childCount: Int? = null,
+    /** 创建时间是否可信为拍摄时间（用于下载后是否写 EXIF 拍摄时间）。 */
+    val captureTrusted: Boolean = false
 )
 
 /** 一页目录结果。[nextCursor] 只是分页游标（翻下一页用），不是 delta 续链。 */
@@ -52,6 +56,13 @@ data class CloudDrivePage(
 )
 
 data class CloudDriveQuota(val totalBytes: Long, val usedBytes: Long)
+
+/** 相册树读取结果（OneDrive 可带 delta 续链；无 delta 服务商返回全量树且 deltaLink=null）。 */
+data class CloudDriveAlbumTree(
+    val items: List<CloudDriveItem>,
+    val deltaLink: String? = null,
+    val scopeRootId: String? = null
+)
 
 data class CloudDriveAccountInfo(
     val providerAccountId: String?,
@@ -64,7 +75,9 @@ data class CloudDriveCapabilities(
     val supportsDeltaSync: Boolean,
     val supportsContentHash: Boolean,
     val supportsVideoPreview: Boolean,
-    val supportsPermanentDelete: Boolean
+    val supportsPermanentDelete: Boolean,
+    /** 是否有服务端缩略图接口；无则上层显式降级/不伪装有缩略图。 */
+    val supportsThumbnail: Boolean
 )
 
 /** 云盘客户端显式错误（失败一律返回值表达，不静默空成功）。 */
@@ -85,6 +98,30 @@ sealed class CloudDriveError {
 sealed class CloudDriveResult<out T> {
     data class Ok<T>(val value: T) : CloudDriveResult<T>()
     data class Err(val error: CloudDriveError) : CloudDriveResult<Nothing>()
+}
+
+/** 统一错误码视图（供既有 GraphResult.code 口径的调用点迁移用）。 */
+fun CloudDriveError.httpCode(): Int = when (this) {
+    is CloudDriveError.NeedsReauth -> 401
+    is CloudDriveError.AuthTemporary -> 0
+    is CloudDriveError.Unauthorized -> statusCode
+    is CloudDriveError.NotFound -> 404
+    is CloudDriveError.Conflict -> 409
+    is CloudDriveError.Http -> statusCode
+    is CloudDriveError.Network -> 0
+    is CloudDriveError.InvalidResponse -> 0
+}
+
+/** 统一可读错误文案。 */
+fun CloudDriveError.describe(): String = when (this) {
+    is CloudDriveError.NeedsReauth -> reason
+    is CloudDriveError.AuthTemporary -> reason
+    is CloudDriveError.Unauthorized -> message
+    is CloudDriveError.NotFound -> message
+    is CloudDriveError.Conflict -> message
+    is CloudDriveError.Http -> message
+    is CloudDriveError.Network -> message
+    is CloudDriveError.InvalidResponse -> message
 }
 
 /**
@@ -138,6 +175,25 @@ interface CloudDriveClient {
         cursor: String? = null,
         limit: Int = DEFAULT_PAGE_SIZE
     ): CloudDriveResult<CloudDrivePage>
+
+    /**
+     * 读取相册树。OneDrive 走 delta（[deltaCursor] 为空=首轮全量，返回新 deltaLink）；
+     * 无 delta 服务商忽略 [deltaCursor]，返回当前全量树且 deltaLink=null（能力见 [capabilities]）。
+     */
+    suspend fun listAlbumTree(
+        rootName: String,
+        deltaCursor: String? = null
+    ): CloudDriveResult<CloudDriveAlbumTree>
+
+    /** 下载单文件到 [sink]（先写临时文件再原子替换，保持既有下载落盘语义）。 */
+    suspend fun downloadFile(fileId: String, sink: File): CloudDriveResult<Unit>
+
+    /** 查看大原图用：默认同 [downloadFile]，OneDrive 覆盖为既有 Range 并行实现。 */
+    suspend fun downloadFileRanged(fileId: String, sink: File): CloudDriveResult<Unit> =
+        downloadFile(fileId, sink)
+
+    /** 取缩略图到 [sink]；能力不足的服务商显式报错，不伪造。 */
+    suspend fun downloadThumbnail(fileId: String, size: String, sink: File): CloudDriveResult<Unit>
 
     /** 取可直链访问的下载 URL（现有视频预览也走它，不另设预览接口）。 */
     suspend fun getDownloadUrl(fileId: String): CloudDriveResult<String>

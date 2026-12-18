@@ -9,6 +9,8 @@ import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.SortConfig
 import com.example.yumoflatimagemanager.media.MediaContentManager
 import com.example.yumoflatimagemanager.sync.media.MediaCloudActions
+import com.example.yumoflatimagemanager.sync.media.describe
+import com.example.yumoflatimagemanager.sync.media.httpCode
 import com.example.yumoflatimagemanager.sync.media.MediaCloudDownloader
 import com.example.yumoflatimagemanager.sync.media.MediaCloudUploader
 import com.example.yumoflatimagemanager.ui.SelectionManager
@@ -316,14 +318,19 @@ class CloudMediaOrchestrator(
         val dir = java.io.File(context.cacheDir, "cloud_view").apply { mkdirs() }
         val sink = java.io.File(dir, "full_${remoteId.hashCode()}.img")
         if (sink.exists() && sink.length() > 0) return sink
-        // 原图按 remoteId 归属账号取令牌（Item 377 阶段 2b）；无账号行时退回默认账号口径。
+        // 原图按 remoteId 归属账号/服务商路由（Item 377 阶段 4b）；无账号行时退回旧 Graph 口径。
         val acct = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.accountIdForRemoteId(remoteId, context)
-        val token = runCatching {
-            runBlocking {
-                if (acct == null) com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
-                else com.example.yumoflatimagemanager.auth.CloudTokenSource.accessTokenOrNull(acct)
+        if (acct != null) {
+            val provider = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.providerOf(acct, context)
+                ?: com.example.yumoflatimagemanager.data.cloud.CloudProvider.ONEDRIVE
+            val client = com.example.yumoflatimagemanager.sync.media.CloudDriveClients.forProvider(provider, acct)
+            val ok = runBlocking {
+                client.downloadFileRanged(remoteId, sink) is com.example.yumoflatimagemanager.sync.media.CloudDriveResult.Ok
             }
-        }.getOrNull() ?: return null
+            return if (ok && sink.exists()) sink else null
+        }
+        val token = runCatching { runBlocking { com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend() } }
+            .getOrNull() ?: return null
         // 大原图（查看器放大才拉）：直链 + 按大小自动 Range 并行（>10MB 才真并行，小图单流无额外开销）。
         return if (com.example.yumoflatimagemanager.graph.GraphClientManager
                 .downloadFileRangedBlocking(token, remoteId, sink)) sink else null
@@ -337,13 +344,26 @@ class CloudMediaOrchestrator(
         scope.launch(Dispatchers.IO) {
             val remoteId = image.remoteId
             val acct = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.accountIdForRemoteId(remoteId, context)
-            val token = if (acct == null) com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
-                        else com.example.yumoflatimagemanager.auth.CloudTokenSource.accessTokenOrNull(acct)
-            if (remoteId == null || token == null) {
+            if (remoteId == null) {
                 withContext(Dispatchers.Main) { onReady(null) }
                 return@launch
             }
-            val url = com.example.yumoflatimagemanager.graph.GraphClientManager.getDownloadUrl(token, remoteId)
+            val url: String? = if (acct != null) {
+                val provider = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.providerOf(acct, context)
+                    ?: com.example.yumoflatimagemanager.data.cloud.CloudProvider.ONEDRIVE
+                val client = com.example.yumoflatimagemanager.sync.media.CloudDriveClients.forProvider(provider, acct)
+                when (val r = client.getDownloadUrl(remoteId)) {
+                    is com.example.yumoflatimagemanager.sync.media.CloudDriveResult.Ok -> r.value
+                    is com.example.yumoflatimagemanager.sync.media.CloudDriveResult.Err -> {
+                        android.util.Log.w("CloudMediaOrchestrator", "直链失败 ${r.error.httpCode()} ${r.error.describe()}")
+                        null
+                    }
+                }
+            } else {
+                val token = com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
+                if (token == null) null
+                else com.example.yumoflatimagemanager.graph.GraphClientManager.getDownloadUrl(token, remoteId)
+            }
             android.util.Log.i("CloudMediaOrchestrator", "openCloudVideo remoteId=$remoteId url=${url?.take(60)}")
             if (url != null) {
                 com.example.yumoflatimagemanager.sync.media.CloudViewUriMap.registerVideo(url)
@@ -410,16 +430,20 @@ class CloudMediaOrchestrator(
             // 4) 原图：仅当调用方**确实要**（wantFull）才后台拉，避免白占带宽。
             if (wantFull) {
                 val acct = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.accountIdForRemoteId(remoteId, context)
-                val token = if (acct == null) com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
-                            else com.example.yumoflatimagemanager.auth.CloudTokenSource.accessTokenOrNull(acct)
-                if (token != null) {
-                    val dir = java.io.File(context.cacheDir, "cloud_view").apply { mkdirs() }
-                    val sink = java.io.File(dir, "full_${remoteId.hashCode()}.img")
-                    val ok = sink.exists() || com.example.yumoflatimagemanager.graph.GraphClientManager
+                val dir = java.io.File(context.cacheDir, "cloud_view").apply { mkdirs() }
+                val sink = java.io.File(dir, "full_${remoteId.hashCode()}.img")
+                val ok = sink.exists() || if (acct != null) {
+                    val provider = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.providerOf(acct, context)
+                        ?: com.example.yumoflatimagemanager.data.cloud.CloudProvider.ONEDRIVE
+                    val client = com.example.yumoflatimagemanager.sync.media.CloudDriveClients.forProvider(provider, acct)
+                    client.downloadFile(remoteId, sink) is com.example.yumoflatimagemanager.sync.media.CloudDriveResult.Ok
+                } else {
+                    val token = com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
+                    token != null && com.example.yumoflatimagemanager.graph.GraphClientManager
                         .downloadFile(token, remoteId, sink) is com.example.yumoflatimagemanager.graph.GraphResult.Ok
-                    withContext(Dispatchers.Main) {
-                        onFull(if (ok && sink.exists()) Uri.fromFile(sink) else null)
-                    }
+                }
+                withContext(Dispatchers.Main) {
+                    onFull(if (ok && sink.exists()) Uri.fromFile(sink) else null)
                 }
             }
         }

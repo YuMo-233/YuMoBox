@@ -62,6 +62,7 @@ import com.example.yumoflatimagemanager.data.RandomMode
 import com.example.yumoflatimagemanager.data.ThemePresets
 import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.DriveQuotaInfo
+import com.example.yumoflatimagemanager.graph.UserInfo
 import com.example.yumoflatimagemanager.sync.AvatarCache
 import com.example.yumoflatimagemanager.sync.OneDriveSyncWorker
 import com.example.yumoflatimagemanager.sync.media.MediaActivityTracker
@@ -838,9 +839,24 @@ private fun MicrosoftAuthSection() {
         quotaError.value = null
 
         try {
-            val quota = GraphClientManager.getDriveQuota(token)
+            // 配额/账号信息改走 OneDrive CloudDriveClient（读取链路统一入口）；
+            // 头像二进制在 CloudDriveAccountInfo 中只有 URL、无二进制能力，保留 Graph 读取。
+            val oneDriveClient = com.example.yumoflatimagemanager.sync.media.OneDriveCloudDriveClient(
+                "",
+                object : com.example.yumoflatimagemanager.sync.media.CloudDriveTokenSource {
+                    override suspend fun accessToken(accountId: String) =
+                        com.example.yumoflatimagemanager.auth.TokenOutcome.Success(token)
+                    override suspend fun refreshAccessToken(
+                        accountId: String,
+                        provider: com.example.yumoflatimagemanager.data.cloud.CloudProvider
+                    ) = com.example.yumoflatimagemanager.auth.TokenOutcome.Success(token)
+                }
+            )
+            val quota = (oneDriveClient.quota() as? com.example.yumoflatimagemanager.sync.media.CloudDriveResult.Ok<com.example.yumoflatimagemanager.sync.media.CloudDriveQuota>)
+                ?.value?.let { DriveQuotaInfo(totalBytes = it.totalBytes, usedBytes = it.usedBytes) }
             val photoBytes = GraphClientManager.getUserPhoto(token)
-            val info = GraphClientManager.getUserInfo(token)
+            val info = (oneDriveClient.accountInfo() as? com.example.yumoflatimagemanager.sync.media.CloudDriveResult.Ok<com.example.yumoflatimagemanager.sync.media.CloudDriveAccountInfo>)
+                ?.value?.let { UserInfo(displayName = it.displayName.orEmpty()) }
 
             if (quota != null) {
                 driveQuota.value = quota

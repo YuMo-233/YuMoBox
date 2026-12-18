@@ -123,7 +123,8 @@ class MediaCloudDownloader(
                 val hint = plan.hint
 
                 val (albumDir, isPrivate) = CloudMediaDownloadCore.albumDir(context, albumName)
-                val token = tokenForAccount(CloudAccountRouting.accountIdForRemoteId(remoteId, context)) ?: run {
+                val acct = CloudAccountRouting.accountIdForRemoteId(remoteId, context)
+                val token = tokenForAccount(acct) ?: run {
                     failedIds.add(remoteId)
                     failCount.incrementAndGet()
                     return@mapConcurrent null
@@ -132,7 +133,8 @@ class MediaCloudDownloader(
                 when (val r = CloudMediaDownloadCore.downloadOne(
                     context = context, token = token, remoteId = remoteId, dir = albumDir,
                     fileName = fileName, hint = hint, dirIsPrivate = isPrivate,
-                    policy = CloudMediaDownloadCore.DownloadPolicy.UNIQUE_NAME
+                    policy = CloudMediaDownloadCore.DownloadPolicy.UNIQUE_NAME,
+                    accountId = acct
                 )) {
                     is CloudMediaDownloadCore.Result.Ok -> {
                         // **不在此登记 cloudId 槽**：下载后文件在本地，过滤靠 path 命中；
@@ -254,7 +256,8 @@ class MediaCloudDownloader(
             val fileName = plan.fileName
             val hint = plan.hint
             val (dir, isPrivate) = CloudMediaDownloadCore.albumDir(context, albumName)
-            val token = tokenForAccount(CloudAccountRouting.accountIdForRemoteId(remoteId, context)) ?: run {
+            val acct = CloudAccountRouting.accountIdForRemoteId(remoteId, context)
+            val token = tokenForAccount(acct) ?: run {
                 if (!notifiedNotLoggedIn) {
                     notifiedNotLoggedIn = true
                     Log.w(TAG, "未登录：云图无法下载（${item.albumId}/${item.name}）")
@@ -266,7 +269,8 @@ class MediaCloudDownloader(
             when (val r = CloudMediaDownloadCore.downloadOne(
                 context = context, token = token, remoteId = remoteId, dir = dir,
                 fileName = fileName, hint = hint, dirIsPrivate = isPrivate,
-                policy = CloudMediaDownloadCore.DownloadPolicy.UNIQUE_NAME
+                policy = CloudMediaDownloadCore.DownloadPolicy.UNIQUE_NAME,
+                accountId = acct
             )) {
                 is CloudMediaDownloadCore.Result.Ok, is CloudMediaDownloadCore.Result.Skipped -> {
                     val sink = (r as? CloudMediaDownloadCore.Result.Ok)?.sink

@@ -80,7 +80,7 @@ Files On-Demand）——本地与云端同级显示，相册可"选择性接入"
 ### 6. 双引擎并存
 
 配置同步（`sync/engine/SyncEngine`）与媒体同步（`sync/media/MediaCloudRepository`）是两个独立引擎，
-共享 `GraphClientManager`/`MsalAuthManager`/`SyncRoot`，互不干扰。媒体引擎**不复用** `SyncPlanner` 的
+OneDrive 路径共享 `GraphClientManager`/`MsalAuthManager`/`SyncRoot`，互不干扰。媒体清单、下载、缩略图、原图和视频直链按归属账号的服务商走 `CloudDriveClient`（见 ADR 0057）。媒体引擎**不复用** `SyncPlanner` 的
 "本地没了 + 基线里有 → 删云端"逻辑——那条逻辑会把"释放空间"误判成"删云端"（**数据真丢**）。媒体引擎需
 独立的**意图/动作层**（P2 实现）。
 
@@ -144,8 +144,7 @@ c2560x2560 / c4096x4096` 全部 HTTP 200 可用 → 上限 ≥4096；查看器�
 **云端相册可经 PC 上 OneDrive 镜像目录 `C:\Users\<用户>\OneDrive\YuMoBox_Debug\album\` 直接查看。**
 
 **未做（后续，仅剩真未做项）**：
-- **delta / Webhook 增量同步优化**：当前为周期全量刷新相册清单（`MediaCloudInventory.refresh` 枚举
-  `album/` 全树），50 张量级足够；属性能后续项，非功能红线。
+- **Webhook 优化**：`MediaCloudInventory.refresh` 对 OneDrive 使用根级 delta（见 ADR 0032）；阿里云盘不支持 delta，每次全量刷新 `album/` 清单，不保存 `deltaLink`。
 - 同秒并列图的毫秒序号方案：实测样本（含刻意同秒）未触发错位，靠文件名自然序稳定；暂不引入。
 - **旧 `/sdcard/YuMoBox`（debug 根）数据不做迁移**：debug 版的媒体根是 `YuMoBox_Debug`，旧根目录下的历史
   数据（若有）视为"全新开始"，不迁移、不读取；正式版根 `YuMoBox` 与本阶段无关。
@@ -188,9 +187,9 @@ c2560x2560 / c4096x4096` 全部 HTTP 200 可用 → 上限 ≥4096；查看器�
 
 ## 后果
 
-- 主页相册列表 = 本地相册 ∪ 云端 `{ROOT}/album/` 目录；云图在相册详情、主页卡片、聚合视图均可见（缩略图）。
+- 主页相册列表 = 本地相册 ∪ 云端 `{ROOT}/album/` 目录；支持缩略图的服务商可在相册详情、主页卡片、聚合视图显示云端缩略图。
 - 云端 `album/` 下目录即"已接入的相册"；设备 B 首次登录即可见并可固定/下载（无需主动"接入"动作）。
-- 缩略图走 `cacheDir/cloud_thumbnails/`（键 = remoteId+eTag），Coil Fetcher 统一渲染。
+- 缩略图走 `cacheDir/cloud_thumbnails/`（键 = remoteId+eTag），Coil Fetcher 统一渲染。阿里云盘不支持缩略图，跳过拉取，不用原图代替。
 - **风险**：`createdDateTime` 是个人版行为，商业版 SharePoint 可能不同；`thumbnail` 有临时鉴权过期（约 1 小时），
   长视频/挂起恢复需重取；个人版限流按账号算（降并发 + 遵守 `Retry-After`）。
 - 云图参与标签过滤与聚合相册、疑似分区、cloudId 写入与存量补登记均已实现（见"标签与云图的关联"节）。

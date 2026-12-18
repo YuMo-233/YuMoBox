@@ -785,6 +785,49 @@ class MainViewModel private constructor(
                 }.getOrDefault(emptyList<com.example.yumoflatimagemanager.data.cloud.CloudAccount>())
             }
             _cloudAccounts.value = loaded
+            refreshCloudAccountQuotaAndInfo(loaded)
+        }
+    }
+
+    /** 账号配额/展示名从 CloudDriveClient 读取并写回 DB（失败静默，不阻塞已有列表展示）。 */
+    private suspend fun refreshCloudAccountQuotaAndInfo(accounts: List<com.example.yumoflatimagemanager.data.cloud.CloudAccount>) {
+        if (accounts.isEmpty()) return
+        val changed = withContext(Dispatchers.IO) {
+            runCatching {
+                val store = com.example.yumoflatimagemanager.data.cloud.CloudStore(context)
+                try {
+                    var any = false
+                    accounts.filter {
+                        it.status == com.example.yumoflatimagemanager.data.cloud.CloudAccountStatus.ACTIVE
+                    }.forEach { acc ->
+                        val client = com.example.yumoflatimagemanager.sync.media.CloudDriveClients
+                            .forProvider(acc.provider, acc.id)
+                        val quota = (client.quota() as? com.example.yumoflatimagemanager.sync.media.CloudDriveResult.Ok<com.example.yumoflatimagemanager.sync.media.CloudDriveQuota>)?.value
+                        if (quota != null) {
+                            store.updateAccountQuota(acc.id, quota.totalBytes, quota.usedBytes)
+                            any = true
+                        }
+                        val info = (client.accountInfo() as? com.example.yumoflatimagemanager.sync.media.CloudDriveResult.Ok<com.example.yumoflatimagemanager.sync.media.CloudDriveAccountInfo>)?.value
+                        val name = info?.displayName?.takeIf { it.isNotBlank() }
+                        if (name != null && name != acc.displayName) {
+                            store.updateAccountProfile(acc.id, name, null)
+                            any = true
+                        }
+                    }
+                    any
+                } finally {
+                    store.close()
+                }
+            }.getOrDefault(false)
+        }
+        if (changed) {
+            val refreshed = withContext(Dispatchers.IO) {
+                runCatching {
+                    val store = com.example.yumoflatimagemanager.data.cloud.CloudStore(context)
+                    try { store.accounts() } finally { store.close() }
+                }.getOrDefault(emptyList())
+            }
+            _cloudAccounts.value = refreshed
         }
     }
 

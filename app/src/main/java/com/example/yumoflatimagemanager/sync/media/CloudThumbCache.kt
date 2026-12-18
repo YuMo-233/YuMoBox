@@ -65,28 +65,47 @@ object CloudThumbCache {
      */
     suspend fun ensure(ctx: Context, remoteId: String, eTag: String, size: String = SIZE_GRID): File? {
         cached(ctx, remoteId, eTag, size)?.let { return it }
-        // 缩略图按 remoteId 归属账号取令牌（Item 377 阶段 2b）；无账号行时退回默认账号口径。
+        // 缩略图按 remoteId 归属账号/服务商路由（Item 377 阶段 4b）。
         val acct = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting
             .accountIdForRemoteId(remoteId, ctx)
-        val token = if (acct == null) MsalAuthManager.acquireTokenSilentSuspend()
-        else com.example.yumoflatimagemanager.auth.CloudTokenSource.accessTokenOrNull(acct)
-        token ?: return null
+        if (acct != null) {
+            val provider = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting
+                .providerOf(acct, ctx) ?: com.example.yumoflatimagemanager.data.cloud.CloudProvider.ONEDRIVE
+            val client = CloudDriveClients.forProvider(provider, acct)
+            if (!client.capabilities.supportsThumbnail) {
+                // 能力缺口显式跳过（如阿里云盘），绝不拿原图冒充缩略图。
+                Log.i(TAG, "$provider 无缩略图能力，跳过 $remoteId")
+                return null
+            }
+            val sink = file(ctx, remoteId, eTag, size)
+            return when (val r = client.downloadThumbnail(remoteId, size, sink)) {
+                is CloudDriveResult.Ok -> afterThumbWritten(ctx, sink)
+                is CloudDriveResult.Err -> {
+                    Log.w(TAG, "缩略图获取失败 $remoteId: ${r.error.httpCode()} ${r.error.describe()}")
+                    null
+                }
+            }
+        }
+        // 旧单账号档（库里无账号行）保持 Graph 原路径。
+        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: return null
         val sink = file(ctx, remoteId, eTag, size)
         return when (val r = GraphClientManager.downloadThumbnail(token, remoteId, size, sink)) {
-            is GraphResult.Ok -> {
-                // 落盘成功才计数：失败不占体积，没必要触发裁剪。
-                val ok = sink.takeIf { it.exists() && it.length() > 0 }
-                if (ok != null && writesSinceTrim.incrementAndGet() >= TRIM_EVERY) {
-                    writesSinceTrim.set(0)
-                    withContext(Dispatchers.IO) { trim(ctx) }
-                }
-                ok
-            }
+            is GraphResult.Ok -> afterThumbWritten(ctx, sink)
             is GraphResult.Err -> {
                 Log.w(TAG, "缩略图获取失败 $remoteId: ${r.code} ${r.message}")
                 null
             }
         }
+    }
+
+    /** 落盘成功才计数/裁剪；失败(空文件)不占体积。 */
+    private suspend fun afterThumbWritten(ctx: Context, sink: File): File? {
+        val ok = sink.takeIf { it.exists() && it.length() > 0 }
+        if (ok != null && writesSinceTrim.incrementAndGet() >= TRIM_EVERY) {
+            writesSinceTrim.set(0)
+            withContext(Dispatchers.IO) { trim(ctx) }
+        }
+        return ok
     }
 
     /**

@@ -466,7 +466,8 @@ class MediaCloudActions(
                     val r = CloudMediaDownloadCore.downloadOne(
                         context = context, token = token, remoteId = img.remoteId, dir = dir,
                         fileName = img.name, hint = hint, dirIsPrivate = isPrivate,
-                        policy = CloudMediaDownloadCore.DownloadPolicy.SKIP_IF_EXISTS
+                        policy = CloudMediaDownloadCore.DownloadPolicy.SKIP_IF_EXISTS,
+                        accountId = acct
                     )
                     when (r) {
                         is CloudMediaDownloadCore.Result.Skipped -> {
