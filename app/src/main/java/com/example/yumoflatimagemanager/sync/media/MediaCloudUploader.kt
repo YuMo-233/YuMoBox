@@ -144,6 +144,8 @@ class MediaCloudUploader(
             val patchFailed = AtomicInteger(0)
             // (上传成功的本地图, 其云端 remoteId)：循环后统一批量登记云图槽（避免逐张 IO → ANR）
             val linkPending = java.util.concurrent.ConcurrentLinkedQueue<Pair<ImageItem, String>>()
+            // (账号, 云端 remoteId, 本地图)：上传成功路径攒批异步入哈希表，不阻塞接入收尾（Item 404 阶段 2d）
+            val hashPending = java.util.concurrent.ConcurrentLinkedQueue<Triple<String?, String, ImageItem>>()
             // 按相册的进度（互不覆盖）：每个相册自己 done/total，UI 只读选中相册那一条。
             val processedByAlbum = ConcurrentHashMap<String, AtomicInteger>()
             val totalByAlbum = fresh.mapValues { it.value.size }
@@ -238,6 +240,7 @@ class MediaCloudUploader(
                                 // 为什么不在每张后立刻登记：它会"读全部标签 + 每个标签写盘"，50 张逐张做
                                 // 会形成 100+ 秒的密集 IO，把主线程挤爆 → ANR（真机实测：点接入后 5s 超时）。
                                 linkPending.add(img to id)
+                                hashPending.add(Triple(accountId, id, img))
                             }
                             uploaded.incrementAndGet()
                         }
@@ -289,6 +292,11 @@ class MediaCloudUploader(
                     }
                     CloudTagLinker.linkByPathKeys(context, links, tagRepo)
                 }.onFailure { Log.w(TAG, "cloudId 批量登记失败（接入已完成，不影响上传）", it) }
+            }
+            // 上传成功的新图异步算像素哈希入同步表；不等待，不阻塞收尾/UI 回调。
+            if (hashPending.isNotEmpty()) {
+                com.example.yumoflatimagemanager.data.cloud.hashmap.CloudHashMapUploadRecorder
+                    .enqueueUploadBatch(context, hashPending.toList())
             }
 
             // 全部跑完：清掉 pendingAttach（该相册不再显示"继续接入"）。

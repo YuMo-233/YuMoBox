@@ -175,13 +175,13 @@ adb logcat -d -s CloudSyncProbe | grep RESULT
 
 ### 3.4a-2 接入不 ANR + cloudId 零哈希登记（ADR 0032 §10-11，关键回归）
 
-**背景**：旧实现接入时逐张算内容哈希（2.5s/张）→ 50 张 ANR。现为批量零哈希登记。
+**背景**：旧实现接入时逐张算内容哈希（2.5s/张）→ 50 张 ANR。标签身份卡的 cloudId 槽仍按路径匹配、批量零哈希登记。新上传成功的图片另由 `CloudHashMapUploadRecorder` 批量在后台取像素哈希入表（ADR 0059），接入收尾不等待这项工作。
 
 ```
 # 前置：某本地相册（50 张左右）尚未接入云端，且只有一个 ACTIVE 的 OneDrive 账号
 # 1) 主页长按选中该相册（可再加一个已接入的相册）→ 更多 → 接入云端
 # 2) **全程界面不卡死**：接入期间可正常滚动/点击（无 "Input dispatching timed out"）
-#    日志反证：**不出现** `ImageHashCache: 计算新哈希` 刷屏
+#    后台入表可能出现 `ImageHashCache: 计算新哈希`，不能用该日志判断标签登记是否算了哈希
 # 3) 完成后日志：
 #    MediaCloudUploader: 接入完成：上传 N，跳过 M，失败 0
 #    CloudTagLinker: 登记云图槽：更新 K 张（路径匹配，零哈希）
