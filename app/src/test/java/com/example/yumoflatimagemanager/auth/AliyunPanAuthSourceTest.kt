@@ -148,10 +148,15 @@ class AliyunPanAuthSourceTest {
         )
 
         controller.startOfficialLogin { }
+        // 官方账号密码登录页本身不是风控：默认路径必须留在应用内输账号密码。
         controller.onPageStarted("https://passport.alipan.com/mini_login.htm?lang=zh_cn&appName=aliyun_drive")
 
         assertThat(states).contains(AliyunWebLoginController.LoginState.LoadingOfficialLogin)
-        // 风控时切到兜底提示，不是默认扫码路径。
+        assertThat(states).doesNotContain(AliyunWebLoginController.LoginState.RiskControlFallbackQr)
+
+        // 只有真风控页（官方强制验证）才切到扫码兜底提示。
+        controller.onPageStarted("https://passport.alipan.com/captcha/index.htm?token=abc")
+
         assertThat(states.last()).isEqualTo(AliyunWebLoginController.LoginState.RiskControlFallbackQr)
         assertThat(AliyunWebLoginController.QR_FALLBACK_MESSAGE).contains("需用官方阿里云盘 App 扫码")
         assertThat(AliyunWebLoginController.RISK_WARNING_MESSAGE).contains("封号")
