@@ -65,6 +65,33 @@ class CloudHashMapSync(
         return store.deleteLocal()
     }
 
+    /** 与列目录清单对账（Item 404 阶段 2h）：本地表有、清单没有的条目变墓碑；有变化才调度上传，返回是否变化。 */
+    suspend fun reconcile(remoteIds: Set<String>, now: Long = clock()): Boolean {
+        val before = snapshot()
+        val after = synchronized(this) { store.reconcile(remoteIds, now) }
+        val changed = before != after
+        if (changed) {
+            synchronized(this) { dirty = true }
+            scheduleFlush()
+        }
+        return changed
+    }
+
+    /** 清掉超过保留期的旧墓碑（Item 404 阶段 2h）；有变化才调度上传，返回是否变化。 */
+    suspend fun compact(
+        now: Long = clock(),
+        retentionMillis: Long = 30L * 24 * 3600 * 1000
+    ): Boolean {
+        val before = snapshot()
+        val after = synchronized(this) { store.compact(now, retentionMillis) }
+        val changed = before != after
+        if (changed) {
+            synchronized(this) { dirty = true }
+            scheduleFlush()
+        }
+        return changed
+    }
+
     suspend fun refreshFromCloud(): CloudHashMap {
         return when (val result = client.readTextFile(CLOUD_HASH_MAP_PATH)) {
             is CloudDriveResult.Ok -> {

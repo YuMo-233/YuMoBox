@@ -7,6 +7,8 @@ import com.example.yumoflatimagemanager.auth.TokenOutcome
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting
 import com.example.yumoflatimagemanager.data.cloud.CloudProvider
+import com.example.yumoflatimagemanager.data.cloud.hashmap.CloudHashMapReconcile
+import com.example.yumoflatimagemanager.data.cloud.hashmap.CloudHashMapSyncRegistry
 import com.example.yumoflatimagemanager.utils.SyncRoot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.withLock
@@ -122,6 +124,18 @@ object MediaCloudInventory {
             "云端清单刷新完成（${if (hadDelta) "增量 ${tree.items.size} 项" else "全量"}）：" +
                 "$albumsSize 个相册，共 $imagesSize 张图"
         )
+        // Item 404 阶段 2h：清单写好之后顺手用新清单对账本地哈希映射表并清过期墓碑。
+        // fire-and-forget：失败只记日志，不影响清单刷新结果。
+        runCatching {
+            val hashAccountId = accountId ?: CloudAccountRouting.defaultOneDriveAccountId(context)
+            if (hashAccountId != null) {
+                val sync = CloudHashMapSyncRegistry.forAccount(context, hashAccountId)
+                if (sync != null) {
+                    val freshState = ConfigManager.readMediaSyncState(accountId)
+                    CloudHashMapReconcile.reconcileAndCompact(context, hashAccountId, sync, freshState)
+                }
+            }
+        }.onFailure { Log.w(TAG, "对账哈希映射表失败", it) }
         return true
     }
 }

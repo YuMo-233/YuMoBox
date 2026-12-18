@@ -121,6 +121,16 @@ class BackgroundInitService : Service() {
                     .runIfNeeded(this@BackgroundInitService)
                 android.util.Log.d("BackgroundInitService", "多云盘地基迁移完成")
             }
+
+            // 7. 云端哈希映射表对账 + 过期墓碑清理（Item 404 阶段 2h）：用已缓存的云图清单对账，
+            //    失败只记日志，不阻塞/影响其它后台初始化。
+            runCatching {
+                com.example.yumoflatimagemanager.data.cloud.hashmap.CloudHashMapReconcile
+                    .refreshAll(this@BackgroundInitService)
+                android.util.Log.d("BackgroundInitService", "云端哈希映射表对账完成")
+            }.onFailure {
+                android.util.Log.w("BackgroundInitService", "云端哈希映射表对账失败", it)
+            }
             
             android.util.Log.d("BackgroundInitService", "所有后台初始化完成")
         } catch (e: Exception) {

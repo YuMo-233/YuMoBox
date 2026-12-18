@@ -2482,6 +2482,23 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "cloud_hash_map_reconcile": {
+        "source": f"{PKG}/data/cloud/hashmap/CloudHashMapReconcile.kt",
+        "test_class": "*CloudHashMapReconcileTest*",
+        "description": "哈希映射表对账 + 过期墓碑清理 + 后台刷新（Item 404 阶段 2h）：空清单跳过、compact 调用、先读云再对账",
+        "mutations": [
+            ("        if (remoteIds.isNotEmpty()) {",
+             "        if (true) {",
+             "空清单也 reconcile → 应被『refreshAll 清单为空时跳过 reconcile 不把本地条目写成墓碑』抓住"),
+            ("        changed = runCatching { sync.compact() }.getOrDefault(false) || changed",
+             "        changed = changed || false",
+             "不调 compact → 应被『refreshAll 清掉超过 30 天的旧墓碑并保留 30 天内的墓碑』抓住"),
+            ("                runCatching { sync.refreshFromCloud() }",
+             "                runCatching { }",
+             "不先读云合并直接对账 → 应被『refreshAll 合并云端条目后对账并最终 flush 上传』抓住"),
+        ],
+        "auto": False,
+    },
     "cloud_hash_map_sync": {
         "source": f"{PKG}/data/cloud/hashmap/CloudHashMapSync.kt",
         "test_class": "*CloudHashMapSyncTest*",
