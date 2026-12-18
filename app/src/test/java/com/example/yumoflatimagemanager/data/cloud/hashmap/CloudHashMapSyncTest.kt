@@ -10,7 +10,7 @@ import com.example.yumoflatimagemanager.sync.media.CloudDriveTextFile
 import com.example.yumoflatimagemanager.sync.media.CloudDriveAlbumTree
 import com.example.yumoflatimagemanager.sync.media.CloudDriveAccountInfo
 import com.example.yumoflatimagemanager.sync.media.CloudDriveQuota
-import com.example.yumoflatimagemanager.sync.media.CloudProvider
+import com.example.yumoflatimagemanager.data.cloud.CloudProvider
 import com.example.yumoflatimagemanager.utils.SyncRoot
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.runBlocking
