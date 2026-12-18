@@ -102,6 +102,18 @@ class AliyunTokenEndpointPool(
     val allEndpointsInvalid: Boolean
         get() = states.all { it.health == EndpointHealth.INVALID }
 
+    /** 是否已有端点判失效（任一需要重登即视为需要重登，不伪装成临时失败）。 */
+    val anyEndpointInvalid: Boolean
+        get() = states.any { it.health == EndpointHealth.INVALID }
+
+    /** 全部端点恢复健康（重新登录 / 登出后调用，让优先级重新生效）。 */
+    fun reset() {
+        states.forEach {
+            it.health = EndpointHealth.HEALTHY
+            it.cooldownSinceMillis = 0L
+        }
+    }
+
     /** 所有冷却端点中最长的剩余冷却时间，用于提示等待时长。 */
     fun maxCooldownRemainingMillis(): Long =
         states.filter { it.health == EndpointHealth.COOLDOWN }
