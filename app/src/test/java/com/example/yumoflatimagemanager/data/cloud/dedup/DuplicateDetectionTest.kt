@@ -165,7 +165,7 @@ class DuplicateDetectionTest {
         assertTrue(imageSuggestions.all { it.confidence == DuplicateConfidence.CONFIRMED })
         assertTrue(imageSuggestions.all { it.members.size == 2 })
         // 每一组的两个成员来自两本不同的相册。
-        assertEquals(2, imageSuggestions.map { it.members.map { m -> m.albumId }.toSet().size }.distinct().size)
+        assertTrue(imageSuggestions.all { it.members.map { m -> m.albumId }.toSet().size == 2 })
         // 相册级：albA 与 albB 命中率 1.0 → CONFIRMED；与 albC 配不上（<0.5）。
         val albumSuggestions = out.albums()
         assertEquals(1, albumSuggestions.size)
