@@ -144,18 +144,23 @@ class DuplicateUiLogicTest {
             ))
         )
         val suggestions = DuplicateDetection.detect(albums, resolver)
-        assertThat(suggestions).hasSize(1)
-        assertThat(suggestions[0].confidence).isEqualTo(DuplicateConfidence.CONFIRMED)
-        assertThat(suggestions[0].members).hasSize(2)
+        // 同一对（同 hash 同 size 同相册对）：图片级 + 相册级各出一条 CONFIRMED（阶段 A 口径，本阶段不改）。
+        val image = suggestions.first { it.scope == DuplicateScope.IMAGE }
+        val albumLevel = suggestions.first { it.scope == DuplicateScope.ALBUM }
+        assertThat(image.confidence).isEqualTo(DuplicateConfidence.CONFIRMED)
+        assertThat(image.members).hasSize(2)
+        assertThat(albumLevel.confidence).isEqualTo(DuplicateConfidence.CONFIRMED)
+        assertThat(albumLevel.members).hasSize(2)
 
         val written = DuplicateGroupsStore.replaceAll(context, suggestions, 42L, dbName)
-        assertThat(written).isEqualTo(1)
+        assertThat(written).isEqualTo(suggestions.size)
         val store = CloudStore(context, dbName)
         try {
             val rows = store.duplicateGroups()
-            assertThat(rows).hasSize(1)
-            assertThat(rows[0].status).isEqualTo("CONFIRMED")
-            val members = DuplicateGroupsStore.decodeMembers(rows[0].memberLandingIds)
+            assertThat(rows).hasSize(suggestions.size)
+            val imageRow = rows.first { it.key.startsWith("image|") }
+            assertThat(imageRow.status).isEqualTo("CONFIRMED")
+            val members = DuplicateGroupsStore.decodeMembers(imageRow.memberLandingIds)
             assertThat(members.map { it.albumId }).containsExactly("albA", "albB")
         } finally {
             store.close()
