@@ -44,7 +44,7 @@ Files On-Demand）——本地与云端同级显示，相册可"选择性接入"
 无 EXIF 的图（截图/下载图/微信图）按需下载后 `DATE_ADDED` 会变成"下载时刻"，顺序必乱。而
 `DATE_ADDED` 是系统列、写不回去；`DATE_TAKEN` 可写。
 
-方案：
+OneDrive 方案（阿里云盘不支持文件时间回写，适配器返回明确的不可重试错误，不能保证同样的往返时间保真；见 ADR 0057）：
 - **上传**：把本地 `captureTime`（毫秒）写入云端 `fileSystemInfo.createdDateTime`（Graph 的**客户端**创建时间，
   与服务的 `driveItem.createdDateTime` 不同）。
 - **下载**：读回 `createdDateTime` → 经 `media/TimeMetadataUpdater.updateTakenTimeWithExif` 写 EXIF
@@ -56,7 +56,7 @@ Files On-Demand）——本地与云端同级显示，相册可"选择性接入"
 **增补（2026-11-14，时间保真）**：真机发现"下载后文件的**修改时间**变成下载那一刻"，「按修改时间排序」
 把老图顶到最前。修正为**拍摄时间与修改时间各自独立保真**：
 - 上传：`captureTime` → `createdDateTime`；`modifyTime`（本地文件真实 mtime）→ `lastModifiedDateTime`
-  （`GraphClientManager.patchFileSystemTimesBatch` 一条 `$batch` 同时写两个字段）。否则 OneDrive 会把
+  （整册接入调用 `CloudDriveClient.patchFileTimesBatch`，OneDrive 适配器用 `GraphClientManager.patchFileSystemTimesBatch` 在 `$batch` 中同时写两个字段）。否则 OneDrive 会把
   `lastModifiedDateTime` 自动填成"上传时刻"，修改时间就丢真。
 - 下载：`finalizeDownloadedTime(context, file, CloudTimeHint(taken,trusted,modified,isVideo))` **解耦**对齐——
   mtime 优先云端 `lastModifiedDateTime`，EXIF 拍摄优先文件自带，**绝不拿上传时刻冒充拍摄时间、也不停在下载时刻**。
@@ -80,7 +80,7 @@ Files On-Demand）——本地与云端同级显示，相册可"选择性接入"
 ### 6. 双引擎并存
 
 配置同步（`sync/engine/SyncEngine`）与媒体同步（`sync/media/MediaCloudRepository`）是两个独立引擎，
-OneDrive 路径共享 `GraphClientManager`/`MsalAuthManager`/`SyncRoot`，互不干扰。媒体清单、下载、缩略图、原图和视频直链按归属账号的服务商走 `CloudDriveClient`（见 ADR 0057）。媒体引擎**不复用** `SyncPlanner` 的
+OneDrive 路径共享 `GraphClientManager`/`MsalAuthManager`/`SyncRoot`，互不干扰。媒体清单、下载、缩略图、原图、视频直链和写入按归属账号的服务商走 `CloudDriveClient`（见 ADR 0057）。配置同步的上传、时间回写、删除和建目录也经 `CloudDriveClient`；delta、下载和列目录仍走 Graph。媒体引擎**不复用** `SyncPlanner` 的
 "本地没了 + 基线里有 → 删云端"逻辑——那条逻辑会把"释放空间"误判成"删云端"（**数据真丢**）。媒体引擎需
 独立的**意图/动作层**（P2 实现）。
 
