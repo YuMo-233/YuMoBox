@@ -6,9 +6,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import java.io.File
 
 /** Item 404 阶段 2b：CloudHashMapStore 本地缓存落盘/重载/原子写与路径安全。 */
+@RunWith(RobolectricTestRunner::class)
 class CloudHashMapStoreTest {
 
     @get:Rule
