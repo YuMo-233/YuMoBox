@@ -301,6 +301,7 @@ COPYING → VERIFYING → SWITCHING → CLEANING → DONE
   - 原图与视频直链：两者均提供原图下载和视频下载直链；OneDrive 的大原图保留 Range 并行下载，阿里云盘使用普通下载。
   - 内容哈希：OneDrive 适配器不返回哈希；阿里云盘返回的 SHA-1 不作为 L1 所需的像素哈希。
   - 删除：OneDrive 适配器只支持移入回收站；阿里云盘适配器支持移入回收站和永久删除。
+  - 小文本读取：两者均支持 `readTextFile(remotePath)`，按相对驱动器根的路径读取 UTF-8 小文本。文件不存在返回 `Ok(null)`，网络或认证失败返回 `Err`；成功返回文本、`remoteId` 和可空的 `eTag`。OneDrive 优先用 `eTag`、缺失时回退到 `cTag`；阿里云盘返回 `null` 作为 `eTag`。
   - 条件写：阿里云盘不支持 ETag 条件写；传入 `ifMatch` 时拒绝覆盖同名文件，不等同于 OneDrive 的 `If-Match`。
   - 文件时间回写：OneDrive 通过 `fileSystemInfo` PATCH 回写拍摄/修改时间（支持单条与批量）；阿里云盘开放平台无对应接口，适配器返回显式错误（`supportsFileTimePatch=false`），不伪造成功。
 - 账号登录态：现有 OneDrive 侧是单账号 MSAL（`ISingleAccountPublicClientApplication`），多账号需换多账号应用或
