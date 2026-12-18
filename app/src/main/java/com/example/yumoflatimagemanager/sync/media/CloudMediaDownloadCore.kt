@@ -6,6 +6,7 @@ import android.util.Log
 import com.example.yumoflatimagemanager.data.CachedCloudImage
 import com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting
 import com.example.yumoflatimagemanager.data.cloud.CloudProvider
+import com.example.yumoflatimagemanager.data.cloud.hashmap.CloudHashMapUploadRecorder
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.graph.DriveItemDto
 import com.example.yumoflatimagemanager.graph.GraphClientManager
@@ -144,6 +145,10 @@ object CloudMediaDownloadCore {
                 // 与 downloadFile 的 `.tmp→rename` 天然串行（同张内先落盘再写 EXIF），并行不影响。
                 TimeMetadataUpdater.finalizeDownloadedTime(context, sink, hint)
                 TimeMetadataUpdater.syncPrivateCacheIfNeeded(sink, dirIsPrivate, hint)
+                // Item 404 阶段 2g：正常下载成功后顺手补录哈希（fire-and-forget，不 await 主流程）。
+                if (accountId != null && remoteId.isNotBlank()) {
+                    CloudHashMapUploadRecorder.enqueueFileHash(context, accountId, remoteId, sink)
+                }
                 Result.Ok(sink)
             }
             is CloudDriveResult.Err -> {

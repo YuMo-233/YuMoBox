@@ -60,6 +60,7 @@
   `CloudHashMapUploadRecorder.enqueueUploadBatch` 异步算哈希入表（不阻塞接入收尾）；`CloudHashMapSyncRegistry`
   按账号缓存同一 `CloudHashMapSync`，`lastRefreshOk` 为 false 时按需 refresh，refresh 失败仍写本地表但不调度 flush。
 - 旧云图懒补（阶段 2f）：标签路径查映射表仍无哈希时调度唯一一次性 WorkManager 任务（非计费网络 + 电量不低），由 `CloudHashMapBackfillWorker` 顺序一次一张下载算 `pixel-sha256-v1` 并写回本地表，单次最多 50 张、连续 3 张失败即停，已有映射条目不下载；不做清理/登出/对账，也不在正常下载时顺手补录。
+- 下载 / 删除 / 登出清理（阶段 2g）：正常下载成功后 `CloudHashMapUploadRecorder.enqueueFileHash` 在后台用本地文件补录 `pixel-sha256-v1`（已有像素哈希则连哈希都不算，不 await 主流程）；删云图 / 删云端相册成功后对删除成功的 remoteId 写墓碑并 `scheduleFlush`（失败只记日志，不影响删除语义）；删账号（`CloudStore.deleteAccountAndLandings`）与登出置 REMOVED（`CloudStore.updateAccountStatus`）清掉本机缓存文件与内存表（`CloudHashMapSyncRegistry.clearAccount`，无缓存实例时直接删文件）。不接对账 / compact / 启动刷新。
 
 ## 验证
 
@@ -68,4 +69,5 @@
   reconcile 只删缺失且不补未知 id、compact 边界（刚到期删 / 未到期留、entries 不动）。
 - 变异测试目标 `cloud_hash_map`（Ops）与 `cloud_hash_map_codec`（Codec）注入 version 校验、
   merge 墓碑规则、reconcile 缺失删除、compact 边界等变更，均由该单测杀死。
+- 阶段 2g 单测 `CloudHashMapUploadRecorderTest`（下载补录：文件哈希入表、空哈希拒绝、已有像素哈希不重算）、`CloudHashMapStoreTest`（`deleteLocal` 删文件并重置内存）、`CloudHashMapSyncRegistryTest`（有 / 无缓存实例两种路径都删本机缓存）；变异目标 `cloud_hash_map_recorder` 新增空哈希返回成功、字节数恒 0、已有哈希仍重算三条，`cloud_hash_map_store` / `cloud_hash_map_registry` 覆盖 `deleteLocal` 与清理分支。
 - 本机不跑 Gradle，构建 / 单测 / lint / mutation 全部交给云端 CI。

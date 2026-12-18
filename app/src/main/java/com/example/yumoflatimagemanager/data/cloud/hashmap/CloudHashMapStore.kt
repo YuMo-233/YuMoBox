@@ -55,6 +55,15 @@ class CloudHashMapStore(
         now: Long = clock(),
         retentionMillis: Long = 30L * 24 * 60 * 60 * 1000
     ): CloudHashMap = commit(current.compact(now, retentionMillis))
+    /**
+     * 登出 / 删账号：删掉本账号的本地 JSON，并把内存重置为空表（**不落盘**，否则文件又回来）。
+     * 文件本来就不存在也算成功。
+     */
+    @Synchronized
+    fun deleteLocal(): Boolean {
+        current = CloudHashMap()
+        return !file.exists() || file.delete()
+    }
 
     private fun commit(next: CloudHashMap): CloudHashMap {
         persist(next)

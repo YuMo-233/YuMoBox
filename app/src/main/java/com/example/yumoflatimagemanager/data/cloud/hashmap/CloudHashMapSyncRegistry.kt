@@ -26,6 +26,23 @@ object CloudHashMapSyncRegistry {
         }
     }
 
+    /**
+     * 登出 / 删账号清本机缓存（Item 404 阶段 2g）：缓存里有实例就让它删文件并重置内存，
+     * 没有（进程重启过）就按同一路径直接构造 store 删文件——保证文件一定被删掉。
+     */
+    fun clearAccount(context: Context, accountId: String) {
+        val acct = accountId.trim()
+        if (acct.isEmpty()) return
+        val cached = syncs.remove(acct)
+        if (cached != null) {
+            cached.deleteLocalCache()
+            return
+        }
+        runCatching {
+            CloudHashMapStore(acct, File(context.filesDir, "cloud_hash_map")).deleteLocal()
+        }
+    }
+
     fun clearForTest() {
         syncs.clear()
     }
