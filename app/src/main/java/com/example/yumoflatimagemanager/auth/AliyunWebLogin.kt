@@ -232,10 +232,10 @@ object AliyunRefreshTokenExtractor {
         if (text.isBlank() || text == "{}" || text == "null") return null
         extractFromJson(text)?.let { return it }
         // 有时值是嵌套 JSON 字符串，整体再扫一次。
-        val nested = Regex("\\"refresh_token\\"\\s*:\\s*\\"([^\\"]+)\\"")
+        val nested = Regex("\\\"refresh_token\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"")
             .find(text)?.groupValues?.getOrNull(1)
         if (!nested.isNullOrBlank()) {
-            val access = Regex("\\"access_token\\"\\s*:\\s*\\"([^\\"]+)\\"")
+            val access = Regex("\\\"access_token\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"")
                 .find(text)?.groupValues?.getOrNull(1).orEmpty()
             return CapturedAliyunTokens(refreshToken = nested, accessToken = access)
         }
