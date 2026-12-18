@@ -1,6 +1,6 @@
 # 0057：多云盘接入（OneDrive + 阿里云盘）——多账号、统一混排与整本相册迁移
 
-**Status: proposed（产品决策 2026-12-18 已拍板，待拆实施 PR）**
+**Status: proposed（产品决策 2026-12-18 已拍板；迁移状态机与存储已落地，尚未接入界面）**
 
 ## 背景与动机
 
@@ -15,7 +15,7 @@
 > 「原神一样的丝滑体验」「先找有没有官方 sdk」
 
 由此确定本轮目标：**多账号 + 主页统一混排 + 整本相册迁移**，一期地基按「一册多落点」建好，
-只开 `PRIMARY` 一条；不搞双写，不引入全局「当前云盘」态。
+只允许一条 `PRIMARY`，迁移可有过渡 `REPLICA`；不搞双写，不引入全局「当前云盘」态。
 
 ## 决策（D1–D16，逐条）
 
@@ -23,8 +23,8 @@
 |---|---|---|
 | D1 | 统一空间：主页相册列表 = 本地 ∪ 所有已接入云盘相册混排，每本带云盘角标；**一本相册只归属一朵云**。 | 主页一处看全，用户不必按云盘来回切页。 |
 | D2 | 多账号：OneDrive 与阿里云盘都支持多账号；**同一服务商内可跨账号，不跨服务商**。 | 同服务商账号是同构空间，跨服务商涉及配额、接口与隐私差异。 |
-| D3 | 分期：一期 = 多账号 + 混排 + 整本相册迁移（地基按「一册多落点」建好，只开 PRIMARY 一条）；二期 = 同册跨账号（放宽约束不改表）。 | 一期先交付可用闭环，二期只放宽约束不返工。 |
-| D4 | 不做双写；用户绕过 App 在云端后台搞出两份 → 保留去重设计。 | 双写放大状态一致性成本，副本只可能来自外部操作，用去重兜底。 |
+| D3 | 分期：一期 = 多账号 + 混排 + 整本相册迁移（地基按「一册多落点」建好，只允许一条 PRIMARY，迁移可有过渡 REPLICA）；二期 = 同册跨账号（放宽约束不改表）。 | 一期先交付可用闭环，二期只放宽约束不返工。 |
+| D4 | 不做双写；用户绕过 App 在云端后台搞出两份 → 保留去重设计。 | 双写放大状态一致性成本，迁移的过渡落点不是双写；外部操作产生的副本用去重兜底。 |
 | D5 | 云盘由用户自己选；私密相册选阿里云盘给风险提示、默认推荐 OneDrive；提示放接入页 + 迁移确认弹窗两处。 | 隐私图检测风险由用户知情后自决，默认推荐更稳妥的一方。 |
 | D6 | 阿里云盘能力与 OneDrive 完全对齐（SDK 缺的能力另列）。 | 上云体验不因服务商分叉，缺口显式登记而不是静默降级。 |
 | D7 | 一期迁移只做「同服务商跨账号」，跨服务商（OneDrive→阿里云盘）留二期。 | 跨服务商迁移牵涉隐私与接口差异，一期不默认开放。 |
@@ -100,7 +100,7 @@
 | provider | TEXT | 冗余自 account，便于按池查询 |
 | remoteDirId | TEXT | 云端目录 id（原 `cloudDriveId`：OneDrive driveItem.id / 阿里云盘 file_id）；改名不变 |
 | remoteName | TEXT | 云端目录当前名字（可能与逻辑名不同） |
-| role | TEXT | 一期恒为 `PRIMARY`；二期 `PRIMARY` / `REPLICA` |
+| role | TEXT | 一期只允许一条 `PRIMARY`；`REPLICA` 仅用于迁移暂存与切主后待清理的落点，二期才允许长期副本 |
 | state | TEXT | `ACTIVE` / `STAGING` / `PENDING_DELETE` / `ORPHAN`（不引入 `MIGRATING_SRC`；迁移进度看 `album_migrations`） |
 | deltaLink | TEXT? | 可选：若按目录级增量则放这里；账号级游标仍放同步分片 |
 | lastSeenAt / lastScanAt | INTEGER | 扫描对账用 |
@@ -161,9 +161,9 @@
 | 字段 | 说明 |
 |---|---|
 | id / albumId / sourceLandingId / targetAccountId | 任务锚点；迁移态挂在 album_migrations，不往落点状态里塞 |
-| phase | `COPYING` / `VERIFYING` / `SWITCHING` / `CLEANING` / `DONE` / `FAILED` / `CANCELED` |
+| phase | `COPYING` / `VERIFYING` / `SWITCHING` / `CLEANING` / `DONE` / `FAILED`（取消尚未实现） |
 | total / copied / verified | 进度，供 UI 断点续传展示 |
-| manifest_json 或 migration_items 子表 | 每条：源 remoteId、目标 remoteId、大小、hash、状态 |
+| manifest_json | 附加迁移锚点与 `failedState`；逐文件清单记录文件名、字节大小、源 `remoteId` 和可空的目标 `remoteId`，不新增表或列 |
 | error / retryCount / createdAt / updatedAt | 失败恢复 |
 
 ### 一期 / 二期的约束演进（只放宽约束，不返工）
@@ -171,7 +171,7 @@
 - 一期：`UNIQUE(album_id) WHERE role='PRIMARY'`；所有写路径只通过落点仓库方法 + 事务；云端动作（上传/改名/删）
  只认 `state='ACTIVE'` 的落点，`STAGING` / 迁移源侧拒绝写。
 - 二期：去掉上述部分唯一索引，改为 `UNIQUE(album_id, account_id) WHERE role IN ('PRIMARY','REPLICA')`，
-  启用 `REPLICA`，要求同一 `albumId` 的落点 provider 相同。表结构不加列、键不重写——所有动作/缓存键
+  允许长期 `REPLICA`，要求同一 `albumId` 的落点 provider 相同。表结构不加列、键不重写——所有动作/缓存键
   从第一天就用 `landingId` 或 `CloudRef`，身份卡 `cloudRefs` 本来就是列表。
 
 ## 去重设计（三层，只提示不自动删）
@@ -216,6 +216,16 @@
 - 在重复组列表中删除成员时进入 D9 确认弹窗，提示另一份所在的相册（无相册名时用账号），默认「只删这一份」，仅 `CONFIRMED` 组可选「都删」。用户确认后复用现有云端删除路径，不自动删除；通用删除弹窗不走此流程。
 
 ## 迁移状态机（一期：同服务商跨账号）
+
+核心实现（`AlbumMigrationEngine`）：
+- **入口**：`start` 只接受同服务商下两个不同的 `ACTIVE` 账号；前置校验不通过返回 `Rejected`，不创建任务。目录查找仍有阻塞：`listFolder` 会过滤目录，而源、目标相册目录查找都要求条目是目录，因此 `start` 无法找到源相册并进入复制。
+- **COPYING**：确保目标目录存在；新建目标落点为 `REPLICA/STAGING`。逐个下载再上传，每次成功后记下目标 `remoteId`；已记录目标 id 或目标已有同名同大小文件时跳过上传，不做哈希去重或时间回写。
+- **VERIFYING**：比较源、目标的文件数量与逐文件的名称和字节大小，不比较哈希、不回读内容；校验不通过不切主、不删源。
+- **SWITCHING**：在同一 SQLite 事务中把源落点置为 `REPLICA/PENDING_DELETE`、目标置为 `PRIMARY/ACTIVE`，更新逻辑相册归属和清单中已登记云图的账号、落点及 `remoteId`。同步分片缓存于事务提交后尽力迁移，不影响切主结果。
+- **CLEANING → DONE**：切主成功后才按清单逐文件删除源文件（非永久删除，`NotFound` 视为已清理），不删源目录。全部成功后移除源落点并结束任务；清理失败不回滚归属。
+- **FAILED**：记录错误及 `manifest_json.failedState`；由调用方显式调用 `recover` 从失败阶段续跑，例如清理失败只重跑清理。没有启动自动恢复、后台重试或取消入口，也没有接入配额预检、界面只读、同步互斥或收尾扫描。
+
+目标设计（以下为完整迁移闭环，不代表核心状态机已实现的能力）：
 
 前置：目标账号 `ACTIVE`、配额 ≥ 总字节 × 1.1；目标账号同名目录已存在时先走去重判断，不覆盖；
 迁移期间源相册 UI 标「迁移中·只读」，禁止上传/改名/删图。
@@ -294,7 +304,7 @@ COPYING → VERIFYING → SWITCHING → CLEANING → DONE
 
 ## 二期预留
 
-- **同册跨账号**：模型不改——`AlbumLanding` 本来就一对多；一期只加「单 PRIMARY」索引，二期去掉并启用 `REPLICA`，
+- **同册跨账号**：模型不改——`AlbumLanding` 本来就一对多；一期只加「单 PRIMARY」索引，二期去掉并允许长期 `REPLICA`，
   迁移状态机复用。所有动作/缓存键从第一天就用 `landingId`/`CloudRef`，身份卡 `cloudRefs` 一期长度 = 1、二期天然多值。
   可选预留 `album_placement_policy` 表（写入账号、固定策略），一期可不建，但不往 LogicalAlbum 加布尔列。
 - **跨服务商迁移（OneDrive→阿里云盘）**：留二期；预检先过隐私提示与配额预估（D7、D5）。
