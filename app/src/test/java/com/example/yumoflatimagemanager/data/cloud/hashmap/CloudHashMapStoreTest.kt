@@ -130,6 +130,26 @@ class CloudHashMapStoreTest {
     }
 
     @Test
+    fun `deleteLocal 删文件并重置内存表`() {
+        val cacheDir = tempFolder.newFolder()
+        val store = CloudHashMapStore("acc-del", cacheDir)
+        store.recordUpload("r1", "h1", 1L, updatedAt = 1L)
+        val file = File(cacheDir, "acc-del.json")
+        assertTrue(file.exists())
+
+        assertTrue(store.deleteLocal())
+        assertFalse(file.exists())
+        assertTrue(store.snapshot().entries.isEmpty())
+    }
+
+    @Test
+    fun `deleteLocal 文件不存在返回 true`() {
+        val store = CloudHashMapStore("acc-none", tempFolder.newFolder())
+        assertTrue(store.deleteLocal())
+        assertTrue(store.snapshot().entries.isEmpty())
+    }
+
+    @Test
     fun `accountId 含斜杠与点点时不越出 cacheDir`() {
         val root = tempFolder.root
         val cacheDir = File(root, "cache").apply { mkdirs() }

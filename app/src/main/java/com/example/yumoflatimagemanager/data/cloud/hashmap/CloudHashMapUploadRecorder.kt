@@ -7,6 +7,7 @@ import android.util.Log
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.cache.ImageHashCache
 import com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting
+import com.example.yumoflatimagemanager.utils.ImageHashCalculator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -81,6 +82,105 @@ object CloudHashMapUploadRecorder {
             sync.scheduleFlush()
         }
         return true
+    }
+
+    /**
+     * 下载落盘后顺手补录（Item 404 阶段 2g）：用**本地文件**算 pixel-sha256-v1，
+     * 其余（账号路由 / 按需 refresh / 防抖 flush）与上传路径共用 [recordHash]。
+     */
+    suspend fun recordFileHash(
+        context: Context,
+        accountId: String?,
+        remoteId: String,
+        file: File,
+        hashProvider: suspend (Context, File) -> String? = { ctx, f ->
+            ImageHashCalculator.calculateImageHash(ctx, Uri.fromFile(f))
+        },
+        syncProvider: (Context, String) -> CloudHashMapSync? = { ctx, acct ->
+            CloudHashMapSyncRegistry.forAccount(ctx, acct)
+        },
+        defaultAccountProvider: (Context) -> String? = { ctx ->
+            CloudAccountRouting.defaultOneDriveAccountId(ctx)
+        },
+        now: () -> Long = System::currentTimeMillis
+    ): Boolean {
+        val hash = hashProvider(context, file)?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        return recordHash(
+            context = context,
+            accountId = accountId,
+            remoteId = remoteId,
+            hash = hash,
+            sizeBytes = file.length().coerceAtLeast(0L),
+            syncProvider = syncProvider,
+            defaultAccountProvider = defaultAccountProvider,
+            now = now
+        )
+    }
+
+    /**
+     * [recordFileHash] 的 fire-and-forget 入口：映射表已有该 remoteId 的
+     * pixel-sha256-v1 且非空 hash 就**直接跳过**（连哈希都不算），否则后台补录；
+     * 失败只记日志，绝不反压下载主流程。
+     */
+    fun enqueueFileHash(
+        context: Context,
+        accountId: String?,
+        remoteId: String,
+        file: File
+    ) {
+        enqueueFileHash(
+            context = context,
+            accountId = accountId,
+            remoteId = remoteId,
+            file = file,
+            hashProvider = { ctx, f -> ImageHashCalculator.calculateImageHash(ctx, Uri.fromFile(f)) },
+            syncProvider = { ctx, acct -> CloudHashMapSyncRegistry.forAccount(ctx, acct) },
+            defaultAccountProvider = { ctx -> CloudAccountRouting.defaultOneDriveAccountId(ctx) },
+            now = System::currentTimeMillis
+        )
+    }
+
+    internal fun enqueueFileHash(
+        context: Context,
+        accountId: String?,
+        remoteId: String,
+        file: File,
+        hashProvider: suspend (Context, File) -> String?,
+        syncProvider: (Context, String) -> CloudHashMapSync?,
+        defaultAccountProvider: (Context) -> String?,
+        now: () -> Long
+    ) {
+        val rid = remoteId.trim()
+        if (rid.isEmpty()) return
+        val acct = accountId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: defaultAccountProvider(context)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return
+        scope.launch {
+            val existing = runCatching {
+                syncProvider(context, acct)?.snapshot()?.entries?.get(rid)
+            }.getOrNull()
+            if (
+                existing != null &&
+                existing.hashKind == CLOUD_HASH_KIND_PIXEL_SHA256_V1 &&
+                existing.hash.isNotBlank()
+            ) {
+                return@launch
+            }
+            runCatching {
+                recordFileHash(
+                    context = context,
+                    accountId = acct,
+                    remoteId = rid,
+                    file = file,
+                    hashProvider = hashProvider,
+                    syncProvider = syncProvider,
+                    defaultAccountProvider = defaultAccountProvider,
+                    now = now
+                )
+            }.onFailure {
+                Log.w(TAG, "下载顺手补录哈希失败 remoteId=$rid", it)
+            }
+        }
     }
 
     fun enqueueUploadBatch(context: Context, entries: List<Triple<String?, String, ImageItem>>) {

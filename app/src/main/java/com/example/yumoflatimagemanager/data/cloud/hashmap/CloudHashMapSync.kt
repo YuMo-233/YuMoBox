@@ -57,6 +57,13 @@ class CloudHashMapSync(
         dirty = true
         return next
     }
+    /** 登出 / 删账号：丢掉本机缓存文件与内存表，并清掉待上传脏标记（避免把空表再传上云）。 */
+    @Synchronized
+    fun deleteLocalCache(): Boolean {
+        dirty = false
+        lastETag = null
+        return store.deleteLocal()
+    }
 
     suspend fun refreshFromCloud(): CloudHashMap {
         return when (val result = client.readTextFile(CLOUD_HASH_MAP_PATH)) {

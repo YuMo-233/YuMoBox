@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import com.example.yumoflatimagemanager.data.cloud.CloudIntentKeys
 import com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting
+import com.example.yumoflatimagemanager.data.cloud.hashmap.CloudHashMapSyncRegistry
 
 /**
  * 云媒体动作（阶段二 P2b），三个动作严格区分：
@@ -537,11 +538,27 @@ class MediaCloudActions(
             val driveId = album.cloudDriveId ?: albumFolderIdOf(client, album.name)
             val ok = driveId != null && client.delete(driveId) is CloudDriveResult.Ok
             if (ok) {
+                // Item 404 阶段 2g：清 synced 记录之前先记下整册 remoteId，删完写哈希墓碑。
+                val rids = driveId?.let { id ->
+                    ConfigManager.readMediaSyncState(acct).albums[id]?.images
+                        ?.mapNotNull { it.remoteId }
+                        ?.filter { it.isNotBlank() }
+                } ?: emptyList()
                 ConfigManager.updateMediaSyncState(acct) { st ->
                     st.localCloudState.remove(CloudIntentKeys.intentKeyOf(album)) // 意图键=相册 id（ADR 0057）
                     st.albums.remove(driveId)
                     st.pendingAttach.remove(album.id)   // 删云端备份 → 未完成接入一并清掉（键=相册 id）
                 }
+                runCatching {
+                    val albumAcct = acct
+                    if (albumAcct != null && rids.isNotEmpty()) {
+                        val hashSync = CloudHashMapSyncRegistry.forAccount(context, albumAcct)
+                        if (hashSync != null) {
+                            rids.forEach { hashSync.markDeleted(it) }
+                            hashSync.scheduleFlush()
+                        }
+                    }
+                }.onFailure { Log.w(TAG, "写哈希墓碑失败（整册）${album.name}", it) }
             }
             withContext(Dispatchers.Main) {
                 // 成功提示与上游「正在删除…的云端备份…」共享 token：用户点掉进行中，结果不再出现。
@@ -587,14 +604,26 @@ class MediaCloudActions(
             is CloudDriveResult.Err -> return
         }
         var deleted = 0
+        val deletedIds = mutableListOf<String>()
         for (c in children) {
             val id = c.id
             if (id.isBlank()) continue
             if (MediaCloudActions.shouldDeleteCloudChild(id, c.name, names, remoteIds)) {
-                client.delete(id)
+                if (client.delete(id) is CloudDriveResult.Ok) deletedIds.add(id)
                 deleted++
             }
         }
+        // Item 404 阶段 2g：删云端成功后给哈希映射表写墓碑（失败只记日志，不影响删除语义）。
+        runCatching {
+            val acctName = accountIdOfAlbumName(albumName)
+            if (acctName != null && deletedIds.isNotEmpty()) {
+                val sync = CloudHashMapSyncRegistry.forAccount(context, acctName)
+                if (sync != null) {
+                    deletedIds.forEach { sync.markDeleted(it) }
+                    sync.scheduleFlush()
+                }
+            }
+        }.onFailure { Log.w(TAG, "写哈希墓碑失败 $albumName", it) }
         Log.i(TAG, "删除：云端 $albumName 删了 $deleted 个对应文件（folder=$folderId）")
     }
 

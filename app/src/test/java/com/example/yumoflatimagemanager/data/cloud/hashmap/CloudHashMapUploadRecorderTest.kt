@@ -31,6 +31,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** Item 404 阶段 2d：上传成功写哈希入表 Recorder 与批量异步入口。 */
@@ -356,6 +357,138 @@ class CloudHashMapUploadRecorderTest {
             assertThat(store.snapshot().entries.getValue("r1").hash).isEqualTo("hash-img-1")
             assertThat(store.snapshot().entries.getValue("r2").hash).isEqualTo("hash-img-2")
             assertThat(seen.toList()).containsExactly("img-1", "img-2").inOrder()
+        } finally {
+            testScope.cancel()
+        }
+    }
+
+    @Test
+    fun `recordFileHash 成功写入文件哈希与字节数`(): Unit = runBlocking {
+        val testScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val context: Context = ApplicationProvider.getApplicationContext()
+            val store = CloudHashMapStore("acc-file", tempFolder.newFolder())
+            val client = FakeCloudDriveClient()
+            client.readQueue.add(CloudDriveResult.Ok(null))
+            val sync = CloudHashMapSync(store, client, testScope, debounceMillis = 60_000L)
+            val file = tempFolder.newFile("downloaded.jpg")
+            file.writeBytes(ByteArray(55))
+
+            val ok = CloudHashMapUploadRecorder.recordFileHash(
+                context = context,
+                accountId = "acc-file",
+                remoteId = "remote-f",
+                file = file,
+                hashProvider = { _, _ -> "hash-f" },
+                syncProvider = { _, _ -> sync },
+                defaultAccountProvider = { _ -> null },
+                now = { 3000L }
+            )
+
+            assertTrue(ok)
+            val saved = store.snapshot().entries.getValue("remote-f")
+            assertThat(saved.hash).isEqualTo("hash-f")
+            assertThat(saved.sizeBytes).isEqualTo(55L)
+            assertThat(saved.updatedAt).isEqualTo(3000L)
+            assertThat(saved.hashKind).isEqualTo(CLOUD_HASH_KIND_PIXEL_SHA256_V1)
+        } finally {
+            testScope.cancel()
+        }
+    }
+
+    @Test
+    fun `recordFileHash 哈希为空时不写表`(): Unit = runBlocking {
+        val testScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val context: Context = ApplicationProvider.getApplicationContext()
+            val store = CloudHashMapStore("acc-file", tempFolder.newFolder())
+            val client = FakeCloudDriveClient()
+            val sync = CloudHashMapSync(store, client, testScope, debounceMillis = 60_000L)
+            val file = tempFolder.newFile("empty.jpg")
+            file.writeBytes(ByteArray(10))
+
+            assertFalse(
+                CloudHashMapUploadRecorder.recordFileHash(
+                    context = context,
+                    accountId = "acc-file",
+                    remoteId = "remote-f",
+                    file = file,
+                    hashProvider = { _, _ -> null },
+                    syncProvider = { _, _ -> sync },
+                    defaultAccountProvider = { _ -> null },
+                    now = { 3000L }
+                )
+            )
+            assertThat(store.snapshot().entries).isEmpty()
+            assertThat(client.readPaths).isEmpty()
+        } finally {
+            testScope.cancel()
+        }
+    }
+
+    @Test
+    fun `enqueueFileHash 无条目时后台补录`(): Unit = runBlocking {
+        val testScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val context: Context = ApplicationProvider.getApplicationContext()
+            val store = CloudHashMapStore("acc-enq", tempFolder.newFolder())
+            val client = FakeCloudDriveClient()
+            client.readQueue.add(CloudDriveResult.Ok(null))
+            client.readQueue.add(CloudDriveResult.Ok(null))
+            val sync = CloudHashMapSync(store, client, testScope, debounceMillis = 60_000L)
+            val file = tempFolder.newFile("enq.jpg")
+            file.writeBytes(ByteArray(7))
+            val calls = AtomicInteger(0)
+
+            CloudHashMapUploadRecorder.enqueueFileHash(
+                context = context,
+                accountId = "acc-enq",
+                remoteId = "remote-enq",
+                file = file,
+                hashProvider = { _, _ -> calls.incrementAndGet(); "hash-enq" },
+                syncProvider = { _, _ -> sync },
+                defaultAccountProvider = { _ -> null },
+                now = { 4000L }
+            )
+
+            withTimeout(2_000L) {
+                while (!store.snapshot().entries.containsKey("remote-enq")) delay(100L)
+            }
+            assertThat(calls.get()).isEqualTo(1)
+            assertThat(store.snapshot().entries.getValue("remote-enq").hash).isEqualTo("hash-enq")
+        } finally {
+            testScope.cancel()
+        }
+    }
+
+    @Test
+    fun `enqueueFileHash 已有像素哈希时不重算`(): Unit = runBlocking {
+        val testScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val context: Context = ApplicationProvider.getApplicationContext()
+            val store = CloudHashMapStore("acc-enq", tempFolder.newFolder())
+            store.recordUpload("remote-enq", "hash-old", 7L, updatedAt = 100L)
+            val client = FakeCloudDriveClient()
+            val sync = CloudHashMapSync(store, client, testScope, debounceMillis = 60_000L)
+            val file = tempFolder.newFile("enq2.jpg")
+            file.writeBytes(ByteArray(7))
+            val calls = AtomicInteger(0)
+
+            CloudHashMapUploadRecorder.enqueueFileHash(
+                context = context,
+                accountId = "acc-enq",
+                remoteId = "remote-enq",
+                file = file,
+                hashProvider = { _, _ -> calls.incrementAndGet(); "hash-new" },
+                syncProvider = { _, _ -> sync },
+                defaultAccountProvider = { _ -> null },
+                now = { 4000L }
+            )
+
+            delay(300L)
+            assertThat(calls.get()).isEqualTo(0)
+            assertThat(store.snapshot().entries.getValue("remote-enq").hash).isEqualTo("hash-old")
+            assertThat(client.readPaths).isEmpty()
         } finally {
             testScope.cancel()
         }

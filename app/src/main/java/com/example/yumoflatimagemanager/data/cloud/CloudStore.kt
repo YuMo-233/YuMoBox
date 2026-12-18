@@ -18,6 +18,8 @@ import android.database.sqlite.SQLiteOpenHelper
 class CloudStore(context: Context, dbName: String? = DB_NAME) :
     SQLiteOpenHelper(context.applicationContext, dbName, null, DB_VERSION) {
 
+    private val appContext: Context = context.applicationContext
+
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.setForeignKeyConstraintsEnabled(true)
@@ -97,6 +99,13 @@ class CloudStore(context: Context, dbName: String? = DB_NAME) :
     fun updateAccountStatus(id: String, status: CloudAccountStatus) {
         val cv = ContentValues().apply { put("status", status.wire) }
         writableDatabase.update("cloud_accounts", cv, "id = ?", arrayOf(id))
+        // Item 404 阶段 2g：登出（REMOVED）清掉本机哈希表缓存；权威副本在云端，重新登录会 refresh 回来。
+        if (status == CloudAccountStatus.REMOVED) {
+            runCatching {
+                com.example.yumoflatimagemanager.data.cloud.hashmap.CloudHashMapSyncRegistry
+                    .clearAccount(appContext, id)
+            }
+        }
     }
 
     /** 登录成功后刷新账号展示信息（显示名 / 邮箱）；传 null 的字段保持原值不动。 */
@@ -148,6 +157,11 @@ class CloudStore(context: Context, dbName: String? = DB_NAME) :
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
+        }
+        // Item 404 阶段 2g：删账号是唯一「连本机哈希表缓存一起清」的收口（登出走 updateAccountStatus）。
+        runCatching {
+            com.example.yumoflatimagemanager.data.cloud.hashmap.CloudHashMapSyncRegistry
+                .clearAccount(appContext, accountId)
         }
     }
 
