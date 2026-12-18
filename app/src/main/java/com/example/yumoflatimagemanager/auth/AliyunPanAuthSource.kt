@@ -96,6 +96,8 @@ class HttpAliyunTokenEndpoint(
 
     companion object {
         const val DEFAULT_ENDPOINT_URL = "https://openapi.alipan.com/oauth/access_token"
+        /** 内置默认降级端点：官方备用域名，官方端点不可用时按优先级切换。 */
+        const val DEFAULT_FALLBACK_ENDPOINT_URL = "https://openapi.aliyundrive.com/oauth/access_token"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val NEEDS_REAUTH_CODES = setOf(
             "invalid_grant", "invalid_token", "refresh_token_expired", "RefreshTokenExpired", "InvalidParameter.RefreshToken"
