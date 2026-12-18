@@ -4,7 +4,7 @@
 
 ## 背景与动机
 
-目前 App 只接一朵云（OneDrive）、只支持一个账号：云端身份是裸 `remoteId`（`yumocloud://<remoteId>`），
+本决策提出时，App 只接一朵云（OneDrive）、只支持一个账号：云端身份是裸 `remoteId`（`yumocloud://<remoteId>`），
 相册归属只有一个 `Album.cloudDriveId`，登录态是全局单账号。用户要「相册多支持一个阿里云盘」，
 且两朵云对用户的取舍不同，**由用户自己选**——郁酱原话：
 
@@ -36,7 +36,7 @@
 | D13 | 云端身份升级 `CloudRef(provider, accountId, remoteId)`；新写 `yumocloud://<provider>/<accountShortId>/<remoteId>`，旧 `yumocloud://<remoteId>` 只读兼容并解析到默认 OneDrive 账号（标签档案里逐字一致，不能改字面）。 | 加服务商与账号两维才不会串号，同时不能破坏既有标签档案的逐字匹配不变量（ADR 0031）。 |
 | D14 | 数据模型：CloudAccount / LogicalAlbum / AlbumLanding / CloudImage + DuplicateGroup；一期 `UNIQUE(album_id) WHERE role='PRIMARY'`（不再加 state 的第二个唯一约束）；二期放开到 `(album_id, account_id)` 即可，不返工。 | 「一本相册只归属一朵云」由数据库约束兜底，二期只放宽约束不改表。 |
 | D15 | 不引入全局「当前云盘」状态：选择只发生在动作发起那一刻（云盘中心管账号 + 动作时选云）。 | 一本相册只属一朵云，不存在全局「当前云」，全局态会误导并串线。 |
-| D16 | 阿里云盘官方 Android SDK 已存在：GitHub `alibaba/aliyunpan-android-sdk`，JitPack `com.github.alibaba:aliyunpan-android-sdk:v0.2.3`（最后更新 2024-10-15）；开发者注册后面补。 | 优先用官方 SDK，开发者 key 由郁酱注册后补。 |
+| D16 | 阿里云盘应用内登录走官方网页，不依赖 Android SDK 或开发者 key；SDK 授权接入仍待核对。 | 网页登录先支持单槽位；SDK 能力与开发者 key 仍按下文跟进。 |
 
 ## 数据模型
 
@@ -61,7 +61,7 @@
 |---|---|---|
 | id | TEXT PK | 本地稳定 id，如 `od_a1b2` / `ali_x9y8`，生成后不变（不拿 token/邮箱当键） |
 | provider | TEXT | `ONEDRIVE` / `ALIYUN`（CHECK 约束的扩展枚举） |
-| providerAccountId | TEXT | OneDrive: MSAL `homeAccountId`；阿里云盘: 开放平台稳定 uid |
+| providerAccountId | TEXT | OneDrive: MSAL `homeAccountId`；阿里云盘: 应用内网页登录使用固定值 `aliyun_web`，开放平台稳定 uid 为多账号目标 |
 | displayName | TEXT | 展示名（用户可备注，改备注不改 id） |
 | avatarUrl | TEXT? | 账号头像（可选） |
 | emailOrPhone | TEXT? | 只用于展示/区分同名号，脱敏存储 |
@@ -281,9 +281,11 @@ COPYING → VERIFYING → SWITCHING → CLEANING → DONE
 
 ## 阿里云盘接入与 SDK
 
+- **应用内网页登录**：从云盘中心点「添加阿里云盘账号」，确认风险告知后才打开官方网页，默认用账号密码或手机验证码登录。命中风控时仅提示需用官方阿里云盘 App 扫码，不自动跳转；登录被拦截或保存失败时在页内显示原因，可重试网页登录。返回键回云盘中心。
+- **登录账号槽位**：网页登录路径拿不到稳定的云端用户 id，因此只使用一个 `ALIYUN` 槽位（`providerAccountId = aliyun_web`）。登录成功后先将刷新令牌存入加密库，再写入或刷新 `cloud_accounts` 中的 `ACTIVE` 行，并使该账号的令牌缓存失效。重复登录复用同一行，登出后再登录恢复为 `ACTIVE`；这不等同于 D2 的阿里云盘多账号目标。
 - 官方 Android SDK 已存在：GitHub `alibaba/aliyunpan-android-sdk`，JitPack
   `com.github.alibaba:aliyunpan-android-sdk:v0.2.3`（最后更新 2024-10-15）。
-- 开发者 key/授权接入信息：**待郁酱注册开发者后补**；接入实现前先核对 SDK 实际能力。
+- SDK 授权接入的开发者 key/授权信息：**待郁酱注册开发者后补**；SDK 接入实现前先核对实际能力。
 - D6：能力对齐 OneDrive；**SDK 缺的能力另列**（待核对清单：多账号授权与静默续期、增量/游标、内容哈希返回、
   目录改名/移动、配额查询、缩略图与视频流播、删除/恢复）。
 - 账号登录态：现有 OneDrive 侧是单账号 MSAL（`ISingleAccountPublicClientApplication`），多账号需换多账号应用或
@@ -307,6 +309,6 @@ COPYING → VERIFYING → SWITCHING → CLEANING → DONE
 
 ## 未决项
 
-- **阿里云盘开发者 key**：待郁酱注册开发者后补（D16）。
+- **阿里云盘 SDK 接入的开发者 key**：待郁酱注册开发者后补（D16）。
 - **SDK 缺的能力清单**：待实机核对 SDK 后在实施 PR 前另列（D6）。
 - **调用点改动范围**：按 11 条裁定口径，调用点数量不写死，实施前以代码实测为准。
