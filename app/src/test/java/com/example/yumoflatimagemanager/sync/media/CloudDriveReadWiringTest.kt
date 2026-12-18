@@ -23,7 +23,7 @@ class CloudDriveReadWiringTest {
 
     @Test
     fun `providerOf 区分账号服务商且默认账号仍只兜底 OneDrive`() {
-        val db = "cloud_drive_read_routing_test.db"
+        val db = CloudStore.DB_NAME
         context.deleteDatabase(db)
         val store = CloudStore(context, db)
         try {

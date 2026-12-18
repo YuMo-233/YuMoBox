@@ -349,7 +349,7 @@ object MediaCloudScanner {
             val album = result[id]
             val name = item.name.takeIf { it.isNotBlank() } ?: album?.name ?: continue
             if (album != null && album.name.isNotEmpty() && album.name != name) {
-                renamed[id] = album.name
+                renamed[album.cloudDriveId] = album.name
             }
             result[id] = CachedCloudAlbum(
                 cloudDriveId = id,
@@ -367,7 +367,7 @@ object MediaCloudScanner {
         if (liveIds.isNotEmpty()) {
             result.values.forEach { a ->
                 if (a.images.any { it.remoteId in liveIds }) {
-                    a.images = a.images.filterNot { it.remoteId in liveIds }.toMutableList()
+                    a.images = a.images.filter { it.remoteId !in liveIds }.toMutableList()
                 }
             }
         }
@@ -379,10 +379,10 @@ object MediaCloudScanner {
                 val parentId = item.parentId
                 if (parentId != null && result.containsKey(parentId)) {
                     val album = result[parentId]!!
-                    album.images = album.images.filterNot { it.remoteId == id }.toMutableList()
+                    album.images = album.images.filter { it.remoteId != id }.toMutableList()
                 } else {
                     result.values.forEach { a ->
-                        a.images = a.images.filterNot { it.remoteId == id }.toMutableList()
+                        a.images = a.images.filter { it.remoteId != id }.toMutableList()
                     }
                 }
                 continue
