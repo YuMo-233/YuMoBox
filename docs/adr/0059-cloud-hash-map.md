@@ -59,6 +59,7 @@
 - 上传成功接线（阶段 2d）：`MediaCloudUploader.attachAlbums` 的新上传成功分支把 `(accountId, remoteId, img)` 攒批交给
   `CloudHashMapUploadRecorder.enqueueUploadBatch` 异步算哈希入表（不阻塞接入收尾）；`CloudHashMapSyncRegistry`
   按账号缓存同一 `CloudHashMapSync`，`lastRefreshOk` 为 false 时按需 refresh，refresh 失败仍写本地表但不调度 flush。
+- 旧云图懒补（阶段 2f）：标签路径查映射表仍无哈希时调度唯一一次性 WorkManager 任务（非计费网络 + 电量不低），由 `CloudHashMapBackfillWorker` 顺序一次一张下载算 `pixel-sha256-v1` 并写回本地表，单次最多 50 张、连续 3 张失败即停，已有映射条目不下载；不做清理/登出/对账，也不在正常下载时顺手补录。
 
 ## 验证
 

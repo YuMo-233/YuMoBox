@@ -38,18 +38,45 @@ object CloudHashMapUploadRecorder {
         },
         now: () -> Long = System::currentTimeMillis
     ): Boolean {
+        val hash = hashProvider(context, img) ?: return false
+        val sizeBytes = sizeProvider(context, img).coerceAtLeast(0L)
+        return recordHash(
+            context = context,
+            accountId = accountId,
+            remoteId = remoteId,
+            hash = hash,
+            sizeBytes = sizeBytes,
+            syncProvider = syncProvider,
+            defaultAccountProvider = defaultAccountProvider,
+            now = now
+        )
+    }
+
+    suspend fun recordHash(
+        context: Context,
+        accountId: String?,
+        remoteId: String,
+        hash: String,
+        sizeBytes: Long,
+        syncProvider: (Context, String) -> CloudHashMapSync? = { ctx, acct ->
+            CloudHashMapSyncRegistry.forAccount(ctx, acct)
+        },
+        defaultAccountProvider: (Context) -> String? = { ctx ->
+            CloudAccountRouting.defaultOneDriveAccountId(ctx)
+        },
+        now: () -> Long = System::currentTimeMillis
+    ): Boolean {
         val rid = remoteId.trim()
         if (rid.isEmpty()) return false
         val acct = accountId?.trim()?.takeIf { it.isNotEmpty() }
             ?: defaultAccountProvider(context)?.trim()?.takeIf { it.isNotEmpty() }
             ?: return false
-        val hash = hashProvider(context, img)?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        val normalizedHash = hash.trim().takeIf { it.isNotEmpty() } ?: return false
         val sync = syncProvider(context, acct) ?: return false
         if (!sync.lastRefreshOk) {
             runCatching { sync.refreshFromCloud() }
         }
-        val sizeBytes = sizeProvider(context, img).coerceAtLeast(0L)
-        sync.recordUpload(rid, hash, sizeBytes, now())
+        sync.recordUpload(rid, normalizedHash, sizeBytes.coerceAtLeast(0L), now())
         if (sync.lastRefreshOk) {
             sync.scheduleFlush()
         }
