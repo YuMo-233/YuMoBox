@@ -1,0 +1,181 @@
+package com.example.yumoflatimagemanager.sync.media
+
+import com.example.yumoflatimagemanager.auth.CloudAuthSource
+import com.example.yumoflatimagemanager.auth.CloudTokenSource
+import com.example.yumoflatimagemanager.auth.TokenOutcome
+import com.example.yumoflatimagemanager.auth.defaultCloudAuthSourceFor
+import com.example.yumoflatimagemanager.data.cloud.CloudProvider
+import java.io.File
+
+/**
+ * 云盘内容哈希算法（ADR 0057 R1：不同算法不算同一层 L1，绝不跨算法冒充）。
+ */
+enum class CloudContentHashAlgorithm(val wire: String) {
+    SHA1("sha1"),
+    SHA256("sha256"),
+    QUICK_XOR("quickXorHash"),
+    UNKNOWN("unknown");
+
+    companion object {
+        fun parse(raw: String?): CloudContentHashAlgorithm? = when (raw?.trim()?.lowercase()) {
+            null, "" -> null
+            "sha1" -> SHA1
+            "sha256" -> SHA256
+            "quickxorhash" -> QUICK_XOR
+            else -> UNKNOWN
+        }
+    }
+}
+
+/** 云盘条目（服务商无关视图）。 */
+data class CloudDriveItem(
+    val id: String,
+    val name: String,
+    val isFolder: Boolean,
+    val sizeBytes: Long = 0L,
+    val createdMillis: Long? = null,
+    val modifiedMillis: Long? = null,
+    /** 服务商在列目录/详情里给出时的内容哈希；不给就是 null（不假装有）。 */
+    val contentHash: String? = null,
+    val hashAlgorithm: CloudContentHashAlgorithm? = null,
+    val eTag: String? = null,
+    val parentId: String? = null,
+    val mimeType: String? = null,
+    val deleted: Boolean = false,
+    val isVideo: Boolean = false
+)
+
+/** 一页目录结果。[nextCursor] 只是分页游标（翻下一页用），不是 delta 续链。 */
+data class CloudDrivePage(
+    val items: List<CloudDriveItem>,
+    val nextCursor: String? = null
+)
+
+data class CloudDriveQuota(val totalBytes: Long, val usedBytes: Long)
+
+data class CloudDriveAccountInfo(
+    val providerAccountId: String?,
+    val displayName: String?,
+    val avatarUrl: String?
+)
+
+/** 服务商能力声明：上层据此决定是否走 delta / 哈希 / 永久删除，不允许假设齐平。 */
+data class CloudDriveCapabilities(
+    val supportsDeltaSync: Boolean,
+    val supportsContentHash: Boolean,
+    val supportsVideoPreview: Boolean,
+    val supportsPermanentDelete: Boolean
+)
+
+/** 云盘客户端显式错误（失败一律返回值表达，不静默空成功）。 */
+sealed class CloudDriveError {
+    /** 需要用户重新授权/登录（refresh 返回 NeedsReauth 或账号不存在）。 */
+    data class NeedsReauth(val reason: String) : CloudDriveError()
+    /** 取/刷新令牌暂时失败（可稍后重试），与 [NeedsReauth] 可区分。 */
+    data class AuthTemporary(val reason: String) : CloudDriveError()
+    /** 请求被服务端判定未授权（例如刷新后仍 401）。 */
+    data class Unauthorized(val statusCode: Int, val message: String) : CloudDriveError()
+    data class NotFound(val message: String) : CloudDriveError()
+    data class Conflict(val message: String) : CloudDriveError()
+    data class Http(val statusCode: Int, val message: String, val retryable: Boolean) : CloudDriveError()
+    data class Network(val message: String) : CloudDriveError()
+    data class InvalidResponse(val message: String) : CloudDriveError()
+}
+
+sealed class CloudDriveResult<out T> {
+    data class Ok<T>(val value: T) : CloudDriveResult<T>()
+    data class Err(val error: CloudDriveError) : CloudDriveResult<Nothing>()
+}
+
+/**
+ * 读取云盘令牌的桥接（复用既有 [CloudTokenSource] 与 [CloudAuthSource]）。
+ *
+ * 刷新与 refresh_token 轮换写回由现有 AliyunPanAuthSource + AliyunTokenEndpointPool 负责，
+ * 本接口只做「取令牌 / 触发一次刷新」的适配，不另起令牌管理。
+ */
+interface CloudDriveTokenSource {
+    suspend fun accessToken(accountId: String): TokenOutcome
+    suspend fun refreshAccessToken(accountId: String, provider: CloudProvider): TokenOutcome
+}
+
+object DefaultCloudDriveTokenSource : CloudDriveTokenSource {
+    override suspend fun accessToken(accountId: String): TokenOutcome =
+        CloudTokenSource.tokenFor(accountId)
+
+    override suspend fun refreshAccessToken(accountId: String, provider: CloudProvider): TokenOutcome {
+        val source = defaultCloudAuthSourceFor(provider)
+            ?: return TokenOutcome.TransientFailure("云盘服务商 ${provider.wire} 没有可用的认证源")
+        return when (val result = source.refresh()) {
+            is CloudAuthSource.RefreshResult.Success -> {
+                CloudTokenSource.invalidate(accountId)
+                TokenOutcome.Success(result.accessToken)
+            }
+            CloudAuthSource.RefreshResult.NeedsReauth -> TokenOutcome.NeedsReauth
+            is CloudAuthSource.RefreshResult.TransientFailure ->
+                TokenOutcome.TransientFailure(result.reason)
+        }
+    }
+}
+
+/**
+ * 服务商无关的云盘客户端最小方法集（Item 377 阶段 4a）。
+ *
+ * 路径约定：[listChildren]、[ensureFolder]、[uploadFile] 的路径相对驱动器根（如 "YuMoBox/album/旅行"）；
+ * [getDownloadUrl]、[rename]、[move]、[delete] 使用服务商远端 id。
+ * 各服务商语义差异必须如实体现在 [capabilities] 与返回结果里，不假装能力齐平。
+ */
+interface CloudDriveClient {
+    val provider: CloudProvider
+    val capabilities: CloudDriveCapabilities
+
+    /**
+     * 列目录一页。
+     * - 阿里云盘：`openFile/get_by_path` 解析目录 id 后 `openFile/list`，[cursor] 传 `next_marker`。
+     * - OneDrive：适配器复用 GraphClientManager（内部已跟随 nextLink 聚合所有页），[cursor]/[limit] 忽略，[CloudDrivePage.nextCursor] 为 null。
+     */
+    suspend fun listChildren(
+        folderPath: String,
+        cursor: String? = null,
+        limit: Int = DEFAULT_PAGE_SIZE
+    ): CloudDriveResult<CloudDrivePage>
+
+    /** 取可直链访问的下载 URL（现有视频预览也走它，不另设预览接口）。 */
+    suspend fun getDownloadUrl(fileId: String): CloudDriveResult<String>
+
+    /** 确保 [parentPath] 下存在名为 [name] 的目录（已存在视为就绪，对齐现有 OneDrive 409=Ok 语义）。 */
+    suspend fun ensureFolder(parentPath: String, name: String): CloudDriveResult<Unit>
+
+    /** 上传小文件到完整远端路径 [remotePath]（文件名取路径末段）。[ifMatch] 用于让服务端拒绝覆盖已存在/已变条目。 */
+    suspend fun uploadFile(
+        remotePath: String,
+        bytes: ByteArray,
+        mimeType: String? = null,
+        ifMatch: String? = null
+    ): CloudDriveResult<CloudDriveItem>
+
+    /** 上传本地大文件到 [remotePath]（分片/上传会话，语义对照既有 uploadLargeFile）。 */
+    suspend fun uploadLargeFile(
+        remotePath: String,
+        file: File,
+        ifMatch: String? = null
+    ): CloudDriveResult<CloudDriveItem>
+
+    /** 改名（保留 id 与内容）。 */
+    suspend fun rename(fileId: String, newName: String): CloudDriveResult<CloudDriveItem>
+
+    /** 移动到 [targetFolderId]，[newName] 非空时同时改名。 */
+    suspend fun move(fileId: String, targetFolderId: String, newName: String? = null): CloudDriveResult<CloudDriveItem>
+
+    /** 删除。[permanent] = false 对齐现有 OneDrive DELETE 语义（进回收站）；true 为永久删除（能力不足的服务商显式报错）。 */
+    suspend fun delete(fileId: String, permanent: Boolean = false): CloudDriveResult<Unit>
+
+    /** 配额（总容量/已用）。 */
+    suspend fun quota(): CloudDriveResult<CloudDriveQuota>
+
+    /** 账号信息（展示名/头像/远端账号 id，可用时）。 */
+    suspend fun accountInfo(): CloudDriveResult<CloudDriveAccountInfo>
+
+    companion object {
+        const val DEFAULT_PAGE_SIZE = 200
+    }
+}

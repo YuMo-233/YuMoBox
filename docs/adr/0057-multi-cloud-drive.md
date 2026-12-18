@@ -233,7 +233,8 @@ COPYING → VERIFYING → SWITCHING → CLEANING → DONE
 
 - `MediaSyncStateRoot.accounts` 保持「每账号一份」，key 为 `<provider>:<providerAccountId>`（如 `ONEDRIVE:<homeAccountId>`、`ALIYUN:<uid>`；
   不用 DB 自增 id——重装/迁移后仍稳定），value 增加 provider/accountId；
-  每账号一条 delta 游标（OneDrive Graph delta / 阿里云盘增量各用自己的），独立任务、独立 410 重扫，失败只影响该账号分片。
+  每账号独立任务，失败只影响该账号分片。支持增量的服务商按账号保存 delta 游标（如 OneDrive Graph delta），游标失效时独立重扫；
+  不支持增量的服务商（如阿里云盘 OpenAPI）逐页全量扫描，分页游标不作为增量游标。
 - 登出只清该分片状态 / 把对应落点置 `ORPHAN`，不删分片；删除账号提供「仅删除登录（保留缓存）」与「清除该账号云状态」两档。
 - 后台任务必须显式传 accountId，不能依赖全局「当前账号」单例（R4）。
 
@@ -288,6 +289,14 @@ COPYING → VERIFYING → SWITCHING → CLEANING → DONE
 - SDK 授权接入的开发者 key/授权信息：**待郁酱注册开发者后补**；SDK 接入实现前先核对实际能力。
 - D6：能力对齐 OneDrive；**SDK 缺的能力另列**（待核对清单：多账号授权与静默续期、增量/游标、内容哈希返回、
   目录改名/移动、配额查询、缩略图与视频流播、删除/恢复）。
+- **文件客户端**：`CloudDriveClient` 按服务商和账号分发；OneDrive 适配器复用 `GraphClientManager`，阿里云盘适配器走 OpenAPI。
+  OpenAPI 请求使用 Bearer token，复用现有令牌来源与刷新机制；网页登录令牌能否直接调用 OpenAPI 文件接口仍待真机验证。
+  适配器未接入现有 UI 或同步调用点。
+- **适配器能力差异**：
+  - 增量：OneDrive 声明支持 delta，但适配器未提供 delta 调用，`listChildren` 聚合全部分页；阿里云盘的 `marker` 只用于翻页。
+  - 内容哈希：OneDrive 适配器不返回哈希；阿里云盘返回的 SHA-1 不作为 L1 所需的 SHA-256。
+  - 删除：OneDrive 适配器只支持移入回收站；阿里云盘适配器支持移入回收站和永久删除。
+  - 条件写：阿里云盘不支持 ETag 条件写；传入 `ifMatch` 时拒绝覆盖同名文件，不等同于 OneDrive 的 `If-Match`。
 - 账号登录态：现有 OneDrive 侧是单账号 MSAL（`ISingleAccountPublicClientApplication`），多账号需换多账号应用或
   每账号独立 token 缓存；所有云端读写须由调用方显式传账号（R5）。
 
