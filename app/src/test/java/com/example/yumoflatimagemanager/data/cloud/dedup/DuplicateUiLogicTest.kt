@@ -75,6 +75,8 @@ class DuplicateUiLogicTest {
         assertThat(DuplicateUiLogic.partnerText(a, listOf(a))).isNull()
     }
 
+    private val VIDEO_IMG = CachedCloudImage(remoteId = "r2", name = "2.mp4", size = 200L).also { it.isVideo = true }
+
     @Test
     fun `buildAlbums 跳过视频与空 remoteId`() {
         val album = CachedCloudAlbum(
@@ -83,7 +85,7 @@ class DuplicateUiLogicTest {
             childCount = 3,
             images = mutableListOf(
                 CachedCloudImage(remoteId = "r1", name = "1.jpg", size = 100L),
-                CachedCloudImage(remoteId = "r2", name = "2.mp4", size = 200L, isVideo = true),
+                VIDEO_IMG,
                 CachedCloudImage(remoteId = "", name = "3.jpg", size = 300L)
             )
         )
