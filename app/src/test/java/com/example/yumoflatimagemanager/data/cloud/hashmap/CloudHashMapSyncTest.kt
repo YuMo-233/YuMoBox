@@ -444,7 +444,7 @@ class CloudHashMapSyncTest {
     }
 
     @Test
-    fun `reconcile 清单内的条目保留、清单外的变墓碑且返回变化 true`: Unit = runBlocking {
+    fun `reconcile 清单内的条目保留、清单外的变墓碑且返回变化 true`(): Unit = runBlocking {
         val cacheDir = tempFolder.newFolder()
         val store = CloudHashMapStore("acc", cacheDir)
         val client = FakeCloudDriveClient()
@@ -467,7 +467,7 @@ class CloudHashMapSyncTest {
     }
 
     @Test
-    fun `reconcile 清单与本地完全一致时返回 false 不触发上传`: Unit = runBlocking {
+    fun `reconcile 清单与本地完全一致时返回 false 不触发上传`(): Unit = runBlocking {
         val cacheDir = tempFolder.newFolder()
         val store = CloudHashMapStore("acc", cacheDir)
         val client = FakeCloudDriveClient()
@@ -481,7 +481,7 @@ class CloudHashMapSyncTest {
     }
 
     @Test
-    fun `compact 清掉超过保留期的墓碑并返回变化 true`: Unit = runBlocking {
+    fun `compact 清掉超过保留期的墓碑并返回变化 true`(): Unit = runBlocking {
         val cacheDir = tempFolder.newFolder()
         val store = CloudHashMapStore("acc", cacheDir)
         val client = FakeCloudDriveClient()
@@ -503,7 +503,7 @@ class CloudHashMapSyncTest {
     }
 
     @Test
-    fun `compact 没有过期墓碑时返回 false`: Unit = runBlocking {
+    fun `compact 没有过期墓碑时返回 false`(): Unit = runBlocking {
         val cacheDir = tempFolder.newFolder()
         val store = CloudHashMapStore("acc", cacheDir)
         val client = FakeCloudDriveClient()
