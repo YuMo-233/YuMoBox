@@ -62,6 +62,9 @@ class CloudDriveWriteWiringTest {
         override suspend fun downloadFile(fileId: String, sink: File): CloudDriveResult<Unit> =
             CloudDriveResult.Err(CloudDriveError.InvalidResponse("unused"))
 
+        override suspend fun readTextFile(remotePath: String): CloudDriveResult<CloudDriveTextFile?> =
+            CloudDriveResult.Err(CloudDriveError.InvalidResponse("unused"))
+
         override suspend fun downloadThumbnail(fileId: String, size: String, sink: File): CloudDriveResult<Unit> =
             CloudDriveResult.Err(CloudDriveError.InvalidResponse("unused"))
 
