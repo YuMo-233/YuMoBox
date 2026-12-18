@@ -772,6 +772,39 @@ class MainViewModel private constructor(
     private val _cloudAlbumBadges = MutableStateFlow<Map<String, com.example.yumoflatimagemanager.ui.components.CloudAlbumBadge>>(emptyMap())
     val cloudAlbumBadges: StateFlow<Map<String, com.example.yumoflatimagemanager.ui.components.CloudAlbumBadge>> get() = _cloudAlbumBadges
 
+    // ==================== 云图去重（Item 406 阶段 B） ====================
+
+    private val _duplicateSuggestions = MutableStateFlow<List<com.example.yumoflatimagemanager.data.cloud.dedup.DuplicateSuggestion>>(emptyList())
+    val duplicateSuggestions: StateFlow<List<com.example.yumoflatimagemanager.data.cloud.dedup.DuplicateSuggestion>> get() = _duplicateSuggestions
+
+    private val _duplicateHintVisible = MutableStateFlow(false)
+    val duplicateHintVisible: StateFlow<Boolean> get() = _duplicateHintVisible
+
+    /** 关闭首次重复提示：写持久化标记，之后不再主动弹。 */
+    fun dismissDuplicateHint() {
+        com.example.yumoflatimagemanager.data.cloud.dedup.DuplicateNoticeStore.markHintShown(context)
+        _duplicateHintVisible.value = false
+    }
+
+    /** 删除重复组里的若干成员（复用现有云端删除路径），完成后重扫刷新角标。 */
+    fun deleteDuplicateMembers(members: List<com.example.yumoflatimagemanager.data.cloud.dedup.DuplicateMember>) {
+        if (members.isEmpty()) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    for ((albumName, list) in members.groupBy { it.albumName }) {
+                        components.mediaCloudActions.deleteCloudCounterparts(
+                            albumName = albumName,
+                            names = list.map { it.name }.toSet(),
+                            remoteIds = list.map { it.remoteId }.toSet(),
+                        )
+                    }
+                }
+            }
+            refreshCloudAlbumBadges()
+        }
+    }
+
     /** 读云盘账号（云盘中心用）；DB 读走 IO，不阻塞主线程。 */
     fun refreshCloudAccounts() {
         viewModelScope.launch {
@@ -848,24 +881,37 @@ class MainViewModel private constructor(
     /** 主页相册 → 云盘角标（相册名 → 服务商 + 账号 + 是否去重确认的重复副本）。 */
     fun refreshCloudAlbumBadges() {
         viewModelScope.launch {
+            val scanned = com.example.yumoflatimagemanager.data.cloud.dedup.DuplicateScan.scan(context)
+            _duplicateSuggestions.value = scanned
+            _duplicateHintVisible.value = com.example.yumoflatimagemanager.ui.cloud.DuplicateUiLogic.shouldShowFirstHint(
+                scanned.isNotEmpty(),
+                com.example.yumoflatimagemanager.data.cloud.dedup.DuplicateNoticeStore.isHintShown(context),
+            )
             val index = withContext(Dispatchers.IO) {
                 runCatching {
                     val store = com.example.yumoflatimagemanager.data.cloud.CloudStore(context)
                     try {
                         val accounts = store.accounts().associateBy { it.id }
                         val albumNames = store.logicalAlbums().associate { it.id to it.name }
-                        val confirmed = store.duplicateGroups().filter { it.status == "CONFIRMED" }
+                        val confirmed = scanned.filter { it.confidence == com.example.yumoflatimagemanager.data.cloud.dedup.DuplicateConfidence.CONFIRMED }
                         val map = HashMap<String, com.example.yumoflatimagemanager.ui.components.CloudAlbumBadge>()
                         for (landing in store.landings()) {
                             val account = accounts[landing.accountId] ?: continue
                             val ui = com.example.yumoflatimagemanager.ui.cloud.cloudAccountUi(account)
                             val name = albumNames[landing.albumId]?.takeIf { it.isNotBlank() } ?: landing.remoteName
                             if (name.isBlank()) continue
-                            val duplicate = confirmed.any { it.memberLandingIds.contains(""" + landing.id + """) }
+                            val duplicateCount = confirmed.count { group ->
+                                group.members.any { member ->
+                                    member.accountId == landing.accountId &&
+                                        (member.albumId == landing.albumId ||
+                                            (landing.remoteName.isNotBlank() && member.albumName == landing.remoteName))
+                                }
+                            }
                             map[name] = com.example.yumoflatimagemanager.ui.components.CloudAlbumBadge(
                                 providerLabel = ui.providerLabel,
                                 accountLabel = ui.displayName,
-                                duplicateCopies = duplicate,
+                                duplicateCopies = duplicateCount > 0,
+                                duplicateCount = duplicateCount,
                             )
                         }
                         map

@@ -2627,6 +2627,26 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "cloud_duplicate_ui": {
+        "source": f"{PKG}/ui/cloud/DuplicateUiLogic.kt",
+        "test_class": "*DuplicateUiLogicTest*",
+        "description": "云图去重提示与删除确认（Item 406 阶段 B）：首次提示弹一次三态、默认只删这一份、CONFIRMED 才给都删、文案只提示不自动删",
+        "mutations": [
+            ("        hasSuggestions && !alreadyShown",
+             "        hasSuggestions && alreadyShown",
+             "首次提示口径反了（弹过才弹、没弹过不弹）→ 应被『首次提示三态』抓住"),
+            ("        if (confidence == DuplicateConfidence.CONFIRMED) {",
+             "        if (confidence != DuplicateConfidence.SUSPECT) {",
+             "HINT 也给了都删选项（D9 只允许 CONFIRMED）→ 应被『CONFIRMED 才给都删』抓住"),
+            ("    fun defaultDeleteChoice(): DuplicateDeleteChoice = DuplicateDeleteChoice.ONLY_THIS",
+             "    fun defaultDeleteChoice(): DuplicateDeleteChoice = DuplicateDeleteChoice.BOTH",
+             "默认删除动作变成都删 → 应被『默认删是只删这一份』抓住"),
+            ("        \"发现 \" + groupCount + \" 组重复，只提示不自动删除\"",
+             "        \"发现 \" + groupCount + \" 组重复，会自动删除\"",
+             "提示文案改成会自动删 → 应被『提示文案带组数且声明不自动删』抓住"),
+        ],
+        "auto": False,
+    },
 }
 
 

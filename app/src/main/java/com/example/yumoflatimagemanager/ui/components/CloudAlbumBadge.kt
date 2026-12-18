@@ -29,6 +29,8 @@ data class CloudAlbumBadge(
     val providerLabel: String,
     val accountLabel: String,
     val duplicateCopies: Boolean = false,
+    /** 该相册命中的去重确认重复组数量（0 = 不显示重复角标）。 */
+    val duplicateCount: Int = 0,
 )
 
 /**
@@ -67,9 +69,9 @@ fun CloudAlbumAccountBadge(badge: CloudAlbumBadge, modifier: Modifier = Modifier
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (badge.duplicateCopies) {
+        if (badge.duplicateCount > 0 || badge.duplicateCopies) {
             Text(
-                text = "两份副本",
+                text = if (badge.duplicateCount > 0) badge.duplicateCount.toString() + " 组重复" else "两份副本",
                 color = Color.White,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
