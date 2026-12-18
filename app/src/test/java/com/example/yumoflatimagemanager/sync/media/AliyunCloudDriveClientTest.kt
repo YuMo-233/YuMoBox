@@ -154,6 +154,9 @@ class AliyunCloudDriveClientTest {
     fun ensureFolder_conflictResolvesExistingFolder() = runBlocking {
         val mockServer = startServer()
         mockServer.enqueue(
+            MockResponse().setResponseCode(200).setBody("""{"file_id":"folder-parent","name":"album","type":"folder"}""")
+        )
+        mockServer.enqueue(
             MockResponse().setResponseCode(409).setBody("""{"code":"AlreadyExist.File","message":"exists"}""")
         )
         mockServer.enqueue(
@@ -161,9 +164,13 @@ class AliyunCloudDriveClientTest {
         )
         val result = client(mockServer, FakeTokenSource()).ensureFolder("YuMoBox/album", "旅行")
         assertThat(result).isInstanceOf(CloudDriveResult.Ok::class.java)
+        val parentReq = mockServer.takeRequest()
+        assertThat(parentReq.path).isEqualTo("/adrive/v1.0/openFile/get_by_path")
+        assertThat(parentReq.body.readUtf8()).contains("\"file_path\":\"/YuMoBox/album\"")
         val createReq = mockServer.takeRequest()
         assertThat(createReq.path).isEqualTo("/adrive/v1.0/openFile/create")
         val createBody = createReq.body.readUtf8()
+        assertThat(createBody).contains("\"parent_file_id\":\"folder-parent\"")
         assertThat(createBody).contains("\"type\":\"folder\"")
         assertThat(createBody).contains("\"check_name_mode\":\"refuse\"")
         val lookupReq = mockServer.takeRequest()
