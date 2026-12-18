@@ -4,8 +4,6 @@ import android.content.Context
 import android.util.Log
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.ImageItem
-import com.example.yumoflatimagemanager.graph.GraphClientManager
-import com.example.yumoflatimagemanager.graph.GraphResult
 import com.example.yumoflatimagemanager.media.MediaContentManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -49,7 +47,7 @@ object CloudMediaMover {
      * @param sourceAlbumNames 选中项所属的源相册名集合（按名回查云端清单兜底）。
      * @param targetAlbumName 目标相册名（云端目录按它解析/创建）。
      * @param targetCloudLinked 目标是否为云端相册：true=云端 move 到目标目录；false=删除源云端文件。
-     * @param gateway 云端调用缝（默认真 Graph；测试注入假桩以断言调用次数/参数）。
+     * @param gateway 云端调用缝（默认按账号路由的 CloudDrive 实现；测试注入假桩以断言调用次数/参数）。
      */
     internal suspend fun applyCloudSideAfterMove(
         context: Context,
@@ -58,13 +56,14 @@ object CloudMediaMover {
         sourceAlbumNames: Set<String>,
         targetAlbumName: String,
         targetCloudLinked: Boolean,
-        gateway: CloudMoveGateway = GraphCloudMoveGateway
+        gateway: CloudMoveGateway? = null
     ): Outcome = withContext(Dispatchers.IO) {
-        val token = gateway.acquireToken()
-            ?: return@withContext Outcome(0, 0, snapshot.size, 0)
-        // 按目标相册归属账号读写同步状态（Item 377 阶段 2b）；CloudMoveGateway 接口签名不动，令牌由它提供。
+        // 按目标相册归属账号读写同步状态与路由云端客户端（Item 377 阶段 4c）。
         val acct = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting
             .accountIdForAlbum(targetAlbumName, null)
+        val moveGateway = gateway ?: CloudDriveMoveGateway(acct, context)
+        val token = moveGateway.acquireToken()
+            ?: return@withContext Outcome(0, 0, snapshot.size, 0)
         val state = ConfigManager.readMediaSyncState(acct)
         val keyToRemote = state.downloadedLocations.entries.associate { (rid, loc) ->
             CloudTagLinker.pathKeyOf(context, loc) to rid
@@ -87,7 +86,7 @@ object CloudMediaMover {
         // 「移动=源消失」的唯一判据：目标纯本地 → 删源；目标云端相册 → 云端 move。
         val disposition = cloudSourceDispositionFor(isCopy = false, targetCloudLinked = targetCloudLinked)
         val targetFolderId = if (disposition == CloudSourceDisposition.MOVE_TO_CLOUD_TARGET) {
-            gateway.ensureAlbumFolder(token, targetAlbumName)
+            moveGateway.ensureAlbumFolder(token, targetAlbumName)
         } else {
             null
         }
@@ -110,7 +109,7 @@ object CloudMediaMover {
                 targetAlbumName = targetAlbumName,
                 disposition = disposition,
                 targetFolderId = targetFolderId,
-                gateway = gateway,
+                gateway = moveGateway,
                 token = token,
                 taken = taken,
                 cachedById = cachedById,
@@ -154,9 +153,9 @@ object CloudMediaMover {
         lastModifiedMillis: Long
     ): TimesToRestore = TimesToRestore(
         createdIso = captureMillis.takeIf { captureTrusted && it > 0 }
-            ?.let { GraphClientManager.mtimeMillisToIso(it) },
+            ?.let { cloudMillisToIso(it) },
         modifiedIso = lastModifiedMillis.takeIf { it > 0 }
-            ?.let { GraphClientManager.mtimeMillisToIso(it) }
+            ?.let { cloudMillisToIso(it) }
     )
 
     /**
@@ -165,17 +164,19 @@ object CloudMediaMover {
      * @param cached 该 remoteId 的云端缓存条目（含移动前的时间）；null（缓存无）则跳过。
      */
     internal suspend fun restoreTimesAfterMove(
+        gateway: CloudMoveGateway,
         token: String,
         remoteId: String,
         cached: com.example.yumoflatimagemanager.data.CachedCloudImage?
     ) {
         if (cached == null) return
-        val t = timesToRestoreAfterMove(cached.captureMillis, cached.captureTrusted, cached.lastModifiedMillis)
-        if (t.createdIso == null && t.modifiedIso == null) return
-        val r = GraphClientManager.patchItemFileSystem(
-            token, remoteId, createdDateTime = t.createdIso, lastModifiedDateTime = t.modifiedIso
+        val created = cached.captureMillis.takeIf { cached.captureTrusted && it > 0 }
+        val modified = cached.lastModifiedMillis.takeIf { it > 0 }
+        if (created == null && modified == null) return
+        val r = gateway.restoreTimes(
+            token, remoteId, created, modified
         )
-        if (r is GraphResult.Err) {
+        if (!r.ok) {
             Log.w(TAG, "移动后时间回写失败（修改时间可能失真）$remoteId: ${r.code} ${r.message}")
         }
     }

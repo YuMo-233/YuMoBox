@@ -5,7 +5,10 @@ import com.example.yumoflatimagemanager.auth.CloudTokenSource
 import com.example.yumoflatimagemanager.auth.TokenOutcome
 import com.example.yumoflatimagemanager.auth.defaultCloudAuthSourceFor
 import com.example.yumoflatimagemanager.data.cloud.CloudProvider
+import com.example.yumoflatimagemanager.utils.SyncRoot
 import java.io.File
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 
 /**
  * 云盘内容哈希算法（ADR 0057 R1：不同算法不算同一层 L1，绝不跨算法冒充）。
@@ -77,8 +80,22 @@ data class CloudDriveCapabilities(
     val supportsVideoPreview: Boolean,
     val supportsPermanentDelete: Boolean,
     /** 是否有服务端缩略图接口；无则上层显式降级/不伪装有缩略图。 */
-    val supportsThumbnail: Boolean
+    val supportsThumbnail: Boolean,
+    /** 是否支持回写云端文件的 created/modified 时间（OneDrive fileSystemInfo PATCH）。 */
+    val supportsFileTimePatch: Boolean = true
 )
+
+/** 一次云端时间回写：两个字段都可为 null，null = 不动该字段。 */
+data class CloudDriveTimePatch(
+    val createdMillis: Long? = null,
+    val modifiedMillis: Long? = null
+) {
+    fun isEmpty(): Boolean = createdMillis == null && modifiedMillis == null
+}
+
+/** 本地毫秒时间戳 → 云端 ISO8601 UTC 秒精度（与既有 OneDrive/Graph 口径一致）。 */
+internal fun cloudMillisToIso(millis: Long): String =
+    Instant.ofEpochMilli(millis).truncatedTo(ChronoUnit.SECONDS).toString()
 
 /** 云盘客户端显式错误（失败一律返回值表达，不静默空成功）。 */
 sealed class CloudDriveError {
@@ -224,6 +241,69 @@ interface CloudDriveClient {
 
     /** 删除。[permanent] = false 对齐现有 OneDrive DELETE 语义（进回收站）；true 为永久删除（能力不足的服务商显式报错）。 */
     suspend fun delete(fileId: String, permanent: Boolean = false): CloudDriveResult<Unit>
+
+    /**
+     * 按相册名只查 `{ROOT}/album/<name>` 的目录 id（不创建）。
+     * 不存在返回 `Ok(null)`；网络/认证失败返回 `Err`，调用方据此区分“没这个目录”和“没查成功”。
+     */
+    suspend fun findAlbumFolderId(albumName: String): CloudDriveResult<String?> {
+        val parent = "${SyncRoot.ROOT_NAME}/album"
+        return when (val page = listChildren(parent)) {
+            is CloudDriveResult.Ok -> CloudDriveResult.Ok(
+                page.value.items.firstOrNull { it.isFolder && it.name == albumName }
+                    ?.id?.takeIf { it.isNotBlank() }
+            )
+            is CloudDriveResult.Err -> CloudDriveResult.Err(page.error)
+        }
+    }
+
+    /** 确保 `{ROOT}/album/<albumName>` 目录存在并返回目录 id（幂等：已存在视为就绪）。 */
+    suspend fun ensureAlbumFolderId(albumName: String): CloudDriveResult<String> {
+        val root = SyncRoot.ROOT_NAME
+        val steps = listOf("" to root, root to "album", "$root/album" to albumName)
+        for ((parent, name) in steps) {
+            when (val r = ensureFolder(parent, name)) {
+                is CloudDriveResult.Err -> return CloudDriveResult.Err(r.error)
+                is CloudDriveResult.Ok -> Unit
+            }
+        }
+        return when (val found = findAlbumFolderId(albumName)) {
+            is CloudDriveResult.Ok -> found.value?.let { CloudDriveResult.Ok(it) }
+                ?: CloudDriveResult.Err(CloudDriveError.InvalidResponse("云端相册目录缺少 id: $albumName"))
+            is CloudDriveResult.Err -> found
+        }
+    }
+
+    /** 回写单个文件时间；不支持的服务商必须返回明确错误，不许静默成功。 */
+    suspend fun patchFileTime(
+        fileId: String,
+        createdMillis: Long? = null,
+        modifiedMillis: Long? = null
+    ): CloudDriveResult<CloudDriveItem>
+
+    /**
+     * 批量回写文件时间，返回 id → 是否成功。
+     * 默认逐条调用 [patchFileTime]；支持批量接口的服务商覆盖为一次 `$batch`。
+     */
+    suspend fun patchFileTimesBatch(
+        items: Map<String, CloudDriveTimePatch>
+    ): CloudDriveResult<Map<String, Boolean>> {
+        val entries = items.filterValues { !it.isEmpty() }
+        if (entries.isEmpty()) return CloudDriveResult.Ok(emptyMap())
+        val result = LinkedHashMap<String, Boolean>(entries.size)
+        for ((id, patch) in entries) {
+            val r = patchFileTime(id, patch.createdMillis, patch.modifiedMillis)
+            if (r is CloudDriveResult.Err) {
+                val err = r.error
+                if (err is CloudDriveError.Http && err.httpCode() == 0 && !err.retryable) {
+                    // 能力缺口/不可重试的显式失败整批透传，避免调用方误以为只是个别文件失败。
+                    return CloudDriveResult.Err(err)
+                }
+            }
+            result[id] = r is CloudDriveResult.Ok
+        }
+        return CloudDriveResult.Ok(result)
+    }
 
     /** 配额（总容量/已用）。 */
     suspend fun quota(): CloudDriveResult<CloudDriveQuota>

@@ -27,7 +27,8 @@ class OneDriveCloudDriveClient(
         supportsContentHash = false,
         supportsVideoPreview = true,
         supportsPermanentDelete = false,
-        supportsThumbnail = true
+        supportsThumbnail = true,
+        supportsFileTimePatch = true
     )
 
     private suspend fun token(): CloudDriveResult<String> =
@@ -145,6 +146,24 @@ class OneDriveCloudDriveClient(
         }
     }
 
+    override suspend fun findAlbumFolderId(albumName: String): CloudDriveResult<String?> {
+        val token = when (val t = token()) {
+            is CloudDriveResult.Ok -> t.value
+            is CloudDriveResult.Err -> return CloudDriveResult.Err(t.error)
+        }
+        return CloudDriveResult.Ok(GraphClientManager.findAlbumFolderId(token, albumName))
+    }
+
+    override suspend fun ensureAlbumFolderId(albumName: String): CloudDriveResult<String> {
+        val token = when (val t = token()) {
+            is CloudDriveResult.Ok -> t.value
+            is CloudDriveResult.Err -> return CloudDriveResult.Err(t.error)
+        }
+        val id = GraphClientManager.ensureAlbumFolderId(token, albumName)
+            ?: return CloudDriveResult.Err(CloudDriveError.Http(0, "无法解析/创建 OneDrive 云端相册目录: $albumName", true))
+        return CloudDriveResult.Ok(id)
+    }
+
     override suspend fun uploadFile(
         remotePath: String,
         bytes: ByteArray,
@@ -217,6 +236,48 @@ class OneDriveCloudDriveClient(
             is GraphResult.Ok -> CloudDriveResult.Ok(Unit)
             is GraphResult.Err -> CloudDriveResult.Err(errorOf(result))
         }
+    }
+
+    override suspend fun patchFileTime(
+        fileId: String,
+        createdMillis: Long?,
+        modifiedMillis: Long?
+    ): CloudDriveResult<CloudDriveItem> {
+        if (createdMillis == null && modifiedMillis == null) {
+            return CloudDriveResult.Err(CloudDriveError.InvalidResponse("回写文件时间至少要指定一个字段"))
+        }
+        val token = when (val t = token()) {
+            is CloudDriveResult.Ok -> t.value
+            is CloudDriveResult.Err -> return CloudDriveResult.Err(t.error)
+        }
+        // 与既有 Graph 口径一致：createdDateTime 保序、lastModifiedDateTime 对表。
+        return when (val result = GraphClientManager.patchItemFileSystem(
+            token,
+            fileId,
+            createdDateTime = createdMillis?.let { cloudMillisToIso(it) },
+            lastModifiedDateTime = modifiedMillis?.let { cloudMillisToIso(it) }
+        )) {
+            is GraphResult.Ok -> CloudDriveResult.Ok(mapItem(result.value))
+            is GraphResult.Err -> CloudDriveResult.Err(errorOf(result))
+        }
+    }
+
+    override suspend fun patchFileTimesBatch(
+        items: Map<String, CloudDriveTimePatch>
+    ): CloudDriveResult<Map<String, Boolean>> {
+        val entries = items.filterValues { !it.isEmpty() }
+        if (entries.isEmpty()) return CloudDriveResult.Ok(emptyMap())
+        val token = when (val t = token()) {
+            is CloudDriveResult.Ok -> t.value
+            is CloudDriveResult.Err -> return CloudDriveResult.Err(t.error)
+        }
+        val batch = entries.mapValues { (_, patch) ->
+            GraphClientManager.FsTimes(
+                createdIso = patch.createdMillis?.let { cloudMillisToIso(it) },
+                modifiedIso = patch.modifiedMillis?.let { cloudMillisToIso(it) }
+            )
+        }
+        return CloudDriveResult.Ok(GraphClientManager.patchFileSystemTimesBatch(token, batch))
     }
 
     override suspend fun quota(): CloudDriveResult<CloudDriveQuota> {

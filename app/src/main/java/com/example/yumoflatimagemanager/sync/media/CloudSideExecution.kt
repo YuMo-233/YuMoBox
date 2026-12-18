@@ -71,7 +71,9 @@ internal suspend fun executeCloudSide(
                 val r = gateway.moveItem(token, remoteId, targetFolderId, finalName.takeIf { it != baseName })
                 if (r.ok) {
                     taken.add(finalName); doneIds.add(remoteId); moved++
-                    runCatching { CloudMediaMover.restoreTimesAfterMove(token, remoteId, cachedById[remoteId]) }
+                    runCatching {
+                        CloudMediaMover.restoreTimesAfterMove(gateway, token, remoteId, cachedById[remoteId])
+                    }
                 } else {
                     Log.w(CLOUD_SIDE_TAG, "云端移动失败 $remoteId: ${r.code} ${r.message}"); failed++
                 }
