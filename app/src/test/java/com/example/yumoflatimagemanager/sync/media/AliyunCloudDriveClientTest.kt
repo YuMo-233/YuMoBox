@@ -151,6 +151,71 @@ class AliyunCloudDriveClientTest {
     }
 
     @Test
+    fun readTextFile_successReturnsTextRemoteIdAndETag() = runBlocking {
+        val mockServer = startServer()
+        mockServer.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"file_id":"f1","name":"cloud-hash-map.json","type":"file","size":2}"""
+            )
+        )
+        mockServer.enqueue(
+            MockResponse().setResponseCode(200).setBody("""{"url":"__DL__"}""".replace("__DL__", mockServer.url("/dl/f1").toString()))
+        )
+        mockServer.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
+        val result = client(mockServer, FakeTokenSource()).readTextFile("YuMoBox/cloud-hash-map.json")
+        val file = (result as CloudDriveResult.Ok<CloudDriveTextFile?>).value!!
+        assertThat(file.text).isEqualTo("{}")
+        assertThat(file.remoteId).isEqualTo("f1")
+        assertThat(file.eTag).isNull()
+        val pathReq = mockServer.takeRequest()
+        assertThat(pathReq.path).isEqualTo("/adrive/v1.0/openFile/get_by_path")
+        assertThat(pathReq.body.readUtf8()).contains("\"file_path\":\"/YuMoBox/cloud-hash-map.json\"")
+        val urlReq = mockServer.takeRequest()
+        assertThat(urlReq.path).isEqualTo("/adrive/v1.0/openFile/getDownloadUrl")
+        assertThat(urlReq.body.readUtf8()).contains("\"file_id\":\"f1\"")
+        assertThat(mockServer.takeRequest().path).isEqualTo("/dl/f1")
+    }
+
+    @Test
+    fun readTextFile_missingPathReturnsOkNull() = runBlocking {
+        val mockServer = startServer()
+        mockServer.enqueue(
+            MockResponse().setResponseCode(404).setBody("""{"code":"NotFound.File","message":"gone"}""")
+        )
+        val result = client(mockServer, FakeTokenSource()).readTextFile("YuMoBox/none.json")
+        assertThat(result).isInstanceOf(CloudDriveResult.Ok::class.java)
+        assertThat((result as CloudDriveResult.Ok<CloudDriveTextFile?>).value).isNull()
+        assertThat(mockServer.requestCount).isEqualTo(1)
+    }
+
+    @Test
+    fun readTextFile_errorReturnsErr() = runBlocking {
+        val mockServer = startServer()
+        mockServer.enqueue(
+            MockResponse().setResponseCode(500).setBody("""{"code":"InternalError","message":"boom"}""")
+        )
+        val result = client(mockServer, FakeTokenSource()).readTextFile("YuMoBox/cloud-hash-map.json")
+        assertThat(result).isInstanceOf(CloudDriveResult.Err::class.java)
+        assertThat((result as CloudDriveResult.Err).error).isInstanceOf(CloudDriveError.Http::class.java)
+    }
+
+    @Test
+    fun readTextFile_emptyFileReturnsOkEmptyString() = runBlocking {
+        val mockServer = startServer()
+        mockServer.enqueue(
+            MockResponse().setResponseCode(200).setBody("""{"file_id":"f-empty","name":"empty.json","type":"file","size":0}""")
+        )
+        mockServer.enqueue(
+            MockResponse().setResponseCode(200).setBody("""{"url":"__DL__"}""".replace("__DL__", mockServer.url("/dl/empty").toString()))
+        )
+        mockServer.enqueue(MockResponse().setResponseCode(200).setBody(""))
+        val result = client(mockServer, FakeTokenSource()).readTextFile("YuMoBox/empty.json")
+        val file = (result as CloudDriveResult.Ok<CloudDriveTextFile?>).value!!
+        assertThat(file.text).isEmpty()
+        assertThat(file.remoteId).isEqualTo("f-empty")
+    }
+
+    @Test
     fun ensureFolder_conflictResolvesExistingFolder() = runBlocking {
         val mockServer = startServer()
         mockServer.enqueue(

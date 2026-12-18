@@ -94,6 +94,39 @@ class OneDriveCloudDriveClient(
         }
     }
 
+    override suspend fun readTextFile(remotePath: String): CloudDriveResult<CloudDriveTextFile?> {
+        val token = when (val t = token()) {
+            is CloudDriveResult.Ok -> t.value
+            is CloudDriveResult.Err -> return CloudDriveResult.Err(t.error)
+        }
+        val dto: DriveItemDto = when (val result = GraphClientManager.getItemByPath(token, remotePath)) {
+            is GraphResult.Ok -> result.value ?: return CloudDriveResult.Ok(null)
+            is GraphResult.Err -> return CloudDriveResult.Err(errorOf(result))
+        }
+        val id = dto.id?.takeIf { it.isNotBlank() }
+            ?: return CloudDriveResult.Err(CloudDriveError.InvalidResponse("按路径取条目缺少 id: $remotePath"))
+        if (dto.folder != null) {
+            return CloudDriveResult.Err(CloudDriveError.InvalidResponse("路径是目录不是文件: $remotePath"))
+        }
+        val tmp = File.createTempFile("cloud-text-", ".tmp")
+        return try {
+            when (val dl = GraphClientManager.downloadFile(token, id, tmp)) {
+                is GraphResult.Err -> CloudDriveResult.Err(errorOf(dl))
+                is GraphResult.Ok -> CloudDriveResult.Ok(
+                    CloudDriveTextFile(
+                        text = tmp.readText(Charsets.UTF_8),
+                        remoteId = id,
+                        eTag = dto.eTag ?: dto.cTag
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            CloudDriveResult.Err(CloudDriveError.InvalidResponse("读取文本文件失败: ${e.message}"))
+        } finally {
+            tmp.delete()
+        }
+    }
+
     override suspend fun downloadFileRanged(fileId: String, sink: File): CloudDriveResult<Unit> {
         val token = when (val t = token()) {
             is CloudDriveResult.Ok -> t.value

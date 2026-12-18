@@ -60,6 +60,13 @@ data class CloudDrivePage(
 
 data class CloudDriveQuota(val totalBytes: Long, val usedBytes: Long)
 
+/** 按路径读到的小文本文件内容（UTF-8 解码）+ 远端定位信息。eTag 无则 null。 */
+data class CloudDriveTextFile(
+    val text: String,
+    val remoteId: String,
+    val eTag: String?
+)
+
 /** 相册树读取结果（OneDrive 可带 delta 续链；无 delta 服务商返回全量树且 deltaLink=null）。 */
 data class CloudDriveAlbumTree(
     val items: List<CloudDriveItem>,
@@ -213,6 +220,13 @@ interface CloudDriveClient {
 
     /** 下载单文件到 [sink]（先写临时文件再原子替换，保持既有下载落盘语义）。 */
     suspend fun downloadFile(fileId: String, sink: File): CloudDriveResult<Unit>
+
+    /**
+     * 按路径读小文本文件（UTF-8，如云端哈希映射表 JSON）。
+     * 路径口径同 [listChildren]/[uploadFile]（相对驱动器根，如 "YuMoBox/cloud-hash-map.json"）。
+     * 文件不存在返回 `Ok(null)`（与网络/认证失败区分）；成功返回文本 + remoteId + eTag（服务商无 eTag 时为 null）。
+     */
+    suspend fun readTextFile(remotePath: String): CloudDriveResult<CloudDriveTextFile?>
 
     /** 查看大原图用：默认同 [downloadFile]，OneDrive 覆盖为既有 Range 并行实现。 */
     suspend fun downloadFileRanged(fileId: String, sink: File): CloudDriveResult<Unit> =

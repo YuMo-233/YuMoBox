@@ -321,6 +321,40 @@ object GraphClientManager {
         listChildrenInternal(token, folderPath, DEFAULT_SELECT)
 
     /**
+     * 按相对驱动器根的路径取单个条目元数据（`GET /me/drive/root:/{path}`）。
+     * 404 返回 `Ok(null)`（条目不存在，与网络/其他失败区分）；其他失败返回 `Err`。
+     */
+    suspend fun getItemByPath(token: String, remotePath: String): GraphResult<DriveItemDto?> =
+        withContext(Dispatchers.IO) {
+            val url = "$GRAPH_API_ENDPOINT/me/drive/root:/$remotePath"
+            val request = Request.Builder()
+                .url(url)
+                .addHeader("Authorization", "Bearer $token")
+                .get()
+                .build()
+            try {
+                fileHttpClient.newCall(request).execute().use { response ->
+                    when {
+                        response.code == 404 -> GraphResult.Ok<DriveItemDto?>(null)
+                        !response.isSuccessful -> GraphResult.Err(
+                            response.code,
+                            "按路径取条目失败 ${response.code}: ${errorBodyText(response)}",
+                            isRetryable(response.code)
+                        )
+                        else -> {
+                            val raw = response.body?.string()
+                            val item = raw?.let { driveItemAdapter.fromJson(it) }
+                            if (item == null) GraphResult.Err(0, "按路径取条目响应无法解析", false)
+                            else GraphResult.Ok(item)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                GraphResult.Err(0, "按路径取条目网络异常: ${e.message}", true)
+            }
+        }
+
+    /**
      * 列出目录子项，额外 `$expand=thumbnails` 拉缩略图与 `fileSystemInfo`（云媒体专用）。
      * 用一次请求拿一批"子项 + 缩略图"，避免逐张再查缩略图触发限流。
      */

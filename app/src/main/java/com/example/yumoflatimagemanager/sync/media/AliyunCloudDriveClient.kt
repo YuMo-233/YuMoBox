@@ -185,6 +185,43 @@ class AliyunCloudDriveClient(
         }
     }
 
+    override suspend fun readTextFile(remotePath: String): CloudDriveResult<CloudDriveTextFile?> {
+        val driveId = when (val drive = requireDriveId()) {
+            is CloudDriveResult.Ok -> drive.value
+            is CloudDriveResult.Err -> return CloudDriveResult.Err(drive.error)
+        }
+        val item = when (val resolved = getByPath(driveId, remotePath)) {
+            is CloudDriveResult.Ok -> resolved.value
+            is CloudDriveResult.Err -> {
+                // get_by_path 404/NotFound.File = 不存在，与网络/认证失败区分。
+                if (resolved.error is CloudDriveError.NotFound) return CloudDriveResult.Ok(null)
+                return CloudDriveResult.Err(resolved.error)
+            }
+        }
+        if (item.isFolder) {
+            return CloudDriveResult.Err(CloudDriveError.InvalidResponse("路径是目录不是文件: $remotePath"))
+        }
+        val id = item.id.takeIf { it.isNotBlank() }
+            ?: return CloudDriveResult.Err(CloudDriveError.InvalidResponse("按路径取条目缺少 file_id: $remotePath"))
+        val tmp = File.createTempFile("cloud-text-", ".tmp")
+        return try {
+            when (val dl = downloadFile(id, tmp)) {
+                is CloudDriveResult.Err -> CloudDriveResult.Err(dl.error)
+                is CloudDriveResult.Ok -> CloudDriveResult.Ok(
+                    CloudDriveTextFile(
+                        text = tmp.readText(Charsets.UTF_8),
+                        remoteId = id,
+                        eTag = item.eTag
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            CloudDriveResult.Err(CloudDriveError.InvalidResponse("读取文本文件失败: ${e.message}"))
+        } finally {
+            tmp.delete()
+        }
+    }
+
     override suspend fun downloadThumbnail(
         fileId: String,
         size: String,
