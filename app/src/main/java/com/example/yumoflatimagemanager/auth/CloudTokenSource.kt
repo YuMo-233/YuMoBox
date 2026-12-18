@@ -1,6 +1,7 @@
 package com.example.yumoflatimagemanager.auth
 
 import com.example.yumoflatimagemanager.AppApplication
+import com.example.yumoflatimagemanager.data.cloud.CloudAccount
 import com.example.yumoflatimagemanager.data.cloud.CloudProvider
 import com.example.yumoflatimagemanager.data.cloud.CloudStore
 import com.example.yumoflatimagemanager.data.cloud.OneDriveAccountLinker
@@ -29,11 +30,14 @@ sealed class TokenOutcome {
  * - [invalidate] 供登出 / 改授权时清（[MsalAuthManager] 已接）。
  *
  * 依赖（开库 / 会话 / 时钟）都可注入，便于单测用假会话与内存库。
+ * 非 OneDrive 服务商按 provider 分派到 [CloudAuthSource]（[cloudAuthSourceFor]）；未注册实现时
+ * 仍返回 [TokenOutcome.AccountNotFound]，与改造前行为一致。
  */
 class CloudTokenSource(
     private val openStore: () -> CloudStore = { CloudStore(AppApplication.appContext) },
     private val session: OneDriveAccountSession = MsalAuthManager,
-    private val clock: () -> Long = { System.currentTimeMillis() }
+    private val clock: () -> Long = { System.currentTimeMillis() },
+    private val cloudAuthSourceFor: (CloudProvider) -> CloudAuthSource? = { null }
 ) {
 
     private data class CachedToken(val accessToken: String, val expiresAtMillis: Long)
@@ -58,29 +62,43 @@ class CloudTokenSource(
             val store = openStore()
             try {
                 val account = store.accountById(accountId) ?: return@withLock TokenOutcome.AccountNotFound
-                if (account.provider != CloudProvider.ONEDRIVE) return@withLock TokenOutcome.AccountNotFound
-                val homeAccountId = account.providerAccountId
-                if (homeAccountId.isBlank()) return@withLock TokenOutcome.AccountNotFound
-                when (val result = OneDriveAccountLinker.acquireToken(session, store, homeAccountId)) {
-                    is OneDriveTokenResult.Success -> {
-                        cache[accountId] = CachedToken(result.accessToken, result.expiresAtMillis)
-                        TokenOutcome.Success(result.accessToken)
+                when (account.provider) {
+                    CloudProvider.ONEDRIVE -> {
+                        val homeAccountId = account.providerAccountId
+                        if (homeAccountId.isBlank()) return@withLock TokenOutcome.AccountNotFound
+                        when (val result = OneDriveAccountLinker.acquireToken(session, store, homeAccountId)) {
+                            is OneDriveTokenResult.Success -> {
+                                cache[accountId] = CachedToken(result.accessToken, result.expiresAtMillis)
+                                TokenOutcome.Success(result.accessToken)
+                            }
+                            OneDriveTokenResult.NeedsReauth -> {
+                                // Linker 已把该行置 NEEDS_REAUTH；这里只清缓存，不影响别的账号。
+                                cache.remove(accountId)
+                                TokenOutcome.NeedsReauth
+                            }
+                            is OneDriveTokenResult.TransientFailure -> {
+                                // 临时失败：不写库、不写缓存，下次调用重试。
+                                cache.remove(accountId)
+                                TokenOutcome.TransientFailure(result.reason)
+                            }
+                        }
                     }
-                    OneDriveTokenResult.NeedsReauth -> {
-                        // Linker 已把该行置 NEEDS_REAUTH；这里只清缓存，不影响别的账号。
-                        cache.remove(accountId)
-                        TokenOutcome.NeedsReauth
-                    }
-                    is OneDriveTokenResult.TransientFailure -> {
-                        // 临时失败：不写库、不写缓存，下次调用重试。
-                        cache.remove(accountId)
-                        TokenOutcome.TransientFailure(result.reason)
-                    }
+                    else -> dispatchToCloudAuthSource(account)
                 }
             } finally {
                 runCatching { store.close() }
             }
         }
+    }
+
+    /**
+     * 非 OneDrive 服务商：按 provider 分派到 [CloudAuthSource]（Item 388 第一步）。
+     * 未注册该 provider 的实现、或取不到令牌 → [TokenOutcome.AccountNotFound]，与原行为一致。
+     */
+    private suspend fun dispatchToCloudAuthSource(account: CloudAccount): TokenOutcome {
+        val source = cloudAuthSourceFor(account.provider) ?: return TokenOutcome.AccountNotFound
+        val token = source.getAccessToken()
+        return if (token.isNullOrBlank()) TokenOutcome.AccountNotFound else TokenOutcome.Success(token)
     }
 
     /** 清掉某账号的缓存（登出 / 改授权 / 令牌失效时调用）。 */
