@@ -101,4 +101,16 @@ class SettingsNavigationTest {
         pressSystemBack(vm)
         assertEquals(Screen.Albums, vm.currentScreen)
     }
+
+    @Test
+    fun 阿里云盘登录页返回键回云盘中心() {
+        val vm = vm()
+        vm.navigateToSettingsEntry(SettingsEntry.CLOUD_CENTER)
+        vm.navigateToAliyunLogin()
+        assertEquals(Screen.SettingsAliyunLogin, vm.currentScreen)
+        assertTrue(vm.currentScreen.isSettingsSubPage)
+        val action = pressSystemBack(vm)
+        assertEquals(BackAction.SCREEN_BACK, action)
+        assertEquals(Screen.SettingsCloudCenter, vm.currentScreen)
+    }
 }

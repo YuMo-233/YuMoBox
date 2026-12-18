@@ -602,6 +602,7 @@ class MainViewModel private constructor(
     // 刷新选择模式），这里只补设置域新增的「按入口进二级页」。
     fun navigateToSettingsEntry(entry: com.example.yumoflatimagemanager.ui.screens.SettingsEntry) =
         screenManager.navigateToSettingsEntry(entry)
+    fun navigateToAliyunLogin() = screenManager.navigateToAliyunLogin()
     fun updateAlbumsGridColumns(columns: Int) = albumMetaManager.updateAlbumsGridColumns(columns)
     
     /**
@@ -860,6 +861,21 @@ class MainViewModel private constructor(
             refreshCloudAccounts()
             refreshCloudAlbumBadges()
         }
+    }
+
+    /**
+     * 阿里云盘应用内登录拿到 refresh_token 后收尾（Item 388 第 4 步）：
+     * 令牌落加密库 → 写 / 刷新 cloud_accounts 的 ALIYUN 账号行 → 清该账号 token 缓存。
+     * 任一步失败返回 null（登录页据此显式停在失败态，不静默返回）。
+     */
+    fun cloudCompleteAliyunLogin(
+        captured: com.example.yumoflatimagemanager.auth.CapturedAliyunTokens
+    ): String? {
+        val saved = com.example.yumoflatimagemanager.auth.AliyunPanAuthSource.Default.onLoginCaptured(captured)
+        if (!saved) return null
+        val accountId = com.example.yumoflatimagemanager.data.cloud.AliyunAccountLinker.linkSignedIn(context) ?: return null
+        com.example.yumoflatimagemanager.auth.CloudTokenSource.invalidate(accountId)
+        return accountId
     }
 
     companion object {

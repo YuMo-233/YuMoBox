@@ -110,9 +110,10 @@ class CloudCenterModelsTest {
         assertEquals(listOf("acc-1", "acc-3"), items.map { it.accountId })
         assertTrue(items.first().recommended)
         assertEquals("OneDrive", items.first().providerLabel)
-        // 阿里云盘：待开发者接入 → 置灰
-        assertFalse(items.last().enabled)
-        assertEquals("待开发者接入", items.last().disabledReason)
+        // 阿里云盘：应用内网页登录已接入，不再因服务商置灰；私密相册也不推荐
+        assertTrue(items.last().enabled)
+        assertEquals(null, items.last().disabledReason)
+        assertFalse(items.last().recommended)
     }
 
     @Test

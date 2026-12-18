@@ -15,8 +15,6 @@ import java.util.Locale
 
 const val CLOUD_ADD_ONEDRIVE_LABEL = "添加 OneDrive 账号"
 const val CLOUD_ADD_ALIYUN_LABEL = "添加阿里云盘账号"
-const val CLOUD_ADD_ALIYUN_DISABLED_REASON = "待开发者接入"
-const val CLOUD_ADD_ALIYUN_DISABLED_NOTE = "阿里云盘待开发者接入（等开发者 key）：本阶段不接 SDK、不能添加账号。"
 const val CLOUD_CENTER_EMPTY_TITLE = "还没有接入云盘账号"
 const val CLOUD_CENTER_EMPTY_NOTE = "接入云盘后，云相册会和本地相册一起出现在主页相册列表里。"
 const val CLOUD_PICK_DISABLED_SPACE = "剩余空间不足"
@@ -124,9 +122,8 @@ data class CloudPickItem(
 /**
  * 云盘选择列表（ADR 0057 P3：接入 / 迁移 / 管理页共用）。
  *
- * - 私密相册：OneDrive 卡排最前并标「推荐」（隐私提示见 [cloudPickHint]）；
- * - 阿里云盘：待开发者接入 → 置灰并写明原因；
- * - 非 ACTIVE（需重新授权 / 已登出）→ 置灰并写明原因；
+* - 私密相册：OneDrive 卡排最前并标「推荐」（隐私提示见 [cloudPickHint]）；
+* - 非 ACTIVE（需重新授权 / 已登出）→ 置灰并写明原因；
  * - [requiredBytes] 超过该账号剩余空间 → 置灰「剩余空间不足」。
  */
 fun buildCloudPickItems(
@@ -142,7 +139,6 @@ fun buildCloudPickItems(
     return ordered.map { account ->
         val remaining = account.remainingBytes
         val reason: String? = when {
-            account.provider == CloudProvider.ALIYUN -> CLOUD_ADD_ALIYUN_DISABLED_REASON
             account.status != CloudAccountStatus.ACTIVE -> account.statusLabel
             requiredBytes != null && remaining != null && remaining < requiredBytes -> CLOUD_PICK_DISABLED_SPACE
             else -> null
