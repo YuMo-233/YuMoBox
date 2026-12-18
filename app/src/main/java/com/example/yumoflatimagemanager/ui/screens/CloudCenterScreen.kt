@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -28,7 +29,12 @@ import com.example.yumoflatimagemanager.ui.cloud.CLOUD_ADD_ALIYUN_LABEL
 import com.example.yumoflatimagemanager.ui.cloud.CLOUD_ADD_ONEDRIVE_LABEL
 import com.example.yumoflatimagemanager.ui.cloud.CLOUD_CENTER_EMPTY_NOTE
 import com.example.yumoflatimagemanager.ui.cloud.CLOUD_CENTER_EMPTY_TITLE
+import com.example.yumoflatimagemanager.ui.cloud.AlbumMigrationConfirmDialog
+import com.example.yumoflatimagemanager.ui.cloud.AlbumMigrationProgressDialog
+import com.example.yumoflatimagemanager.ui.cloud.AlbumMigrationTargetDialog
 import com.example.yumoflatimagemanager.ui.cloud.CloudAccountUi
+import com.example.yumoflatimagemanager.ui.cloud.MigratableAlbumUi
+import com.example.yumoflatimagemanager.ui.cloud.eligibleTargets
 import com.example.yumoflatimagemanager.ui.cloud.CloudProviderGroup
 import com.example.yumoflatimagemanager.ui.cloud.cloudAccountUi
 import com.example.yumoflatimagemanager.ui.cloud.cloudProviderGroups
@@ -46,8 +52,15 @@ fun SettingsCloudCenterScreen(viewModel: MainViewModel, modifier: Modifier = Mod
     var pendingDelete by remember { mutableStateOf<CloudAccountUi?>(null) }
     val duplicateSuggestions by viewModel.duplicateSuggestions.collectAsState()
     var showDuplicates by remember { mutableStateOf(false) }
+    val migratableAlbums by viewModel.migratableAlbums.collectAsState()
+    val migrationRun by viewModel.albumMigrationUi.collectAsState()
+    var pickingAlbum by remember { mutableStateOf<MigratableAlbumUi?>(null) }
+    var confirmingPair by remember { mutableStateOf<Pair<MigratableAlbumUi, CloudAccountUi>?>(null) }
 
-    LaunchedEffect(Unit) { viewModel.refreshCloudAccounts() }
+    LaunchedEffect(Unit) {
+        viewModel.refreshCloudAccounts()
+        viewModel.refreshMigratableAlbums()
+    }
 
     SettingsSubPage(
         title = SettingsEntry.CLOUD_CENTER.title,
@@ -80,6 +93,9 @@ fun SettingsCloudCenterScreen(viewModel: MainViewModel, modifier: Modifier = Mod
             onOpenCloudMedia = { viewModel.navigateToSettingsEntry(SettingsEntry.CLOUD_MEDIA) },
             duplicateCount = duplicateSuggestions.size,
             onOpenDuplicates = { showDuplicates = true },
+            migratableAlbums = migratableAlbums,
+            onMigrateAlbum = { pickingAlbum = it },
+            migratingAlbumName = migrationRun?.takeIf { it.running }?.albumName,
             modifier = Modifier.fillMaxWidth(),
         )
     }
@@ -123,6 +139,43 @@ fun SettingsCloudCenterScreen(viewModel: MainViewModel, modifier: Modifier = Mod
             },
         )
     }
+
+    pickingAlbum?.let { album ->
+        val targets = eligibleTargets(
+            album.sourceAccountId,
+            album.sourceProvider,
+            accounts.map { cloudAccountUi(it) },
+        )
+        AlbumMigrationTargetDialog(
+            album = album,
+            targets = targets,
+            onConfirm = { target ->
+                pickingAlbum = null
+                confirmingPair = album to target
+            },
+            onDismiss = { pickingAlbum = null },
+        )
+    }
+
+    confirmingPair?.let { (album, target) ->
+        AlbumMigrationConfirmDialog(
+            album = album,
+            target = target,
+            onConfirm = {
+                confirmingPair = null
+                viewModel.startAlbumMigration(album, target)
+            },
+            onDismiss = { confirmingPair = null },
+        )
+    }
+
+    migrationRun?.let { run ->
+        AlbumMigrationProgressDialog(
+            state = run,
+            onRetry = { viewModel.retryAlbumMigration() },
+            onDismiss = { viewModel.dismissAlbumMigrationUi() },
+        )
+    }
 }
 
 @Composable
@@ -136,6 +189,9 @@ internal fun CloudCenterContent(
     onOpenCloudMedia: () -> Unit,
     duplicateCount: Int = 0,
     onOpenDuplicates: () -> Unit = {},
+    migratableAlbums: List<MigratableAlbumUi> = emptyList(),
+    onMigrateAlbum: (MigratableAlbumUi) -> Unit = {},
+    migratingAlbumName: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val total = groups.sumOf { it.accounts.size }
@@ -194,6 +250,44 @@ internal fun CloudCenterContent(
                     onDeleteLogin = { onDeleteLogin(account.id) },
                 )
                 Spacer(modifier = Modifier.height(12.dp))
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+
+        if (migratableAlbums.isNotEmpty()) {
+            Text(
+                text = "整本相册迁移",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+            migratableAlbums.forEach { album ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                        .testTag("cloudcenter_migrate_row_" + album.albumName),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = album.albumName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "源账号：" + album.sourceAccountLabel + " · 图片 " + album.imageCount + " 张",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(
+                        onClick = { onMigrateAlbum(album) },
+                        enabled = migratingAlbumName != album.albumName,
+                        modifier = Modifier.testTag("cloudcenter_migrate_" + album.albumName),
+                    ) { Text("迁移到另一账号") }
+                }
             }
             Spacer(modifier = Modifier.height(8.dp))
         }

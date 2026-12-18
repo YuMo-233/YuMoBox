@@ -924,6 +924,181 @@ class MainViewModel private constructor(
         }
     }
 
+    // ==================== 整本相册迁移（Item 407 阶段 B） ====================
+
+    private val _migratableAlbums = MutableStateFlow<List<com.example.yumoflatimagemanager.ui.cloud.MigratableAlbumUi>>(emptyList())
+    val migratableAlbums: StateFlow<List<com.example.yumoflatimagemanager.ui.cloud.MigratableAlbumUi>> get() = _migratableAlbums
+
+    private val _albumMigrationUi = MutableStateFlow<com.example.yumoflatimagemanager.ui.cloud.AlbumMigrationUiState?>(null)
+    val albumMigrationUi: StateFlow<com.example.yumoflatimagemanager.ui.cloud.AlbumMigrationUiState?> get() = _albumMigrationUi
+
+    /** 读「有云端 PRIMARY 落点」的相册（云盘中心「整本相册迁移」列表）；没有落点的相册不出现。 */
+    fun refreshMigratableAlbums() {
+        viewModelScope.launch {
+            val counts = (customAlbums + mediaContentManager.cloudAlbums).associate { it.name to it.count }
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    val store = com.example.yumoflatimagemanager.data.cloud.CloudStore(context)
+                    try {
+                        val accounts = store.accounts().associateBy { it.id }
+                        val names = store.logicalAlbums().associate { it.id to it.name }
+                        store.landings()
+                            .filter {
+                                it.role == com.example.yumoflatimagemanager.data.cloud.LandingRole.PRIMARY.wire &&
+                                    it.state == com.example.yumoflatimagemanager.data.cloud.LandingState.ACTIVE.wire
+                            }
+                            .mapNotNull { landing ->
+                                val account = accounts[landing.accountId] ?: return@mapNotNull null
+                                if (account.status != com.example.yumoflatimagemanager.data.cloud.CloudAccountStatus.ACTIVE) return@mapNotNull null
+                                val name = names[landing.albumId]?.takeIf { it.isNotBlank() } ?: landing.remoteName
+                                if (name.isBlank()) return@mapNotNull null
+                                com.example.yumoflatimagemanager.ui.cloud.MigratableAlbumUi(
+                                    albumName = name,
+                                    sourceAccountId = account.id,
+                                    sourceAccountLabel = com.example.yumoflatimagemanager.ui.cloud.cloudAccountUi(account).displayName,
+                                    sourceProvider = account.provider,
+                                    imageCount = counts[name] ?: 0,
+                                )
+                            }
+                            .distinctBy { it.sourceAccountId to it.albumName }
+                    } finally {
+                        store.close()
+                    }
+                }.getOrDefault(emptyList())
+            }
+            _migratableAlbums.value = loaded
+        }
+    }
+
+    /** 开始一次迁移（引擎在 IO 跑，进度从 album_migrations 轮询）。运行中拒绝重复触发。 */
+    fun startAlbumMigration(
+        album: com.example.yumoflatimagemanager.ui.cloud.MigratableAlbumUi,
+        target: com.example.yumoflatimagemanager.ui.cloud.CloudAccountUi,
+    ) {
+        if (_albumMigrationUi.value?.running == true) return
+        viewModelScope.launch {
+            _albumMigrationUi.value = com.example.yumoflatimagemanager.ui.cloud.AlbumMigrationUiState(
+                albumName = album.albumName,
+                sourceAccountId = album.sourceAccountId,
+                sourceAccountLabel = album.sourceAccountLabel,
+                targetAccountId = target.id,
+                targetAccountLabel = target.displayName,
+                state = com.example.yumoflatimagemanager.data.cloud.migration.MigrationState.COPYING,
+                totalCount = album.imageCount,
+                running = true,
+            )
+            val poller = launch(Dispatchers.IO) { pollAlbumMigrationProgress(album.albumName, target.id) }
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    com.example.yumoflatimagemanager.data.cloud.migration.AlbumMigrationFactory.start(
+                        context, album.sourceAccountId, target.id, album.albumName,
+                    )
+                }.getOrNull()
+            }
+            poller.cancel()
+            finishAlbumMigration(outcome, target.displayName)
+        }
+    }
+
+    /** 仅 FAILED 且已有记录时可重试：调 engine.recover(record.id)。 */
+    fun retryAlbumMigration() {
+        val current = _albumMigrationUi.value ?: return
+        if (current.running) return
+        val migrationId = current.migrationId ?: return
+        if (!com.example.yumoflatimagemanager.ui.cloud.canRecover(current.state)) return
+        viewModelScope.launch {
+            _albumMigrationUi.value = current.copy(error = null, running = true)
+            val poller = launch(Dispatchers.IO) { pollAlbumMigrationProgress(current.albumName, current.targetAccountId) }
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    com.example.yumoflatimagemanager.data.cloud.migration.AlbumMigrationFactory.recover(context, migrationId)
+                }.getOrNull()
+            }
+            poller.cancel()
+            finishAlbumMigration(outcome, current.targetAccountLabel)
+        }
+    }
+
+    /** 关闭进度弹窗（运行中不可关）。 */
+    fun dismissAlbumMigrationUi() {
+        val current = _albumMigrationUi.value ?: return
+        if (!current.running) _albumMigrationUi.value = null
+    }
+
+    private suspend fun pollAlbumMigrationProgress(albumName: String, targetAccountId: String) {
+        while (true) {
+            val record = withContext(Dispatchers.IO) {
+                runCatching {
+                    val store = com.example.yumoflatimagemanager.data.cloud.CloudStore(context)
+                    try {
+                        com.example.yumoflatimagemanager.data.cloud.migration.CloudStoreAlbumMigrationStore(store)
+                            .migrations()
+                            .filter { it.migration.albumName == albumName && it.migration.targetAccountId == targetAccountId }
+                            .maxByOrNull { it.migration.updatedAt }
+                    } finally {
+                        store.close()
+                    }
+                }.getOrNull()
+            }
+            val current = _albumMigrationUi.value
+            if (record != null && current != null && current.running && current.albumName == albumName) {
+                _albumMigrationUi.value = current.copy(
+                    state = record.migration.state,
+                    copiedCount = record.migration.copiedCount,
+                    totalCount = record.migration.totalCount.takeIf { it > 0 } ?: current.totalCount,
+                    error = record.migration.error,
+                    migrationId = record.migration.id,
+                )
+            }
+            kotlinx.coroutines.delay(500)
+        }
+    }
+
+    private fun finishAlbumMigration(
+        outcome: com.example.yumoflatimagemanager.data.cloud.migration.MigrationOutcome?,
+        targetLabel: String,
+    ) {
+        val current = _albumMigrationUi.value ?: return
+        val done = when (outcome) {
+            is com.example.yumoflatimagemanager.data.cloud.migration.MigrationOutcome.Completed -> current.copy(
+                state = com.example.yumoflatimagemanager.data.cloud.migration.MigrationState.DONE,
+                copiedCount = outcome.migration.copiedCount,
+                totalCount = outcome.migration.totalCount,
+                error = null,
+                migrationId = outcome.migration.id,
+                running = false,
+            )
+            is com.example.yumoflatimagemanager.data.cloud.migration.MigrationOutcome.Failed -> current.copy(
+                state = com.example.yumoflatimagemanager.data.cloud.migration.MigrationState.FAILED,
+                copiedCount = outcome.migration.copiedCount,
+                totalCount = outcome.migration.totalCount,
+                error = outcome.reason,
+                migrationId = outcome.migration.id,
+                running = false,
+            )
+            is com.example.yumoflatimagemanager.data.cloud.migration.MigrationOutcome.Rejected -> current.copy(
+                state = com.example.yumoflatimagemanager.data.cloud.migration.MigrationState.FAILED,
+                error = outcome.reason,
+                running = false,
+            )
+            null -> current.copy(
+                state = com.example.yumoflatimagemanager.data.cloud.migration.MigrationState.FAILED,
+                error = "迁移失败：未知错误",
+                running = false,
+            )
+        }
+        _albumMigrationUi.value = done
+        if (done.state == com.example.yumoflatimagemanager.data.cloud.migration.MigrationState.DONE) {
+            AppMessageBus.show(
+                "相册「" + done.albumName + "」已迁移到 " + targetLabel,
+                kind = AppMessageBus.NoticeKind.INFO,
+            )
+            refreshCloudAccounts()
+            refreshCloudAlbumBadges()
+            refreshMigratableAlbums()
+        }
+    }
+
     /** 登出：清登录态、账号置 REMOVED，保留相册落点（可再「重新登录」）。 */
     fun cloudSignOut(accountId: String) {
         viewModelScope.launch {
