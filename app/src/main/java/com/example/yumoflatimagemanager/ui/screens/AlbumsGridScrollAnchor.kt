@@ -45,4 +45,14 @@ object AlbumsGridScrollAnchor {
      * 该行恒在两段标题之后、自定义相册之前，所以筛选态改变可见自定义相册数**不影响**本下标。
      */
     fun filterRowIndex(mainAlbumCount: Int): Int = mainAlbumCount + 1
+
+    /**
+     * 引导条（相册列表**最后一项**，Item 385）在扁平 item 列表里的下标。
+     * 它是网格的最后一个 item（非相册、无 id，[albumIdAt] 对它返回 null），不是贴屏浮层。
+     */
+    fun filterGuideIndex(
+        mainCount: Int,
+        customVisibleCount: Int,
+        hasCreateCard: Boolean,
+    ): Int = mainCount + 2 + customVisibleCount + if (hasCreateCard) 1 else 0
 }

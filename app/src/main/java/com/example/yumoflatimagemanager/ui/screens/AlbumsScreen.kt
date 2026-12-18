@@ -13,7 +13,6 @@ import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -46,12 +45,11 @@ import com.example.yumoflatimagemanager.ui.components.rememberMenuOrderState
 import com.example.yumoflatimagemanager.ui.components.sortByIds
 import com.example.yumoflatimagemanager.ui.components.ConfirmActionDialog
 import com.example.yumoflatimagemanager.ui.components.AlbumFilterGuide
+import com.example.yumoflatimagemanager.ui.components.AlbumFilterGuideLanding
 import com.example.yumoflatimagemanager.ui.components.AlbumFilterGuideBar
-import com.example.yumoflatimagemanager.ui.components.AlbumFilterGuideBarHeightDp
 import com.example.yumoflatimagemanager.ui.components.AlbumFilterFlashTiming
 import com.example.yumoflatimagemanager.ui.components.AlbumFilterHeaderRow
 import com.example.yumoflatimagemanager.ui.components.rememberReduceMotion
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableIntStateOf
 import kotlinx.coroutines.launch
@@ -448,14 +446,18 @@ fun AlbumsScreen(
             prefs.putString("albums_custom_filter_state", CustomAlbumFilter.ALL.toPersisted())
         }
     }
-    // 网格底部为引导条让位（最后一格不被贴底条盖住）；未筛选时不占高度、不改密度。
-    val filterGuideBottomPadding by animateDpAsState(
-        targetValue = if (filterGuideVisible) AlbumFilterGuideBarHeightDp.dp else 0.dp,
-        animationSpec = tween(
-            durationMillis = if (reduceMotion) 0 else AlbumFilterGuide.ANIM_MILLIS,
-        ),
-        label = "albumFilterGuideBottomPadding",
+    // 列表末尾为提示条留滚动余量（要求 2）：提示条现在是网格**最后一项**，不再需要为「贴底浮层」预留整条高度，
+    // 只额外留 [AlbumFilterGuideLanding.trailingRoomDp] 的呼吸位，保证它能完整滚进视野、不被底部按钮遮挡。
+    val filterGuideTrailingPadding = if (filterGuideVisible) AlbumFilterGuideLanding.trailingRoomDp().dp else 0.dp
+    // 提示条在网格里的扁平下标（列表最后一项；见 AlbumsGridScrollAnchor）。
+    val guideIndex = AlbumsGridScrollAnchor.filterGuideIndex(
+        mainAlbums.size,
+        visibleCustomAlbums.size,
+        hasCreateCard = !isSelectionMode,
     )
+    // 带持久化筛选态**首屏进入**时不自动滚：用户是带着筛选态回来的，直接甩到底部反而更怪（要求 1 的「必须翻到末尾」）。
+    // 只有**本次会话内筛选态发生变化**时才主动把列表滚到落点，否则提示条永远没机会被看到。
+    val initialFilter = remember { customFilter.value }
     // 云相册全部消失（删除/取消接入）时回落 ALL，否则会停在 CLOUD 态看空网格且无入口切回。
     LaunchedEffect(hasCloudAlbum) {
         if (!hasCloudAlbum && customFilter.value != CustomAlbumFilter.ALL) {
@@ -737,6 +739,38 @@ fun AlbumsScreen(
         }
     ) { paddingValues ->
         Box(modifier = Modifier.fillMaxSize()) {
+        // 滚动落点（要求 5）：提示条是列表最后一项，要看到它必须滚到列表末尾。
+        // 筛选态在本次会话内发生变化时，页面主动把列表滚到「最佳阅读位」：
+        //   - 已经停在最佳阅读位（完整可见 + 与底部按钮留呼吸位 + 中心在阅读带内）→ 不打扰用户；
+        //   - 只是「露出一半」或「贴死底部被遮挡」→ 滚到落点；
+        //   reduceMotion 时改用瞬间跳转，不播滚动动画。
+        // LocalDensity 是 @Composable，只能在组合期读；先取出来，协程里用。
+        val guideDensity = androidx.compose.ui.platform.LocalDensity.current.density
+        LaunchedEffect(customFilter.value) {
+            if (!filterGuideVisible) return@LaunchedEffect
+            if (customFilter.value == initialFilter) return@LaunchedEffect // 首屏带着持久化筛选态：不自动滚
+            pendingRestore = false
+            val layout = gridState.layoutInfo
+            val viewportHeightDp = layout.viewportSize.height / guideDensity
+            val bottomInsetDp =
+                (outerBottomInset.coerceAtLeast(paddingValues.calculateBottomPadding())).value
+            val guideItem = layout.visibleItemsInfo.firstOrNull { it.index == guideIndex }
+            if (guideItem != null) {
+                val topDp = guideItem.offset.y / guideDensity
+                val heightDp = guideItem.size.height / guideDensity
+                if (AlbumFilterGuideLanding.isBestReadingPosition(
+                        topDp, heightDp, viewportHeightDp, bottomInsetDp
+                    )
+                ) {
+                    return@LaunchedEffect
+                }
+            }
+            if (reduceMotion) {
+                gridState.scrollToItem(guideIndex)
+            } else {
+                gridState.animateScrollToItem(guideIndex)
+            }
+        }
         // 空态：一个相册都没有时不留白屏
         if (totalAlbumCount == 0) {
             EmptyState(
@@ -761,7 +795,8 @@ fun AlbumsScreen(
                 // 展开「更多」时 bottomBar 变高，这里必须同步跟着变，否则抽屉会盖住内容。
                 // 非多选态 bottomBar 为空、内层 padding 为 0，故与外层导航栏 inset 取较大值，
                 // 避免内容钻到导航栏下面（收起态取到的就是 outerBottomInset，与改动前等价）。
-                bottom = outerBottomInset.coerceAtLeast(paddingValues.calculateBottomPadding()) + 12.dp + filterGuideBottomPadding
+                // 末尾留呼吸位（要求 2）：提示条是最后一项，它自身的滚动由末尾留白保证能完整滚进视野。
+                bottom = outerBottomInset.coerceAtLeast(paddingValues.calculateBottomPadding()) + 12.dp + filterGuideTrailingPadding
             ),
             modifier = modifier
                 .fillMaxSize()
@@ -863,23 +898,24 @@ fun AlbumsScreen(
                         }
                     }
                 }
+
+                // Item 385：引导条是相册列表内容的**最后一项**（不是贴屏浮层，要求 1）。
+                // 占满整行、作为最后一个 item 参与滚动；末尾留白由 contentPadding 的底部呼吸位提供（要求 2）。
+                if (filterGuideVisible) {
+                    item(key = "album_filter_guide", span = { GridItemSpan(maxLineSpan) }) {
+                        AlbumFilterGuideBar(
+                            state = customFilter.value,
+                            hiddenCount = hiddenCustomAlbumCount,
+                            onShowAll = onShowAllAlbums,
+                            reduceMotion = reduceMotion,
+                            modifier = Modifier.padding(top = 12.dp),
+                        )
+                    }
+                }
             }
         )
 
-            // Item 354：筛选态底部引导条（贴底、安全区内、不挡最后一格）。
-            AlbumFilterGuideBar(
-                state = customFilter.value,
-                hiddenCount = hiddenCustomAlbumCount,
-                onShowAll = onShowAllAlbums,
-                reduceMotion = reduceMotion,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(horizontal = 16.dp)
-                    .padding(
-                        bottom = outerBottomInset
-                            .coerceAtLeast(paddingValues.calculateBottomPadding()) + 12.dp,
-                    ),
-            )
+
 
             // 与相册详情页同款的顶部渐变遮罩（共用 TopGradientScrim，参数完全一致）
             TopGradientScrim(isNearTop = nearTopForGradient.value)
