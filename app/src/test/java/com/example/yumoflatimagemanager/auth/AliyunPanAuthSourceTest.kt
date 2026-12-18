@@ -17,7 +17,7 @@ class AliyunPanAuthSourceTest {
             AliyunStoredCredentials(refreshToken = "rt_1", accessToken = "at_cached", accessExpiresAtMillis = 2_000_000L)
         )
         val endpoint = FakeEndpoint()
-        val source = AliyunPanAuthSource(store, endpoint, clock = { 1_000_000L })
+        val source = AliyunPanAuthSource(tokenStore = store, endpoint = endpoint, clock = { 1_000_000L })
 
         val token = source.getAccessToken()
 
@@ -38,7 +38,7 @@ class AliyunPanAuthSourceTest {
                 )
             )
         )
-        val source = AliyunPanAuthSource(store, endpoint, clock = { 1_000_000L })
+        val source = AliyunPanAuthSource(tokenStore = store, endpoint = endpoint, clock = { 1_000_000L })
 
         val result = source.refresh()
 
@@ -56,7 +56,7 @@ class AliyunPanAuthSourceTest {
     fun refresh_returnsNeedsReauth_clearsStore_andMarksInvalidPendingRescan() = runBlocking {
         val store = FakeTokenStore(AliyunStoredCredentials(refreshToken = "rt_bad", accessToken = "at_old", accessExpiresAtMillis = 0L))
         val endpoint = FakeEndpoint(mutableListOf(AliyunTokenEndpointResult.NeedsReauth("invalid_grant")))
-        val source = AliyunPanAuthSource(store, endpoint, clock = { 5_000L })
+        val source = AliyunPanAuthSource(tokenStore = store, endpoint = endpoint, clock = { 5_000L })
 
         val result = source.refresh()
 
@@ -78,7 +78,7 @@ class AliyunPanAuthSourceTest {
                 AliyunTokenEndpointResult.Success(accessToken = "at_after", refreshToken = "rt_2", expiresInSeconds = 7200L)
             )
         )
-        val source = AliyunPanAuthSource(store, endpoint, clock = { now }, cooldownMillis = 30_000L)
+        val source = AliyunPanAuthSource(tokenStore = store, endpoint = endpoint, clock = { now }, cooldownMillis = 30_000L)
 
         val fail = source.refresh()
         assertThat(fail).isInstanceOf(CloudAuthSource.RefreshResult.TransientFailure::class.java)
@@ -100,7 +100,7 @@ class AliyunPanAuthSourceTest {
     fun loginCaptured_savesRefreshToken_andResetsInvalidState() = runBlocking {
         val store = FakeTokenStore()
         val endpoint = FakeEndpoint(mutableListOf(AliyunTokenEndpointResult.NeedsReauth("invalid_grant")))
-        val source = AliyunPanAuthSource(store, endpoint, clock = { 1_000L })
+        val source = AliyunPanAuthSource(tokenStore = store, endpoint = endpoint, clock = { 1_000L })
 
         // 先制造失效状态。
         store.save(AliyunStoredCredentials(refreshToken = "rt_bad", accessToken = "", accessExpiresAtMillis = 0L))
@@ -172,10 +172,10 @@ class AliyunPanAuthSourceTest {
 
     @Test
     fun prompt_messages_areExplicit_andContainRiskWarning() {
-        val available = AliyunPanAuthSource(FakeTokenStore(AliyunStoredCredentials("rt", "at", 9_999_999L)), FakeEndpoint(), clock = { 1L })
-        val cooldown = AliyunPanAuthSource(FakeTokenStore(AliyunStoredCredentials("rt", "", 0L)), FakeEndpoint(mutableListOf(AliyunTokenEndpointResult.TransientFailure("io"))), clock = { 1L }, cooldownMillis = 30_000L)
+        val available = AliyunPanAuthSource(tokenStore = FakeTokenStore(AliyunStoredCredentials("rt", "at", 9_999_999L)), endpoint = FakeEndpoint(), clock = { 1L })
+        val cooldown = AliyunPanAuthSource(tokenStore = FakeTokenStore(AliyunStoredCredentials("rt", "", 0L)), endpoint = FakeEndpoint(mutableListOf(AliyunTokenEndpointResult.TransientFailure("io"))), clock = { 1L }, cooldownMillis = 30_000L)
         runBlocking { cooldown.refresh() }
-        val invalid = AliyunPanAuthSource(FakeTokenStore(AliyunStoredCredentials("rt", "", 0L)), FakeEndpoint(mutableListOf(AliyunTokenEndpointResult.NeedsReauth("bad"))), clock = { 1L })
+        val invalid = AliyunPanAuthSource(tokenStore = FakeTokenStore(AliyunStoredCredentials("rt", "", 0L)), endpoint = FakeEndpoint(mutableListOf(AliyunTokenEndpointResult.NeedsReauth("bad"))), clock = { 1L })
         runBlocking { invalid.refresh() }
 
         assertThat(available.prompt().message).contains("自动刷新")
