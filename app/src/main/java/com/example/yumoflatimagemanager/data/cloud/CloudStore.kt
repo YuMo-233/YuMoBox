@@ -423,6 +423,102 @@ class CloudStore(context: Context, dbName: String? = DB_NAME) :
         localState = getString(getColumnIndexOrThrow("local_state"))
     )
 
+    // ==================== 迁移任务收尾（Item 407 阶段 A，尾部追加） ==================== //
+
+    /** 更新一条迁移任务的进度/阶段/错误/清单（`album_migrations`，不改 schema）。 */
+    fun updateMigration(migration: AlbumMigration): Int {
+        val cv = ContentValues().apply {
+            put("album_id", migration.albumId)
+            put("source_landing_id", migration.sourceLandingId)
+            put("target_account_id", migration.targetAccountId)
+            put("phase", migration.phase)
+            put("total", migration.total)
+            put("copied", migration.copied)
+            put("verified", migration.verified)
+            put("manifest_json", migration.manifestJson)
+            put("error", migration.error)
+            put("updated_at", migration.updatedAt)
+        }
+        return writableDatabase.update("album_migrations", cv, "id = ?", arrayOf(migration.id))
+    }
+
+    /** 删落点行（迁移 CLEANING 成功后的源落点收尾）。 */
+    fun deleteLanding(landingId: String): Int =
+        writableDatabase.delete("album_landings", "id = ?", arrayOf(landingId))
+
+    /**
+     * 迁移 SWITCHING 的单事务切主（ADR 0057 D3/D11）：
+     * - 源落点 state → PENDING_DELETE，role 退出 PRIMARY（部分唯一索引 ux_landing_primary 禁止同册两条 PRIMARY）；
+     * - 目标落点 → role PRIMARY + state ACTIVE；
+     * - logical_albums.provider / owner_account_id 改成目标账号；
+     * - 已登记的 cloud_images 按迁移清单把源账号的 remoteId 改指目标账号的新 remoteId 与目标落点。
+     * 事务失败整体回退，返回 false。
+     */
+    fun switchAlbumPrimary(
+        albumId: String,
+        sourceLandingId: String,
+        targetLandingId: String,
+        targetProvider: String,
+        targetAccountId: String,
+        imageRemap: List<Triple<String, String, Long>>,
+        now: Long
+    ): Boolean {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val source = landingById(sourceLandingId) ?: return false
+            val target = landingById(targetLandingId) ?: return false
+            if (source.albumId != albumId || target.albumId != albumId) return false
+            db.update(
+                "album_landings",
+                ContentValues().apply {
+                    put("role", LandingRole.REPLICA.wire)
+                    put("state", LandingState.PENDING_DELETE.wire)
+                    put("updated_at", now)
+                },
+                "id = ?", arrayOf(sourceLandingId)
+            )
+            db.update(
+                "album_landings",
+                ContentValues().apply {
+                    put("role", LandingRole.PRIMARY.wire)
+                    put("state", LandingState.ACTIVE.wire)
+                    put("remote_dir_id", target.remoteDirId)
+                    put("updated_at", now)
+                },
+                "id = ?", arrayOf(targetLandingId)
+            )
+            db.update(
+                "logical_albums",
+                ContentValues().apply {
+                    put("provider", targetProvider)
+                    put("owner_account_id", targetAccountId)
+                    put("updated_at", now)
+                },
+                "id = ?", arrayOf(albumId)
+            )
+            for ((sourceRemoteId, targetRemoteId, _) in imageRemap) {
+                val existing = cloudImageByAccountRemote(source.accountId, sourceRemoteId) ?: continue
+                db.update(
+                    "cloud_images",
+                    ContentValues().apply {
+                        put("provider", targetProvider)
+                        put("account_id", targetAccountId)
+                        put("landing_id", targetLandingId)
+                        put("remote_id", targetRemoteId)
+                    },
+                    "id = ?", arrayOf(existing.id)
+                )
+            }
+            db.setTransactionSuccessful()
+            return true
+        } catch (e: Exception) {
+            return false
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     companion object {
         const val DB_NAME = "cloud_domain.db"
         const val DB_VERSION = 1
