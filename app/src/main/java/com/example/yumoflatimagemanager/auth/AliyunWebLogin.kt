@@ -300,10 +300,10 @@ object AliyunRefreshTokenExtractor {
 
     private fun unwrapWebViewJsString(raw: String?): String {
         val text = raw?.trim().orEmpty()
-        if (text.length >= 2 && text.startsWith(""") && text.endsWith(""")) {
+        if (text.length >= 2 && text.startsWith("\"") && text.endsWith("\"")) {
             return runCatching {
                 org.json.JSONArray("[$text]").optString(0, text)
-            }.getOrDefault(text.removeSurrounding("""))
+            }.getOrDefault(text.removeSurrounding("\""))
         }
         return text
     }
