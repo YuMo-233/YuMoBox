@@ -2691,6 +2691,30 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "cloud_album_migration_ui": {
+        "source": f"{PKG}/ui/cloud/AlbumMigrationUiLogic.kt",
+        "test_class": "*AlbumMigrationUiLogicTest*",
+        "description": "整本相册迁移界面纯逻辑：目标账号筛选（同服务商且非源账号且 ACTIVE）、阿里云盘内容检测/封号风险提示、六态中文标签、仅 FAILED 可重试",
+        "mutations": [
+            # 目标筛选去掉服务商限制 → 跨服务商账号混进候选
+            ("    accounts.filter { it.provider == sourceProvider && it.id != sourceAccountId && it.status == CloudAccountStatus.ACTIVE }",
+             "    accounts.filter { it.id != sourceAccountId && it.status == CloudAccountStatus.ACTIVE }",
+             "跨服务商账号混进候选目标 → 应被『目标只列同服务商其他可用账号』抓住"),
+            # 阿里云盘风险提示丢失 → 确认弹窗不再警示检测/封号
+            ("    CloudProvider.ALIYUN -> ALBUM_MIGRATION_ALIYUN_WARNING",
+             "    CloudProvider.ALIYUN -> null",
+             "阿里云盘目标不再提示检测/封号 → 应被『阿里云盘目标给出检测封号风险提示』抓住"),
+            # 可重试判定放水 → 非 FAILED 也给出重试
+            ("fun canRecover(state: MigrationState): Boolean = state == MigrationState.FAILED",
+             "fun canRecover(state: MigrationState): Boolean = state != MigrationState.DONE",
+             "非 FAILED 也可重试 → 应被『只有失败态可以重试』抓住"),
+            # 状态文案退化 → SWITCHING 标签写短
+            ("    MigrationState.SWITCHING -> \"切换归属中\"",
+             "    MigrationState.SWITCHING -> \"切换中\"",
+             "切换归属中文案退化 → 应被『六个状态都有中文标签』抓住"),
+        ],
+        "auto": False,
+    },
 }
 
 
