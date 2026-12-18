@@ -1,6 +1,7 @@
 package com.example.yumoflatimagemanager.data.repo
 
 import com.example.yumoflatimagemanager.data.CloudUri
+import com.example.yumoflatimagemanager.data.cloud.hashmap.CloudHashMapBackfill
 import com.example.yumoflatimagemanager.data.cloud.hashmap.CloudHashMapLookup
 import com.example.yumoflatimagemanager.data.local.MediaTagCrossRef
 import com.example.yumoflatimagemanager.data.local.TagDao
@@ -325,13 +326,18 @@ class FileTagRepositoryImpl(
     private suspend fun identityHash(mediaPath: String): String? {
         val uri = runCatching { android.net.Uri.parse(mediaPath) }.getOrNull() ?: return null
         var hash = runCatching { ImageHashCache.getOrComputeHash(context, uri) }.getOrNull()
+        var cloudLookupMissed = false
         if (hash == null && CloudUri.isCloud(uri)) {
             hash = runCatching { CloudHashMapLookup.pixelHashForCloudUri(context, mediaPath) }.getOrNull()
+            cloudLookupMissed = hash == null
         }
         if (hash == null) {
             hash = runCatching {
                 com.example.yumoflatimagemanager.utils.VideoIdentityUtils.computeFrameDHash(context, uri)
             }.getOrNull()
+        }
+        if (cloudLookupMissed) {
+            runCatching { CloudHashMapBackfill.schedule(context) }
         }
         return hash
     }

@@ -2525,6 +2525,26 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "cloud_hash_map_backfill": {
+        "source": f"{PKG}/data/cloud/hashmap/CloudHashMapBackfill.kt",
+        "test_class": "*CloudHashMapBackfillTest*",
+        "description": "旧云图哈希懒补（Item 404 阶段 2f）：已有哈希不下载、下载失败不写表、清理临时文件、pendingItems 过滤已有哈希",
+        "mutations": [
+            ("        val sync = syncProvider(context, accountId) ?: return false\n        if (hasUsableHash(sync, remoteId)) return true",
+             "        val sync = syncProvider(context, accountId) ?: return false\n        if (false) return true",
+             "已有哈希仍下载 → 应被『映射表已有像素哈希时不再下载』抓住"),
+            ("            if (!downloaded) return false",
+             "            if (downloaded) return false",
+             "下载失败仍写表（成功反被拦）→ 应被『下载失败时不写表并清理临时文件』抓住"),
+            ("            runCatching { tmp.delete() }",
+             "            Unit",
+             "不删临时文件 → 应被『正常懒补下载算哈希写回并清理临时文件』抓住"),
+            ("                    if (hasUsableHash(sync, remoteId)) continue",
+             "                    if (false) continue",
+             "pendingItems 不跳过已有哈希 → 应被『pendingItems 跳过视频与已有哈希并按账号去重』抓住"),
+        ],
+        "auto": False,
+    },
 }
 
 
