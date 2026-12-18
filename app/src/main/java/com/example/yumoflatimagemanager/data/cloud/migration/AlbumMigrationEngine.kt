@@ -193,7 +193,7 @@ class AlbumMigrationEngine(
         // 目标端建目录（幂等）并拿目录 id
         val ensured = ensureAlbumFolder(target, album)
         if (ensured != null) return fail(record, ensured)
-        val targetDirId = when (val parent = listFolder(target, "$rootName/album")) {
+        val targetDirId = when (val parent = listFolder(target, "$rootName/album", includeFolders = true)) {
             is CloudDriveResult.Err -> return fail(record, "列出目标相册目录失败：${parent.error.describe()}")
             is CloudDriveResult.Ok -> parent.value.firstOrNull { it.isFolder && it.name == album }?.id
         }
