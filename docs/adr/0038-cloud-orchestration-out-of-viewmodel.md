@@ -24,7 +24,10 @@
   `detachAlbumRunner`、`exitSelectionAfterDetach`。
 - 不写 `init{}`（ADR 0023 铁律二）；本类无启动期自初始化需求。
 
-`MainViewModel` 保留同签名方法做一行转发，UI 层 13 个调用点零改动。装配在 `MainComponents`
+`MainViewModel` 保留方法做转发；编排迁出时 UI 层 13 个调用点零改动。接入时，`AlbumsScreen` 通过
+`loadCloudAccountsForAttach()` 现读账号并确定目标（见 ADR 0057）。`attachSelectedAlbumsToCloud(accountId: String? = null)`
+经 `MainViewModel`、`CloudMediaOrchestrator` 和 `attachRunner` 把账号传给 `MediaCloudUploader.attachAlbums` 的
+`preferredAccountId`；未传账号时仍按相册归属路由。装配在 `MainComponents`
 中、位于 downloader/uploader/actions 之后（声明顺序即构造顺序，被依赖者在前）。
 
 云意图状态 `cloudAlbumStateFlow` 随编排器迁出，`MainViewModel` 以 getter 转发。
