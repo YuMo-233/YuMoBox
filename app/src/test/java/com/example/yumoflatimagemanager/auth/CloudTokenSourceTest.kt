@@ -182,15 +182,91 @@ class CloudTokenSourceTest {
         }
     }
 
-    /** 假认证源：记录 getAccessToken 调用，返回预设令牌。 */
+    /** 未注册的非 OneDrive provider 仍保持原行为：返回 AccountNotFound。 */
+    @Test
+    fun `未注册provider分派返回AccountNotFound`(): Unit = runBlocking {
+        val accountIdAliyun = "ali_unregistered"
+        val store = CloudStore(context, dbName)
+        try {
+            store.insertAccount(
+                CloudAccount(
+                    id = accountIdAliyun,
+                    provider = CloudProvider.ALIYUN,
+                    providerAccountId = "ali-home-x"
+                )
+            )
+        } finally {
+            store.close()
+        }
+        val source = newSource(cloudAuthSourceFor = { null })
+        assertThat(source.tokenFor(accountIdAliyun)).isEqualTo(TokenOutcome.AccountNotFound)
+    }
+
+    /** 阿里云盘分派：认证源健康为失效待重登时，必须显式返回 NeedsReauth（不是静默 AccountNotFound）。 */
+    @Test
+    fun `阿里云失效待重登时返回NeedsReauth`(): Unit = runBlocking {
+        val accountIdAliyun = "ali_needs_reauth"
+        val store = CloudStore(context, dbName)
+        try {
+            store.insertAccount(
+                CloudAccount(
+                    id = accountIdAliyun,
+                    provider = CloudProvider.ALIYUN,
+                    providerAccountId = "ali-home-r"
+                )
+            )
+        } finally {
+            store.close()
+        }
+        val fakeAliyun = FakeCloudAuthSource(
+            provider = CloudProvider.ALIYUN,
+            sourceId = "ali-source",
+            token = null,
+            sourceHealth = CloudAuthSource.Health.INVALID_PENDING_RESCAN
+        )
+        val source = newSource(cloudAuthSourceFor = { if (it == CloudProvider.ALIYUN) fakeAliyun else null })
+
+        assertThat(source.tokenFor(accountIdAliyun)).isEqualTo(TokenOutcome.NeedsReauth)
+        assertThat(fakeAliyun.getTokenCalls).containsExactly(CloudProvider.ALIYUN.wire)
+    }
+
+    /** 阿里云盘分派：冷却中必须显式返回 TransientFailure(等待重试)，不误判成账号不存在。 */
+    @Test
+    fun `阿里云冷却中返回TransientFailure`(): Unit = runBlocking {
+        val accountIdAliyun = "ali_cooldown"
+        val store = CloudStore(context, dbName)
+        try {
+            store.insertAccount(
+                CloudAccount(
+                    id = accountIdAliyun,
+                    provider = CloudProvider.ALIYUN,
+                    providerAccountId = "ali-home-c"
+                )
+            )
+        } finally {
+            store.close()
+        }
+        val fakeAliyun = FakeCloudAuthSource(
+            provider = CloudProvider.ALIYUN,
+            sourceId = "ali-source",
+            token = null,
+            sourceHealth = CloudAuthSource.Health.COOLDOWN
+        )
+        val source = newSource(cloudAuthSourceFor = { if (it == CloudProvider.ALIYUN) fakeAliyun else null })
+
+        assertThat(source.tokenFor(accountIdAliyun)).isEqualTo(TokenOutcome.TransientFailure("aliyun_cooldown"))
+    }
+
+    /** 假认证源：记录 getAccessToken 调用，返回预设令牌与健康状态。 */
     private class FakeCloudAuthSource(
         override val provider: CloudProvider,
         override val sourceId: String,
-        private val token: String?
+        private val token: String?,
+        private val sourceHealth: CloudAuthSource.Health = CloudAuthSource.Health.AVAILABLE
     ) : CloudAuthSource {
         val getTokenCalls = mutableListOf<String>()
 
-        override val health: CloudAuthSource.Health = CloudAuthSource.Health.AVAILABLE
+        override val health: CloudAuthSource.Health = sourceHealth
 
         override suspend fun isAuthorized(): Boolean = token != null
 
