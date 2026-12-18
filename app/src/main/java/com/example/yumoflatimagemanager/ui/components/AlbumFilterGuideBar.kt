@@ -73,6 +73,9 @@ fun AlbumFilterGuideBar(
     reduceMotion: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    // 未筛选（ALL）时整体不渲染：不留占位、不占语义树（要求 1 / 可见性判据）。
+    if (!AlbumFilterGuide.isVisible(state)) return
+
     val titleText = AlbumFilterGuide.title(state)
     val supportingText = AlbumFilterGuide.supporting(state, hiddenCount)
 

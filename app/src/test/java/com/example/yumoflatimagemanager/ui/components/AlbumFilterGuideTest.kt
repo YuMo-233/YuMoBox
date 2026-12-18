@@ -158,4 +158,37 @@ class AlbumFilterGuideTest {
         // 列表为空也只有一个标题 + 引导条。
         assertEquals(2, AlbumsGridScrollAnchor.filterGuideIndex(0, 0, hasCreateCard = false))
     }
+
+    // ---- Item 385 要求 3/4：回位闪光时序（写死字面量，不用生产常量自证） ----
+
+    @Test
+    fun 单次脉冲时长与次数在约定区间() {
+        // 单次脉冲 80~150ms、次数 2~3、总时长 <1s（D5 动效阶梯）。
+        assertTrue("单次脉冲应在 80~150ms", AlbumFilterFlashTiming.PULSE_MILLIS in 80L..150L)
+        assertTrue("脉冲次数应在 2~3 次", AlbumFilterFlashTiming.PULSE_COUNT in 2..3)
+        assertTrue("脉冲总时长应小于 1 秒", AlbumFilterFlashTiming.TOTAL_MILLIS < 1000L)
+    }
+
+    @Test
+    fun 减少动效静态描边为常量且不闪() {
+        // 静态描边是常量，且必须严格低于脉冲峰值，否则退化成闪。
+        assertEquals(0.60f, AlbumFilterFlashTiming.STATIC_ALPHA, 0.0001f)
+        assertEquals(0.60f, AlbumFilterFlashTiming.staticAlpha(), 0.0001f)
+        assertTrue(AlbumFilterFlashTiming.staticAlpha() < AlbumFilterFlashTiming.PEAK_ALPHA)
+    }
+
+    @Test
+    fun 脉冲进度越界被钳制在0到1() {
+        assertEquals(0f, AlbumFilterFlashTiming.progress(0), 0.0001f)
+        assertEquals(1f, AlbumFilterFlashTiming.progress(AlbumFilterFlashTiming.TOTAL_MILLIS), 0.0001f)
+        // 超时后仍封顶在 1，上界放宽到 2 的变异体在这里露馅。
+        assertEquals(1f, AlbumFilterFlashTiming.progress(AlbumFilterFlashTiming.TOTAL_MILLIS * 2), 0.0001f)
+    }
+
+    @Test
+    fun 筛选行下标等于主要相册数加一() {
+        assertEquals(1, AlbumsGridScrollAnchor.filterRowIndex(0))
+        assertEquals(6, AlbumsGridScrollAnchor.filterRowIndex(5))
+        assertEquals(11, AlbumsGridScrollAnchor.filterRowIndex(10))
+    }
 }
