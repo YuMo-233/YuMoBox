@@ -75,11 +75,12 @@ class AlbumFilterGuideTest {
 
     @Test
     fun 脉冲峰值两次且高于淡出起始值() {
-        // 两次脉冲的峰值都在 30ms / 90ms 处。
-        assertEquals(AlbumFilterGuideDismiss.PEAK_ALPHA, AlbumFilterGuideDismiss.alphaAt(30), 0.0001f)
-        assertEquals(AlbumFilterGuideDismiss.PEAK_ALPHA, AlbumFilterGuideDismiss.alphaAt(90), 0.0001f)
-        // 脉冲谷回到常态。
-        assertEquals(AlbumFilterGuideDismiss.BASE_ALPHA, AlbumFilterGuideDismiss.alphaAt(60), 0.0001f)
+        // 三角波强调脉冲：两次峰值分别落在 60ms / 180ms（单次脉冲 120ms，峰在每段中点）。
+        assertEquals(AlbumFilterGuideDismiss.PEAK_ALPHA, AlbumFilterGuideDismiss.alphaAt(60), 0.0001f)
+        assertEquals(AlbumFilterGuideDismiss.PEAK_ALPHA, AlbumFilterGuideDismiss.alphaAt(180), 0.0001f)
+        // 脉冲谷回到常态：脉冲起点 0ms、两段之间 120ms。
+        assertEquals(AlbumFilterGuideDismiss.BASE_ALPHA, AlbumFilterGuideDismiss.alphaAt(0), 0.0001f)
+        assertEquals(AlbumFilterGuideDismiss.BASE_ALPHA, AlbumFilterGuideDismiss.alphaAt(120), 0.0001f)
         // 淡出起始值 = 常态，严格低于脉冲峰值（要求 4 的判据）。
         assertTrue(AlbumFilterGuideDismiss.PEAK_ALPHA > AlbumFilterGuideDismiss.FADE_START_ALPHA)
         assertEquals(AlbumFilterGuideDismiss.FADE_START_ALPHA, AlbumFilterGuideDismiss.alphaAt(AlbumFilterGuideDismiss.FLASH_MILLIS), 0.0001f)
