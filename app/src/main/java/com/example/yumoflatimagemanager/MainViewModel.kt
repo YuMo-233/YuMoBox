@@ -712,7 +712,8 @@ class MainViewModel private constructor(
         wantFull: Boolean = false
     ) = cloudOrchestrator.openCloudImage(image, onThumb, onFull, wantFull)
     fun refreshCloudMedia() = cloudOrchestrator.refreshCloudMedia()
-    fun attachSelectedAlbumsToCloud() = cloudOrchestrator.attachSelectedAlbumsToCloud()
+    fun attachSelectedAlbumsToCloud(accountId: String? = null) =
+        cloudOrchestrator.attachSelectedAlbumsToCloud(accountId)
     fun cancelSelectedAlbumsAttach() = cloudOrchestrator.cancelSelectedAlbumsAttach()
     fun detachSelectedAlbumsFromCloud() = cloudOrchestrator.detachSelectedAlbumsFromCloud()
 
@@ -788,6 +789,19 @@ class MainViewModel private constructor(
             refreshCloudAccountQuotaAndInfo(loaded)
         }
     }
+
+    /** 接入云盘动作发起那一刻读一次账号（不把「当前云盘」做成全局状态，ADR 0057 D15）。 */
+    suspend fun loadCloudAccountsForAttach(): List<com.example.yumoflatimagemanager.data.cloud.CloudAccount> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val store = com.example.yumoflatimagemanager.data.cloud.CloudStore(context)
+                try {
+                    store.accounts()
+                } finally {
+                    store.close()
+                }
+            }.getOrDefault(emptyList())
+        }
 
     /** 账号配额/展示名从 CloudDriveClient 读取并写回 DB（失败静默，不阻塞已有列表展示）。 */
     private suspend fun refreshCloudAccountQuotaAndInfo(accounts: List<com.example.yumoflatimagemanager.data.cloud.CloudAccount>) {

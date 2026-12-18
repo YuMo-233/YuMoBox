@@ -44,6 +44,13 @@ import com.example.yumoflatimagemanager.ui.components.SelectionActionGrid
 import com.example.yumoflatimagemanager.ui.components.rememberMenuOrderState
 import com.example.yumoflatimagemanager.ui.components.sortByIds
 import com.example.yumoflatimagemanager.ui.components.ConfirmActionDialog
+import com.example.yumoflatimagemanager.ui.components.CloudAttachNoAccountDialog
+import com.example.yumoflatimagemanager.ui.components.CloudAttachPickerDialog
+import com.example.yumoflatimagemanager.ui.components.CloudAttachRiskConfirmDialog
+import com.example.yumoflatimagemanager.ui.components.attachRiskHintFor
+import com.example.yumoflatimagemanager.ui.cloud.CloudAttachDecision
+import com.example.yumoflatimagemanager.ui.cloud.cloudAccountUi
+import com.example.yumoflatimagemanager.ui.cloud.cloudAttachDecision
 import com.example.yumoflatimagemanager.ui.components.AlbumFilterGuide
 import com.example.yumoflatimagemanager.ui.components.AlbumFilterGuideLanding
 import com.example.yumoflatimagemanager.ui.components.AlbumFilterGuideBar
@@ -123,6 +130,33 @@ private fun rememberAlbumListCloudEntries(
     val isCancelling = selectedAlbums.any { it.id in cancelling }
     // 「释放空间」二次确认：本地照片删掉要重新下载才回来，属不可撤销动作，动手前先问一句。
     val showReleaseConfirm = remember { mutableStateOf(false) }
+    // 接入云盘：动作发起那一刻读一次账号，按可用账号数决定 自动选中 / 弹选择器 / 提示去云盘中心。
+    val attachScope = rememberCoroutineScope()
+    var attachPicker by remember { mutableStateOf<CloudAttachDecision.PickAccount?>(null) }
+    var attachPickerPrivate by remember { mutableStateOf(false) }
+    var attachNoAccount by remember { mutableStateOf(false) }
+    var attachRiskAccount by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val startCloudAttach: () -> Unit = {
+        onDismiss()
+        attachScope.launch {
+            val accounts = viewModel.loadCloudAccountsForAttach().map { cloudAccountUi(it) }
+            val privateAlbum = selectedAlbums.any { it.isPrivate }
+            when (val decision = cloudAttachDecision(accounts, privateAlbum)) {
+                CloudAttachDecision.NeedCloudAccount -> attachNoAccount = true
+                is CloudAttachDecision.AutoSelected -> {
+                    if (decision.privacyHint != null) {
+                        attachRiskAccount = decision.accountId to decision.privacyHint
+                    } else {
+                        viewModel.attachSelectedAlbumsToCloud(decision.accountId)
+                    }
+                }
+                is CloudAttachDecision.PickAccount -> {
+                    attachPickerPrivate = privateAlbum
+                    attachPicker = decision
+                }
+            }
+        }
+    }
     // 文案里的 N 只数**已接入云端**的选中项：未接入的没有云端备份，不在删除范围内。
     val linkedSelectedCount = selectedAlbums.count {
         viewModel.mediaContentManager.isCloudLinked(it) || it.cloudDriveId != null
@@ -173,10 +207,7 @@ private fun rememberAlbumListCloudEntries(
             label = "接入云端",
             // 主相册/纯云/系统虚拟相册不可接入 → 变灰禁用；多选时只要有任意一个可接入就保持可点。
             enabled = attachUi.enabled && hasAttachable,
-            onClick = {
-                onDismiss()
-                viewModel.attachSelectedAlbumsToCloud()
-            }
+            onClick = { startCloudAttach() }
         )
     }
 
@@ -234,6 +265,40 @@ private fun rememberAlbumListCloudEntries(
                 viewModel.releaseSelectedAlbumsSpace()
             },
             onDismiss = { showReleaseConfirm.value = false },
+        )
+    }
+
+    attachPicker?.let { decision ->
+        CloudAttachPickerDialog(
+            items = decision.items,
+            hint = decision.hint,
+            onConfirm = { item ->
+                attachPicker = null
+                val risk = attachRiskHintFor(item, attachPickerPrivate)
+                if (risk != null) attachRiskAccount = item.accountId to risk
+                else viewModel.attachSelectedAlbumsToCloud(item.accountId)
+            },
+            onDismiss = { attachPicker = null },
+        )
+    }
+    if (attachNoAccount) {
+        CloudAttachNoAccountDialog(
+            onGoCloudCenter = {
+                attachNoAccount = false
+                onDismiss()
+                viewModel.navigateToSettingsEntry(SettingsEntry.CLOUD_CENTER)
+            },
+            onDismiss = { attachNoAccount = false },
+        )
+    }
+    attachRiskAccount?.let { (accountId, hint) ->
+        CloudAttachRiskConfirmDialog(
+            hint = hint,
+            onConfirm = {
+                attachRiskAccount = null
+                viewModel.attachSelectedAlbumsToCloud(accountId)
+            },
+            onDismiss = { attachRiskAccount = null },
         )
     }
 

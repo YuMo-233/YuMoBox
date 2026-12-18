@@ -32,6 +32,7 @@
 ### 1.3 关键行为（流程级）
 - 云端组织：`{ROOT}/album/{相册名}/`；`album/` 下的目录**即已接入的相册**，主页自动显示（本地相册 ∪ 云端 `album/` 目录）。
 - **全功能（P0-P3）**：只读显示、按需下载 + 保序写回、接入上传、释放空间（云端保留）、固定到本机、删除云端备份、周期 reconcile、云端视频在线流播。
+- **接入上传**：主页长按选中本地相册 →「更多」→「接入云端」。点击时现读账号，只计 `ACTIVE`：0 个提示「去云盘中心」添加账号或重新授权，不发起上传；1 个自动选中；2 个及以上弹「选择云盘账号」，选好后点「接入」。选中项有私密相册且目标为阿里云盘时，两条选中路径均须在「隐私提示」点「仍要接入」才开始上传。
 - **未下载云图**：分享/复制/移动/删除/加水印/改时间等依赖本地文件的操作会**先下载再走原流程**（`MediaCloudDownloader.ensureLocal`）；失败则剔除并提示，不会崩、不会静默出错。
 - **移动 = 真移动（源相册含云端一起变少）**：想两边都留用「复制」。移动的路由由纯函数 `MoveRouting.routeMoveItem` 决定（`feature/mediaops/manager/MoveRouting.kt`），云端侧由 `CloudMediaMover.applyCloudSideAfterMove` 收尾，分档：
   - **纯云图 + 目标是云相册（纯云**或**已接入云的本地相册）** → 只经 `CloudDriveMoveGateway` 调用 `CloudDriveClient.move`（源云目录→目标云目录），**不下载不落本地**。这是修复点：早期只对"纯云相册"目标做云端直移，混合目标会把纯云图误下载到本地再搬文件。
@@ -79,6 +80,7 @@
   `FilterEngine.suspectedCloudOf`（疑似云图判定）。
 - Robolectric：云图 `ImageItem` 往返（字段不丢）、云相册并入主页列表、**"所有"聚合含云图、媒体 uri 集合含云图、
   removeCloudImage 同步计数**、疑似云图判定、合成 uri 与标签云图槽一致性。
+- 接入分流：`CloudAttachDecisionTest` 覆盖可用账号数与隐私提示；`CloudAttachDialogScreenshotTest` 覆盖选择器、无可用账号提示和隐私确认弹层。
 - 命令与框架见 `test_framework_debug.md`。
 
 ### 2.2 缺口
@@ -160,7 +162,7 @@ adb logcat -d -s CloudSyncProbe | grep RESULT
 （给 DL2 下载时 xp 的「下载」显示「下载中 16/20」且不可点）。现改为按相册 key / 按 remoteId 目标集合。
 
 ```
-# 前置：两个未接入的本地相册 A、B
+# 前置：两个未接入的本地相册 A、B，且只有一个 ACTIVE 的 OneDrive 账号（跳过账号选择及隐私确认）
 # 1) 选 A → 更多 → 接入云端（A 显示「接入中 x/y」）
 # 2) 退出选择，改选 B → 更多：**期望** 按钮显示「接入云端」且 stateDescription=可用
 #    （旧缺陷：显示 A 的「接入中 x/y」且不可点）
@@ -176,7 +178,7 @@ adb logcat -d -s CloudSyncProbe | grep RESULT
 **背景**：旧实现接入时逐张算内容哈希（2.5s/张）→ 50 张 ANR。现为批量零哈希登记。
 
 ```
-# 前置：某本地相册（50 张左右）尚未接入云端
+# 前置：某本地相册（50 张左右）尚未接入云端，且只有一个 ACTIVE 的 OneDrive 账号
 # 1) 主页长按选中该相册（可再加一个已接入的相册）→ 更多 → 接入云端
 # 2) **全程界面不卡死**：接入期间可正常滚动/点击（无 "Input dispatching timed out"）
 #    日志反证：**不出现** `ImageHashCache: 计算新哈希` 刷屏
@@ -279,7 +281,7 @@ adb shell am start -n <pkg>/.CloudSyncProbeActivity --es mode dumpAlbums
 - 任何登录确认（输入账号 / 密码）。
 
 ### 3.7 双向 reconcile 验证（本地新增自动上传）
-1. 先接入一个相册（主页长按选中 →「更多」→「接入云端」），等云端出现同名目录。
+1. 先接入一个相册（主页长按选中 →「更多」→「接入云端」，按 §1.3 完成账号选择或确认），等云端出现同名目录。
 2. 往该相册本地目录拷一张新图并触发扫描（`cp` + `am broadcast ... MEDIA_SCANNER_SCAN_FILE`）。
 3. 设置页点「立即同步」→ 日志 `MediaSyncReconciler: 双向 reconcile：上传 1，下载 0`。
 4. 探针 `listAlbum` 复核云端文件数 +1。

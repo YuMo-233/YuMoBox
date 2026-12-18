@@ -37,6 +37,7 @@ class CloudMediaOrchestratorTest {
 
     private class Tracker {
         val calls = mutableListOf<String>()
+        var attachAccountId: String? = null
     }
 
     private fun album(name: String, type: AlbumType = AlbumType.CUSTOM, driveId: String? = null) =
@@ -67,8 +68,9 @@ class CloudMediaOrchestratorTest {
             loadAlbumData = {},
             notify = { tracker.calls.add("notify") },
             notifyOp = { _, _ -> tracker.calls.add("notify") },
-            attachRunner = { _, onDone ->
+            attachRunner = { _, accountId, onDone ->
                 tracker.calls.add("attach")
+                tracker.attachAccountId = accountId
                 onDone()
             },
             cloudInventorySync = suspend { tracker.calls.add("inventory"); Unit },
@@ -134,6 +136,14 @@ class CloudMediaOrchestratorTest {
         build(listOf(album("所有", AlbumType.MAIN)), t).attachSelectedAlbumsToCloud()
         awaitUntil { t.calls.isNotEmpty() }
         assertEquals(listOf("notify"), t.calls)
+    }
+
+    @Test
+    fun `选中账号 accountId 透传到接入链路`() {
+        val t = Tracker()
+        build(listOf(album("A", AlbumType.CUSTOM)), t).attachSelectedAlbumsToCloud("acc-9")
+        awaitUntil { t.calls.contains("inventory") }
+        assertEquals("acc-9", t.attachAccountId)
     }
 
     @Test
