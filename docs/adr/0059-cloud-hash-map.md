@@ -46,6 +46,8 @@
 
 ## 阶段 2 接点
 
+- 本机缓存仓库：`CloudHashMapStore` 每账号落盘到 `<cacheDir>/<sanitize(accountId)>.json`
+   （`[A-Za-z0-9._-]` 以外字符替换为 `_`），每次变更先走阶段 1 纯操作再原子写回（同目录 `.tmp` → rename）。
 - 上传成功拿 remoteId 后异步入表（`recordEntry`）；删图 / 登出写墓碑（`markDeleted`）。
 - 扩展 `CloudDriveClient` 读小文件内容（`readFileBytes` 等）；同步时拉云端索引与本地合并（`mergeCloudHashMaps`），
   整份防抖覆盖上传（OneDrive If-Match；阿里云盘 version + 回读合并）。
