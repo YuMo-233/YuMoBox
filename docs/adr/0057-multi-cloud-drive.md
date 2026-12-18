@@ -283,7 +283,9 @@ COPYING → VERIFYING → SWITCHING → CLEANING → DONE
 
 - 官方 Android SDK 已存在：GitHub `alibaba/aliyunpan-android-sdk`，JitPack
   `com.github.alibaba:aliyunpan-android-sdk:v0.2.3`（最后更新 2024-10-15）。
-- 开发者 key/授权接入信息：**待郁酱注册开发者后补**；接入实现前先核对 SDK 实际能力。
+- 认证实现：`AliyunWebLoginController` 通过应用内 WebView 打开官方登录页并从网页会话取得令牌，不走官方 SDK。界面须先告知账号封禁与隐私风险；检测到官方风控时才提示使用官方 App 扫码。
+- `AliyunPanAuthSource` 使用 Android Keystore 密钥以 AES-GCM 加密保存令牌，经 OpenAPI 续期并保存轮换后的刷新令牌；临时失败进入冷却，凭据失效要求重新登录。默认凭据库只保存一份凭据，不等同于多账号授权。
+- 官方 SDK 路径的开发者 key/授权接入信息：**待郁酱注册开发者后补**；采用 SDK 前先核对实际能力。
 - D6：能力对齐 OneDrive；**SDK 缺的能力另列**（待核对清单：多账号授权与静默续期、增量/游标、内容哈希返回、
   目录改名/移动、配额查询、缩略图与视频流播、删除/恢复）。
 - 账号登录态：现有 OneDrive 侧是单账号 MSAL（`ISingleAccountPublicClientApplication`），多账号需换多账号应用或
