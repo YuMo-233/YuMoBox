@@ -60,8 +60,8 @@ class CloudMediaOrchestrator(
         com.example.yumoflatimagemanager.ui.components.AppMessageBus.show(text, opToken = opToken)
     },
     /** 接入上传：默认走 [MediaCloudUploader.attachAlbums]；测试可注入假实现并立即回调完成。 */
-    private val attachRunner: (Map<String, List<ImageItem>>, () -> Unit) -> Unit = { albums, onDone ->
-        mediaCloudUploader.attachAlbums(albums, onDone)
+    private val attachRunner: (Map<String, List<ImageItem>>, String?, () -> Unit) -> Unit = { albums, accountId, onDone ->
+        mediaCloudUploader.attachAlbums(albums, accountId, onDone)
     },
     /**
      * 接入/取消接入后同步云端清单：先刷库存，再重建内存云图表。
@@ -487,7 +487,7 @@ class CloudMediaOrchestrator(
     }
 
     /** 把选中的本地相册接入云端：上传其全部图片，完成后刷新云相册清单。 */
-    fun attachSelectedAlbumsToCloud() {
+    fun attachSelectedAlbumsToCloud(accountId: String? = null) {
         val all = selectedAlbumsProvider()
         // 可接入判定统一走 isAttachable（与 UI 置灰口径同一处）。
         val selected = all.filter {
@@ -504,7 +504,7 @@ class CloudMediaOrchestrator(
         val albums = selected.associate { album ->
             album.id to mediaContentManager.getImagesByAlbumId(album.id, SortConfig())
         }
-        attachRunner(albums) {
+        attachRunner(albums, accountId) {
             // 上传完成后必须**刷新云端清单**（只 loadAlbumData 只重扫本地，新云相册不会出现——
             // 真机实测："接入成功但设置页/主页看不到"的直接原因）。
             scope.launch(Dispatchers.IO) {

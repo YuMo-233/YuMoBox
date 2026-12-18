@@ -110,6 +110,7 @@ fun cloudProviderGroups(accounts: List<CloudAccountUi>): List<CloudProviderGroup
 /** 云盘选择列表的一行：服务商 + 账号名 + 剩余空间 + 可选 / 置灰原因 / 推荐。 */
 data class CloudPickItem(
     val accountId: String,
+    val provider: CloudProvider,
     val providerLabel: String,
     val displayName: String,
     val accountLabel: String,
@@ -145,6 +146,7 @@ fun buildCloudPickItems(
         }
         CloudPickItem(
             accountId = account.id,
+            provider = account.provider,
             providerLabel = account.providerLabel,
             displayName = account.displayName,
             accountLabel = account.accountLabel,

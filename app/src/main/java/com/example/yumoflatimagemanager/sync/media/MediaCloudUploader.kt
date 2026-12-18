@@ -69,7 +69,11 @@ class MediaCloudUploader(
      * @param albums 相册名 → 其本地图片列表
      * @param onDone 完成后回调（刷新云清单/UI）
      */
-    fun attachAlbums(albums: Map<String, List<ImageItem>>, onDone: () -> Unit) {
+    fun attachAlbums(
+        albums: Map<String, List<ImageItem>>,
+        preferredAccountId: String? = null,
+        onDone: () -> Unit,
+    ) {
         if (albums.isEmpty()) return
         // 按相册去重：只接管「当前没在接入」的相册；全被占用才算重复点击。
         val fresh = albums.filterKeys { inProgressKeys.add(it) }
@@ -101,7 +105,8 @@ class MediaCloudUploader(
         }
         // 按相册归属账号路由（Item 377 阶段 2b）：每本相册用自己的账号取令牌/写分片，不读全局默认账号。
         val accountByAlbum: Map<String, String?> = fresh.keys.associateWith { name ->
-            com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.accountIdForAlbum(name)
+            preferredAccountId
+                ?: com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.accountIdForAlbum(name)
         }
         // 先建 LAZY Job、按相册登记，再统一 start：保证 cancelAttach 一定能找到 Job（哪怕刚启动还没跑）。
         lateinit var job: kotlinx.coroutines.Job
