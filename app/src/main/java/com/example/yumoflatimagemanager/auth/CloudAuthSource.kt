@@ -9,7 +9,7 @@ import com.example.yumoflatimagemanager.data.cloud.CloudProvider
  * [CloudTokenSource] 按 provider 分派：ONEDRIVE 仍走 MSAL 原路径，其余服务商走本接口。
  * 本轮只定契约与分派，具体服务商实现留下一步。**失败一律用返回值表达，不抛异常。**
  */
-sealed interface CloudAuthSource {
+interface CloudAuthSource {
 
     /** 本源服务的服务商。 */
     val provider: CloudProvider
