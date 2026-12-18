@@ -2,7 +2,9 @@ package com.example.yumoflatimagemanager.auth
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.example.yumoflatimagemanager.data.cloud.CloudAccount
 import com.example.yumoflatimagemanager.data.cloud.CloudAccountStatus
+import com.example.yumoflatimagemanager.data.cloud.CloudProvider
 import com.example.yumoflatimagemanager.data.cloud.CloudStore
 import com.example.yumoflatimagemanager.data.cloud.OneDriveAccountLinker
 import com.google.common.truth.Truth.assertThat
@@ -26,6 +28,7 @@ class CloudTokenSourceTest {
     private lateinit var fake: FakeSession
     private lateinit var accountIdA: String
     private lateinit var accountIdB: String
+    private lateinit var accountIdAliyun: String
 
     @Before
     fun setUp() {
@@ -45,8 +48,16 @@ class CloudTokenSourceTest {
         context.deleteDatabase(dbName)
     }
 
-    private fun newSource(clock: () -> Long = { 1_000_000L }) =
-        CloudTokenSource(openStore = { CloudStore(context, dbName) }, session = fake, clock = clock)
+    private fun newSource(
+        clock: () -> Long = { 1_000_000L },
+        cloudAuthSourceFor: (CloudProvider) -> CloudAuthSource? = { null }
+    ) =
+        CloudTokenSource(
+            openStore = { CloudStore(context, dbName) },
+            session = fake,
+            clock = clock,
+            cloudAuthSourceFor = cloudAuthSourceFor
+        )
 
     private fun accountStatus(accountId: String): CloudAccountStatus? {
         val store = CloudStore(context, dbName)
@@ -110,6 +121,36 @@ class CloudTokenSourceTest {
         assertThat(source.tokenFor(accountIdB)).isEqualTo(TokenOutcome.Success("token-B2"))
     }
 
+    /** ONEDRIVE 仍走 MSAL 原路径；非 ONEDRIVE 分派到 CloudAuthSource，且不碰 MSAL。 */
+    @Test
+    fun `非OneDrive走CloudAuthSource分派且OneDrive仍走原路径`(): Unit = runBlocking {
+        accountIdAliyun = "ali_dispatch_test"
+        val store = CloudStore(context, dbName)
+        try {
+            store.insertAccount(
+                CloudAccount(
+                    id = accountIdAliyun,
+                    provider = CloudProvider.ALIYUN,
+                    providerAccountId = "ali-home"
+                )
+            )
+        } finally {
+            store.close()
+        }
+
+        val fakeAliyun = FakeCloudAuthSource(CloudProvider.ALIYUN, "ali-source", "token-aliyun")
+        val source = newSource(
+            cloudAuthSourceFor = { if (it == CloudProvider.ALIYUN) fakeAliyun else null }
+        )
+
+        assertThat(source.tokenFor(accountIdA)).isEqualTo(TokenOutcome.Success("token-A"))
+        assertThat(fake.tokenCalls).containsExactly("home-A")
+
+        assertThat(source.tokenFor(accountIdAliyun)).isEqualTo(TokenOutcome.Success("token-aliyun"))
+        assertThat(fakeAliyun.getTokenCalls).containsExactly(CloudProvider.ALIYUN.wire)
+        assertThat(fake.tokenCalls).containsExactly("home-A")
+    }
+
     /** 假会话：令牌结果可改；记录每次按哪个 home 取令牌。 */
     private class FakeSession : OneDriveAccountSession {
         val tokenCalls = mutableListOf<String>()
@@ -139,5 +180,28 @@ class CloudTokenSourceTest {
             tokenByAccount.remove(homeAccountId)
             return removed
         }
+    }
+
+    /** 假认证源：记录 getAccessToken 调用，返回预设令牌。 */
+    private class FakeCloudAuthSource(
+        override val provider: CloudProvider,
+        override val sourceId: String,
+        private val token: String?
+    ) : CloudAuthSource {
+        val getTokenCalls = mutableListOf<String>()
+
+        override val health: CloudAuthSource.Health = CloudAuthSource.Health.AVAILABLE
+
+        override suspend fun isAuthorized(): Boolean = token != null
+
+        override suspend fun getAccessToken(): String? {
+            getTokenCalls += provider.wire
+            return token
+        }
+
+        override suspend fun refresh(): CloudAuthSource.RefreshResult =
+            CloudAuthSource.RefreshResult.TransientFailure("unused")
+
+        override suspend fun signOut(): Boolean = true
     }
 }
