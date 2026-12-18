@@ -2442,6 +2442,26 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "cloud_hash_map_store": {
+        "source": f"{PKG}/data/cloud/hashmap/CloudHashMapStore.kt",
+        "test_class": "*CloudHashMapStoreTest*",
+        "description": "云端哈希映射表本地缓存仓库（Item 404 阶段 2b）：落盘重载、坏文件兜底、sanitize、merge 落盘",
+        "mutations": [
+            ("        val merged = mergeCloudHashMaps(current, remote)",
+             "        val merged = current",
+             "mergeRemote 不合并远端 → 应被『mergeRemote LWW 合并并落盘』抓住"),
+            ("        } catch (e: Exception) {\n            CloudHashMap()\n        }",
+             "        } catch (e: Exception) {\n            throw e\n        }",
+             "坏 JSON 不兜底直接抛 → 应被『坏 JSON 文件返回空表不抛且后续写入产出合法 JSON』抓住"),
+            ("sb.append(if (ok) c else '_')",
+             "sb.append(if (ok) c else c)",
+             "sanitize 不替换非法字符 → 应被『accountId 含斜杠与点点时不越出 cacheDir』抓住"),
+            ("        persist(next)\n        current = next",
+             "        current = next",
+             "写操作不落盘 → 应被『recordUpload 落盘且新 store 重载得到同一条目』抓住"),
+        ],
+        "auto": False,
+    },
 }
 
 
