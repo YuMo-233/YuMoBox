@@ -181,7 +181,7 @@
 规则：
 - **无像素哈希时停在 L2，只标疑似，不算确认重复，不自动处理**；旧缓存（`contentHash=null`）可由索引补足证据，两边都只有大小时也停在 L2。
 - 同算法才可比；跨算法不可直接比，dHash（`IMAGE_DHASH`）只做候选/快速比对信号，不算 L1。云盘列目录返回的文件哈希只做变更校验或去重候选。
-- ADR 0059 的索引包含模型、编解码与合并等纯逻辑，并由 `CloudHashMapStore` 按账号将缓存保存为本地 JSON 文件。`CloudHashMapSync` 读取同步根下的 `cloud-hash-map.json`，与本地索引按最后写入者优先（LWW）合并并落盘；整份上传时有 eTag 则带 `If-Match`，冲突时重读合并后只重试一次。`MediaCloudUploader.attachAlbums` 将新上传成功的图片攒批交给 `CloudHashMapUploadRecorder`，在后台把像素哈希写入对应账号的本地索引，不阻塞接入收尾；仅在对应账号的索引刷新成功后才安排防抖上传。同步层尚未接入标签、清理或去重流程。
+- ADR 0059 的索引包含模型、编解码与合并等纯逻辑，并由 `CloudHashMapStore` 按账号将缓存保存为本地 JSON 文件。`CloudHashMapSync` 读取同步根下的 `cloud-hash-map.json`，与本地索引按最后写入者优先（LWW）合并并落盘；整份上传时有 eTag 则带 `If-Match`，冲突时重读合并后只重试一次。`MediaCloudUploader.attachAlbums` 将新上传成功的图片攒批交给 `CloudHashMapUploadRecorder`，在后台把像素哈希写入对应账号的本地索引，不阻塞接入收尾；仅在对应账号的索引刷新成功后才安排防抖上传。标签仓库在加标签（单张或批量）和解绑（单个或全部）时，若取不到本地像素哈希，`CloudHashMapLookup` 从云图 URI 解析账号与 `remoteId`，只读对应账号的本地索引快照。只接受非空白的 `pixel-sha256-v1` 哈希；查询不刷新、不下载、不计算哈希，未命中则走原有兜底。清理和去重流程尚未接入同步层。
 - 去重只跨「相册/落点」做，不在同一落点内删图；用户刻意放的同内容两张不处理。
 - **一律不自动删、不自动合并**；合并存储永远要用户确认。
 
