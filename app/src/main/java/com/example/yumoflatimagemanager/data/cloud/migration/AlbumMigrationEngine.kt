@@ -78,7 +78,7 @@ class AlbumMigrationEngine(
         }
         // 源相册必须存在：列 {ROOT}/album 找同名目录。
         val sourceClient = clientFor(sourceAccountId.trim())
-        val sourceFolder = when (val listed = listFolder(sourceClient, "$rootName/album")) {
+        val sourceFolder = when (val listed = listFolder(sourceClient, "$rootName/album", includeFolders = true)) {
             is CloudDriveResult.Err -> return MigrationOutcome.Rejected("列出源云端相册目录失败：${listed.error.describe()}")
             is CloudDriveResult.Ok -> listed.value.firstOrNull { it.isFolder && it.name == album }
         }
@@ -410,10 +410,11 @@ class AlbumMigrationEngine(
 
     private fun albumPath(albumName: String): String = "$rootName/album/$albumName"
 
-    /** 列目录（只取文件，翻完所有页）。 */
+    /** 列目录（默认只取文件；[includeFolders] 时连子目录一起返回），翻完所有页。 */
     private suspend fun listFolder(
         client: CloudDriveClient,
-        folderPath: String
+        folderPath: String,
+        includeFolders: Boolean = false
     ): CloudDriveResult<List<CloudDriveItem>> {
         val items = mutableListOf<CloudDriveItem>()
         var cursor: String? = null
@@ -421,7 +422,9 @@ class AlbumMigrationEngine(
             when (val page = client.listChildren(folderPath, cursor, PAGE_SIZE)) {
                 is CloudDriveResult.Err -> return CloudDriveResult.Err(page.error)
                 is CloudDriveResult.Ok -> {
-                    items.addAll(page.value.items.filter { !it.isFolder && !it.deleted })
+                    items.addAll(
+                        page.value.items.filter { !it.deleted && (includeFolders || !it.isFolder) }
+                    )
                     cursor = page.value.nextCursor
                 }
             }
