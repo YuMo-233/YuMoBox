@@ -2505,6 +2505,26 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "cloud_hash_map_lookup": {
+        "source": f"{PKG}/data/cloud/hashmap/CloudHashMapLookup.kt",
+        "test_class": "*CloudHashMapLookupTest*",
+        "description": "云图标签路径只读本地哈希映射表（Item 404 阶段 2e）：账号路由、hashKind/空白 hash 守卫",
+        "mutations": [
+            ("        if (entry.hashKind != CLOUD_HASH_KIND_PIXEL_SHA256_V1) return@runCatching null",
+             "        if (false) return@runCatching null",
+             "hashKind 不校验 → 应被『hashKind 非 pixel-sha256-v1 返回 null』抓住"),
+            ("        if (entry.hash.isBlank()) return@runCatching null",
+             "        if (false) return@runCatching null",
+             "空白 hash 不拦 → 应被『entry hash 空白返回 null』抓住"),
+            ("        val sync = syncProvider(context, ref.accountId) ?: return@runCatching null",
+             "        val sync = syncProvider(context, ref.remoteId) ?: return@runCatching null",
+             "把 remoteId 当账号 → 应被『旧格式 URI 归默认账号命中 hash』抓住"),
+            ("        val entry = sync.snapshot().entries[ref.remoteId] ?: return@runCatching null",
+             "        val entry = sync.snapshot().entries[ref.accountId] ?: return@runCatching null",
+             "用账号当 remoteId 查表 → 应被『新格式 URI 命中对应账号 hash』抓住"),
+        ],
+        "auto": False,
+    },
 }
 
 

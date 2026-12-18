@@ -1,5 +1,7 @@
 package com.example.yumoflatimagemanager.data.repo
 
+import com.example.yumoflatimagemanager.data.CloudUri
+import com.example.yumoflatimagemanager.data.cloud.hashmap.CloudHashMapLookup
 import com.example.yumoflatimagemanager.data.local.MediaTagCrossRef
 import com.example.yumoflatimagemanager.data.local.TagDao
 import com.example.yumoflatimagemanager.data.local.TagEntity
@@ -316,6 +318,24 @@ class FileTagRepositoryImpl(
         }
     }
     
+    /**
+     * 标签路径的内容身份：优先本地像素哈希；云图（本机无文件）退回只读本地哈希映射表；
+     * 仍拿不到再走原有的封面帧 dHash 兜底。不下载、不刷新映射表。
+     */
+    private suspend fun identityHash(mediaPath: String): String? {
+        val uri = runCatching { android.net.Uri.parse(mediaPath) }.getOrNull() ?: return null
+        var hash = runCatching { ImageHashCache.getOrComputeHash(context, uri) }.getOrNull()
+        if (hash == null && CloudUri.isCloud(uri)) {
+            hash = runCatching { CloudHashMapLookup.pixelHashForCloudUri(context, mediaPath) }.getOrNull()
+        }
+        if (hash == null) {
+            hash = runCatching {
+                com.example.yumoflatimagemanager.utils.VideoIdentityUtils.computeFrameDHash(context, uri)
+            }.getOrNull()
+        }
+        return hash
+    }
+
     override suspend fun addTagToMedia(mediaPath: String, tagId: Long): Boolean = withContext(Dispatchers.IO) {
         val tagData = TagFileManager.readTag(tagId)
         if (tagData == null) return@withContext false
@@ -323,22 +343,10 @@ class FileTagRepositoryImpl(
         
         // 新逻辑：使用哈希匹配而不是路?
         try {
-            // 1. 计算图片?SHA-256 哈希?
-        // 将 mediaPath 解析为 Uri
-        val uri = try {
-            android.net.Uri.parse(mediaPath)
-        } catch (e: Exception) {
-            android.util.Log.e("TagRepository", "解析 URI 失败：$mediaPath", e)
-            return@withContext false
-        }
-        
-            var hash = ImageHashCache.getOrComputeHash(context, uri)
-            if (hash == null) {
-                // 视频算不出像素哈希：改用"封面帧 dHash"作为内容身份（见 ADR 0006）
-                hash = com.example.yumoflatimagemanager.utils.VideoIdentityUtils.computeFrameDHash(context, uri)
-            }
+            val hash = identityHash(mediaPath)
             
             if (hash != null) {
+                val uri = android.net.Uri.parse(mediaPath)
                 // 2. 添加哈希到标?
                 if (!tagData.imageHashes.contains(hash)) {
                     // 记录身份 + 地址（按形态入槽）+ 文件大小；大小用于日后地址校验与按大小找回
@@ -409,26 +417,10 @@ class FileTagRepositoryImpl(
             mediaPaths.forEachIndexed { index, mediaPath ->
                 try {
                     // 1. 计算图片 SHA-256 哈希
-                    val uri = try {
-                        android.net.Uri.parse(mediaPath)
-                    } catch (e: Exception) {
-                        android.util.Log.e("TagRepository", "解析 URI 失败：$mediaPath", e)
-                        if (!working.mediaPaths.contains(mediaPath)) {
-                            @Suppress("DEPRECATION", "kotlin:S1874")
-                            working.mediaPaths.add(mediaPath)
-                            working.directImageCount = working.imageHashes.size
-                            mutated = true
-                        }
-                        return@forEachIndexed
-                    }
-
-                    var hash = ImageHashCache.getOrComputeHash(context, uri)
-                    if (hash == null) {
-                        // 视频算不出像素哈希：改用「封面帧 dHash」作为内容身份（见 ADR 0006）
-                        hash = com.example.yumoflatimagemanager.utils.VideoIdentityUtils.computeFrameDHash(context, uri)
-                    }
+                    val hash = identityHash(mediaPath)
 
                     if (hash != null) {
+                        val uri = android.net.Uri.parse(mediaPath)
                         // 2. 添加哈希到标签
                         if (working.imageHashes.contains(hash)) {
                             android.util.Log.d("TagRepository", "哈希已存在于标签：tagId=$tagId")
@@ -481,20 +473,7 @@ class FileTagRepositoryImpl(
         
         // 新逻辑：使用哈希匹配而不是路?
         try {
-            // 1. 计算图片?SHA-256 哈希?
-        // 将 mediaPath 解析为 Uri
-        val uri = try {
-            android.net.Uri.parse(mediaPath)
-        } catch (e: Exception) {
-            android.util.Log.e("TagRepository", "解析 URI 失败：$mediaPath", e)
-            return@withContext
-        }
-        
-            var hash = ImageHashCache.getOrComputeHash(context, uri)
-            if (hash == null) {
-                // 视频等算不出像素哈希：改用封面帧身份，否则解绑会漏掉身份、留下残留（见 ADR 0006）
-                hash = com.example.yumoflatimagemanager.utils.VideoIdentityUtils.computeFrameDHash(context, uri)
-            }
+            val hash = identityHash(mediaPath)
             
             if (hash != null) {
                 // 2. 从标签移除哈?
@@ -535,12 +514,7 @@ class FileTagRepositoryImpl(
         // 计算哈希?
         var hash: String? = null
         try {
-            hash = ImageHashCache.getOrComputeHash(mediaPath)
-            if (hash == null) {
-                // 视频等算不出像素哈希：改用封面帧身份，否则解绑会漏掉身份、留下残留（见 ADR 0006）
-                hash = com.example.yumoflatimagemanager.utils.VideoIdentityUtils
-                    .computeFrameDHash(context, android.net.Uri.parse(mediaPath))
-            }
+            hash = identityHash(mediaPath)
         } catch (e: Exception) {
             android.util.Log.e("TagRepository", "计算哈希失败：mediaPath=$mediaPath", e)
         }
