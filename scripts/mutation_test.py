@@ -2647,6 +2647,50 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "cloud_album_migration": {
+        "source": f"{PKG}/data/cloud/migration/AlbumMigrationEngine.kt",
+        "test_class": "*AlbumMigrationEngineTest*",
+        "description": "整本相册同服务商跨账号迁移状态机：数量/大小校验、切主与删源顺序、断点续跑不重复上传",
+        "mutations": [
+            # 校验数量不相等也放过 → 目标少图也应失败，但会放行成 DONE
+            ("        if (expectedSizes.size != actualSizes.size) {",
+             "        if (false) {",
+             "数量校验失效 → 应被『目标少一张时校验失败且源文件仍在』抓住"),
+            # 单文件大小不一致也放过 → 截断上传应失败
+            ("            if (targetSize != size) {",
+             "            if (false) {",
+             "大小校验失效 → 应被『目标大小不一致失败且源文件仍在』抓住"),
+            # 切主失败被吞 → 校验/切主失败后也会进 CLEANING 删源
+            ("        if (!result.switched) {",
+             "        if (false) {",
+             "切主失败仍继续 → 应被『切主失败进失败态且源文件仍在』抓住"),
+            # CLEANING 删源失败被吞 → 源没删完也报 DONE
+            ("        if (failures.isNotEmpty()) {",
+             "        if (false) {",
+             "删源失败被忽略 → 应被『删源失败进失败态可恢复且恢复后完成』抓住"),
+            # COPYING 断点续跑不跳过已传文件 → 恢复会重复上传已成功的
+            ("            if (!item.targetRemoteId.isNullOrBlank()) continue",
+             "            if (false) continue",
+             "续跑重复上传 → 应被『复制中途失败后恢复不重复上传已成功的文件』抓住"),
+        ],
+        "auto": False,
+    },
+    "cloud_album_migration_rules": {
+        "source": f"{PKG}/data/cloud/migration/AlbumMigrationModels.kt",
+        "test_class": "*AlbumMigrationEngineTest*",
+        "description": "迁移入口校验：跨服务商拒绝、同账号拒绝、不建迁移任务行",
+        "mutations": [
+            # 跨服务商判断失效 → 跨账号跨服务商也被放行
+            ("    if (sourceProvider != targetProvider) {",
+             "    if (false) {",
+             "跨服务商不拒绝 → 应被『跨服务商与同账号都被拒绝且不建行』抓住"),
+            # 同账号判断失效 → 迁到自己也放行
+            ("    if (source == target) {",
+             "    if (false) {",
+             "同账号不拒绝 → 应被『跨服务商与同账号都被拒绝且不建行』抓住"),
+        ],
+        "auto": False,
+    },
 }
 
 
