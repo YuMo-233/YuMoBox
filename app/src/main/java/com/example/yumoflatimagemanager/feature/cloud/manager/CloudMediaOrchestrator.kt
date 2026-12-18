@@ -9,6 +9,8 @@ import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.SortConfig
 import com.example.yumoflatimagemanager.media.MediaContentManager
 import com.example.yumoflatimagemanager.sync.media.MediaCloudActions
+import com.example.yumoflatimagemanager.sync.media.describe
+import com.example.yumoflatimagemanager.sync.media.httpCode
 import com.example.yumoflatimagemanager.sync.media.MediaCloudDownloader
 import com.example.yumoflatimagemanager.sync.media.MediaCloudUploader
 import com.example.yumoflatimagemanager.ui.SelectionManager

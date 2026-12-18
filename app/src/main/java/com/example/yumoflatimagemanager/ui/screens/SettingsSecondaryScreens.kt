@@ -62,6 +62,7 @@ import com.example.yumoflatimagemanager.data.RandomMode
 import com.example.yumoflatimagemanager.data.ThemePresets
 import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.DriveQuotaInfo
+import com.example.yumoflatimagemanager.graph.UserInfo
 import com.example.yumoflatimagemanager.sync.AvatarCache
 import com.example.yumoflatimagemanager.sync.OneDriveSyncWorker
 import com.example.yumoflatimagemanager.sync.media.MediaActivityTracker
