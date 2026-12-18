@@ -129,7 +129,7 @@ class AliyunWebLoginController(
          * 读取 localStorage 中可能承载登录态的键。第三方 aliyunpan 工具从网页 localStorage 取 refresh_token，
          * 这里做只读探测：取固定键 + 扫描所有键值，返回 JSON 字符串供本地提取器解析。
          */
-        const val LOCAL_STORAGE_PROBE_JS = """
+        val LOCAL_STORAGE_PROBE_JS = """
             (function() {
               try {
                 var keys = [];
