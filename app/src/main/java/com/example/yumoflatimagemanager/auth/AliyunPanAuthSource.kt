@@ -96,6 +96,8 @@ class HttpAliyunTokenEndpoint(
 
     companion object {
         const val DEFAULT_ENDPOINT_URL = "https://openapi.alipan.com/oauth/access_token"
+        /** 内置默认降级端点：官方备用域名，官方端点不可用时按优先级切换。 */
+        const val DEFAULT_FALLBACK_ENDPOINT_URL = "https://openapi.aliyundrive.com/oauth/access_token"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val NEEDS_REAUTH_CODES = setOf(
             "invalid_grant", "invalid_token", "refresh_token_expired", "RefreshTokenExpired", "InvalidParameter.RefreshToken"
@@ -117,26 +119,30 @@ enum class AliyunRecoveryAction {
 data class AliyunAuthPrompt(
     val health: CloudAuthSource.Health,
     val action: AliyunRecoveryAction,
-    val message: String
+    val message: String,
+    /** 当前实际使用的端点 id；显式告知用户令牌来自哪个端点。 */
+    val endpointId: String
 )
 
 /**
- * 阿里云盘认证源（Item 388 第 2 步）。
+ * 阿里云盘认证源（Item 388 第 2 步建单端点，第 3 步换成端点池）。
  *
  * 流程：应用内 WebView 登录（见 [AliyunWebLoginBridge]）拿到 refresh_token → 存进 [AliyunTokenStore]
- * （生产为 Keystore AES-GCM 加密库）→ 用 refresh_token 向 [AliyunTokenEndpoint] 换 access_token；
- * 续期时服务端会轮换 refresh_token，**必须把响应里的新值覆盖存回**。
+ * （生产为 Keystore AES-GCM 加密库）→ 用 refresh_token 向端点池换 access_token；续期时服务端会轮换
+ * refresh_token，**必须把响应里的新值覆盖存回**。
  *
- * 健康状态：
- * - [CloudAuthSource.Health.AVAILABLE]：有凭据且不在冷却期；
- * - [CloudAuthSource.Health.COOLDOWN]：临时失败后的冷却期，到期自动可重试；
- * - [CloudAuthSource.Health.INVALID_PENDING_RESCAN]：无凭据或 refresh_token 被判失效，需用户手动重新登录。
+ * 端点池（[AliyunTokenEndpointPool]）：按优先级取当前健康端点；当前端点失败（临时失败 / 需要重登）
+ * 自动切到下一个健康端点重试，端点冷却恢复后自动回切高优先级端点；全部端点不可用时返回明确的
+ * 失败语义，不伪装成账号不存在、不静默。健康状态：
+ * - [CloudAuthSource.Health.AVAILABLE]：有凭据且端点池有可用端点；
+ * - [CloudAuthSource.Health.COOLDOWN]：端点池暂无可用端点（均在冷却）；
+ * - [CloudAuthSource.Health.INVALID_PENDING_RESCAN]：无凭据、或端点池判定需重新登录。
  * 失败一律用返回值表达，不抛异常；过期/失效必须通过 [prompt] 显式告知用户。
  */
 class AliyunPanAuthSource(
     override val sourceId: String = SOURCE_ID,
     private val tokenStore: AliyunTokenStore,
-    private val endpoint: AliyunTokenEndpoint,
+    endpoints: List<AliyunEndpointSpec>,
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val cooldownMillis: Long = DEFAULT_COOLDOWN_MS
 ) : CloudAuthSource {
@@ -145,22 +151,26 @@ class AliyunPanAuthSource(
 
     private val refreshMutex = Mutex()
 
-    @Volatile
-    private var reauthRequired: Boolean = false
+    private val endpointPool = AliyunTokenEndpointPool(endpoints, clock, cooldownMillis)
 
     @Volatile
-    private var cooldownSinceMillis: Long = 0L
+    private var reauthRequired: Boolean = false
 
     override val health: CloudAuthSource.Health
         get() {
             if (reauthRequired) return CloudAuthSource.Health.INVALID_PENDING_RESCAN
             val creds = tokenStore.load() ?: return CloudAuthSource.Health.INVALID_PENDING_RESCAN
             if (creds.refreshToken.isBlank()) return CloudAuthSource.Health.INVALID_PENDING_RESCAN
-            if (isCoolingDown()) return CloudAuthSource.Health.COOLDOWN
+            if (endpointPool.allEndpointsInvalid) return CloudAuthSource.Health.INVALID_PENDING_RESCAN
+            if (!endpointPool.hasSelectableEndpoint) return CloudAuthSource.Health.COOLDOWN
             return CloudAuthSource.Health.AVAILABLE
         }
 
     override suspend fun isAuthorized(): Boolean = health != CloudAuthSource.Health.INVALID_PENDING_RESCAN
+
+    /** 当前实际使用的端点 id（显式，供 UI/状态说明）。 */
+    val currentEndpointId: String
+        get() = endpointPool.currentEndpointId
 
     /** 登录成功后由 WebView 登录流程回调写入：把拦截到的 refresh_token（及可选 access_token）加密落盘。 */
     fun onLoginCaptured(captured: CapturedAliyunTokens): Boolean {
@@ -179,7 +189,8 @@ class AliyunPanAuthSource(
         )
         if (saved) {
             reauthRequired = false
-            cooldownSinceMillis = 0L
+            // 重新登录成功：端点池恢复全健康，让内置官方端点重新按优先级接管。
+            endpointPool.reset()
         }
         return saved
     }
@@ -207,91 +218,85 @@ class AliyunPanAuthSource(
             markInvalid()
             return@withLock CloudAuthSource.RefreshResult.NeedsReauth
         }
-        val remainingCooldown = cooldownRemainingMillis()
-        if (remainingCooldown > 0) {
-            return@withLock CloudAuthSource.RefreshResult.TransientFailure("cooldown:" + remainingCooldown)
-        }
-        val result = try {
-            endpoint.refresh(creds.refreshToken)
-        } catch (e: Exception) {
-            AliyunTokenEndpointResult.TransientFailure(e.javaClass.simpleName.ifBlank { "io" })
-        }
-        when (result) {
-            is AliyunTokenEndpointResult.Success -> {
-                // refresh_token 会轮换：响应给了新值必须覆盖存新值，没给才保留旧值。
-                val rotatedRefresh = result.refreshToken.ifBlank { creds.refreshToken }
-                val expiresAt = clock() + normalizeExpiresSeconds(result.expiresInSeconds) * 1000L
-                val saved = tokenStore.save(
-                    AliyunStoredCredentials(
-                        refreshToken = rotatedRefresh,
-                        accessToken = result.accessToken,
-                        accessExpiresAtMillis = expiresAt
+        // 按优先级依次尝试当前可用端点：当前端点失败（临时失败 / 需要重登）自动切下一个，恢复后回切。
+        for (spec in endpointPool.selectEndpointsInPriorityOrder()) {
+            val result = try {
+                spec.endpoint.refresh(creds.refreshToken)
+            } catch (e: Exception) {
+                AliyunTokenEndpointResult.TransientFailure(e.javaClass.simpleName.ifBlank { "io" })
+            }
+            when (result) {
+                is AliyunTokenEndpointResult.Success -> {
+                    endpointPool.reportSuccess(spec.id)
+                    // refresh_token 会轮换：响应给了新值必须覆盖存新值，没给才保留旧值。
+                    val rotatedRefresh = result.refreshToken.ifBlank { creds.refreshToken }
+                    val expiresAt = clock() + normalizeExpiresSeconds(result.expiresInSeconds) * 1000L
+                    val saved = tokenStore.save(
+                        AliyunStoredCredentials(
+                            refreshToken = rotatedRefresh,
+                            accessToken = result.accessToken,
+                            accessExpiresAtMillis = expiresAt
+                        )
                     )
-                )
-                if (!saved) {
-                    markCooldown()
-                    return@withLock CloudAuthSource.RefreshResult.TransientFailure("token_store_write_failed")
+                    if (!saved) {
+                        endpointPool.reportFailure(spec.id, AliyunEndpointFailureKind.TRANSIENT)
+                        return@withLock CloudAuthSource.RefreshResult.TransientFailure("token_store_write_failed")
+                    }
+                    reauthRequired = false
+                    return@withLock CloudAuthSource.RefreshResult.Success(result.accessToken, expiresAt)
                 }
-                reauthRequired = false
-                cooldownSinceMillis = 0L
-                CloudAuthSource.RefreshResult.Success(result.accessToken, expiresAt)
-            }
-            is AliyunTokenEndpointResult.NeedsReauth -> {
-                markInvalid()
-                CloudAuthSource.RefreshResult.NeedsReauth
-            }
-            is AliyunTokenEndpointResult.TransientFailure -> {
-                markCooldown()
-                CloudAuthSource.RefreshResult.TransientFailure(result.reason)
+                is AliyunTokenEndpointResult.NeedsReauth -> {
+                    endpointPool.reportFailure(spec.id, AliyunEndpointFailureKind.NEEDS_REAUTH)
+                }
+                is AliyunTokenEndpointResult.TransientFailure -> {
+                    endpointPool.reportFailure(spec.id, AliyunEndpointFailureKind.TRANSIENT)
+                }
             }
         }
+        // 所有端点都不可用：显式失败语义，不伪装成 AccountNotFound、不假装成功。
+        if (endpointPool.anyEndpointInvalid) {
+            markInvalid()
+            return@withLock CloudAuthSource.RefreshResult.NeedsReauth
+        }
+        return@withLock CloudAuthSource.RefreshResult.TransientFailure(
+            "all_endpoints_unavailable:" + endpointPool.currentEndpointId
+        )
     }
 
     override suspend fun signOut(): Boolean {
         val cleared = tokenStore.clear()
         reauthRequired = true
-        cooldownSinceMillis = 0L
+        endpointPool.reset()
         return cleared
     }
 
-    /** 显式状态提示：界面用它告诉用户现在是自动刷新 / 等待重试 / 手动重新登录，绝不无声失败。 */
+    /** 显式状态提示：界面用它告诉用户现在用的是哪个端点、自动刷新 / 等待重试 / 手动重新登录，绝不无声失败。 */
     fun prompt(): AliyunAuthPrompt = when (val h = health) {
         CloudAuthSource.Health.AVAILABLE -> AliyunAuthPrompt(
             health = h,
             action = AliyunRecoveryAction.AUTO_REFRESH,
-            message = "阿里云盘登录可用，令牌过期时由 App 自动刷新。"
+            message = "阿里云盘登录可用（当前端点：" + endpointPool.currentEndpointId + "），令牌过期时由 App 自动刷新。",
+            endpointId = endpointPool.currentEndpointId
         )
         CloudAuthSource.Health.COOLDOWN -> AliyunAuthPrompt(
             health = h,
             action = AliyunRecoveryAction.WAIT_RETRY,
-            message = "阿里云盘刷新暂时失败，请等待约 " +
-                ((cooldownRemainingMillis() + 999L) / 1000L) + " 秒后重试。"
+            message = "阿里云盘刷新暂时失败（端点池暂无可用端点，当前端点：" + endpointPool.currentEndpointId + "），请等待约 " +
+                ((endpointPool.maxCooldownRemainingMillis() + 999L) / 1000L) + " 秒后重试。",
+            endpointId = endpointPool.currentEndpointId
         )
         CloudAuthSource.Health.INVALID_PENDING_RESCAN -> AliyunAuthPrompt(
             health = h,
             action = AliyunRecoveryAction.MANUAL_REFRESH,
-            message = "阿里云盘登录已失效，请手动重新刷新或重新登录（必要时用官方 App 扫码兜底）。"
+            message = "阿里云盘登录已失效，请手动重新刷新或重新登录（必要时用官方 App 扫码兜底）。",
+            endpointId = endpointPool.currentEndpointId
         )
     }
 
     private fun markInvalid() {
         tokenStore.clear()
         reauthRequired = true
-        cooldownSinceMillis = 0L
     }
-
-    private fun markCooldown() {
-        cooldownSinceMillis = clock().coerceAtLeast(1L)
-    }
-
-    private fun cooldownRemainingMillis(): Long {
-        if (cooldownSinceMillis <= 0L) return 0L
-        val elapsed = clock() - cooldownSinceMillis
-        if (elapsed < 0L || elapsed >= cooldownMillis) return 0L
-        return cooldownMillis - elapsed
-    }
-
-    private fun isCoolingDown(): Boolean = cooldownRemainingMillis() > 0L
 
     private fun normalizeExpiresSeconds(raw: Long): Long =
         if (raw > 0L) raw else DEFAULT_ACCESS_EXPIRES_SECONDS
@@ -304,14 +309,14 @@ class AliyunPanAuthSource(
         /** 接入前展示的封号/隐私风险提示（与 [ALIYUN_AUTH_RISK_NOTICE] 同义，便于 UI 直接引用）。 */
         const val RISK_WARNING = ALIYUN_AUTH_RISK_NOTICE
 
-        /** 生产默认实例：加密令牌库 + 官方 OpenAPI 端点。 */
+        /** 生产默认实例：加密令牌库 + 内置官方/降级端点池。 */
         val Default: AliyunPanAuthSource by lazy {
             AliyunPanAuthSource(
                 tokenStore = EncryptedAliyunTokenVault(
                     context = AppApplication.appContext,
                     cipher = AesGcmTokenCipher { AndroidKeystoreAesKeyProvider.getOrCreateKey() }
                 ),
-                endpoint = HttpAliyunTokenEndpoint()
+                endpoints = AliyunTokenEndpointPool.builtInSpecs()
             )
         }
     }
