@@ -340,6 +340,15 @@ fun AlbumsScreen(
     val cloudAlbumState by viewModel.cloudAlbumStateFlow.collectAsState()
     val cloudAlbumBadges by viewModel.cloudAlbumBadges.collectAsState()
     LaunchedEffect(Unit) { viewModel.refreshCloudAlbumBadges() }
+    // Item 406 阶段 B：有重复且没提示过 → 首次弹一次（只提示不自动删），关闭即永不主动再弹。
+    val duplicateHintVisible by viewModel.duplicateHintVisible.collectAsState()
+    val duplicateSuggestions by viewModel.duplicateSuggestions.collectAsState()
+    if (duplicateHintVisible) {
+        com.example.yumoflatimagemanager.ui.cloud.DuplicateFirstHintDialog(
+            groupCount = duplicateSuggestions.size,
+            onDismiss = { viewModel.dismissDuplicateHint() },
+        )
+    }
     fun badgeFor(a: Album): com.example.yumoflatimagemanager.ui.components.MediaCloudBadge? {
         // 是否已接入云端：用 isCloudLinked（看云端目录名集合，而非 cloudDriveId/云图列表）
         val linked = a.type == AlbumType.CLOUD || viewModel.mediaContentManager.isCloudLinked(a)

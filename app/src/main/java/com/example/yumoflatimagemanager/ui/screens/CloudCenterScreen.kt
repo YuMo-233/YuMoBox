@@ -44,6 +44,8 @@ fun SettingsCloudCenterScreen(viewModel: MainViewModel, modifier: Modifier = Mod
     val context = LocalContext.current
     val accounts by viewModel.cloudAccounts.collectAsState()
     var pendingDelete by remember { mutableStateOf<CloudAccountUi?>(null) }
+    val duplicateSuggestions by viewModel.duplicateSuggestions.collectAsState()
+    var showDuplicates by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { viewModel.refreshCloudAccounts() }
 
@@ -76,7 +78,20 @@ fun SettingsCloudCenterScreen(viewModel: MainViewModel, modifier: Modifier = Mod
             },
             onAddAliyun = { viewModel.navigateToAliyunLogin() },
             onOpenCloudMedia = { viewModel.navigateToSettingsEntry(SettingsEntry.CLOUD_MEDIA) },
+            duplicateCount = duplicateSuggestions.size,
+            onOpenDuplicates = { showDuplicates = true },
             modifier = Modifier.fillMaxWidth(),
+        )
+    }
+
+    if (showDuplicates) {
+        com.example.yumoflatimagemanager.ui.cloud.DuplicateGroupsDialog(
+            suggestions = duplicateSuggestions,
+            onDismiss = { showDuplicates = false },
+            onDeleteMembers = { members ->
+                showDuplicates = false
+                viewModel.deleteDuplicateMembers(members)
+            },
         )
     }
 
@@ -119,11 +134,19 @@ internal fun CloudCenterContent(
     onAddOneDrive: () -> Unit,
     onAddAliyun: () -> Unit,
     onOpenCloudMedia: () -> Unit,
+    duplicateCount: Int = 0,
+    onOpenDuplicates: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val total = groups.sumOf { it.accounts.size }
     Column(modifier = modifier.padding(horizontal = 16.dp)) {
         Spacer(modifier = Modifier.height(16.dp))
+        if (duplicateCount > 0) {
+            TextButton(
+                onClick = onOpenDuplicates,
+                modifier = Modifier.testTag("cloudcenter_duplicates"),
+            ) { Text("发现 " + duplicateCount + " 组重复照片") }
+        }
         if (total == 0) {
             Column(
                 modifier = Modifier
