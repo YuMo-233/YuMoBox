@@ -2574,6 +2574,42 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "cloud_duplicate_detect": {
+        "source": f"{PKG}/data/cloud/dedup/DuplicateDetection.kt",
+        "test_class": "*DuplicateDetectionTest*",
+        "description": "云图去重判定层（Item 406 阶段 A）：哈希+大小同图、无哈希同名同大小疑似、相册命中率三档阈值、同册不配对、顺序稳定",
+        "mutations": [
+            # 相册级 CONFIRMED 阈值 0.9 → 0.8：0.8 命中率应仍是 HINT，不能被升成 CONFIRMED
+            ("    private const val CONFIRMED_HIT_RATE = 0.9",
+             "    private const val CONFIRMED_HIT_RATE = 0.8",
+             "相册级确认阈值放宽到 0.8 → 应被『命中率0.8仍只出 HINT』抓住"),
+            # 相册级 HINT 阈值 0.5 → 0.4：0.4 命中率应不出建议，不能被放宽成 HINT
+            ("    private const val HINT_HIT_RATE = 0.5",
+             "    private const val HINT_HIT_RATE = 0.4",
+             "相册级提示阈值放宽到 0.4 → 应被『命中率4比10不出相册建议』抓住"),
+            # hashKind 不校验：SHA256_FULL 等文件字节哈希被当成像素哈希 → 同图误判
+            ("        if (hashKind != VALID_HASH_KIND) return null",
+             "        if (false) return null",
+             "hashKind 不校验（算法不同不可比）→ 应被『hashKind 非 pixel-sha256-v1 视为无哈希，只 SUSPECT』抓住"),
+            # size 比较丢掉：同 hash 不同大小被当成同一张图
+            ("    private fun hashSizeKey(hash: String, sizeBytes: Long): String = \"$hash|$sizeBytes\"",
+             "    private fun hashSizeKey(hash: String, sizeBytes: Long): String = \"$hash|0\"",
+             "分组键丢掉大小 → 应被『同 hash 但 size 不等不算同图』抓住"),
+            # 相册级 SUSPECT 升成 CONFIRMED：无哈希只提示被当成可确认的重复
+            ("                        scope = DuplicateScope.ALBUM,\n                        confidence = DuplicateConfidence.SUSPECT,",
+             "                        scope = DuplicateScope.ALBUM,\n                        confidence = DuplicateConfidence.CONFIRMED,",
+             "无哈希相册对升成 CONFIRMED → 应被『两册都无哈希只出 SUSPECT 且永不 CONFIRMED』抓住"),
+            # 图片级 SUSPECT 升成 CONFIRMED：同名同大小（无哈希）被当成确认同图
+            ("                scope = DuplicateScope.IMAGE,\n                confidence = DuplicateConfidence.SUSPECT,",
+             "                scope = DuplicateScope.IMAGE,\n                confidence = DuplicateConfidence.CONFIRMED,",
+             "无哈希同名同大小升成 CONFIRMED → 应被『无哈希同名同大小只出 SUSPECT』抓住"),
+            # 图片级「≥2 个不同相册」放宽成「≥1」：同一相册内的重复也配成一组
+            ("        for ((hashSize, group) in byHashSize) {\n            if (distinctAlbumCount(group) < 2) continue",
+             "        for ((hashSize, group) in byHashSize) {\n            if (distinctAlbumCount(group) < 1) continue",
+             "同册内部重复也成组 → 应被『同一相册内的重复不配对』抓住"),
+        ],
+        "auto": False,
+    },
 }
 
 
