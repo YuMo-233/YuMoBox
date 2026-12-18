@@ -141,6 +141,15 @@ fun CloudDriveError.describe(): String = when (this) {
     is CloudDriveError.InvalidResponse -> message
 }
 
+/** 统一可重试视图：网络/临时鉴权/可重试 HTTP 才值得退避重试。 */
+val CloudDriveError.retryable: Boolean
+    get() = when (this) {
+        is CloudDriveError.AuthTemporary -> true
+        is CloudDriveError.Network -> true
+        is CloudDriveError.Http -> retryable
+        else -> false
+    }
+
 /**
  * 读取云盘令牌的桥接（复用既有 [CloudTokenSource] 与 [CloudAuthSource]）。
  *

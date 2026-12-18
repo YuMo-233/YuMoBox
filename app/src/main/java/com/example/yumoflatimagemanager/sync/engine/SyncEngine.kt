@@ -15,6 +15,9 @@ import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.GraphResult
 import com.example.yumoflatimagemanager.sync.media.CloudDriveClients
 import com.example.yumoflatimagemanager.sync.media.CloudDriveResult
+import com.example.yumoflatimagemanager.sync.media.describe
+import com.example.yumoflatimagemanager.sync.media.httpCode
+import com.example.yumoflatimagemanager.sync.media.retryable
 import com.example.yumoflatimagemanager.sync.SyncConcurrency
 import com.example.yumoflatimagemanager.sync.UploadTargets
 import com.example.yumoflatimagemanager.sync.mapConcurrent
