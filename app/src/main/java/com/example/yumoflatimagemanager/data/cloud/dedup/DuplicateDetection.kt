@@ -1,5 +1,7 @@
 package com.example.yumoflatimagemanager.data.cloud.dedup
 
+import java.util.TreeMap
+
 /**
  * Item 406 阶段 A：云图去重**判定层**（ADR 0057 D4 / D8 / D9 / D10）。
  *
@@ -301,11 +303,11 @@ object DuplicateDetection {
         val memberFingerprint = members.joinToString(";") {
             "${it.accountId}/${it.albumId}/${it.remoteId}"
         }
-        var h = 0xcbf29ce484222325L
+        var h = -2128831035 // 0x811c9dc5（FNV-1a 32 位 offset basis）
         for (c in "$key|$memberFingerprint") {
-            h = h xor c.code.toLong()
-            h *= 0x100000001b3L
+            h = h xor c.code
+            h *= 16777619 // FNV-1a 32 位 prime
         }
-        return "dup-" + (h and 0xffffffffffffffffL).toString(16)
+        return "dup-" + (h.toLong() and 0xffffffffL).toString(16)
     }
 }
