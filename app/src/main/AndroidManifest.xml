@@ -111,6 +111,25 @@
             </intent-filter>
         </activity>
         
+        <!-- 阿里云盘系统浏览器登录回跳（Item 469，对齐 MSAL BrowserTabActivity） -->
+        <activity
+            android:name=".auth.AliyunLoginCallbackActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:noHistory="true"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="aliyunlogin"
+                    android:host="oauth"
+                    android:path="/callback" />
+            </intent-filter>
+        </activity>
+
         <!-- MSAL will read configuration from auth_config.json -->
         <provider
             android:name="androidx.core.content.FileProvider"
