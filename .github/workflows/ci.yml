@@ -8,11 +8,38 @@ on:
     branches: [ '**' ]
   workflow_dispatch:
 
+# 读仓库内容（diff）+ 读 Actions 运行记录（版本号豁免要查同提交上一轮是否绿）。
+permissions:
+  contents: read
+  actions: read
+
 # 同一个 ref 只保留最新一次运行：新 push 取消过时 run，旧提交不再占 runner 拖长排队。
 # master 上的运行不取消（合入后的主线验证要跑完）。
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+env:
+  # 缓存版本号：路径集合或缓存语义变了就 +1，让旧条目自然失效。
+  CACHE_VERSION: v1
+  # 一份缓存条目同时覆盖「依赖下载」和「已编译产物」：
+  #   ~/.gradle/caches             依赖包 + build-cache-1（org.gradle.caching=true 已开，
+  #                                assembleDebug 的编译产物就落在这里，跨 run 复用）
+  #   ~/.gradle/wrapper            wrapper 发行版（省 8s 下载）
+  #   ~/.android/build-cache       AGP/Android 侧构建缓存
+  #   app/build/{intermediates,generated,kotlin,tmp}  已编译产物
+  # 故意不收 app/build/test-results 与 app/build/reports：
+  #   把它们还原回来会让 testDebugUnitTest 的输出「看起来齐全」，
+  #   有被判定为无需执行的风险——那等于用绿色掩盖「没跑测试」，违背「不改判据」。
+  # 故意不收 app/src/test/roborazzi-baselines：基线必须来自仓库，缓存只读、不可污染。
+  GRADLE_CACHE_PATHS: |
+    ~/.gradle/caches
+    ~/.gradle/wrapper
+    ~/.android/build-cache
+    app/build/intermediates
+    app/build/generated
+    app/build/kotlin
+    app/build/tmp
 
 jobs:
   build:
@@ -20,14 +47,32 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          # 判断改动集要 git diff <before> <sha>，浅克隆拿不到 before 提交。
+          # 仓库 pack 约 11 MiB，全历史克隆代价可以忽略。
+          fetch-depth: 0
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
-          # 缓存 ~/.gradle：wrapper 发行版、依赖、Gradle 构建缓存。
-          # 改前每次冷启动：wrapper 下载 8s + 配置/下载依赖 2m03s。
-          cache: gradle
+          # 不再用 setup-java 的 cache: gradle：它与下面显式 actions/cache 覆盖同一批路径，
+          # 两条缓存叠加会互相覆盖出混合状态，也会各占一份仓库缓存额度（仓库上限 10 GB）。
+          # 统一由下面这一个 actions/cache 条目负责依赖 + 编译产物。
+
+      - name: cache-gradle
+        id: cache-gradle
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.GRADLE_CACHE_PATHS }}
+          key: ${{ runner.os }}-gradle-${{ env.CACHE_VERSION }}-${{ hashFiles('**/*.gradle*', '**/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-${{ env.CACHE_VERSION }}-
+
+      - name: cache-hit-log
+        run: |
+          echo "cache-hit=${{ steps.cache-gradle.outputs.cache-hit }}"
+          echo "cache-matched-key=${{ steps.cache-gradle.outputs.cache-matched-key }}"
 
       - name: prefer-official-repos
         run: |
@@ -42,12 +87,35 @@ jobs:
 
       - run: chmod +x gradlew
 
+      # 测试范围判定：输出 mode（skip/full/packages）、原因、要执行的命令，
+      # 并写成 $RUNNER_TEMP/gradle-cmd.sh（过滤条件里带 *，用脚本文件传避免 shell 展开）。
+      - name: decide-test-scope
+        id: scope
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          BASE_SHA: ${{ github.sha }}
+          BRANCH: ${{ github.ref_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: python3 scripts/ci/select-tests.py --out-script "$RUNNER_TEMP/gradle-cmd.sh"
+
       - name: build-and-test
         env:
           # runner 4 核，app/build.gradle.kts 的 auto 公式在这里只算出 1 个 fork；
           # 显式给 2 个 fork 并行跑测试类（每 fork 2g，不挤爆 16g runner）。
           YUMO_TEST_FORKS: '2'
-        run: ./gradlew assembleDebug testDebugUnitTest --console=plain
+        run: |
+          echo "+ bash $RUNNER_TEMP/gradle-cmd.sh"
+          cat "$RUNNER_TEMP/gradle-cmd.sh"
+          bash "$RUNNER_TEMP/gradle-cmd.sh"
+
+      - name: upload-apk
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: ignore
 
       - name: upload-reports
         if: always()
@@ -62,6 +130,9 @@ jobs:
   # lint 与 build 并行（改前串在 build 后面，白等 2m18s）。
   # 只出报告、不卡主流水线：仓库当前有 12 处历史 lint 错误，硬门会把每次推送都判红，
   # 故用 continue-on-error 保留报告与上传（与改动前判据一致，没有放宽任何门禁）。
+  #
+  # 本单不裁剪 lint：lintDebug 本身约 3m40s，但它与 build 并行，不在关键路径上；
+  # 且 lint 的覆盖面本来就依赖全量源码，按包裁剪的收益不明、误判风险高。
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -72,7 +143,22 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
+
+      # 与 build 用同一个 key：两条 job 的缓存路径集合一致，先跑完的那条落盘，
+      # 后跑完的保存会报 already exists（无害告警），整体只占一份仓库缓存额度。
+      - name: cache-gradle
+        id: cache-gradle
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.GRADLE_CACHE_PATHS }}
+          key: ${{ runner.os }}-gradle-${{ env.CACHE_VERSION }}-${{ hashFiles('**/*.gradle*', '**/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-${{ env.CACHE_VERSION }}-
+
+      - name: cache-hit-log
+        run: |
+          echo "cache-hit=${{ steps.cache-gradle.outputs.cache-hit }}"
+          echo "cache-matched-key=${{ steps.cache-gradle.outputs.cache-matched-key }}"
 
       - name: prefer-official-repos
         run: |
@@ -89,7 +175,7 @@ jobs:
 
       - name: lint
         continue-on-error: true
-        run: ./gradlew lintDebug --console=plain
+        run: ./gradlew lintDebug --console=plain --build-cache
 
       - name: upload-lint-report
         if: always()
