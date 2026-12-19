@@ -395,5 +395,5 @@ private fun formatBytes(bytes: Long): String {
     val kb = bytes / 1024.0
     if (kb < 1024.0) return String.format(java.util.Locale.ROOT, "%.0f KB", kb)
     val mb = kb / 1024.0
-    return String.format(java.util.Locale.ROOT, "%.1f MB", mb)
+    return String.format(java.util.Locale.ROOT, "%.2f MB", mb)
 }
