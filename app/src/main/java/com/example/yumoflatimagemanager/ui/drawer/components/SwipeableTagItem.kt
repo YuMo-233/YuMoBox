@@ -2,8 +2,8 @@ package com.example.yumoflatimagemanager.ui.drawer.components
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -18,7 +18,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.example.yumoflatimagemanager.ui.theme.Sizes
 import com.example.yumoflatimagemanager.ui.theme.StatusColors
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagEntity
@@ -52,12 +51,10 @@ fun SwipeToDeleteTagItem(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            // 这里**不能**用 clickable：整行可点会包住行内四个可点控件（点击区/计数列/铅笔/加号），
-            // 形成嵌套可点矩形，既违反"可点控件矩形两两不相交"的硬约束，也会抢走行内按钮的点击。
-            // 需要"点一下收起滑出态"的语义用 pointerInput 实现——它不产生可点语义节点。
-            .pointerInput(isDeleteRevealed) {
-                detectTapGestures {
-                    if (isDeleteRevealed) resetSwipeState()
+            .clickable {
+                // 点击空白区域时重置删除状态
+                if (isDeleteRevealed) {
+                    resetSwipeState()
                 }
             }
             .pointerInput(Unit) {
@@ -88,21 +85,22 @@ fun SwipeToDeleteTagItem(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(drawerColors().dangerFill)
+                    .background(StatusColors.Destructive)
                     .padding(end = 16.dp),
                 contentAlignment = Alignment.CenterEnd
             ) {
-                DrawerIconButton(
-                    icon = Icons.Filled.Delete,
-                    contentDescription = "删除标签 ${tagWithChildren.tag.name}",
+                IconButton(
                     onClick = {
                         onDelete(tagWithChildren.tag)
                         resetSwipeState()
-                    },
-                    size = Sizes.touchComfort,
-                    iconSize = Sizes.iconXl,
-                    contentColor = Color.White,
-                )
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Delete,
+                        contentDescription = "删除",
+                        tint = Color.White
+                    )
+                }
             }
         }
         
