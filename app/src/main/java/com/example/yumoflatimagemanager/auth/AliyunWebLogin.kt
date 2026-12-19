@@ -202,7 +202,7 @@ class AliyunWebLoginController(
         const val AGREEMENT_COLLAPSED_HINT = "点开查看协议详情"
 
         /** 协议 / 风险告知长文：以「定心丸」的方式写清边界与免责，不甩锅、不吓唬。 */
-        const val AGREEMENT_TEXT = """
+        val AGREEMENT_TEXT = """
             这份说明想让你先心里有底：接入阿里云盘，是把你的官方账号交给这个 App 用来存取你自己的照片；它不是把你的照片交给我们，而是用你阿里云盘的额度来存你自己的相册。
 
             这个 App 具体拿这个账号做什么：
