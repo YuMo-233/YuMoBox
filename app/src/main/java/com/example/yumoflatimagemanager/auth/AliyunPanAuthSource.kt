@@ -12,12 +12,12 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 
-/** 阿里云盘网页端公开 client_id（非开发者 key；灰色逆向，官方可能无通知改版）。 */
+/** 阿里云盘网页端公开 client_id（非开发者 key；走官方网页授权，官方政策可能调整）。 */
 const val ALIYUN_WEB_CLIENT_ID = "25dzX3vbYqktVxyX"
 
 /** 接入前必须展示给用户的封号 / 隐私风险提示。 */
 const val ALIYUN_AUTH_RISK_NOTICE =
-    "风险提示：阿里云盘登录走官方网页端入口，属灰色逆向、官方可能无通知改版；" +
+    "风险提示：阿里云盘登录走官方网页授权，属标准网页授权方式、非官方 SDK 直连，官方政策可能调整；" +
         "把 refresh_token 交给第三方中继存在封号与隐私风险，请知悉后再决定是否接入。"
 
 /** 默认登录路径：应用内 WebView 打开官方网页登录页输账号密码；仅风控拦截时才提示扫码兜底。 */
