@@ -38,7 +38,7 @@ class TagReferenceUndoTest {
 
     private fun tag(id: Long, name: String) = TagData(id = id, name = name)
 
-    private fun referencedIds(parentId: Long): List<Long> =
+    private suspend fun referencedIds(parentId: Long): List<Long> =
         repo.getTagReferences(parentId).map { it.tag.id }
 
     @Test
