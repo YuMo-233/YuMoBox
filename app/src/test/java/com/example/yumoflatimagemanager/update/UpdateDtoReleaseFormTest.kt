@@ -1,5 +1,6 @@
 package com.example.yumoflatimagemanager.update
 
+import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
@@ -10,7 +11,6 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.lang.reflect.Type
 
 /**
  * 启动路径门禁（Item 458）：更新检查 DTO 不得在发布（R8/混淆）形态下崩溃。
@@ -31,8 +31,7 @@ class UpdateDtoReleaseFormTest {
     private fun productionMoshi(): Moshi =
         Moshi.Builder().add(KotlinJsonAdapterFactory()).build()
 
-    private fun assertNotReflectionAdapter(type: Type, label: String) {
-        val adapter = productionMoshi().adapter(type)
+    private fun assertAdapterShape(adapter: JsonAdapter<*>, label: String) {
         val name = adapter.javaClass.name
         assertTrue("$label 应解析到 codegen 适配器，实际: $name", name.endsWith("JsonAdapter"))
         assertFalse("$label 回落到反射适配器（R8 下会崩）: $name", name.contains("KotlinJsonAdapter"))
@@ -56,12 +55,13 @@ class UpdateDtoReleaseFormTest {
 
     @Test
     fun `生产同款Moshi解析到代码生成适配器而非反射`() {
-        assertNotReflectionAdapter(ReleaseDto::class.java, "ReleaseDto")
-        assertNotReflectionAdapter(ReleaseAssetDto::class.java, "ReleaseAssetDto")
-        assertNotReflectionAdapter(ReleaseInfo::class.java, "ReleaseInfo")
-        assertNotReflectionAdapter(ReleaseCachePayload::class.java, "ReleaseCachePayload")
+        val moshi = productionMoshi()
+        assertAdapterShape(moshi.adapter(ReleaseDto::class.java), "ReleaseDto")
+        assertAdapterShape(moshi.adapter(ReleaseAssetDto::class.java), "ReleaseAssetDto")
+        assertAdapterShape(moshi.adapter(ReleaseInfo::class.java), "ReleaseInfo")
+        assertAdapterShape(moshi.adapter(ReleaseCachePayload::class.java), "ReleaseCachePayload")
         val listType = Types.newParameterizedType(List::class.java, ReleaseDto::class.java)
-        assertNotReflectionAdapter(listType, "List<ReleaseDto>")
+        assertAdapterShape(moshi.adapter<List<ReleaseDto>>(listType), "List<ReleaseDto>")
     }
 
     private val githubJson = """
