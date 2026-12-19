@@ -6,7 +6,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Brush
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,7 +33,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.drawRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -70,6 +69,7 @@ fun AlbumFilterHeaderRow(
     reduceMotion: Boolean = rememberReduceMotion(),
 ) {
     val flashing = flashCount > 0
+    val flashStainColor = MaterialTheme.colorScheme.primary
     // 回位闪光时钟：flashCount 递增时从头播一遍标签编辑同款的整格闪光（扫过 + 描边淡出）。
     val flashClock = remember { Animatable(0f) }
     LaunchedEffect(flashCount, reduceMotion) {
@@ -111,7 +111,7 @@ fun AlbumFilterHeaderRow(
                 val w = size.width.toFloat()
                 val h = size.height.toFloat()
                 if (flashing && flashSweep < 1f) {
-                    val stainColor = MaterialTheme.colorScheme.primary
+                    val stainColor = flashStainColor
                     val maxRadius = TagFlashOverlay.halfDiagonal(w, h)
                     val softEdge = TagFlashOverlay.softEdgeWidth(w, h)
                     val circle = TagFlashOverlay.circleRadius(flashSweep, maxRadius, softEdge)

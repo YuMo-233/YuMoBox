@@ -2,6 +2,7 @@ package com.example.yumoflatimagemanager.ui.screens
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -514,11 +515,13 @@ fun AlbumsScreen(
             // ① 滚到筛选行：先带到视野内，再按其实际高度平移到视口中心（不是顶部）。
             val targetIndex = AlbumsGridScrollAnchor.filterRowIndex(mainAlbums.size)
             gridState.animateScrollToItem(targetIndex)
+            // 再滚一小段把筛选行送到**视觉中心**（要求 4：不是贴顶）。
+            // 落点 = 筛选行中心与视口中心的差；先把它带到顶部，再按这个差滚过去。
             val layout = gridState.layoutInfo
             val item = layout.visibleItemsInfo.firstOrNull { it.index == targetIndex }
             if (item != null) {
-                val delta = (item.offset.y + item.size.height / 2f - layout.viewportSize.height / 2f).toInt()
-                if (delta != 0) gridState.animateScrollBy(delta)
+                val delta = item.offset.y + item.size.height / 2f - layout.viewportSize.height / 2f
+                if (delta != 0f) gridState.animateScrollBy(delta)
             }
             // ② 到位后播一次回位闪光，并给一句位置提示。
             filterFlashCount += 1
