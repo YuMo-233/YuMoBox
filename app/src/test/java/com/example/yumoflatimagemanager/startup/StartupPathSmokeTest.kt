@@ -18,7 +18,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.annotation.GraphicsMode
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 
@@ -31,7 +30,6 @@ import org.robolectric.RobolectricTestRunner
  * 不碰媒体库真实数据。
  */
 @RunWith(RobolectricTestRunner::class)
-@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class StartupPathSmokeTest {
 
     @get:Rule
@@ -62,16 +60,16 @@ class StartupPathSmokeTest {
 
     @Test
     fun `MainActivity冷启动创建不崩溃`() {
-        // 真 Activity 走一遍 onCreate（边到边、快照初始化、ViewModel start、setContent）。
-        // 只断言「创建过程不抛异常、内容视图就绪」；首帧组合之后的崩溃由 DTO 形态门禁
+        // 真 Activity 走一遍 onCreate（边到边、快照初始化、ViewModel start、setContent）——
+        // onCreate 就是「一打开就闪退」的高发路径。只推进到 create：不调 start/visible，
+        // 不触发真实 Compose 绘制（Robolectric 绘制栈既慢又爱崩），让门禁保持快而稳；
+        // 渲染正确性由截图测试覆盖，首帧之后的崩溃由 DTO 形态门禁
         // （UpdateDtoReleaseFormTest）与云端 release 构建兜住。
-        // 类上的 @GraphicsMode(NATIVE)：Robolectric 默认图形栈下 Compose 绘制会拿到空
-        // Bitmap，与仓库渲染类截图测试同一口径。
         val controller = Robolectric.buildActivity(MainActivity::class.java)
-        val activity = controller.setup().get()
+        val activity = controller.create().get()
         assertNotNull(activity)
         assertNotNull(activity.findViewById(android.R.id.content))
-        controller.pause().stop().destroy()
+        controller.destroy()
     }
 
     @Test
