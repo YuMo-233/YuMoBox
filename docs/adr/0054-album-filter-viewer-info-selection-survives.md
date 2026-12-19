@@ -25,7 +25,7 @@
 
 状态持久化到 `PreferencesManager` 的 `albums_custom_filter_state`，非法值回落 ALL（枚举改名、降级安装都不会崩）。
 
-视觉经过多轮否决后定为：**两段同色，只靠缩放区分远近**。都开启时两段 1.0；只开一个时该段 1.16、另一段 0.82，配 `spring(dampingRatio = MediumBouncy, stiffness = MediumLow)` 做「启用段贴近屏幕、关闭段远离」的景深感。缩放走 `graphicsLayer` 而不是改 `fontSize`——后者会改变文字占位，切换时两段会左右跳。代价是 `graphicsLayer` 不参与布局，放大后字形会压到相邻段，所以额外按缩放量补等量横向 padding 让邻居让位。
+视觉上，**启用段用 `onSurface`，关闭段用 `onSurfaceVariant`，并用缩放区分远近**。都开启时两段 1.0；只开一个时该段 1.16、另一段 0.82，配 `spring(dampingRatio = MediumBouncy, stiffness = MediumLow)` 做「启用段贴近屏幕、关闭段远离」的景深感。缩放走 `graphicsLayer` 而不是改 `fontSize`——后者会改变文字占位，切换时两段会左右跳。代价是 `graphicsLayer` 不参与布局，放大后字形会压到相邻段，所以额外按缩放量补等量横向 padding 让邻居让位。
 
 ### 2. 信息钮的可见性从「chrome 整体」里拆出来
 
