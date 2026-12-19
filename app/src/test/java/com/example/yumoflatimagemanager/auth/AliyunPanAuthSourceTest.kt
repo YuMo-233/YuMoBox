@@ -171,7 +171,7 @@ class AliyunPanAuthSourceTest {
         assertThat((states.last() as AliyunWebLoginController.LoginState.SystemBrowserFallback).reason)
             .isEqualTo("no browser")
         assertThat(AliyunWebLoginController.QR_FALLBACK_MESSAGE).contains("需用官方阿里云盘 App 扫码")
-        assertThat(AliyunWebLoginController.RISK_WARNING_MESSAGE).contains("封禁")
+        assertThat(AliyunWebLoginController.RISK_WARNING_MESSAGE).contains("封号")
         assertThat(AliyunPanAuthSource.RISK_WARNING).contains("封号")
         assertThat(AliyunPanAuthSource.RISK_WARNING).contains("隐私")
     }
