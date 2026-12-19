@@ -1,6 +1,7 @@
 package com.example.yumoflatimagemanager.ui.screens
 
 import android.content.ActivityNotFoundException
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,6 +41,9 @@ import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 
 /** 协议同意复选框的测试标签。 */
 const val ALIYUN_LOGIN_AGREE_CHECKBOX_TAG = "aliyun_login_agree_checkbox"
+
+/** 协议书名号标题（可点展开详情）的测试标签。 */
+const val ALIYUN_LOGIN_AGREEMENT_TITLE_TAG = "aliyun_login_agreement_title"
 
 /** 阿里云盘登录页（Item 469 任务一 / 二，对齐 OneDrive）。
  *
@@ -277,14 +281,18 @@ private fun RiskWarningContent(
             modifier = Modifier.testTag(ALIYUN_LOGIN_AGREE_CHECKBOX_TAG),
         )
         Text(
-            text = AliyunWebLoginController.AGREEMENT_CHECKBOX_LABEL,
+            text = AliyunWebLoginController.AGREEMENT_PREFIX,
             style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.fillMaxWidth(),
         )
-    }
-    Spacer(modifier = Modifier.size(8.dp))
-    TextButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
-        Text(if (expanded) AliyunWebLoginController.AGREEMENT_EXPAND_LABEL else AliyunWebLoginController.AGREEMENT_COLLAPSED_HINT)
+        // 书名号这一段本身就是可点入口：点了展开 / 收起协议详情，不再单独占用一行按钮。
+        Text(
+            text = AliyunWebLoginController.AGREEMENT_TITLE,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier
+                .clickable { expanded = !expanded }
+                .testTag(ALIYUN_LOGIN_AGREEMENT_TITLE_TAG),
+        )
     }
     Spacer(modifier = Modifier.size(16.dp))
 

@@ -202,14 +202,11 @@ class AliyunWebLoginController(
         /** 官方登录页（退集 / 风控兜底打开用）。 */
         const val OFFICIAL_LOGIN_ENTRY_URL = "https://www.alipan.com/"
 
-        /** 协议复选框文案（照搬国内主流 App 登录协议的勾选样式）。 */
-        const val AGREEMENT_CHECKBOX_LABEL = "我已阅读并同意《阿里云盘登录服务说明》"
+        /** 协议复选框前缀（标题单独成可点节点，见 [AGREEMENT_TITLE]。）。 */
+        const val AGREEMENT_PREFIX = "我已阅读并同意"
 
-        /** 展开 / 收起协议详情。 */
-        const val AGREEMENT_EXPAND_LABEL = "查看协议详情"
-
-        /** 协议详情默认折叠时的提示（点开才显示长文）。 */
-        const val AGREEMENT_COLLAPSED_HINT = "点开查看协议详情"
+        /** 协议复选框的书名号标题，蓝色可点，点开 / 收起协议详情长文。 */
+        const val AGREEMENT_TITLE = "《阿里云盘登录服务说明》"
 
         /** 协议 / 风险告知长文：以「定心丸」的方式写清边界与免责，不甩锅、不吓唬。 */
         val AGREEMENT_TEXT = """

@@ -39,9 +39,9 @@ class AliyunLoginContentTest {
         }
         compose.waitForIdle()
         compose.onNodeWithTag(ALIYUN_LOGIN_AGREE_CHECKBOX_TAG).assertIsDisplayed()
-        compose.onNodeWithText(AliyunWebLoginController.AGREEMENT_CHECKBOX_LABEL).assertIsDisplayed()
-        // 默认折叠：长文不可见，只显示折叠提示。
-        compose.onNodeWithText(AliyunWebLoginController.AGREEMENT_COLLAPSED_HINT).assertIsDisplayed()
+        compose.onNodeWithText(AliyunWebLoginController.AGREEMENT_PREFIX).assertIsDisplayed()
+        // 默认折叠：长文不可见，书名号标题本身就是可点入口。
+        compose.onNodeWithTag(ALIYUN_LOGIN_AGREEMENT_TITLE_TAG).assertIsDisplayed()
         compose.onNodeWithText(AliyunWebLoginController.AGREEMENT_TEXT).assertDoesNotExist()
         compose.onNodeWithText("开始登录").assertIsNotEnabled()
         // 未勾选点确认不生效。
@@ -68,9 +68,12 @@ class AliyunLoginContentTest {
         }
         compose.waitForIdle()
         compose.onNodeWithText(AliyunWebLoginController.AGREEMENT_TEXT).assertDoesNotExist()
-        compose.onNodeWithText(AliyunWebLoginController.AGREEMENT_COLLAPSED_HINT).performClick()
+        // 点书名号那段文字展开详情的具体文案，而不是点独立按钮。
+        compose.onNodeWithText(AliyunWebLoginController.AGREEMENT_TITLE).performClick()
         compose.onNodeWithText(AliyunWebLoginController.AGREEMENT_TEXT).assertIsDisplayed()
-        compose.onNodeWithText(AliyunWebLoginController.AGREEMENT_EXPAND_LABEL).assertIsDisplayed()
+        // 再点同一段可收起。
+        compose.onNodeWithText(AliyunWebLoginController.AGREEMENT_TITLE).performClick()
+        compose.onNodeWithText(AliyunWebLoginController.AGREEMENT_TEXT).assertDoesNotExist()
     }
 
     @Test
