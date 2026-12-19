@@ -70,8 +70,8 @@ class AliyunLoginFlowTest {
 
         flow.onRedirect("aliyunlogin://oauth/callback?code=c1&state=" + state)
 
-        assertThat(states.last()).isEqualTo(LoginState.TokenCaptured)
         assertThat(linked).containsExactly("acc-1")
+        assertThat(states.last()).isEqualTo(LoginState.TokenCaptured)
     }
 
     @Test

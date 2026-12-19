@@ -79,18 +79,19 @@ class AliyunWebLoginController(
     /** 构造本次跳转的官方 OAuth 授权 URL（对齐 alipan 官方 authorize 端点参数）。 */
     fun buildAuthorizeUrl(): String {
         val state = redirectState ?: stateProvider().also { redirectState = it }
-        return Uri.Builder()
-            .scheme("https")
-            .authority("openapi.alipan.com")
-            .path("/oauth/authorize")
-            .appendQueryParameter("client_id", ALIYUN_WEB_CLIENT_ID)
-            .appendQueryParameter("redirect_uri", redirectUri)
-            .appendQueryParameter("scope", ALIYUN_OAUTH_SCOPE)
-            .appendQueryParameter("response_type", ALIYUN_OAUTH_RESPONSE_TYPE)
-            .appendQueryParameter("state", state)
-            .build()
-            .toString()
+        val params = listOf(
+            "client_id=" + encodeParam(ALIYUN_WEB_CLIENT_ID),
+            "redirect_uri=" + encodeParam(redirectUri),
+            "scope=" + encodeParam(ALIYUN_OAUTH_SCOPE),
+            "response_type=" + encodeParam(ALIYUN_OAUTH_RESPONSE_TYPE),
+            "state=" + encodeParam(state),
+        )
+        return ALIYUN_OAUTH_AUTHORIZE_URL + "?" + params.joinToString("&")
     }
+
+    /** URL 查询参数编码（不用 android.net.Uri，纯 Kotlin 单测可跑）。 */
+    private fun encodeParam(value: String): String =
+        runCatching { java.net.URLEncoder.encode(value, "UTF-8") }.getOrDefault(value)
 
     /** 用户勾选协议同意后调用：用系统浏览器打开官方授权页。 */
     fun startSystemBrowserLogin(launchBrowser: (String) -> Unit) {
@@ -115,18 +116,18 @@ class AliyunWebLoginController(
     /** 官方按自定义 scheme 回跳后调用：解析授权码并换发令牌。 */
     suspend fun handleRedirect(redirectUrl: String?) {
         if (captured) return
-        val uri = redirectUrl?.let(Uri::parse) ?: return
+        if (redirectUrl.isNullOrBlank()) return
         if (AliyunLoginRiskDetector.isRiskControlUrl(redirectUrl)) {
             // 官方风控（验证码 / 扫码验证）拦截：走扫码兜底，不硬绕。
             requestQrFallback()
             return
         }
-        val code = extractQueryParam(uri, "code").takeIf { !it.isNullOrBlank() }
+        val code = extractQueryParam(redirectUrl, "code").takeIf { !it.isNullOrBlank() }
         if (code == null) {
             // 不是我们的授权回调（例如用户取消、回到了官方首页）：不处理、不切状态。
             return
         }
-        val returnedState = extractQueryParam(uri, "state")
+        val returnedState = extractQueryParam(redirectUrl, "state")
         val expected = redirectState
         if (expected != null && !returnedState.isNullOrBlank() && returnedState != expected) {
             val reason = "登录回调状态校验失败，请重新登录。"
@@ -161,9 +162,18 @@ class AliyunWebLoginController(
         onTokenCaptured(tokens)
     }
 
-    private fun extractQueryParam(uri: Uri, name: String): String? {
-        val raw = uri.getQueryParameter(name) ?: return null
-        return runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
+    private fun extractQueryParam(url: String, name: String): String? {
+        val queryStart = url.indexOf('?')
+        if (queryStart < 0) return null
+        val query = url.substring(queryStart + 1)
+        for (pair in query.split('&')) {
+            val eq = pair.indexOf('=')
+            if (eq < 0) continue
+            if (pair.substring(0, eq) != name) continue
+            val raw = pair.substring(eq + 1)
+            return runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
+        }
+        return null
     }
 
     companion object {
