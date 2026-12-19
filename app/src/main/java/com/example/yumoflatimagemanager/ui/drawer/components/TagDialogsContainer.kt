@@ -39,7 +39,7 @@ fun TagDialogsContainer(
             tag = viewModel.tagViewModel.tagToDelete!!,
             onDismiss = { viewModel.tagViewModel.hideDeleteTagDialog() },
             onConfirm = {
-                viewModel.deleteTag()
+                viewModel.tagViewModel.tagToDelete?.let { viewModel.deleteTagWithUndo(it) }
             },
             viewModel = viewModel
         )
