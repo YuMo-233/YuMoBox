@@ -89,7 +89,7 @@ run-tests.bat
 - Robolectric 宿主测试：Room 数据库、文件与 MediaStore、Compose 界面（跑在 JVM 上，不用真机）。
 - Roborazzi 截图测试：Compose 界面的基线截图比对，基线放在 `app/src/test/roborazzi-baselines/`。
 
-`app/src/test` 下 127 个测试文件、1050 个 `@Test` 用例。
+`app/src/test` 下 130 个测试文件、1067 个 `@Test` 用例。
 
 ```bash
 ./gradlew testDebugUnitTest
