@@ -7,6 +7,7 @@ import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
 import com.example.yumoflatimagemanager.feature.tag.model.DeletedTagCache
 import com.example.yumoflatimagemanager.feature.tag.model.DeletedTagGroupCache
+import com.example.yumoflatimagemanager.feature.tag.model.DeletedTagReferenceCache
 
 /**
  * 标签对话框状态管理类
@@ -88,6 +89,18 @@ class TagDialogState {
 
     /** 删除的标签组名称 */
     var deletedTagGroupName by mutableStateOf("")
+        private set
+
+    /** 最近移除的标签引用缓存（Item 461 / I6） */
+    var recentlyDeletedTagReference by mutableStateOf<DeletedTagReferenceCache?>(null)
+        private set
+
+    /** 显示撤回移除引用消息 */
+    var showUndoDeleteReferenceMessage by mutableStateOf(false)
+        private set
+
+    /** 被移除引用的标签名 */
+    var deletedReferenceName by mutableStateOf("")
         private set
     
     /** 标签引用操作提示 */
@@ -223,6 +236,22 @@ class TagDialogState {
         recentlyDeletedTagGroup = null
         deletedTagGroupName = ""
         showUndoDeleteTagGroupMessage = false
+    }
+
+    fun setDeletedReferenceCache(cache: DeletedTagReferenceCache) {
+        recentlyDeletedTagReference = cache
+        deletedReferenceName = cache.childTagName
+        showUndoDeleteReferenceMessage = true
+    }
+
+    fun hideUndoDeleteReferenceMessage() {
+        showUndoDeleteReferenceMessage = false
+    }
+
+    fun clearDeletedReferenceCache() {
+        recentlyDeletedTagReference = null
+        deletedReferenceName = ""
+        showUndoDeleteReferenceMessage = false
     }
     
     fun showTagReferenceSnackbar(message: String) {

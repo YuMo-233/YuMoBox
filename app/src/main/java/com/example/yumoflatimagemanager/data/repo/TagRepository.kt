@@ -33,6 +33,20 @@ data class TagWithReferenceOrder(
     val referenceSortOrder: Int
 )
 
+/**
+ * 引用删除前的快照（Item 461 / I6）。
+ * 记录父侧、子侧各自的 sortOrder：引用关系是双向记录的，撤回时要按原值写回，
+ * 否则重新 addTagReference 会把引用排到队尾，出现"撤回后顺序变了"。
+ */
+data class TagReferenceSnapshot(
+    val parentTagId: Long,
+    val childTagId: Long,
+    val parentTagName: String,
+    val childTagName: String,
+    val parentSortOrder: Int,
+    val childSortOrder: Int
+)
+
 interface TagRepository {
 	fun observeRootTags(): Flow<List<TagWithChildren>>
 	fun getAllTags(): Flow<List<TagEntity>>
@@ -107,6 +121,15 @@ interface TagRepository {
 	// 新的标签功能
 	suspend fun addTagReference(parentTagId: Long, childTagId: Long): Boolean
 	suspend fun removeTagReference(parentTagId: Long, childTagId: Long)
+
+	/**
+	 * 删除引用前快照（Item 461 / I6）。
+	 * 引用不存在或任一侧标签缺失时返回 null，调用方据此决定是否提供撤回。
+	 */
+	suspend fun snapshotTagReference(parentTagId: Long, childTagId: Long): TagReferenceSnapshot?
+
+	/** 按快照恢复被删除的引用（Item 461 / I6）。幂等：已存在则只修 sortOrder。 */
+	suspend fun restoreTagReference(snapshot: TagReferenceSnapshot)
 	suspend fun getTagReferences(parentTagId: Long): List<TagWithReferenceOrder>
 	suspend fun getTagReferencesByChildId(childTagId: Long): List<TagReferenceEntity>
 	suspend fun getTagStatistics(tagId: Long): TagStatistics
@@ -930,6 +953,50 @@ class FileTagRepositoryImpl(
         }
     }
     
+    // 删除引用前快照（Item 461 / I6）：引用不存在或任一侧标签缺失时返回 null
+    override suspend fun snapshotTagReference(parentTagId: Long, childTagId: Long): TagReferenceSnapshot? = withContext(Dispatchers.IO) {
+        val parentTagData = TagFileManager.readTag(parentTagId)
+        val childTagData = TagFileManager.readTag(childTagId)
+        if (parentTagData == null || childTagData == null) return@withContext null
+
+        val parentRef = parentTagData.referencedTags.firstOrNull { it.childTagId == childTagId }
+        val childRef = childTagData.parentReferences.firstOrNull { it.parentTagId == parentTagId }
+        if (parentRef == null || childRef == null) return@withContext null
+
+        TagReferenceSnapshot(
+            parentTagId = parentTagId,
+            childTagId = childTagId,
+            parentTagName = parentTagData.name,
+            childTagName = childTagData.name,
+            parentSortOrder = parentRef.sortOrder,
+            childSortOrder = childRef.sortOrder
+        )
+    }
+
+    // 按快照恢复引用（Item 461 / I6）：按原 sortOrder 写回两侧，幂等
+    override suspend fun restoreTagReference(snapshot: TagReferenceSnapshot) = withContext(Dispatchers.IO) {
+        val parentTagData = TagFileManager.readTag(snapshot.parentTagId)
+        val childTagData = TagFileManager.readTag(snapshot.childTagId)
+        if (parentTagData == null || childTagData == null) return@withContext
+
+        val parentRef = parentTagData.referencedTags.firstOrNull { it.childTagId == snapshot.childTagId }
+        if (parentRef == null) {
+            parentTagData.referencedTags.add(TagData.ReferencedTag(childTagId = snapshot.childTagId, sortOrder = snapshot.parentSortOrder))
+        } else {
+            parentRef.sortOrder = snapshot.parentSortOrder
+        }
+
+        val childRef = childTagData.parentReferences.firstOrNull { it.parentTagId == snapshot.parentTagId }
+        if (childRef == null) {
+            childTagData.parentReferences.add(TagData.ParentReference(parentTagId = snapshot.parentTagId, sortOrder = snapshot.childSortOrder))
+        } else {
+            childRef.sortOrder = snapshot.childSortOrder
+        }
+
+        TagFileManager.writeTag(parentTagData)
+        TagFileManager.writeTag(childTagData)
+    }
+
     // 获取标签的引用标签（包含引用关系的排序值）
     override suspend fun getTagReferences(parentTagId: Long): List<TagWithReferenceOrder> = withContext(Dispatchers.IO) {
         val tagsById = TagFileManager.getAllTagsById()

@@ -1051,6 +1051,17 @@ class MainActivity : AppCompatActivity() {
                 ) { tagViewModel.undoDeleteTagGroup() }
             }
         }
+        // 移除引用撤回条（Item 461 / I6）：opToken 含父/子 id，父 id 重复删时仍能重启 effect。
+        LaunchedEffect(tagViewModel.showUndoDeleteReferenceMessage, tagViewModel.deletedReferenceName) {
+            if (tagViewModel.showUndoDeleteReferenceMessage && tagViewModel.deletedReferenceName.isNotEmpty()) {
+                val parentTagId = tagViewModel.recentlyDeletedTagReference?.snapshot?.parentTagId
+                val childTagId = tagViewModel.recentlyDeletedTagReference?.snapshot?.childTagId
+                AppMessageBus.showAction(
+                    "已移除引用 ${tagViewModel.deletedReferenceName}", "撤回",
+                    opToken = childTagId?.let { "del-tag-ref:$parentTagId:$it" }
+                ) { tagViewModel.undoDeleteTagReference() }
+            }
+        }
         // 照片/云图删除：删除后立即弹「撤回」条（窗口内可恢复，时长见 NoticeDurations）。
         //
         // **按批次序号驱动**（缺陷③修复）：旧实现把三个**不可观察的普通 getter** 当 effect 键，
@@ -1085,6 +1096,7 @@ class MainActivity : AppCompatActivity() {
             // 清掉各页面"待撤销"的源状态，避免下次组合又弹一次。
             viewModel.tagViewModel.hideUndoDeleteMessage()
             tagViewModel.hideUndoDeleteTagGroupMessage()
+            tagViewModel.hideUndoDeleteReferenceMessage()
             tagViewModel.hideTagReferenceMessage()
         }
         AppNoticeBarHost(

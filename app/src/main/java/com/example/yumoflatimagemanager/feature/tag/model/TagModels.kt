@@ -30,6 +30,16 @@ data class DeletedTagGroupCache(
 )
 
 /**
+ * 缓存被移除的标签引用，用于撤回（Item 461 / I6）。
+ * 快照记录两侧原来的排序值，撤回时按原值写回，避免引用排到队尾。
+ */
+data class DeletedTagReferenceCache(
+    val snapshot: com.example.yumoflatimagemanager.data.repo.TagReferenceSnapshot,
+    val parentTagName: String,
+    val childTagName: String
+)
+
+/**
  * 批量操作结果
  */
 data class BatchResult(
