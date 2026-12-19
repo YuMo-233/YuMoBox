@@ -252,6 +252,23 @@ class TagActionsImpl(
         }
     }
 
+    override fun removeTagReferenceWithUndo(parentTagId: Long, childTagId: Long) {
+        scope.launch {
+            tagVm.removeTagReferenceWithUndo(parentTagId, childTagId)
+
+            // 与 removeTagReference 保持一致：父标签没有引用了就切回普通组
+            val allTags = tagsFlowProvider().first()
+            val parentTag = allTags.find { it.tag.id == parentTagId }
+            if (parentTag != null && parentTag.referencedTags.isEmpty()) {
+                onTagGroupSwitch(parentTagId, false)
+            }
+        }
+    }
+
+    override fun undoDeleteTagReference() {
+        tagVm.undoDeleteTagReference()
+    }
+
     // ── 删除 ────────────────────────────────────────────────────────
 
     override fun deleteTag() {

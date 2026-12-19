@@ -151,6 +151,9 @@ class TagViewModelNew(
     val recentlyDeletedTagGroup get() = dialogState.recentlyDeletedTagGroup
     val showUndoDeleteTagGroupMessage: Boolean get() = dialogState.showUndoDeleteTagGroupMessage
     val deletedTagGroupName: String get() = dialogState.deletedTagGroupName
+    val recentlyDeletedTagReference get() = dialogState.recentlyDeletedTagReference
+    val showUndoDeleteReferenceMessage: Boolean get() = dialogState.showUndoDeleteReferenceMessage
+    val deletedReferenceName: String get() = dialogState.deletedReferenceName
     val showTagReferenceMessage: Boolean get() = dialogState.showTagReferenceMessage
     val tagReferenceMessage: String get() = dialogState.tagReferenceMessage
     val showResetConfirmationDialog: Boolean get() = dialogState.showResetConfirmationDialog
@@ -335,6 +338,20 @@ class TagViewModelNew(
             statisticsManager.updateTagStatistics(childTagId)
         }
     }
+
+    suspend fun removeTagReferenceWithUndo(parentTagId: Long, childTagId: Long) {
+        crudManager.removeTagReferenceWithUndo(parentTagId, childTagId) { tagId ->
+            statisticsManager.updateTagStatistics(tagId)
+        }
+    }
+
+    fun undoDeleteTagReference() {
+        crudManager.undoDeleteTagReference { tagId ->
+            statisticsManager.updateTagStatistics(tagId)
+        }
+    }
+
+    fun hideUndoDeleteReferenceMessage() = dialogState.hideUndoDeleteReferenceMessage()
     
     fun showAddTagReferenceDialog(parentTagId: Long) {
         viewModelScope.launch {

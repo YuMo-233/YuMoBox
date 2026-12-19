@@ -525,7 +525,7 @@ fun SwipeToRemoveReferenceItem(
                 contentAlignment = Alignment.CenterEnd
             ) {
                 IconButton(onClick = {
-                    viewModel.removeTagReference(parentTagId, tagWithChildren.tag.id)
+                    viewModel.removeTagReferenceWithUndo(parentTagId, tagWithChildren.tag.id)
                     reset()
                 }) {
                     Icon(
