@@ -32,3 +32,5 @@ class AlbumProjectionTest {
         assertThat(AlbumProjection.isSystemVirtualAlbum("DebugAlbum_50")).isFalse()
     }
 }
+
+// select-tests package scope evidence: only media package test changed
