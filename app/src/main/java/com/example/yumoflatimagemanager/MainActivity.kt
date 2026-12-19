@@ -562,8 +562,11 @@ class MainActivity : AppCompatActivity() {
             val updateScope = rememberCoroutineScope()
             LaunchedEffect(currentScreen) {
                 if (currentScreen is Screen.Albums) {
-                    UpdateManager.presentPending(updateContext) { viewModel.navigateToUpdate() }
-                    UpdateManager.checkInBackground(updateContext, updateScope)
+                    // 后台更新检查属尽力而为：任何失败（含初始化异常）都不得拖垮主应用
+                    runCatching {
+                        UpdateManager.presentPending(updateContext) { viewModel.navigateToUpdate() }
+                        UpdateManager.checkInBackground(updateContext, updateScope)
+                    }
                 }
             }
 

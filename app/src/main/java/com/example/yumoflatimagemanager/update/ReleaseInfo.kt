@@ -1,8 +1,10 @@
 package com.example.yumoflatimagemanager.update
 
+import com.squareup.moshi.JsonClass
 import java.util.Locale
 
 /** 一条发行版（已归一化，UI 与缓存只认这个模型，不认 GitHub 原始 JSON）。 */
+@JsonClass(generateAdapter = true)
 data class ReleaseInfo(
     val version: String,
     val tag: String,

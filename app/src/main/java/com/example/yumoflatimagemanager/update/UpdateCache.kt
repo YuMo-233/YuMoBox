@@ -2,12 +2,14 @@ package com.example.yumoflatimagemanager.update
 
 import android.util.Log
 import androidx.core.util.AtomicFile
+import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import java.io.File
 
 /** 磁盘缓存负载（带保存时间，便于失效判断）。 */
+@JsonClass(generateAdapter = true)
 internal data class ReleaseCachePayload(
     val savedAt: Long = 0L,
     val entries: List<ReleaseInfo> = emptyList()

@@ -2,6 +2,7 @@ package com.example.yumoflatimagemanager.update
 
 import android.util.Log
 import com.example.yumoflatimagemanager.net.HttpRetry
+import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -13,6 +14,7 @@ import okhttp3.Request
 import okhttp3.Response
 import java.util.concurrent.TimeUnit
 
+@JsonClass(generateAdapter = true)
 internal data class ReleaseDto(
     val tag_name: String? = null,
     val name: String? = null,
@@ -24,6 +26,7 @@ internal data class ReleaseDto(
     val assets: List<ReleaseAssetDto>? = null
 )
 
+@JsonClass(generateAdapter = true)
 internal data class ReleaseAssetDto(
     val name: String? = null,
     val browser_download_url: String? = null,
