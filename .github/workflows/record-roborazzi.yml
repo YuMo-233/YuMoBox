@@ -3,6 +3,8 @@ name: Record Roborazzi Baselines
 # 临时工作流（仅本任务使用，PR 前删除）：用 ROBORAZZI_RECORD=true 重录阿里云盘登录页基线，
 # 产物作为 artifact 上传，由维护者下载后提交，避免在 CI 里直接推分支。
 on:
+  push:
+    branches: [ 'YuMo-233/item469-aliyun-system-browser' ]
   workflow_dispatch:
 
 permissions:
