@@ -2,6 +2,7 @@ package com.example.yumoflatimagemanager.ui.screens
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -54,7 +55,7 @@ import com.example.yumoflatimagemanager.ui.cloud.cloudAttachDecision
 import com.example.yumoflatimagemanager.ui.components.AlbumFilterGuide
 import com.example.yumoflatimagemanager.ui.components.AlbumFilterGuideLanding
 import com.example.yumoflatimagemanager.ui.components.AlbumFilterGuideBar
-import com.example.yumoflatimagemanager.ui.components.AlbumFilterFlashTiming
+import com.example.yumoflatimagemanager.utils.TagFlashTiming
 import com.example.yumoflatimagemanager.ui.components.AlbumFilterHeaderRow
 import com.example.yumoflatimagemanager.ui.components.rememberReduceMotion
 import androidx.compose.runtime.rememberCoroutineScope
@@ -504,34 +505,38 @@ fun AlbumsScreen(
     var filterHintVisible by remember { mutableStateOf(false) }
     val reduceMotion = rememberReduceMotion()
     val showAllScope = rememberCoroutineScope()
-    // 点「显示全部」的顺序（不能颠倒）：① 平滑滚回筛选行 ② 到位后闪光 ③ 最后才清筛选。
-    // 先清筛选会让网格整屏重排，用户看不到「就是这个开关把相册藏起来的」。
+    // 点「显示全部」的顺序（不能颠倒）：① 把筛选行滚到**视觉中心** ② 到位后播一次回位闪光 ③ 清筛选。
+    // Item 454：滚动落点是用户视觉中心（不是顶部）；闪光复用标签编辑的整格闪光；不再有额外的等待。
     val onShowAllAlbums: () -> Unit = {
         showAllScope.launch {
             // 主动滚动即视为用户当前位置已确定，放闸「恢复滚动位」，否则清筛选后列表一增多
             // 可能触发恢复 effect 把页面拽回旧保存位。
             pendingRestore = false
-            gridState.animateScrollToItem(AlbumsGridScrollAnchor.filterRowIndex(mainAlbums.size))
+            // ① 滚到筛选行：先带到视野内，再按其实际高度平移到视口中心（不是顶部）。
+            val targetIndex = AlbumsGridScrollAnchor.filterRowIndex(mainAlbums.size)
+            gridState.animateScrollToItem(targetIndex)
+            // 再滚一小段把筛选行送到**视觉中心**（要求 4：不是贴顶）。
+            // 落点 = 筛选行中心与视口中心的差；先把它带到顶部，再按这个差滚过去。
+            val layout = gridState.layoutInfo
+            val item = layout.visibleItemsInfo.firstOrNull { it.index == targetIndex }
+            if (item != null) {
+                val delta = item.offset.y + item.size.height / 2f - layout.viewportSize.height / 2f
+                if (delta != 0f) gridState.animateScrollBy(delta)
+            }
+            // ② 到位后播一次回位闪光，并给一句位置提示。
             filterFlashCount += 1
             filterHintVisible = true
-            kotlinx.coroutines.delay(AlbumFilterFlashTiming.TOTAL_MILLIS)
-            filterHintVisible = false
+            // ③ 立即清筛选（不再等待旧的描边脉冲时长）。
             customFilter.value = CustomAlbumFilter.ALL
             prefs.putString("albums_custom_filter_state", CustomAlbumFilter.ALL.toPersisted())
+            // 位置提示与闪光扫过阶段同步收束。
+            kotlinx.coroutines.delay(TagFlashTiming.SWEEP_MILLIS)
+            filterHintVisible = false
         }
     }
     // 列表末尾为提示条留滚动余量（要求 2）：提示条现在是网格**最后一项**，不再需要为「贴底浮层」预留整条高度，
     // 只额外留 [AlbumFilterGuideLanding.trailingRoomDp] 的呼吸位，保证它能完整滚进视野、不被底部按钮遮挡。
     val filterGuideTrailingPadding = if (filterGuideVisible) AlbumFilterGuideLanding.trailingRoomDp().dp else 0.dp
-    // 提示条在网格里的扁平下标（列表最后一项；见 AlbumsGridScrollAnchor）。
-    val guideIndex = AlbumsGridScrollAnchor.filterGuideIndex(
-        mainAlbums.size,
-        visibleCustomAlbums.size,
-        hasCreateCard = !isSelectionMode,
-    )
-    // 带持久化筛选态**首屏进入**时不自动滚：用户是带着筛选态回来的，直接甩到底部反而更怪（要求 1 的「必须翻到末尾」）。
-    // 只有**本次会话内筛选态发生变化**时才主动把列表滚到落点，否则提示条永远没机会被看到。
-    val initialFilter = remember { customFilter.value }
     // 云相册全部消失（删除/取消接入）时回落 ALL，否则会停在 CLOUD 态看空网格且无入口切回。
     LaunchedEffect(hasCloudAlbum) {
         if (!hasCloudAlbum && customFilter.value != CustomAlbumFilter.ALL) {
@@ -813,38 +818,6 @@ fun AlbumsScreen(
         }
     ) { paddingValues ->
         Box(modifier = Modifier.fillMaxSize()) {
-        // 滚动落点（要求 5）：提示条是列表最后一项，要看到它必须滚到列表末尾。
-        // 筛选态在本次会话内发生变化时，页面主动把列表滚到「最佳阅读位」：
-        //   - 已经停在最佳阅读位（完整可见 + 与底部按钮留呼吸位 + 中心在阅读带内）→ 不打扰用户；
-        //   - 只是「露出一半」或「贴死底部被遮挡」→ 滚到落点；
-        //   reduceMotion 时改用瞬间跳转，不播滚动动画。
-        // LocalDensity 是 @Composable，只能在组合期读；先取出来，协程里用。
-        val guideDensity = androidx.compose.ui.platform.LocalDensity.current.density
-        LaunchedEffect(customFilter.value) {
-            if (!filterGuideVisible) return@LaunchedEffect
-            if (customFilter.value == initialFilter) return@LaunchedEffect // 首屏带着持久化筛选态：不自动滚
-            pendingRestore = false
-            val layout = gridState.layoutInfo
-            val viewportHeightDp = layout.viewportSize.height / guideDensity
-            val bottomInsetDp =
-                (outerBottomInset.coerceAtLeast(paddingValues.calculateBottomPadding())).value
-            val guideItem = layout.visibleItemsInfo.firstOrNull { it.index == guideIndex }
-            if (guideItem != null) {
-                val topDp = guideItem.offset.y / guideDensity
-                val heightDp = guideItem.size.height / guideDensity
-                if (AlbumFilterGuideLanding.isBestReadingPosition(
-                        topDp, heightDp, viewportHeightDp, bottomInsetDp
-                    )
-                ) {
-                    return@LaunchedEffect
-                }
-            }
-            if (reduceMotion) {
-                gridState.scrollToItem(guideIndex)
-            } else {
-                gridState.animateScrollToItem(guideIndex)
-            }
-        }
         // 空态：一个相册都没有时不留白屏
         if (totalAlbumCount == 0) {
             EmptyState(

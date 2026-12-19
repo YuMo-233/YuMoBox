@@ -18,19 +18,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.unit.dp
 import com.example.yumoflatimagemanager.testutil.RoborazziMode
-import com.example.yumoflatimagemanager.ui.components.AlbumFilterGuide
 import com.example.yumoflatimagemanager.ui.components.AlbumFilterGuideBar
 import com.example.yumoflatimagemanager.ui.components.AlbumFilterHeaderRow
 import com.example.yumoflatimagemanager.ui.screens.AlbumsGridScrollAnchor
@@ -45,15 +40,13 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Item 385 视觉基线：引导条**作为相册列表最后一项**的形态与「先闪后淡」动效。
+ * Item 385 / 451~454 视觉基线：引导条**作为相册列表最后一项**的形态，以及回位后筛选行的回退样式。
  *
  * 基线：
  * - album_filter_guide_end_visible   —— 列表滚到末尾，引导条**完整可见**（列表内最后一项，不是贴底浮层）。
  * - album_filter_guide_occluded      —— **对照图**：不留底部呼吸位 + 底部按钮压住，证明列表末尾留白是必要（要求 2）。
- * - album_filter_guide_flash_instant —— 点击后「强调脉冲」峰值瞬间帧（30ms，闪的那一下）。
- * - album_filter_guide_fade_mid      —— 点击后「慢变淡」中段帧（240 + 200 = 440ms）。
- * - album_filter_guide_reducemotion   —— 减少动效下退场退化为静态（不闪不抖）。
- * - album_filter_flash_border        —— 「显示全部」回位后筛选行静态描边（减少动效回退，沿用 Item 354 基线）。
+ * - album_filter_guide_reducemotion   —— 减少动效下引导条为静态（不闪不抖）。
+ * - album_filter_flash_border        —— 回位后筛选行（Item 451 景深标题字版式）在减少动效下不闪的静态基线。
  *
  * 录制：ROBORAZZI_RECORD=true ./gradlew :app:testDebugUnitTest --tests "*AlbumFilterGuideScreenshotTest*"
  */
@@ -110,82 +103,6 @@ class AlbumFilterGuideScreenshotTest {
         capture("album_filter_guide_occluded.png")
     }
 
-    // ---- 点击反馈：先闪后淡（要求 4） ----
-
-    @Test
-    fun `点击后强调脉冲峰值瞬间帧`() {
-        RoborazziMode
-        val dismissing = mutableStateOf(false)
-        compose.mainClock.autoAdvance = false
-        compose.setContent {
-            MaterialTheme {
-                Surface(color = MaterialTheme.colorScheme.surface) {
-                    Box(
-                        modifier = Modifier
-                            .testTag(HOST_TAG)
-                            .width(411.dp)
-                            .height(160.dp),
-                    ) {
-                        AlbumFilterGuideBar(
-                            state = CustomAlbumFilter.LOCAL,
-                            hiddenCount = 3,
-                            onShowAll = { dismissing.value = true },
-                            reduceMotion = false,
-                            modifier = Modifier
-                                .testTag(GUIDE_TAG)
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                        )
-                    }
-                }
-            }
-        }
-        compose.waitForIdle()
-        compose.onNodeWithText(AlbumFilterGuide.SHOW_ALL_LABEL).performClick()
-        // 脉冲峰值（30ms）：先闪一下。
-        compose.mainClock.advanceTimeBy(30)
-        compose.onNodeWithTag(GUIDE_TAG).captureRoboImage(
-            RoborazziMode.baselineFile("album_filter_guide_flash_instant.png"),
-        )
-        compose.mainClock.autoAdvance = true
-    }
-
-    @Test
-    fun `点击后慢变淡中段帧`() {
-        RoborazziMode
-        val dismissing = mutableStateOf(false)
-        compose.mainClock.autoAdvance = false
-        compose.setContent {
-            MaterialTheme {
-                Surface(color = MaterialTheme.colorScheme.surface) {
-                    Box(
-                        modifier = Modifier
-                            .testTag(HOST_TAG)
-                            .width(411.dp)
-                            .height(160.dp),
-                    ) {
-                        AlbumFilterGuideBar(
-                            state = CustomAlbumFilter.LOCAL,
-                            hiddenCount = 3,
-                            onShowAll = { dismissing.value = true },
-                            reduceMotion = false,
-                            modifier = Modifier
-                                .testTag(GUIDE_TAG)
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                        )
-                    }
-                }
-            }
-        }
-        compose.waitForIdle()
-        compose.onNodeWithText(AlbumFilterGuide.SHOW_ALL_LABEL).performClick()
-        // 闪完（240ms）后再淡 200ms：中段帧。
-        compose.mainClock.advanceTimeBy(440)
-        compose.onNodeWithTag(GUIDE_TAG).captureRoboImage(
-            RoborazziMode.baselineFile("album_filter_guide_fade_mid.png"),
-        )
-        compose.mainClock.autoAdvance = true
-    }
-
     @Test
     fun `减少动效时引导条为静态`() {
         RoborazziMode
@@ -220,10 +137,10 @@ class AlbumFilterGuideScreenshotTest {
     }
 
     @Test
-    fun `回位后筛选行静态描边基线`() {
+    fun `回位后筛选行减少动效不闪基线`() {
         RoborazziMode
-        // reduceMotion=true → 静态描边（不闪），取「减少动效」回退形态做基线；
-        // 关掉自动推进时钟，把画面停在描边窗口内，否则 STATIC_MILLIS 后描边已收干净。
+        // Item 451：筛选行回退为「我的相册 / 云相册」景深标题字版式；Item 454：回位闪光改为标签编辑同款整格闪光，
+        // reduceMotion=true 时不闪（直接停在收束态），取该静态形态做基线。
         compose.mainClock.autoAdvance = false
         compose.setContent {
             MaterialTheme {
