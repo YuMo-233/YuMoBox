@@ -108,7 +108,7 @@ class AlbumFilterGuideBarComposeTest {
     }
 
     @Test
-    fun `点击后先闪后淡在动画结束前不回调`() {
+    fun `点击显示全部立即回调不自闪不等待`() {
         var called = false
         compose.setContent {
             MaterialTheme {
@@ -124,16 +124,7 @@ class AlbumFilterGuideBarComposeTest {
         compose.mainClock.autoAdvance = false
         compose.onNodeWithText("显示全部").performClick()
 
-        // 脉冲峰值（30ms）：先闪一下，此时绝不能已经回调。
-        compose.mainClock.advanceTimeBy(30)
-        compose.runOnIdle { assertThat(called).isFalse() }
-
-        // 淡出中段（FLASH 240 + FADE/2 200 = 440ms）：仍在淡，不应回调。
-        compose.mainClock.advanceTimeBy(410)
-        compose.runOnIdle { assertThat(called).isFalse() }
-
-        // 越过总时长（> 640ms）：退场结束，回调。
-        compose.mainClock.advanceTimeBy(250)
+        // Item 454：去掉引导条自闪与额外等待，点击后立即回调，不等动画结束。
         compose.runOnIdle { assertThat(called).isTrue() }
     }
 

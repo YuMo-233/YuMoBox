@@ -55,60 +55,6 @@ class AlbumFilterGuideTest {
         assertTrue(AlbumFilterGuide.ANIM_MILLIS in 80..150)
     }
 
-    // ---- Item 385 要求 4：先闪后淡的相位 ----
-
-    @Test
-    fun 退场整段时长先闪后淡且小于1秒() {
-        assertEquals(240L, AlbumFilterGuideDismiss.FLASH_MILLIS) // 2 × 120
-        assertEquals(400L, AlbumFilterGuideDismiss.FADE_MILLIS)
-        assertEquals(640L, AlbumFilterGuideDismiss.TOTAL_MILLIS)
-        assertTrue(AlbumFilterGuideDismiss.TOTAL_MILLIS < 1000)
-    }
-
-    @Test
-    fun 闪在淡之前分界清晰() {
-        assertEquals(AlbumFilterGuideDismiss.Phase.FLASH, AlbumFilterGuideDismiss.phaseAt(AlbumFilterGuideDismiss.FLASH_MILLIS - 1))
-        assertEquals(AlbumFilterGuideDismiss.Phase.FADE, AlbumFilterGuideDismiss.phaseAt(AlbumFilterGuideDismiss.FLASH_MILLIS))
-        assertEquals(AlbumFilterGuideDismiss.Phase.FADE, AlbumFilterGuideDismiss.phaseAt(AlbumFilterGuideDismiss.TOTAL_MILLIS - 1))
-        assertEquals(AlbumFilterGuideDismiss.Phase.GONE, AlbumFilterGuideDismiss.phaseAt(AlbumFilterGuideDismiss.TOTAL_MILLIS))
-    }
-
-    @Test
-    fun 脉冲峰值两次且高于淡出起始值() {
-        // 三角波强调脉冲：两次峰值分别落在 60ms / 180ms（单次脉冲 120ms，峰在每段中点）。
-        assertEquals(AlbumFilterGuideDismiss.PEAK_ALPHA, AlbumFilterGuideDismiss.alphaAt(60), 0.0001f)
-        assertEquals(AlbumFilterGuideDismiss.PEAK_ALPHA, AlbumFilterGuideDismiss.alphaAt(180), 0.0001f)
-        // 脉冲谷回到常态：脉冲起点 0ms、两段之间 120ms。
-        assertEquals(AlbumFilterGuideDismiss.BASE_ALPHA, AlbumFilterGuideDismiss.alphaAt(0), 0.0001f)
-        assertEquals(AlbumFilterGuideDismiss.BASE_ALPHA, AlbumFilterGuideDismiss.alphaAt(120), 0.0001f)
-        // 淡出起始值 = 常态，严格低于脉冲峰值（要求 4 的判据）。
-        assertTrue(AlbumFilterGuideDismiss.PEAK_ALPHA > AlbumFilterGuideDismiss.FADE_START_ALPHA)
-        assertEquals(AlbumFilterGuideDismiss.FADE_START_ALPHA, AlbumFilterGuideDismiss.alphaAt(AlbumFilterGuideDismiss.FLASH_MILLIS), 0.0001f)
-    }
-
-    @Test
-    fun 淡出阶段单调递减到零() {
-        val fadeStart = AlbumFilterGuideDismiss.FLASH_MILLIS
-        val step = 50L
-        var prev = AlbumFilterGuideDismiss.alphaAt(fadeStart)
-        var t = fadeStart + step
-        while (t < AlbumFilterGuideDismiss.TOTAL_MILLIS) {
-            val cur = AlbumFilterGuideDismiss.alphaAt(t)
-            assertTrue("淡出应单调递减 ($prev -> $cur at $t)", cur < prev)
-            prev = cur
-            t += step
-        }
-        assertEquals(0f, AlbumFilterGuideDismiss.alphaAt(AlbumFilterGuideDismiss.TOTAL_MILLIS), 0.0001f)
-    }
-
-    @Test
-    fun 减少动效时退场时长为0不透明度恒定() {
-        assertEquals(0L, AlbumFilterGuideDismiss.durationMillis(reduceMotion = true))
-        assertEquals(AlbumFilterGuideDismiss.TOTAL_MILLIS, AlbumFilterGuideDismiss.durationMillis(reduceMotion = false))
-        // 减少动效：不透明度是常量，不随时间（相位）变化。
-        assertEquals(1f, AlbumFilterGuideDismiss.staticAlpha(), 0.0001f)
-    }
-
     // ---- Item 385 要求 2/5：滚动落点规则 ----
 
     @Test
@@ -143,8 +89,16 @@ class AlbumFilterGuideTest {
     }
 
     @Test
-    fun 末尾滚动余量为呼吸位() {
-        assertEquals(24f, AlbumFilterGuideLanding.trailingRoomDp(), 0.001f)
+    fun 末尾滚动余量至少容下引导条自身高度() {
+        // Item 453：末尾余量 = 呼吸位 + 引导条自身高度，保证提示条能完整滚动让位、不被底部按钮裁切。
+        assertEquals(
+            AlbumFilterGuideBarHeightDp + AlbumFilterGuideLanding.BOTTOM_GAP_DP,
+            AlbumFilterGuideLanding.trailingRoomDp(),
+            0.001f,
+        )
+        assertTrue(
+            AlbumFilterGuideLanding.trailingRoomDp() >= AlbumFilterGuideBarHeightDp.toFloat(),
+        )
     }
 
     // ---- 引导条作为列表最后一项的下标 ----
@@ -157,32 +111,6 @@ class AlbumFilterGuideTest {
         assertEquals(7, AlbumsGridScrollAnchor.filterGuideIndex(2, 3, hasCreateCard = false))
         // 列表为空也只有一个标题 + 引导条。
         assertEquals(2, AlbumsGridScrollAnchor.filterGuideIndex(0, 0, hasCreateCard = false))
-    }
-
-    // ---- Item 385 要求 3/4：回位闪光时序（写死字面量，不用生产常量自证） ----
-
-    @Test
-    fun 单次脉冲时长与次数在约定区间() {
-        // 单次脉冲 80~150ms、次数 2~3、总时长 <1s（D5 动效阶梯）。
-        assertTrue("单次脉冲应在 80~150ms", AlbumFilterFlashTiming.PULSE_MILLIS in 80L..150L)
-        assertTrue("脉冲次数应在 2~3 次", AlbumFilterFlashTiming.PULSE_COUNT in 2..3)
-        assertTrue("脉冲总时长应小于 1 秒", AlbumFilterFlashTiming.TOTAL_MILLIS < 1000L)
-    }
-
-    @Test
-    fun 减少动效静态描边为常量且不闪() {
-        // 静态描边是常量，且必须严格低于脉冲峰值，否则退化成闪。
-        assertEquals(0.60f, AlbumFilterFlashTiming.STATIC_ALPHA, 0.0001f)
-        assertEquals(0.60f, AlbumFilterFlashTiming.staticAlpha(), 0.0001f)
-        assertTrue(AlbumFilterFlashTiming.staticAlpha() < AlbumFilterFlashTiming.PEAK_ALPHA)
-    }
-
-    @Test
-    fun 脉冲进度越界被钳制在0到1() {
-        assertEquals(0f, AlbumFilterFlashTiming.progress(0), 0.0001f)
-        assertEquals(1f, AlbumFilterFlashTiming.progress(AlbumFilterFlashTiming.TOTAL_MILLIS), 0.0001f)
-        // 超时后仍封顶在 1，上界放宽到 2 的变异体在这里露馅。
-        assertEquals(1f, AlbumFilterFlashTiming.progress(AlbumFilterFlashTiming.TOTAL_MILLIS * 2), 0.0001f)
     }
 
     @Test
