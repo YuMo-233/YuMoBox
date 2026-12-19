@@ -1,8 +1,10 @@
 name: Record Visual Baselines
 
-# 临时工作流（Item 451~454）：只在需要时用 workflow_dispatch 手动触发，重录
-# AlbumFilterGuideScreenshotTest 的视觉基线；录完即删，避免挂在 push 上空烧 runner。
+# 临时工作流（Item 451~454）：push 到本分支即重录 AlbumFilterGuideScreenshotTest 的视觉基线；
+# 录完拿到基线后本工作流即删除，避免长期挂在 push 上空烧 runner。
 on:
+  push:
+    branches: [ 'item451-454-album-toggle' ]
   workflow_dispatch:
 
 jobs:
