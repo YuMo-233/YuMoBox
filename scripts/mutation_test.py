@@ -97,7 +97,7 @@ TARGETS = {
     "album_filter_guide": {
         "source": f"{PKG}/ui/components/AlbumFilterGuide.kt",
         "test_class": "*AlbumFilterGuideTest*",
-        "description": "筛选态底部引导条的显隐判据、文案与隐藏数量，回位闪光的时序与三角波形状，以及筛选行下标（Item 354）",
+        "description": "筛选态底部引导条的显隐判据、文案与隐藏数量，以及筛选行回位下标（Item 354 / 453 / 454）。Item 454 移除了引导条自闪，回位闪光改在筛选行上复用 TagFlashOverlay（由 tag_flash 目标覆盖）。",
         "mutations": [
             ("fun isVisible(state: CustomAlbumFilter): Boolean = state != CustomAlbumFilter.ALL",
              "fun isVisible(state: CustomAlbumFilter): Boolean = state == CustomAlbumFilter.ALL",
@@ -111,18 +111,6 @@ TARGETS = {
             ("if (hidden <= 0) \"当前仅显示 $label\" else",
              "if (hidden < 0) \"当前仅显示 $label\" else",
              "边界从『没有隐藏就不提数量』放宽到负数 → 0 个隐藏也报「有 0 个相册被隐藏」，应被『没有隐藏相册时不提隐藏数量』抓住"),
-            ("const val PULSE_MILLIS = 120L",
-             "const val PULSE_MILLIS = 200L",
-             "单次脉冲超出 80~150ms 区间 → 闪光拖沓，应被『单次脉冲落在80到150毫秒且总时长小于1秒』抓住"),
-            ("const val PULSE_COUNT = 2",
-             "const val PULSE_COUNT = 4",
-             "脉冲次数从 2 改成 4（超出 2~3）→ 闪光过吵，应被『单次脉冲落在80到150毫秒且总时长小于1秒』抓住"),
-            ("fun staticAlpha(): Float = STATIC_ALPHA",
-             "fun staticAlpha(): Float = PEAK_ALPHA",
-             "减少动效的静态描边提到峰值 → 退化成闪，应被『减少动效时用常量描边不闪』抓住"),
-            ("(elapsedMillis.toFloat() / TOTAL_MILLIS.toFloat()).coerceIn(0f, 1f)",
-             "(elapsedMillis.toFloat() / TOTAL_MILLIS.toFloat()).coerceIn(0f, 2f)",
-             "进度上界从 1 放宽到 2 → 超时后进度不封顶，应被『进度越界被钳制』抓住"),
         ],
     },
     "tag_flash": {
