@@ -1,0 +1,57 @@
+name: Record Visual Baseline
+
+# 临时工作流（Item 461 视觉验收）：只在 workflow_dispatch 手动触发，
+# 用 ROBORAZZI_RECORD=true 录制基线 PNG，作为 artifact 取回后提交进基线目录。
+# 不参与 push 触发，录完即删。
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: record-visual-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: YuMo-233/gulper
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: prefer-official-repos
+        run: |
+          python3 - <<'PY'
+          p='settings.gradle.kts'
+          s=open(p,encoding='utf-8').read()
+          add='        gradlePluginPortal()\n        google()\n        mavenCentral()\n'
+          s=s.replace('repositories {\n','repositories {\n'+add)
+          open(p,'w',encoding='utf-8').write(s)
+          print('occurrences of gradlePluginPortal:', s.count('gradlePluginPortal()'))
+          PY
+
+      - run: chmod +x gradlew
+
+      - name: record-baseline
+        env:
+          ROBORAZZI_RECORD: 'true'
+          YUMO_TEST_FORKS: '1'
+        run: ./gradlew :app:testDebugUnitTest --tests "*TagDrawerVisualTest*" --console=plain
+
+      - name: show-baselines
+        if: always()
+        run: ls -la app/src/test/roborazzi-baselines/ | head -40
+
+      - name: upload-baselines
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: roborazzi-baselines
+          path: app/src/test/roborazzi-baselines/
+          if-no-files-found: ignore
