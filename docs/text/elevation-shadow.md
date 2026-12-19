@@ -5,7 +5,7 @@
 
 ## 问题
 
-`Modifier.shadow(...)` **零使用**，全部靠 `Card`/`Surface` 的 `elevation`/`tonalElevation`。实测值：
+标签抽屉和标签组管理卡片用 `Modifier.shadow(...)` 绘制投影。以下是归一化前的 elevation 盘点：
 
 | elevation 值 | 次数 | 用途 |
 |---|---|---|
@@ -17,8 +17,8 @@
 不统一点：
 
 1. **中间档零散**：1/2/4/6dp 混在 0 与 8 之间，没有明确 scale。
-2. **选中态混用 elevation**：`TagGroupNavigationBar.kt` 用 `if(isSelected) 4 else 0`、`TagSelectionDialog.kt` 用 `if(isSelected) 2 else 0` —— 用高度变化表达选中，与「边框表达选中」并存（见 `borders-outline.md`），两套语言。
-3. 抽屉用 `tonalElevation = 8.dp`（`TagManagerDrawer.kt:169`），弹层用 `shadowElevation`/`elevation 8`，同名不同参。
+2. **选中态混用 elevation**：`TagGroupNavigationBar.kt` 的管理卡片用边框表达选中，只有拖拽时投影才从 `Elevation.Raised` 升到 `Elevation.Overlay`；`TagSelectionDialog.kt` 则用 `if(isSelected) 2 else 0` 表达选中（见 `borders-outline.md`）。
+3. 抽屉用 `tonalElevation = 8.dp` 叠色，并用 `Modifier.shadow` 绘制 8dp 投影（`TagManagerDrawer.kt`）；弹层用 `shadowElevation`/`elevation 8`。
 
 ## 期望
 
@@ -45,7 +45,7 @@
    ```bash
    rg -n 'if\s*\(isSelected\)\s*[0-9]+(\.[0-9]+)?\.dp\s*else' $PKG/ui | wc -l
    ```
-   期望：`= 0`（当前 `TagGroupNavigationBar` / `TagSelectionDialog` 有命中）
+   期望：`= 0`（`TagGroupNavigationBar` 的投影高度取决于拖拽状态，不计作选中态升高）
 3. **Elevation Token 存在**：
    ```bash
    rg -c 'object Elevation|val Flat|val Raised|val Overlay' $PKG/ui/theme/*.kt

@@ -23,7 +23,8 @@ colorScheme.inverseSurface   × 1
 ### 证据 2：硬编码色泄漏
 
 - `ui/` 全部硬编码色 `Color(0x...)`：**52 处**；其中 `ui/theme/` 之外 **38 处**。
-- 重灾区：`TagMigrationStatusIndicator.kt`(8) / `CloudStatusBadge.kt`(6) / `TagSelectionScreen.kt`(4) / `AlbumDetailGrid.kt`(4) / `TagItemComponents.kt`(4) / `PhotoViewerActivity.kt`(3) / `UntaggedTagItem.kt`(2)。
+- 重灾区：`TagMigrationStatusIndicator.kt`(8) / `CloudStatusBadge.kt`(6) / `TagSelectionScreen.kt`(4) / `AlbumDetailGrid.kt`(4) / `PhotoViewerActivity.kt`(3)。
+- 标签抽屉还有不计入 `Color(0x...)` 的固定色：`TagGroupNavigationBar.kt` 用十六进制色对作为标签组配色；`TagItemComponents.kt` 和 `UntaggedTagItem.kt` 通过 `StatusColors` 读取固定状态色。
 
 ### 证据 3：`ui/theme/Color.kt` 是半死的固定色
 

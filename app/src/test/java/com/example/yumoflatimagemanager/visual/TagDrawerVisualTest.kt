@@ -1,14 +1,18 @@
 package com.example.yumoflatimagemanager.visual
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -27,6 +31,7 @@ import com.example.yumoflatimagemanager.testutil.RoborazziMode
 import com.example.yumoflatimagemanager.testutil.SingletonResetRule
 import com.example.yumoflatimagemanager.testutil.TempExternalStorageRule
 import com.example.yumoflatimagemanager.ui.drawer.components.LocalVirtualAlbumTagFilterScope
+import com.example.yumoflatimagemanager.ui.drawer.components.TagGroupChip
 import com.example.yumoflatimagemanager.ui.drawer.components.TagItem
 import com.example.yumoflatimagemanager.ui.drawer.components.VirtualAlbumTagFilterScope
 import com.example.yumoflatimagemanager.ui.theme.YuMoFlatImageManagerTheme
@@ -69,6 +74,52 @@ class TagDrawerVisualTest {
         referencedTags = emptyList()
     )
 
+    private fun renderDrawer(fileName: String, content: @Composable () -> Unit) {
+        compose.setContent {
+            YuMoFlatImageManagerTheme(selectedPresetId = "lavender_dream") {
+                Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                    Surface(
+                        modifier = Modifier.width(320.dp).fillMaxHeight(),
+                        color = MaterialTheme.colorScheme.surface
+                    ) {
+                        Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+                            content()
+                        }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage(RoborazziMode.baselineFile(fileName))
+    }
+
+    @Test
+    fun `标签组导航条选中与未选中基线`() {
+        RoborazziMode
+        val groups = listOf(
+            TagGroupData(id = 1, name = "全部标签", sortOrder = 0, isDefault = true, tagIds = (1L..12L).toList()),
+            TagGroupData(id = 2, name = "旅行", sortOrder = 1, tagIds = (1L..5L).toList()),
+            TagGroupData(id = 3, name = "人像", sortOrder = 2, tagIds = (1L..3L).toList()),
+            TagGroupData(id = 4, name = "美食", sortOrder = 3, tagIds = emptyList())
+        )
+        renderDrawer("tag_drawer_group_chips.png") {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items(groups, key = { it.id }) { group ->
+                    TagGroupChip(
+                        tagGroup = group,
+                        isSelected = group.id == 1L,
+                        onClick = {}
+                    )
+                }
+            }
+        }
+    }
+
     @Test
     fun `标签项激活态基线`() {
         RoborazziMode
@@ -89,7 +140,7 @@ class TagDrawerVisualTest {
                             modifier = Modifier.width(320.dp).fillMaxHeight(),
                             color = MaterialTheme.colorScheme.surface
                         ) {
-                            Column(modifier = Modifier.fillMaxSize()) {
+                            Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
                                 TagItem(tagWithChildren = tag(1L, "风景"), viewModel = viewModel)
                                 TagItem(tagWithChildren = tag(2L, "旅行"), viewModel = viewModel)
                                 TagItem(tagWithChildren = tag(3L, "人像"), viewModel = viewModel)
@@ -123,7 +174,7 @@ class TagDrawerVisualTest {
                             modifier = Modifier.width(320.dp).fillMaxHeight(),
                             color = MaterialTheme.colorScheme.surface
                         ) {
-                            Column(modifier = Modifier.fillMaxSize()) {
+                            Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
                                 TagItem(tagWithChildren = tag(1L, "风景"), viewModel = viewModel)
                                 TagItem(tagWithChildren = tag(2L, "旅行"), viewModel = viewModel)
                                 TagItem(tagWithChildren = tag(3L, "人像"), viewModel = viewModel)
@@ -157,7 +208,7 @@ class TagDrawerVisualTest {
                             modifier = Modifier.width(320.dp).fillMaxHeight(),
                             color = MaterialTheme.colorScheme.surface
                         ) {
-                            Column(modifier = Modifier.fillMaxSize()) {
+                            Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
                                 TagItem(tagWithChildren = tag(1L, "风景"), viewModel = viewModel)
                                 TagItem(tagWithChildren = tag(2L, "旅行"), viewModel = viewModel)
                                 TagItem(tagWithChildren = tag(3L, "人像"), viewModel = viewModel)
