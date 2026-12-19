@@ -74,5 +74,3 @@ object AlbumProjection {
     fun isScreenRecordingItem(item: ImageItem): Boolean =
         item.isVideo && (isScreenRecordingFolder(item.albumId ?: "") || isScreenRecordingFile(item.name ?: ""))
 }
-
-// select-tests package scope evidence: only main-source change inside media package
