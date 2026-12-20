@@ -7,6 +7,11 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import com.example.yumoflatimagemanager.auth.AliyunWebLoginController
 import com.example.yumoflatimagemanager.auth.AliyunWebLoginController.LoginState
 import org.junit.Assert.assertEquals
@@ -135,5 +140,27 @@ class AliyunLoginContentTest {
         compose.onNodeWithText("登录凭据保存失败，请重试。").assertIsDisplayed()
         compose.onNodeWithText("重试系统浏览器登录").performClick()
         assertEquals(1, retried)
+    }
+
+    @Test
+    fun `嵌套在垂直滚动外壳里也能正常测量不崩`() {
+        compose.setContent {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                AliyunLoginContent(
+                    state = LoginState.RiskWarning,
+                    onConfirmRisk = {},
+                    onRetryAuthorizeBrowser = {},
+                    onOpenOfficialPage = {},
+                    onQrFallback = {},
+                    onBack = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag(ALIYUN_LOGIN_AGREE_CHECKBOX_TAG).assertIsDisplayed()
     }
 }
