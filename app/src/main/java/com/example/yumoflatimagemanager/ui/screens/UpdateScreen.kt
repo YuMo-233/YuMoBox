@@ -69,7 +69,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UpdateScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
-    BackHandler { viewModel.navigateToSettings() }
+    BackHandler { viewModel.navigateToAbout() }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -96,7 +96,7 @@ fun UpdateScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
         loading = loading,
         errorMessage = errorMessage,
         downloadState = downloadState,
-        onBack = { viewModel.navigateToSettings() },
+        onBack = { viewModel.navigateToAbout() },
         onRefresh = { scope.launch { reload() } },
         onDownload = { releases.firstOrNull()?.let { downloader.start(it, scope) } },
         onPause = { downloader.pause() },
