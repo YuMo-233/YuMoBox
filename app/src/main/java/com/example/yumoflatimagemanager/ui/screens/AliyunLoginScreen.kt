@@ -9,8 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Checkbox
@@ -128,10 +126,12 @@ internal fun AliyunLoginContent(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // 滚动交给外壳 SettingsSubPage：它已给内容套了一层 verticalScroll。
+    // 这里再套 verticalScroll 会拿到无限高度约束，measure 时直接
+    // IllegalStateException 闪退（Item 504）。
     Column(
         modifier = modifier
-            .padding(horizontal = 16.dp)
-            .verticalScroll(rememberScrollState()),
+            .padding(horizontal = 16.dp),
     ) {
         Spacer(modifier = Modifier.height(16.dp))
         when (state) {
