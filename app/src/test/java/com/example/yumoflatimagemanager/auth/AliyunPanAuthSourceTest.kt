@@ -116,30 +116,44 @@ class AliyunPanAuthSourceTest {
     }
 
     @Test
-    fun webLogin_extractsRefreshTokenFromLocalStorage_andAccepts() {
+    fun systemBrowserLogin_buildsOfficialAuthorizeUrl_andExchangesCode() = runBlocking {
         val states = mutableListOf<AliyunWebLoginController.LoginState>()
         val captured = mutableListOf<CapturedAliyunTokens>()
         val errors = mutableListOf<String>()
         val controller = AliyunWebLoginController(
             onStateChanged = { states += it },
             onTokenCaptured = { captured += it },
-            onError = { errors += it }
+            onError = { errors += it },
+            codeExchange = { code, redirectUri ->
+                assertThat(code).isEqualTo("code_from_browser")
+                assertThat(redirectUri).isEqualTo(AliyunWebLoginController.ALIYUN_OAUTH_REDIRECT_URI)
+                CapturedAliyunTokens(refreshToken = "rt_code", accessToken = "at_code", expiresInSeconds = 7200L)
+            },
+            stateProvider = { "state-fixed" },
         )
 
-        controller.startOfficialLogin { }
-        controller.onPageFinished("https://www.alipan.com/sign/in") { _, cb ->
-            cb("""{"token":"{"refresh_token":"rt_from_ls","access_token":"at_from_ls","expires_in":7200}"}""")
-        }
+        val launched = mutableListOf<String>()
+        controller.startSystemBrowserLogin { launched += it }
+
+        assertThat(launched).hasSize(1)
+        val url = launched.single()
+        assertThat(url).startsWith(AliyunWebLoginController.ALIYUN_OAUTH_AUTHORIZE_URL)
+        assertThat(url).contains("client_id=" + ALIYUN_WEB_CLIENT_ID)
+        assertThat(url).contains("response_type=code")
+        assertThat(url).contains("state=state-fixed")
+        assertThat(states).contains(AliyunWebLoginController.LoginState.OpeningSystemBrowserLogin)
+
+        controller.handleRedirect("aliyunlogin://oauth/callback?code=code_from_browser&state=state-fixed")
 
         assertThat(captured).hasSize(1)
-        assertThat(captured[0].refreshToken).isEqualTo("rt_from_ls")
-        assertThat(captured[0].accessToken).isEqualTo("at_from_ls")
+        assertThat(captured[0].refreshToken).isEqualTo("rt_code")
+        assertThat(captured[0].accessToken).isEqualTo("at_code")
         assertThat(states.last()).isEqualTo(AliyunWebLoginController.LoginState.TokenCaptured)
         assertThat(errors).isEmpty()
     }
 
     @Test
-    fun webLogin_riskControlSwitchesToQrFallback_notDefault() {
+    fun systemBrowserLoginLaunchFailure_switchesToOfficialPageFallback() {
         val states = mutableListOf<AliyunWebLoginController.LoginState>()
         val controller = AliyunWebLoginController(
             onStateChanged = { states += it },
@@ -147,21 +161,34 @@ class AliyunPanAuthSourceTest {
             onError = { }
         )
 
-        controller.startOfficialLogin { }
-        // 官方账号密码登录页本身不是风控：默认路径必须留在应用内输账号密码。
-        controller.onPageStarted("https://passport.alipan.com/mini_login.htm?lang=zh_cn&appName=aliyun_drive")
+        controller.startSystemBrowserLogin { }
+        // 正常授权页打开时不走退集。
+        assertThat(states.none { it is AliyunWebLoginController.LoginState.SystemBrowserFallback }).isTrue()
 
-        assertThat(states).contains(AliyunWebLoginController.LoginState.LoadingOfficialLogin)
-        assertThat(states).doesNotContain(AliyunWebLoginController.LoginState.RiskControlFallbackQr)
+        controller.onBrowserLaunchFailed("no browser")
 
-        // 只有真风控页（官方强制验证）才切到扫码兜底提示。
-        controller.onPageStarted("https://passport.alipan.com/captcha/index.htm?token=abc")
-
-        assertThat(states.last()).isEqualTo(AliyunWebLoginController.LoginState.RiskControlFallbackQr)
+        assertThat(states.last()).isInstanceOf(AliyunWebLoginController.LoginState.SystemBrowserFallback::class.java)
+        assertThat((states.last() as AliyunWebLoginController.LoginState.SystemBrowserFallback).reason)
+            .isEqualTo("no browser")
         assertThat(AliyunWebLoginController.QR_FALLBACK_MESSAGE).contains("需用官方阿里云盘 App 扫码")
-        assertThat(AliyunWebLoginController.RISK_WARNING_MESSAGE).contains("封禁")
+        assertThat(AliyunWebLoginController.RISK_WARNING_MESSAGE).contains("封号")
         assertThat(AliyunPanAuthSource.RISK_WARNING).contains("封号")
         assertThat(AliyunPanAuthSource.RISK_WARNING).contains("隐私")
+    }
+
+    @Test
+    fun systemBrowserLogin_redirectWithoutCode_isIgnored_andNoToken() = runBlocking {
+        val captured = mutableListOf<CapturedAliyunTokens>()
+        val controller = AliyunWebLoginController(
+            onStateChanged = { },
+            onTokenCaptured = { captured += it },
+            onError = { }
+        )
+        controller.startSystemBrowserLogin { }
+
+        controller.handleRedirect("aliyunlogin://oauth/callback?error=access_denied")
+
+        assertThat(captured).isEmpty()
     }
 
     @Test

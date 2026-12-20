@@ -3,7 +3,9 @@ package com.example.yumoflatimagemanager.data.cloud
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.yumoflatimagemanager.auth.AliyunWebLoginController
+import com.example.yumoflatimagemanager.auth.CapturedAliyunTokens
 import com.example.yumoflatimagemanager.ui.cloud.AliyunLoginFlow
+import kotlinx.coroutines.runBlocking
 import com.google.common.truth.Truth.assertThat
 import org.junit.After
 import org.junit.Before
@@ -65,18 +67,25 @@ class AliyunAccountLinkerTest {
     }
 
     @Test
-    fun `网页登录拿到 refresh_token 后写账号行`() {
+    fun `系统浏览器回跳拿到 refresh_token 后写账号行`() = runBlocking {
         val states = mutableListOf<AliyunWebLoginController.LoginState>()
         val linked = mutableListOf<String>()
         val flow = AliyunLoginFlow(
             persistAccount = { AliyunAccountLinker.onSignedIn(store) },
             onStateChanged = { states += it },
             onAccountLinked = { linked += it },
+            codeExchange = { _, _ ->
+                CapturedAliyunTokens(
+                    refreshToken = "rt_code",
+                    accessToken = "at_code",
+                    expiresInSeconds = 7200L,
+                )
+            },
         )
         flow.confirmRisk { }
-        flow.onPageFinished("https://www.alipan.com/sign/in") { _, cb ->
-            cb("""{"token":"{"refresh_token":"rt_from_ls","access_token":"at_from_ls","expires_in":7200}"}""")
-        }
+
+        flow.onRedirect("aliyunlogin://oauth/callback?code=code_from_browser")
+
         val row = store.accountByProvider(CloudProvider.ALIYUN, AliyunAccountLinker.PROVIDER_ACCOUNT_ID)
         assertThat(row).isNotNull()
         assertThat(row!!.status).isEqualTo(CloudAccountStatus.ACTIVE)

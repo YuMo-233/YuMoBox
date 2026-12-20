@@ -48,7 +48,9 @@ class AliyunLoginScreenshotTest {
             AliyunLoginContent(
                 state = LoginState.RiskWarning,
                 onConfirmRisk = {},
-                onRetryOfficialLogin = {},
+                onRetryAuthorizeBrowser = {},
+                onOpenOfficialPage = {},
+                onQrFallback = {},
                 onBack = {},
             )
         }
@@ -62,7 +64,9 @@ class AliyunLoginScreenshotTest {
             AliyunLoginContent(
                 state = LoginState.RiskControlFallbackQr,
                 onConfirmRisk = {},
-                onRetryOfficialLogin = {},
+                onRetryAuthorizeBrowser = {},
+                onOpenOfficialPage = {},
+                onQrFallback = {},
                 onBack = {},
             )
         }
@@ -76,7 +80,9 @@ class AliyunLoginScreenshotTest {
             AliyunLoginContent(
                 state = LoginState.Blocked("阿里云盘登录凭据保存失败，请重试。"),
                 onConfirmRisk = {},
-                onRetryOfficialLogin = {},
+                onRetryAuthorizeBrowser = {},
+                onOpenOfficialPage = {},
+                onQrFallback = {},
                 onBack = {},
             )
         }

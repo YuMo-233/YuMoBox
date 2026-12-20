@@ -1,20 +1,21 @@
 package com.example.yumoflatimagemanager.ui.cloud
 
+import com.example.yumoflatimagemanager.auth.CapturedAliyunTokens
+import com.example.yumoflatimagemanager.auth.HttpAliyunCodeTokenEndpoint
 import com.example.yumoflatimagemanager.auth.AliyunWebLoginController
 import com.example.yumoflatimagemanager.auth.AliyunWebLoginController.LoginState
-import com.example.yumoflatimagemanager.auth.CapturedAliyunTokens
 
 /**
- * 阿里云盘应用内登录页的流程编排（Item 388 第 4 步）。
+ * 阿里云盘系统浏览器登录页的流程编排（Item 469 任务一 / 二，对齐 OneDrive）。
  *
- * 纯 Kotlin 状态机（不依赖 Android / Compose）：风险告知 → 用户确认 → 官方网页登录 →
- * 拿到 refresh_token 落库 → 回到云盘中心。
+ * 纯 Kotlin 状态机（不依赖 Android / Compose）：勾选协议 → 系统浏览器打开官方授权页 →
+ * 自定义 scheme 回跳 → 用授权码换 refresh_token 落库 → 回到云盘中心。
  *
  * 硬规矩：
- * - 风险告知未确认前不加载官方网页、不响应网页回调；
- * - 默认走官方网页账号密码 / 手机验证码登录，不跳外部 App、不默认扫码；
- * - 风控命中只停在 [AliyunWebLoginController.LoginState.RiskControlFallbackQr] 兜底提示；
- * - 落库失败 / 被拦截都显式停在失败态（状态 + onError），不静默返回。
+ * - 协议未勾选同意前不打开系统浏览器、不响应回跳；
+ * - 默认走系统浏览器（Custom Tab / ACTION_VIEW）官方授权，不应用内 WebView、不默认扫码；
+ * - 浏览器授权页打不开走系统浏览器官方登录页退集；风控只停在 [LoginState.RiskControlFallbackQr] 二级退集；
+ * - 回跳 / 换码失败都显式停在失败态（状态 + onError），不静默返回。
  */
 class AliyunLoginFlow(
     /** 拿到 refresh_token 后落库并写账号行；成功返回账号行 id，失败返回 null。 */
@@ -22,6 +23,8 @@ class AliyunLoginFlow(
     private val onStateChanged: (LoginState) -> Unit = {},
     private val onAccountLinked: (String) -> Unit = {},
     private val onError: (String) -> Unit = {},
+    private val codeExchange: suspend (code: String, redirectUri: String) -> CapturedAliyunTokens? =
+        { code, redirectUri -> HttpAliyunCodeTokenEndpoint.exchange(code, redirectUri) },
 ) {
     var state: LoginState = LoginState.RiskWarning
         private set
@@ -34,40 +37,37 @@ class AliyunLoginFlow(
             onStateChanged(next)
         },
         onTokenCaptured = { tokens -> handleTokenCaptured(tokens) },
-        onError = { reason -> onError(reason) }
+        onError = { reason -> onError(reason) },
+        codeExchange = codeExchange,
     )
 
-    /** 用户在风险告知页点「继续」后才加载官方网页。 */
-    fun confirmRisk(loadUrl: (String) -> Unit) {
+    /** 用户勾选协议同意后调用：用系统浏览器打开官方授权页。 */
+    fun confirmRisk(launchBrowser: (String) -> Unit) {
         if (riskAcknowledged) return
         riskAcknowledged = true
-        controller.startOfficialLogin(loadUrl)
+        controller.startSystemBrowserLogin(launchBrowser)
     }
 
-    /** 风控兜底 / 失败态点「重试网页登录」。 */
-    fun retryOfficialLogin(loadUrl: (String) -> Unit) {
+    /** 退集失败后重试：再次用系统浏览器打开官方授权页。 */
+    fun retryAuthorizeBrowser(launchBrowser: (String) -> Unit) {
         if (!riskAcknowledged) return
-        controller.startOfficialLogin(loadUrl)
+        controller.startSystemBrowserLogin(launchBrowser)
     }
 
-    fun onPageStarted(url: String?) {
-        if (riskAcknowledged) controller.onPageStarted(url)
+    /** 系统浏览器授权页打不开 / 加载失败：切到系统浏览器打开官方登录页的退集。 */
+    fun onAuthorizeFailed(reason: String) {
+        controller.onBrowserLaunchFailed(reason)
     }
 
-    fun onPageFinished(url: String?, evaluateJavascript: (String, (String?) -> Unit) -> Unit) {
-        if (riskAcknowledged) controller.onPageFinished(url, evaluateJavascript)
+    /** 官方按自定义 scheme 回跳后调用：解析授权码并换发令牌。 */
+    suspend fun onRedirect(redirectUrl: String?) {
+        if (!riskAcknowledged) return
+        controller.handleRedirect(redirectUrl)
     }
 
-    fun onRequestUrl(url: String?) {
-        if (riskAcknowledged) controller.onRequestUrl(url)
-    }
-
-    fun onLocalStorageProbeResult(raw: String?) {
-        if (riskAcknowledged) controller.onLocalStorageProbeResult(raw)
-    }
-
-    fun onVisibleTextSnapshot(text: String?) {
-        if (riskAcknowledged) controller.onVisibleTextSnapshot(text)
+    /** 二级退集：用户改用官方 App 扫码登录。 */
+    fun onQrFallback() {
+        controller.requestQrFallback()
     }
 
     fun block(reason: String) = controller.block(reason)
