@@ -162,13 +162,30 @@ class AliyunTokenEndpointPool(
         const val OFFICIAL_ENDPOINT_ID = "official"
         /** 内置默认降级端点 id。 */
         const val FALLBACK_ENDPOINT_ID = "fallback"
+        /** 内置 OpenList 公共中继端点 id：官方端点需注册应用而个人注册已停，中继是免注册的可用通道。 */
+        const val RELAY_ENDPOINT_ID = "openlist_relay"
+
+        /**
+         * 内置 OpenList 公共令牌刷新服务（第三方中继，免注册）。
+         *
+         * 官方端点（[OFFICIAL_ENDPOINT_ID] / [FALLBACK_ENDPOINT_ID]）走开放平台 OAuth，需注册应用
+         * （client_id + client_secret），而个人开发者注册已于 2025-07 停止，故二者对普通用户必死；
+         * 中继端点直接拿 refresh_token 换新的 access_token，是当前唯一可用的内置通道。
+         *
+         * 注意：refresh_token 会交给第三方服务器（api.oplist.org），有封号与隐私风险。 */
+        fun relayEndpointSpec(): AliyunEndpointSpec =
+            AliyunEndpointSpec(
+                id = RELAY_ENDPOINT_ID,
+                endpoint = OpenListRelayTokenEndpoint(),
+                priority = 0
+            )
 
         /** 内置官方端点（优先级最高）。 */
         fun officialEndpointSpec(): AliyunEndpointSpec =
             AliyunEndpointSpec(
                 id = OFFICIAL_ENDPOINT_ID,
                 endpoint = HttpAliyunTokenEndpoint(),
-                priority = 0
+                priority = 1
             )
 
         /** 内置默认降级端点（官方备用域名，优先级次之）。 */
@@ -178,11 +195,14 @@ class AliyunTokenEndpointPool(
                 endpoint = HttpAliyunTokenEndpoint(
                     endpointUrl = HttpAliyunTokenEndpoint.DEFAULT_FALLBACK_ENDPOINT_URL
                 ),
-                priority = 1
+                priority = 2
             )
 
-        /** 内置端点池：官方最高、内置降级次之，用户自添端点追加在后。 */
+        /**
+         * 内置端点池：OpenList 中继最高（当前唯一可用），官方 / 官方备用域名保留作降级（个人已无法注册，
+         * 基本必死但不可移除以兼容历史配置），用户自添端点追加在后。
+         */
         fun builtInSpecs(): List<AliyunEndpointSpec> =
-            listOf(officialEndpointSpec(), fallbackEndpointSpec())
+            listOf(relayEndpointSpec(), officialEndpointSpec(), fallbackEndpointSpec())
     }
 }

@@ -15,10 +15,15 @@ import org.json.JSONObject
 /** 阿里云盘网页端公开 client_id（非开发者 key；灰色逆向，官方可能无通知改版）。 */
 const val ALIYUN_WEB_CLIENT_ID = "25dzX3vbYqktVxyX"
 
-/** 接入前必须展示给用户的封号 / 隐私风险提示。 */
+/**
+ * 接入前必须展示给用户的封号 / 隐私风险提示。
+ *
+ * 背景：官方 OpenAPI 端点需注册应用（client_id + client_secret），但个人开发者注册已于 2025-07 停止；
+ * 因此本应用内置 OpenList 公共令牌刷新服务（第三方中继）作为可用通道。 */
 const val ALIYUN_AUTH_RISK_NOTICE =
-    "风险提示：阿里云盘登录走官方网页端入口，属灰色逆向、官方可能无通知改版；" +
-        "把 refresh_token 交给第三方中继存在封号与隐私风险，请知悉后再决定是否接入。"
+    "风险提示：官方阿里云盘端点需注册应用，个人开发者注册已停止；本应用改用 OpenList 公共中继刷新令牌。" +
+        "你的 refresh_token 会交给第三方服务器（api.oplist.org），存在封号与隐私风险，且该公共服务可能失效或收费。" +
+        "请知悉后再决定是否接入。"
 
 /** 默认登录路径：应用内 WebView 打开官方网页登录页输账号密码；仅风控拦截时才提示扫码兜底。 */
 const val ALIYUN_QR_FALLBACK_HINT =
