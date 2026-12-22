@@ -396,16 +396,18 @@ class AliyunPanAuthSourceTest {
     }
 
     @Test
-    fun builtInSpecs_relayFirst_officialThenFallback_userAddedDefaultLast() {
+    fun builtInSpecs_webFirst_officialFallbackThenRelay_userAddedDefaultLast() {
         val specs = AliyunTokenEndpointPool.builtInSpecs()
 
-        // 中继排第一（当前唯一可用），官方 / 官方备用域名保留作降级（个人已无法注册，基本必死）。
+        // 网页端点排第一（与登录同源、免注册），官方 / 官方备用域名保留作降级，中继置末兜底。
         assertThat(specs.map { it.id }).containsExactly(
-            AliyunTokenEndpointPool.RELAY_ENDPOINT_ID,
+            AliyunTokenEndpointPool.WEB_ENDPOINT_ID,
             AliyunTokenEndpointPool.OFFICIAL_ENDPOINT_ID,
-            AliyunTokenEndpointPool.FALLBACK_ENDPOINT_ID
+            AliyunTokenEndpointPool.FALLBACK_ENDPOINT_ID,
+            AliyunTokenEndpointPool.RELAY_ENDPOINT_ID
         ).inOrder()
         assertThat(specs[0].priority).isLessThan(specs[1].priority)
+        assertThat(specs[2].priority).isLessThan(specs[3].priority)
         assertThat(AliyunEndpointSpec.DEFAULT_PRIORITY).isGreaterThan(specs.last().priority)
     }
 
