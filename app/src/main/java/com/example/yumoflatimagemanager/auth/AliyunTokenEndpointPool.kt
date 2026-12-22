@@ -162,13 +162,41 @@ class AliyunTokenEndpointPool(
         const val OFFICIAL_ENDPOINT_ID = "official"
         /** 内置默认降级端点 id。 */
         const val FALLBACK_ENDPOINT_ID = "fallback"
+        /** 内置网页令牌端点 id：认网页端 client_id，与登录同源，免注册。 */
+        const val WEB_ENDPOINT_ID = "web"
+        /** 内置 OpenList 公共中继端点 id：作为兜底，需 OpenAPI refresh_token。 */
+        const val RELAY_ENDPOINT_ID = "openlist_relay"
+
+        /**
+         * 内置网页令牌端点（优先级最高）：认网页端 client_id，与登录同源，免注册、无需扫码。 */
+        fun webEndpointSpec(): AliyunEndpointSpec =
+            AliyunEndpointSpec(
+                id = WEB_ENDPOINT_ID,
+                endpoint = AliyunWebTokenEndpoint(),
+                priority = 0
+            )
+
+        /**
+         * 内置 OpenList 公共令牌刷新服务（第三方中继，兜底）。
+         *
+         * 官方 OpenAPI 端点（[OFFICIAL_ENDPOINT_ID] / [FALLBACK_ENDPOINT_ID]）需注册应用
+         * （client_id + client_secret），个人开发者注册已停止；中继端点直接拿 refresh_token 换新的
+         * access_token，作为用户日后提供 OpenAPI refresh_token 时的兜底通道。
+         *
+         * 注意：refresh_token 会交给第三方服务器（api.oplist.org），请知悉风险。 */
+        fun relayEndpointSpec(): AliyunEndpointSpec =
+            AliyunEndpointSpec(
+                id = RELAY_ENDPOINT_ID,
+                endpoint = OpenListRelayTokenEndpoint(),
+                priority = 3
+            )
 
         /** 内置官方端点（优先级最高）。 */
         fun officialEndpointSpec(): AliyunEndpointSpec =
             AliyunEndpointSpec(
                 id = OFFICIAL_ENDPOINT_ID,
                 endpoint = HttpAliyunTokenEndpoint(),
-                priority = 0
+                priority = 1
             )
 
         /** 内置默认降级端点（官方备用域名，优先级次之）。 */
@@ -178,11 +206,14 @@ class AliyunTokenEndpointPool(
                 endpoint = HttpAliyunTokenEndpoint(
                     endpointUrl = HttpAliyunTokenEndpoint.DEFAULT_FALLBACK_ENDPOINT_URL
                 ),
-                priority = 1
+                priority = 2
             )
 
-        /** 内置端点池：官方最高、内置降级次之，用户自添端点追加在后。 */
+        /**
+         * 内置端点池：网页端点最高（与登录同源、免注册），官方 / 官方备用域名保留作降级，
+         * OpenList 中继置末（兜底），用户自添端点追加在后。
+         */
         fun builtInSpecs(): List<AliyunEndpointSpec> =
-            listOf(officialEndpointSpec(), fallbackEndpointSpec())
+            listOf(webEndpointSpec(), officialEndpointSpec(), fallbackEndpointSpec(), relayEndpointSpec())
     }
 }
