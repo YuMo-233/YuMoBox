@@ -2,11 +2,17 @@ package com.example.yumoflatimagemanager.auth
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
 /**
  * OpenListRelayTokenEndpoint 测试：中继 URL 拼装与响应解析（成功 / 空令牌 / 错误文案 / 无 expires_in）。
  * 全部硬编码字面量，不联网。
+ *
+ * 用 Robolectric 是因为 [OpenListRelayTokenEndpoint.parseRelayResponse] 用到 org.json.JSONObject，
+ * 默认 mockable android.jar 未实现，直接跑会抛 not-mocked RuntimeException。
  */
+@RunWith(RobolectricTestRunner::class)
 class OpenListRelayTokenEndpointTest {
 
     @Test
