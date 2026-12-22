@@ -24,7 +24,7 @@ private const val RELAY_DEFAULT_DRIVER_TXT = "alicloud_qr"
  * 与 [HttpAliyunTokenEndpoint] 的区别：官方端点走开放平台 OAuth，需注册应用（client_id + client_secret），
  * 而个人开发者注册已于 2025-07 停止；中继端点直接拿 refresh_token 换新的 access_token，无需注册。
  *
- * 风险（务必告知用户）：refresh_token 会交给第三方服务器（api.oplist.org），有封号与隐私风险，
+ * 风险（务必告知用户）：refresh_token 会交给第三方服务器（api.oplist.org），不在官方服务条款支持范围内，
  * 且公共服务可能失效或收费——失败时按可重试失败显式上报，不静默、不假装成功。
  *
  * 接口（OpenList aliyundrive_open 驱动 online 模式）：

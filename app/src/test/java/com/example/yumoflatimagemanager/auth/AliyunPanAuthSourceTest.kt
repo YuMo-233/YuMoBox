@@ -171,9 +171,9 @@ class AliyunPanAuthSourceTest {
         assertThat((states.last() as AliyunWebLoginController.LoginState.SystemBrowserFallback).reason)
             .isEqualTo("no browser")
         assertThat(AliyunWebLoginController.QR_FALLBACK_MESSAGE).contains("需用官方阿里云盘 App 扫码")
-        assertThat(AliyunWebLoginController.RISK_WARNING_MESSAGE).contains("封号")
-        assertThat(AliyunPanAuthSource.RISK_WARNING).contains("封号")
-        assertThat(AliyunPanAuthSource.RISK_WARNING).contains("隐私")
+        assertThat(AliyunWebLoginController.RISK_WARNING_MESSAGE).contains("服务条款")
+        assertThat(AliyunPanAuthSource.RISK_WARNING).contains("服务条款")
+        assertThat(AliyunPanAuthSource.RISK_WARNING).contains("服务条款")
     }
 
     @Test
@@ -215,8 +215,8 @@ class AliyunPanAuthSourceTest {
         assertThat(available.prompt().message).contains("自动刷新")
         assertThat(cooldown.prompt().message).contains("等待")
         assertThat(invalid.prompt().message).contains("手动重新刷新")
-        assertThat(AliyunPanAuthSource.RISK_WARNING).contains("封号")
-        assertThat(AliyunPanAuthSource.RISK_WARNING).contains("隐私")
+        assertThat(AliyunPanAuthSource.RISK_WARNING).contains("服务条款")
+        assertThat(AliyunPanAuthSource.RISK_WARNING).contains("服务条款")
     }
 
     private fun singleEndpoint(

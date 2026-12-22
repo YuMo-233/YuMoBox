@@ -16,13 +16,13 @@ import org.json.JSONObject
 const val ALIYUN_WEB_CLIENT_ID = "25dzX3vbYqktVxyX"
 
 /**
- * 接入前必须展示给用户的封号 / 隐私风险提示。
+ * 接入前展示给用户的风险提示。
  *
  * 背景：本应用主用阿里云盘非官方网页接口刷新令牌（与登录同源），官方接口可能随版本调整，
  * 届时可能需要重新登录；另备有 OpenList 公共令牌刷新服务（第三方中继）作为兜底。 */
 const val ALIYUN_AUTH_RISK_NOTICE =
-    "风险提示：本应用通过阿里云盘网页授权接口续期令牌，该接口并非官方正式开放平台，官方可能随时调整，届时需要重新登录；" +
-        "备用公共中继方案会将 refresh_token 发送给第三方服务器。请知悉以上可能涉及的封号与隐私风险后，自行决定是否启用。"
+    "风险提示：本应用通过阿里云盘网页授权接口续期令牌，该方式可能不在阿里云盘官方服务条款的支持范围内，官方可能随时调整，届时需要重新登录；" +
+        "备用公共中继方案会将 refresh_token 发送给第三方服务器。请知悉以上情况后，自行决定是否启用。"
 
 /** 默认登录路径：应用内 WebView 打开官方网页登录页输账号密码；仅风控拦截时才提示扫码兜底。 */
 const val ALIYUN_QR_FALLBACK_HINT =
@@ -310,7 +310,7 @@ class AliyunPanAuthSource(
         const val EXPIRY_SKEW_MS = 5 * 60 * 1000L
         const val DEFAULT_COOLDOWN_MS = 30 * 1000L
         const val DEFAULT_ACCESS_EXPIRES_SECONDS = 2 * 60 * 60L
-        /** 接入前展示的封号/隐私风险提示（与 [ALIYUN_AUTH_RISK_NOTICE] 同义，便于 UI 直接引用）。 */
+        /** 接入前展示的风险提示（与 [ALIYUN_AUTH_RISK_NOTICE] 同义，便于 UI 直接引用）。 */
         const val RISK_WARNING = ALIYUN_AUTH_RISK_NOTICE
 
         /** 生产默认实例：加密令牌库 + 内置官方/降级端点池。 */
