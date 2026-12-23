@@ -2,6 +2,7 @@ package com.example.yumoflatimagemanager.data.cloud
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.example.yumoflatimagemanager.auth.OneDriveAccount
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -131,8 +132,8 @@ class CloudPrimaryAccountTest {
         try {
             val primary = store.primaryAccount()
             assertTrue(primary != null)
-            assertEquals("od_old", primary.id)
-            assertEquals(CloudProvider.ONEDRIVE, primary.provider)
+            assertEquals("od_old", primary!!.id)
+            assertEquals(CloudProvider.ONEDRIVE, primary!!.provider)
             // 只补一行主账号
             assertEquals(1, store.accounts().count { it.isPrimary })
         } finally {
