@@ -113,7 +113,7 @@ class CloudPrimaryAccountTest {
                 db.execSQL(
                     "CREATE TABLE cloud_accounts (" +
                         "id TEXT PRIMARY KEY NOT NULL, provider TEXT NOT NULL, provider_account_id TEXT NOT NULL," +
-                        "display_name TEXT NOT NULL, avatar_url TEXT, email_or_phone TEXT, auth_ref TEXT," +
+                        "display_name TEXT NOT NULL, avatar_url TEXT, email_or_phone TEXT, auth_ref TEXT NOT NULL DEFAULT ''," +
                         "quota_bytes INTEGER, used_bytes INTEGER, status TEXT NOT NULL DEFAULT 'ACTIVE'," +
                         "sort_order INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0)"
                 )
