@@ -145,7 +145,7 @@ class CloudCenterModelsTest {
         val oneDrive = pools.getValue(CloudProvider.ONEDRIVE)
         assertEquals(2, oneDrive.accountCount)
         assertEquals(60L * gb + 1000L * gb, oneDrive.remainingBytes)
-        assertEquals("容量池 · 剩余 1060.0 GB · 2 个账号", oneDrive.remainingLabel)
+        assertEquals("剩余 1060.0 GB", oneDrive.remainingLabel)
         val aliyun = pools.getValue(CloudProvider.ALIYUN)
         assertEquals(1, aliyun.accountCount)
         assertEquals(2000L * gb, aliyun.remainingBytes)
@@ -159,7 +159,7 @@ class CloudCenterModelsTest {
         val pool = cloudProviderPool(CloudProvider.ONEDRIVE, accounts)
         assertEquals(1, pool.accountCount)
         assertNull(pool.remainingBytes)
-        assertEquals("容量池 · 剩余空间未知 · 1 个账号", pool.remainingLabel)
+        assertEquals("剩余空间未知", pool.remainingLabel)
     }
 
     @Test
