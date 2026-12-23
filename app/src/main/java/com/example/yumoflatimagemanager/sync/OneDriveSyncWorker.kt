@@ -39,22 +39,24 @@ class OneDriveSyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
     private suspend fun runSyncPass(): Result = withContext(Dispatchers.IO) {
         MsalAuthManager.initialize(applicationContext)
 
-        // 多账号（Item 377 阶段 2b）：按 ACTIVE 账号逐条跑，每步显式带 accountId；
-        // 逐账号串行（同一时刻只处理一个账号的任务）。
+        // 多账号（Item 377 阶段 2b）：媒体同步按 ACTIVE 账号逐条跑；
+        // 配置同步（ADR 0060 D2）只对唯一主账号跑一次。
         val accounts = CloudAccountRouting.activeOneDriveAccountIds(applicationContext)
+        val primaryId = CloudAccountRouting.primaryOneDriveAccountId(applicationContext)
         if (accounts.isEmpty()) {
-            // 旧档兜底：库里还没有账号行时保持旧的默认账号口径。
+            // 旧档兜底：库里还没有账号行时媒体同步保持旧的默认账号口径。
             // 未登录时静默跳过：不调 runOnce，避免把 Failed("请先登录") 写进全局状态污染设置页。
             if (MsalAuthManager.acquireTokenSilentSuspend() == null) {
                 Log.d(TAG, "自动同步跳过：未登录或无法静默获取令牌")
                 return@withContext Result.success()
             }
             runMediaSync(null)
-            return@withContext if (finishRun(null)) Result.retry() else Result.success()
+            // 没有账号行就没有主账号：配置同步跳过，不把失败写进全局状态。
+            Log.d(TAG, "自动同步跳过配置同步：无主账号")
+            return@withContext Result.success()
         }
 
         var ran = false
-        var needRetry = false
         for (accountId in accounts) {
             if (CloudTokenSource.accessTokenOrNull(accountId) == null) {
                 Log.d(TAG, "自动同步跳过账号 $accountId：无可用令牌")
@@ -62,13 +64,17 @@ class OneDriveSyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
             }
             ran = true
             runMediaSync(accountId)
-            if (finishRun(accountId)) needRetry = true
         }
         if (!ran) {
             Log.d(TAG, "自动同步跳过：无可用账号令牌")
             return@withContext Result.success()
         }
-        return@withContext if (needRetry) Result.retry() else Result.success()
+        // ADR 0060 D2：配置同步只对主账号跑一次（旧的逐账号 finishRun 移除）。
+        if (primaryId == null || CloudTokenSource.accessTokenOrNull(primaryId) == null) {
+            Log.d(TAG, "自动同步跳过配置同步：无主账号或主账号无可用令牌")
+            return@withContext Result.success()
+        }
+        return@withContext if (finishRun(primaryId)) Result.retry() else Result.success()
     }
 
     /** 媒体同步（阶段二 P2c/P3a）：先刷新云端相册清单，再对已接入相册跑一次双向 reconcile（按账号）。 */

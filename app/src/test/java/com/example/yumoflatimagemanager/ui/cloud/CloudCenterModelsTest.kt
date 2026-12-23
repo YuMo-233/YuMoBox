@@ -135,6 +135,41 @@ class CloudCenterModelsTest {
     }
 
     @Test
+    fun `容量池按服务商分开算不跨服务商求和`() {
+        val accounts = listOf(
+            cloudAccountUi(account("od-1", provider = CloudProvider.ONEDRIVE, quotaGb = 100L, usedGb = 40L)),
+            cloudAccountUi(account("od-2", provider = CloudProvider.ONEDRIVE, quotaGb = 1024L, usedGb = 24L)),
+            cloudAccountUi(account("ali-1", provider = CloudProvider.ALIYUN, quotaGb = 2048L, usedGb = 48L)),
+        )
+        val pools = cloudProviderPools(accounts).associateBy { it.provider }
+        val oneDrive = pools.getValue(CloudProvider.ONEDRIVE)
+        assertEquals(2, oneDrive.accountCount)
+        assertEquals(60L * gb + 1000L * gb, oneDrive.remainingBytes)
+        assertEquals("容量池 · 剩余 1060.0 GB · 2 个账号", oneDrive.remainingLabel)
+        val aliyun = pools.getValue(CloudProvider.ALIYUN)
+        assertEquals(1, aliyun.accountCount)
+        assertEquals(2000L * gb, aliyun.remainingBytes)
+        // 不跨服务商求和：OneDrive 池不含阿里账号的空间
+        assertTrue(oneDrive.remainingBytes!! < 1061L * gb)
+    }
+
+    @Test
+    fun `容量池没有已知剩余空间时显示未知且账号仍计数`() {
+        val accounts = listOf(cloudAccountUi(account("od-1", provider = CloudProvider.ONEDRIVE, quotaGb = null, usedGb = null)))
+        val pool = cloudProviderPool(CloudProvider.ONEDRIVE, accounts)
+        assertEquals(1, pool.accountCount)
+        assertNull(pool.remainingBytes)
+        assertEquals("容量池 · 剩余空间未知 · 1 个账号", pool.remainingLabel)
+    }
+
+    @Test
+    fun `账号映射带主账号标记`() {
+        assertTrue(cloudAccountUi(account("od_main", name = "主号")).isPrimary.not())
+        val main = cloudAccountUi(account("od_main").copy(isPrimary = true))
+        assertTrue(main.isPrimary)
+    }
+
+    @Test
     fun `私密相册提示只出现在私密场景`() {
         val hint = cloudPickHint(true)
         assertTrue(hint != null && hint.contains("OneDrive"))

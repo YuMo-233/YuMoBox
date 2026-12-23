@@ -41,10 +41,12 @@ object CloudSyncForegroundTrigger {
                     val now = System.currentTimeMillis()
                     if (now - prefs.getLastAutoRunAt() < THROTTLE_MS) return@launch
 
-                    // 多账号（Item 377 阶段 2b）：逐个 ACTIVE 账号跑；每账号显式带 accountId，不读全局默认账号。
+                    // 多账号（Item 377 阶段 2b）：媒体同步按 ACTIVE 账号逐条刷；
+                    // 配置同步（ADR 0060 D2）只对唯一主账号跑一次。
                     val accounts = CloudAccountRouting.activeOneDriveAccountIds(app)
+                    val primaryId = CloudAccountRouting.primaryOneDriveAccountId(app)
                     if (accounts.isEmpty()) {
-                        // 旧档兜底：库里还没有账号行时保持旧的默认账号口径。
+                        // 旧档兜底：库里还没有账号行时媒体同步保持旧的默认账号口径。
                         // 未登录静默跳过，不把 Failed 写进全局状态（否则设置页会弹红字）
                         if (MsalAuthManager.acquireTokenSilentSuspend() == null) {
                             Log.d(TAG, "前台补跑跳过：未登录")
@@ -52,12 +54,13 @@ object CloudSyncForegroundTrigger {
                         }
                         // 只在实际触发时才盖时间戳：未登录不占用节流窗口
                         prefs.putLastAutoRunAt(now)
-                        com.example.yumoflatimagemanager.sync.engine.SyncEngine.start()
                         // 媒体：先刷云端清单到缓存（无 UI），下次开相册即从缓存重建
                         runCatching {
                             com.example.yumoflatimagemanager.sync.media.MediaCloudInventory
                                 .refresh(app)
                         }
+                        // 没有账号行就没有主账号：配置同步跳过，不把 Failed 写进全局状态。
+                        Log.d(TAG, "前台补跑跳过配置同步：无主账号")
                         return@launch
                     }
                     val usable = accounts.filter { CloudTokenSource.accessTokenOrNull(it) != null }
@@ -67,13 +70,17 @@ object CloudSyncForegroundTrigger {
                     }
                     prefs.putLastAutoRunAt(now)
                     for (accountId in usable) {
-                        com.example.yumoflatimagemanager.sync.engine.SyncEngine
-                            .start(accountId = accountId)
                         // 媒体：先刷该账号的云端清单到缓存（无 UI），下次开相册即从缓存重建
                         runCatching {
                             com.example.yumoflatimagemanager.sync.media.MediaCloudInventory
                                 .refresh(app, accountId)
                         }
+                    }
+                    // ADR 0060 D2：配置同步只对主账号跑一次（旧的逐账号 SyncEngine.start 移除）。
+                    if (primaryId != null && usable.contains(primaryId)) {
+                        com.example.yumoflatimagemanager.sync.engine.SyncEngine.start(accountId = primaryId)
+                    } else {
+                        Log.d(TAG, "前台补跑跳过配置同步：无主账号或主账号无可用令牌")
                     }
                 }
             }

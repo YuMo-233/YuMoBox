@@ -30,7 +30,17 @@ class CloudStore(context: Context, dbName: String? = DB_NAME) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // 版本 1 尚无历史版本；后续升级在此按版本补 DDL。
+        // 版本 1 → 2（ADR 0060 D2/D3）：加主账号列；历史库把最早的可用微软账号补成主账号，
+        // 保证升级后配置同步仍有唯一绑定点。
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE cloud_accounts ADD COLUMN is_primary INTEGER NOT NULL DEFAULT 0")
+            db.execSQL(
+                "UPDATE cloud_accounts SET is_primary = 1 WHERE id = (" +
+                    "SELECT id FROM cloud_accounts WHERE provider = 'ONEDRIVE' AND status != 'REMOVED' " +
+                    "ORDER BY CASE WHEN status = 'ACTIVE' THEN 0 ELSE 1 END ASC, created_at ASC, sort_order ASC, id ASC LIMIT 1)"
+            )
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS ux_account_primary ON cloud_accounts(is_primary) WHERE is_primary = 1")
+        }
     }
 
     // ==================== cloud_accounts ==================== //
@@ -48,6 +58,7 @@ class CloudStore(context: Context, dbName: String? = DB_NAME) :
             put("status", account.status.wire)
             put("sort_order", account.sortOrder)
             put("created_at", account.createdAt)
+            put("is_primary", if (account.isPrimary) 1 else 0)
         }
         return writableDatabase.insertWithOnConflict("cloud_accounts", null, cv, SQLiteDatabase.CONFLICT_IGNORE) != -1L
     }
@@ -101,6 +112,8 @@ class CloudStore(context: Context, dbName: String? = DB_NAME) :
         writableDatabase.update("cloud_accounts", cv, "id = ?", arrayOf(id))
         // Item 404 阶段 2g：登出（REMOVED）清掉本机哈希表缓存；权威副本在云端，重新登录会 refresh 回来。
         if (status == CloudAccountStatus.REMOVED) {
+            // ADR 0060 D3：主账号登出即释放主账号位（之后要显式重设，不自动提升其它账号）。
+            writableDatabase.execSQL("UPDATE cloud_accounts SET is_primary = 0 WHERE id = ?", arrayOf(id))
             runCatching {
                 com.example.yumoflatimagemanager.data.cloud.hashmap.CloudHashMapSyncRegistry
                     .clearAccount(appContext, id)
@@ -171,6 +184,36 @@ class CloudStore(context: Context, dbName: String? = DB_NAME) :
             "cloud_accounts", null, "provider = ?", arrayOf(provider.wire), null, null,
             "CASE WHEN status = 'ACTIVE' THEN 0 ELSE 1 END ASC, created_at ASC, sort_order ASC"
         ).use { c -> if (c.moveToFirst()) c.toAccount() else null }
+
+    /** 配置同步唯一绑定的主账号（ADR 0060 D2）；至多一行，没设过为 null。 */
+    fun primaryAccount(): CloudAccount? =
+        readableDatabase.query(
+            "cloud_accounts", null, "is_primary = 1", null, null, null, null
+        ).use { c -> if (c.moveToFirst()) c.toAccount() else null }
+
+    /**
+     * 设主账号（ADR 0060 D3）：配置同步唯一绑定点切换到该账号。
+     * 只允许微软账号且非「已登出」的行；事务内先清旧主账号位再落新位，
+     * 唯一索引 ux_account_primary 兜底保证至多一个主账号。
+     * @return 行不存在 / 非微软账号 / 已登出 时返回 false。
+     */
+    fun setPrimaryAccount(accountId: String): Boolean {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val account = db.query("cloud_accounts", null, "id = ?", arrayOf(accountId), null, null, null)
+                .use { c -> if (c.moveToFirst()) c.toAccount() else null }
+            if (account == null || account.provider != CloudProvider.ONEDRIVE ||
+                account.status == CloudAccountStatus.REMOVED
+            ) return false
+            db.execSQL("UPDATE cloud_accounts SET is_primary = 0 WHERE is_primary = 1")
+            db.update("cloud_accounts", ContentValues().apply { put("is_primary", 1) }, "id = ?", arrayOf(accountId))
+            db.setTransactionSuccessful()
+            return true
+        } finally {
+            db.endTransaction()
+        }
+    }
 
     // ==================== logical_albums ==================== //
     fun insertLogicalAlbum(album: LogicalAlbum): Boolean {
@@ -368,7 +411,8 @@ class CloudStore(context: Context, dbName: String? = DB_NAME) :
         usedBytes = getLongOrNull("used_bytes"),
         status = CloudAccountStatus.parse(getString(getColumnIndexOrThrow("status"))),
         sortOrder = getInt(getColumnIndexOrThrow("sort_order")),
-        createdAt = getLong(getColumnIndexOrThrow("created_at"))
+        createdAt = getLong(getColumnIndexOrThrow("created_at")),
+        isPrimary = getInt(getColumnIndexOrThrow("is_primary")) != 0
     )
 
     private fun android.database.Cursor.toLogicalAlbum(): LogicalAlbum = LogicalAlbum(
@@ -521,7 +565,7 @@ class CloudStore(context: Context, dbName: String? = DB_NAME) :
 
     companion object {
         const val DB_NAME = "cloud_domain.db"
-        const val DB_VERSION = 1
+        const val DB_VERSION = 2
 
         // 表/索引 DDL：字段照 ADR 0057「数据模型」，列名 snake_case。
         val CREATE_STATEMENTS: List<String> = listOf(
@@ -538,8 +582,10 @@ class CloudStore(context: Context, dbName: String? = DB_NAME) :
                 status TEXT NOT NULL DEFAULT 'ACTIVE',
                 sort_order INTEGER NOT NULL DEFAULT 0,
                 created_at INTEGER NOT NULL DEFAULT 0,
+                is_primary INTEGER NOT NULL DEFAULT 0,
                 UNIQUE(provider, provider_account_id)
             )""",
+            """CREATE UNIQUE INDEX IF NOT EXISTS ux_account_primary ON cloud_accounts(is_primary) WHERE is_primary = 1""",
             """CREATE TABLE IF NOT EXISTS logical_albums (
                 id TEXT PRIMARY KEY NOT NULL,
                 name TEXT NOT NULL DEFAULT '',

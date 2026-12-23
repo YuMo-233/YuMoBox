@@ -31,6 +31,8 @@ data class CloudAccountUi(
     val quotaBytes: Long?,
     val usedBytes: Long?,
     val status: CloudAccountStatus,
+    /** 是否配置同步唯一绑定的主账号（ADR 0060 D3）。 */
+    val isPrimary: Boolean = false,
 ) {
     val statusLabel: String get() = cloudAccountStatusLabel(status)
     val remainingBytes: Long? get() = remainingBytesOf(quotaBytes, usedBytes)
@@ -88,6 +90,7 @@ fun cloudAccountUi(account: CloudAccount): CloudAccountUi {
         quotaBytes = account.quotaBytes,
         usedBytes = account.usedBytes,
         status = account.status,
+        isPrimary = account.isPrimary,
     )
 }
 
@@ -106,6 +109,39 @@ fun cloudProviderGroups(accounts: List<CloudAccountUi>): List<CloudProviderGroup
             accounts = accounts.filter { it.provider == provider },
         )
     }
+
+/**
+ * 按服务商分池的容量池（ADR 0060 D5/D6）：OneDrive 一块、阿里云盘一块，
+ * 各自算各自的剩余空间，不跨服务商求和。
+ * [remainingBytes] 只汇总有配额数据的 ACTIVE 账号；null = 剩余空间未知。
+ */
+data class CloudProviderPool(
+    val provider: CloudProvider,
+    val providerLabel: String,
+    val accountCount: Int,
+    val remainingBytes: Long?,
+) {
+    val remainingLabel: String get() =
+        remainingBytes?.let { "剩余 " + formatCloudSize(it) } ?: "剩余空间未知"
+}
+
+/** 汇总单个服务商的容量池：账号数含该服务商全部账号；剩余空间只算有配额数据的 ACTIVE 账号。 */
+fun cloudProviderPool(provider: CloudProvider, accounts: List<CloudAccountUi>): CloudProviderPool {
+    val own = accounts.filter { it.provider == provider }
+    val known = own
+        .filter { it.status == CloudAccountStatus.ACTIVE }
+        .mapNotNull { it.remainingBytes }
+    return CloudProviderPool(
+        provider = provider,
+        providerLabel = cloudProviderLabel(provider),
+        accountCount = own.size,
+        remainingBytes = if (known.isEmpty()) null else known.sum(),
+    )
+}
+
+/** 全部服务商的容量池（按 [CloudProvider] 声明顺序）。 */
+fun cloudProviderPools(accounts: List<CloudAccountUi>): List<CloudProviderPool> =
+    CloudProvider.entries.map { cloudProviderPool(it, accounts) }
 
 /** 云盘选择列表的一行：服务商 + 账号名 + 剩余空间 + 可选 / 置灰原因 / 推荐。 */
 data class CloudPickItem(

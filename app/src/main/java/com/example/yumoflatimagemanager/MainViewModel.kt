@@ -1099,6 +1099,34 @@ class MainViewModel private constructor(
         }
     }
 
+    /** 设为主账号（ADR 0060 D3）：配置同步改绑到该账号；旧主账号降为普通落点。 */
+    fun cloudSetPrimaryAccount(accountId: String) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val store = com.example.yumoflatimagemanager.data.cloud.CloudStore(context)
+                    try {
+                        store.setPrimaryAccount(accountId)
+                    } finally {
+                        store.close()
+                    }
+                }.getOrDefault(false)
+            }
+            if (ok) {
+                refreshCloudAccounts()
+                AppMessageBus.show(
+                    "已设为主账号，配置同步改绑到该账号",
+                    kind = AppMessageBus.NoticeKind.INFO,
+                )
+            } else {
+                AppMessageBus.show(
+                    "设为主账号失败：只有已连接的微软账号才能设为主账号",
+                    kind = AppMessageBus.NoticeKind.ERROR,
+                )
+            }
+        }
+    }
+
     /** 登出：清登录态、账号置 REMOVED，保留相册落点（可再「重新登录」）。 */
     fun cloudSignOut(accountId: String) {
         viewModelScope.launch {
