@@ -906,12 +906,12 @@ private fun MicrosoftAuthSection() {
                     verticalArrangement = Arrangement.Center
                 ) {
                     Text(
-                        text = "连接到Microsoft",
+                        text = "连接 Microsoft 主账号",
                         style = MaterialTheme.typography.titleLarge,
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
                     Text(
-                        text = "登录以访问您的Microsoft存储和账户功能",
+                        text = "主账号是配置同步（标签、标签组、回收站、水印等）的唯一绑定对象。第一次登录的微软账号自动成为主账号；更多微软账号在云盘中心「添加账号」。",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 24.dp),
@@ -1064,6 +1064,13 @@ private fun MicrosoftAuthSection() {
                     }
 
                     Spacer(modifier = Modifier.height(24.dp))
+
+                    Text(
+                        text = "配置同步只绑定主账号；主账号在云盘中心设置/切换，更多微软账号也在云盘中心「添加账号」。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
 
                     Button(
                         onClick = {

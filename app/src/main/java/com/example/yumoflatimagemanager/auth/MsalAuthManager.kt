@@ -11,8 +11,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -59,8 +59,10 @@ object MsalAuthManager : OneDriveAccountSession {
     private val clientReady = CompletableDeferred<Boolean>()
 
     // 用于监听身份验证结果的通道
-    private val authResultChannel = Channel<AuthResultWrapper>(Channel.UNLIMITED)
-    val authResultFlow = authResultChannel.receiveAsFlow()
+    // 广播式：登录结果要同时被「账户与同步」和「云盘中心」看到（Channel 只有一个消费者会拿到事件），
+    // 所以用 SharedFlow 让每个订阅者都收到同一次结果。
+    private val authResultBus = MutableSharedFlow<AuthResultWrapper>(replay = 0, extraBufferCapacity = 16)
+    val authResultFlow = authResultBus.asSharedFlow()
 
     /**
      * 身份验证结果包装类
@@ -95,7 +97,7 @@ object MsalAuthManager : OneDriveAccountSession {
                         Log.e(TAG, "MSAL 应用实例创建失败: ${exception.message}")
                         Log.e(TAG, "MSAL 错误代码: ${exception.errorCode}")
                         Log.e(TAG, "MSAL 错误详情: ${exception.toString()}")
-                        authResultChannel.trySend(AuthResultWrapper.Error(exception))
+                        authResultBus.tryEmit(AuthResultWrapper.Error(exception))
                     }
                 }
             )
@@ -104,7 +106,7 @@ object MsalAuthManager : OneDriveAccountSession {
             Log.e(TAG, "MSAL 初始化异常: ${e.message}")
             Log.e(TAG, "异常详情: ${e.toString()}")
             if (e is MsalException) {
-                authResultChannel.trySend(AuthResultWrapper.Error(e))
+                authResultBus.tryEmit(AuthResultWrapper.Error(e))
             }
         }
     }
@@ -325,18 +327,18 @@ object MsalAuthManager : OneDriveAccountSession {
                             CloudTokenSource.invalidateByHomeAccountId(id)
                             linkSignedIn(account)
                         }
-                        authResultChannel.trySend(AuthResultWrapper.Success(authenticationResult))
+                        authResultBus.tryEmit(AuthResultWrapper.Success(authenticationResult))
                     }
 
                     override fun onError(exception: MsalException) {
                         Log.e(TAG, "登录失败: ${exception.message}")
                         Log.e(TAG, "MSAL 错误代码: ${exception.errorCode}")
-                        authResultChannel.trySend(AuthResultWrapper.Error(exception))
+                        authResultBus.tryEmit(AuthResultWrapper.Error(exception))
                     }
 
                     override fun onCancel() {
                         Log.d(TAG, "用户取消登录")
-                        authResultChannel.trySend(AuthResultWrapper.Cancelled)
+                        authResultBus.tryEmit(AuthResultWrapper.Cancelled)
                     }
                 })
                 .build()

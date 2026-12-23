@@ -63,6 +63,7 @@ class CloudCenterScreenshotTest {
         quotaGb: Long?,
         usedGb: Long?,
         status: CloudAccountStatus = CloudAccountStatus.ACTIVE,
+        isPrimary: Boolean = false,
     ): CloudAccountUi = cloudAccountUi(
         CloudAccount(
             id = id,
@@ -73,6 +74,7 @@ class CloudCenterScreenshotTest {
             quotaBytes = quotaGb?.times(gb),
             usedBytes = usedGb?.times(gb),
             status = status,
+            isPrimary = isPrimary,
         )
     )
 
@@ -107,7 +109,7 @@ class CloudCenterScreenshotTest {
     fun `云盘中心单 OneDrive 账号基线`() {
         RoborazziMode
         val accounts = listOf(
-            account("acc-1", CloudProvider.ONEDRIVE, "小明的 OneDrive", "ming@outlook.com", 1024L, 300L),
+            account("acc-1", CloudProvider.ONEDRIVE, "小明的 OneDrive", "ming@outlook.com", 1024L, 300L, isPrimary = true),
         )
         host {
             CloudCenterContent(
@@ -127,7 +129,7 @@ class CloudCenterScreenshotTest {
     fun `云盘中心多账号基线`() {
         RoborazziMode
         val accounts = listOf(
-            account("acc-1", CloudProvider.ONEDRIVE, "小明的 OneDrive", "ming@outlook.com", 1024L, 300L),
+            account("acc-1", CloudProvider.ONEDRIVE, "小明的 OneDrive", "ming@outlook.com", 1024L, 300L, isPrimary = true),
             account("acc-2", CloudProvider.ONEDRIVE, "工作账号", "work@contoso.com", 100L, 96L, CloudAccountStatus.NEEDS_REAUTH),
             account("acc-3", CloudProvider.ALIYUN, "阿里云盘备份", "138****0000", null, null, CloudAccountStatus.REMOVED),
         )

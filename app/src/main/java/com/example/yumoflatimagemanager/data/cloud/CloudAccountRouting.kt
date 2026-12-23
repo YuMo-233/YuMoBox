@@ -45,6 +45,12 @@ object CloudAccountRouting {
     fun defaultOneDriveAccountId(context: Context = AppApplication.appContext): String? =
         withStore(context) { defaultAccountId(it) }
 
+    /** 配置同步唯一绑定的主账号（ADR 0060 D2/D3）；没设主账号返回 null。 */
+    fun primaryOneDriveAccountId(context: Context = AppApplication.appContext): String? =
+        withStore(context) { store ->
+            store.primaryAccount()?.takeIf { it.status != CloudAccountStatus.REMOVED }?.id
+        }
+
     /** 当前所有 ACTIVE 的 OneDrive 账号（后台任务按账号逐条跑）。 */
     fun activeOneDriveAccountIds(context: Context = AppApplication.appContext): List<String> =
         withStore(context) { store -> store.activeAccounts(CloudProvider.ONEDRIVE).map { it.id } } ?: emptyList()
