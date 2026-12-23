@@ -1,7 +1,8 @@
 name: tmp-record-532
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [ YuMo-233/item532-record-baselines ]
 
 permissions:
   contents: read
