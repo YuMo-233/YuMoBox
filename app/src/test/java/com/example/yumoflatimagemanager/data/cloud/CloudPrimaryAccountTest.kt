@@ -33,7 +33,7 @@ class CloudPrimaryAccountTest {
     )
 
     @Test
-    fun 设为主账号并切换后库里至多一个主账号() {
+    fun `设为主账号并切换后库里至多一个主账号`() {
         val store = CloudStore(context, "cloud_primary_switch.db")
         try {
             store.insertAccount(account("od_a"))
@@ -50,7 +50,7 @@ class CloudPrimaryAccountTest {
     }
 
     @Test
-    非微软账号与已登出账号不能设为主账号() {
+    fun `非微软账号与已登出账号不能设为主账号`() {
         val store = CloudStore(context, "cloud_primary_reject.db")
         try {
             store.insertAccount(account("od_a"))
@@ -66,7 +66,7 @@ class CloudPrimaryAccountTest {
     }
 
     @Test
-    主账号登出即释放主账号位且不自动提升其它账号() {
+    fun `主账号登出即释放主账号位且不自动提升其它账号`() {
         val store = CloudStore(context, "cloud_primary_signout.db")
         try {
             store.insertAccount(account("od_a"))
@@ -82,7 +82,7 @@ class CloudPrimaryAccountTest {
     }
 
     @Test
-    首次登录的微软账号自动成为主账号且小号不抢占() {
+    fun `首次登录的微软账号自动成为主账号且小号不抢占`() {
         val store = CloudStore(context, "cloud_primary_linker.db")
         try {
             val first = OneDriveAccountLinker.onSignedIn(
@@ -105,7 +105,7 @@ class CloudPrimaryAccountTest {
     }
 
     @Test
-    旧库升级时把最早的可用微软账号补成主账号() {
+    fun `旧库升级时把最早的可用微软账号补成主账号`() {
         val dbPath = context.getDatabasePath("cloud_primary_migrate.db")
         val helper = object : android.database.sqlite.SQLiteOpenHelper(context, dbPath.path, null, 1) {
             override fun onCreate(db: android.database.sqlite.SQLiteDatabase) {
