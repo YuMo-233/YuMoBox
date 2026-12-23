@@ -107,8 +107,8 @@ class CloudPrimaryAccountTest {
 
     @Test
     fun `旧库升级时把最早的可用微软账号补成主账号`() {
-        val dbPath = context.getDatabasePath("cloud_primary_migrate.db")
-        val helper = object : android.database.sqlite.SQLiteOpenHelper(context, dbPath.path, null, 1) {
+        // 用同一个库名，保证手工建的 v1 库就是 CloudStore 打开的那个文件。
+        val helper = object : android.database.sqlite.SQLiteOpenHelper(context, "cloud_primary_migrate.db", null, 1) {
             override fun onCreate(db: android.database.sqlite.SQLiteDatabase) {
                 db.execSQL(
                     "CREATE TABLE cloud_accounts (" +
