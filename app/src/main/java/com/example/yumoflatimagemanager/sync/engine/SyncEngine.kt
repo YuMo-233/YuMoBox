@@ -97,17 +97,28 @@ object SyncEngine {
         }
     }
 
-    private suspend fun runSync(accountId: String?) {
+    private suspend fun runSync(requestedAccountId: String?) {
         val startedAt = System.currentTimeMillis()
         // 幂等确保 MSAL 已初始化：进程冷启且 BackgroundInitService 尚未跑过时，
         // 直接取 token 会因"客户端未初始化"误报"请先登录"（账户其实还在）。
         MsalAuthManager.initialize(com.example.yumoflatimagemanager.AppApplication.appContext)
-        // 后台任务链路显式带账号（Item 377 阶段 2b）；没有账号的全局入口（设置页手动同步）保持旧口径。
-        val initialToken = if (accountId.isNullOrBlank()) {
-            MsalAuthManager.acquireTokenSilentSuspend()
-        } else {
-            CloudTokenSource.accessTokenOrNull(accountId)
+        // ADR 0060 D2：配置同步只绑唯一主账号（微软账号）。后台任务链路显式带账号；
+        // 不带账号的全局入口（设置页手动同步）解析主账号，不再回落"最后登录账号"旧口径。
+        val accountId = requestedAccountId?.takeIf { it.isNotBlank() }
+            ?: com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.primaryOneDriveAccountId(
+                com.example.yumoflatimagemanager.AppApplication.appContext
+            )
+        if (accountId == null) {
+            val hasAnyAccount = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting
+                .activeOneDriveAccountIds(com.example.yumoflatimagemanager.AppApplication.appContext)
+                .isNotEmpty()
+            _state.value = SyncState.Failed(
+                if (hasAnyAccount) "请先在云盘中心设置主账号（配置同步只绑主账号）" else "请先登录 Microsoft 账户",
+                retryable = false,
+            )
+            return
         }
+        val initialToken = CloudTokenSource.accessTokenOrNull(accountId)
         var token: String = initialToken ?: run {
             _state.value = SyncState.Failed("请先登录 Microsoft 账户", retryable = false)
             return

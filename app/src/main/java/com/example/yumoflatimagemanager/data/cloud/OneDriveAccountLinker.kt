@@ -121,35 +121,44 @@ object OneDriveAccountLinker {
         val displayName = account.displayName.ifBlank { account.username.ifBlank { "OneDrive" } }
         val email = account.username.ifBlank { null }
 
-        store.accountByProvider(CloudProvider.ONEDRIVE, account.homeAccountId)?.let { existing ->
+        // fresh = 这一行是这次登录才建/认领的；只有新账号才可能自动当主账号，
+        // 避免「主账号登出后 App 重启把别的旧账号悄悄提成主账号」。
+        var fresh = false
+        val id = store.accountByProvider(CloudProvider.ONEDRIVE, account.homeAccountId)?.let { existing ->
             store.updateAccountProfile(existing.id, displayName, email)
             if (existing.status != CloudAccountStatus.ACTIVE) {
                 store.updateAccountStatus(existing.id, CloudAccountStatus.ACTIVE)
             }
-            return existing.id
+            existing.id
+        } ?: run {
+            // 旧账号认领：迁移器在未登录时建的临时行（provider_account_id 为空），补 id 并转 ACTIVE。
+            // 认领后 provider_account_id 不再为空，所以再跑一遍走上面的分支 —— 天然幂等。
+            store.claimableOneDriveAccount()?.let { legacy ->
+                store.updateAccountIdentity(legacy.id, account.homeAccountId, CloudAccountStatus.ACTIVE)
+                store.updateAccountProfile(legacy.id, displayName, email)
+                fresh = true
+                legacy.id
+            } ?: run {
+                val newId = "od_" + shortHash(account.homeAccountId)
+                store.insertAccount(
+                    CloudAccount(
+                        id = newId,
+                        provider = CloudProvider.ONEDRIVE,
+                        providerAccountId = account.homeAccountId,
+                        displayName = displayName,
+                        emailOrPhone = email,
+                        authRef = AUTH_REF_MSAL,
+                        status = CloudAccountStatus.ACTIVE,
+                        createdAt = now
+                    )
+                )
+                fresh = true
+                newId
+            }
         }
-
-        // 旧账号认领：迁移器在未登录时建的临时行（provider_account_id 为空），补 id 并转 ACTIVE。
-        // 认领后 provider_account_id 不再为空，所以再跑一遍走上面的分支 —— 天然幂等。
-        store.claimableOneDriveAccount()?.let { legacy ->
-            store.updateAccountIdentity(legacy.id, account.homeAccountId, CloudAccountStatus.ACTIVE)
-            store.updateAccountProfile(legacy.id, displayName, email)
-            return legacy.id
-        }
-
-        val id = "od_" + shortHash(account.homeAccountId)
-        store.insertAccount(
-            CloudAccount(
-                id = id,
-                provider = CloudProvider.ONEDRIVE,
-                providerAccountId = account.homeAccountId,
-                displayName = displayName,
-                emailOrPhone = email,
-                authRef = AUTH_REF_MSAL,
-                status = CloudAccountStatus.ACTIVE,
-                createdAt = now
-            )
-        )
+        // ADR 0060 D3/D4：库里还没有主账号时，这次新登录的微软账号自动成为主账号
+        //（配置同步的唯一绑定点）；之后的小号只作普通落点，不抢主账号位。
+        if (fresh && store.primaryAccount() == null) store.setPrimaryAccount(id)
         return id
     }
 

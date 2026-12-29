@@ -46,7 +46,9 @@ data class CloudAccount(
     val usedBytes: Long? = null,
     val status: CloudAccountStatus = CloudAccountStatus.ACTIVE,
     val sortOrder: Int = 0,
-    val createdAt: Long = 0
+    val createdAt: Long = 0,
+    /** 配置同步唯一绑定的主账号（ADR 0060 D2/D3）；库里至多一行为 true。 */
+    val isPrimary: Boolean = false,
 )
 
 /** 逻辑相册（表 `logical_albums`）。 */

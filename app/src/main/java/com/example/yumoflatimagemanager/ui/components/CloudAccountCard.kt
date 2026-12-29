@@ -39,6 +39,7 @@ fun CloudAccountCard(
     onReauth: () -> Unit,
     onSignOut: () -> Unit,
     onDeleteLogin: () -> Unit,
+    onSetPrimary: () -> Unit = {},
     modifier: Modifier = Modifier,
     testTagPrefix: String = "cloudcenter_account",
 ) {
@@ -72,6 +73,24 @@ fun CloudAccountCard(
                     )
                 }
                 Spacer(modifier = Modifier.width(Spacing.sm))
+                if (account.isPrimary) {
+                    // ADR 0060 D3：醒目的「主账号」角标——用户一眼认出哪个账号在管配置同步。
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(colors.primary)
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                            .testTag(testTagPrefix + "_primary_badge_" + account.id),
+                    ) {
+                        Text(
+                            text = "主账号",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.onPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(Spacing.sm))
+                }
                 CloudAccountStatusText(account.status)
             }
             Spacer(modifier = Modifier.height(Spacing.md))
@@ -87,6 +106,16 @@ fun CloudAccountCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth(),
             ) {
+                if (account.provider == CloudProvider.ONEDRIVE &&
+                    account.status != CloudAccountStatus.REMOVED &&
+                    !account.isPrimary
+                ) {
+                    // ADR 0060 D3：切换主账号——配置同步立即改绑到新账号，旧账号降为普通落点。
+                    TextButton(
+                        onClick = onSetPrimary,
+                        modifier = Modifier.testTag(testTagPrefix + "_setprimary_" + account.id),
+                    ) { Text("设为主账号") }
+                }
                 if (account.provider == CloudProvider.ONEDRIVE) {
                     TextButton(
                         onClick = onReauth,

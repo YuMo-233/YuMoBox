@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
+import com.example.yumoflatimagemanager.data.cloud.CloudProvider
 import com.example.yumoflatimagemanager.ui.cloud.CLOUD_ADD_ALIYUN_LABEL
 import com.example.yumoflatimagemanager.ui.cloud.CLOUD_ADD_ONEDRIVE_LABEL
 import com.example.yumoflatimagemanager.ui.cloud.CLOUD_CENTER_EMPTY_NOTE
@@ -38,7 +39,9 @@ import com.example.yumoflatimagemanager.ui.cloud.eligibleTargets
 import com.example.yumoflatimagemanager.ui.cloud.CloudProviderGroup
 import com.example.yumoflatimagemanager.ui.cloud.cloudAccountUi
 import com.example.yumoflatimagemanager.ui.cloud.cloudProviderGroups
+import com.example.yumoflatimagemanager.ui.cloud.cloudProviderPool
 import com.example.yumoflatimagemanager.ui.components.CloudAccountCard
+import kotlinx.coroutines.launch
 
 /**
  * 云盘中心（ADR 0057 阶段 3 · 方案 A）：按服务商分组列账号卡，卡上三个操作 + 「添加账号」。
@@ -60,6 +63,15 @@ fun SettingsCloudCenterScreen(viewModel: MainViewModel, modifier: Modifier = Mod
     LaunchedEffect(Unit) {
         viewModel.refreshCloudAccounts()
         viewModel.refreshMigratableAlbums()
+        // ADR 0060 D4：MSAL 登录成功（含小号「添加账号」）后统一刷新账号列表；
+        // 旧写法在 signIn 后立刻 refresh，登录还是异步的，几乎总是刷到旧列表。
+        launch {
+            MsalAuthManager.authResultFlow.collect { result ->
+                if (result is MsalAuthManager.AuthResultWrapper.Success) {
+                    viewModel.refreshCloudAccounts()
+                }
+            }
+        }
     }
 
     SettingsSubPage(
@@ -73,20 +85,21 @@ fun SettingsCloudCenterScreen(viewModel: MainViewModel, modifier: Modifier = Mod
                 val account = accounts.firstOrNull { it.id == accountId }
                 val activity = findActivity(context)
                 if (account != null && activity != null) {
-                    // 重新授权 / 重新登录都走 MSAL 交互登录，成功后由 CloudAccountLinker 落库。
+                    // 重新授权 / 重新登录都走 MSAL 交互登录，成功后由 CloudAccountLinker 落库，
+                    // 列表刷新统一由上面的 authResultFlow 驱动（ADR 0060 D4）。
                     MsalAuthManager.signIn(activity)
-                    viewModel.refreshCloudAccounts()
                 }
             },
             onSignOut = { accountId -> viewModel.cloudSignOut(accountId) },
             onDeleteLogin = { accountId ->
                 pendingDelete = accounts.firstOrNull { it.id == accountId }?.let { cloudAccountUi(it) }
             },
+            onSetPrimary = { accountId -> viewModel.cloudSetPrimaryAccount(accountId) },
             onAddOneDrive = {
                 val activity = findActivity(context)
                 if (activity != null) {
+                    // 小号登录入口（ADR 0060 D4）：与主账号同一套 MSAL，成功后成为该服务商下第二个账号。
                     MsalAuthManager.signIn(activity)
-                    viewModel.refreshCloudAccounts()
                 }
             },
             onAddAliyun = { viewModel.navigateToAliyunLogin() },
@@ -184,6 +197,7 @@ internal fun CloudCenterContent(
     onReauth: (String) -> Unit,
     onSignOut: (String) -> Unit,
     onDeleteLogin: (String) -> Unit,
+    onSetPrimary: (String) -> Unit = {},
     onAddOneDrive: () -> Unit,
     onAddAliyun: () -> Unit,
     onOpenCloudMedia: () -> Unit,
@@ -234,6 +248,19 @@ internal fun CloudCenterContent(
                     .padding(bottom = 8.dp)
                     .testTag("cloudcenter_group_" + group.provider.name),
             )
+            if (group.accounts.isNotEmpty()) {
+                // ADR 0060 D5/D6：按服务商分池——各服务商算各自剩余空间，不跨服务商求和；
+                // 容量池与账号明细并存（池下面是逐账号卡）。
+                val pool = cloudProviderPool(group.provider, group.accounts)
+                Text(
+                    text = "容量池 · " + pool.remainingLabel + " · " + pool.accountCount + " 个账号",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .padding(bottom = 8.dp)
+                        .testTag("cloudcenter_pool_" + group.provider.name),
+                )
+            }
             if (group.accounts.isEmpty()) {
                 Text(
                     text = "还没有接入 " + group.providerLabel + " 账号",
@@ -248,9 +275,28 @@ internal fun CloudCenterContent(
                     onReauth = { onReauth(account.id) },
                     onSignOut = { onSignOut(account.id) },
                     onDeleteLogin = { onDeleteLogin(account.id) },
+                    onSetPrimary = { onSetPrimary(account.id) },
                 )
                 Spacer(modifier = Modifier.height(12.dp))
             }
+            // ADR 0060 D4/D7：「添加账号」入口放进各服务商分组（微软组即小号登录入口）；
+            // 两个服务商同一样式（同形状同色），不随云盘数量/服务商变化。
+            val addLabel = if (group.provider == CloudProvider.ONEDRIVE) {
+                CLOUD_ADD_ONEDRIVE_LABEL
+            } else {
+                CLOUD_ADD_ALIYUN_LABEL
+            }
+            val addTag = if (group.provider == CloudProvider.ONEDRIVE) {
+                "cloudcenter_add_onedrive"
+            } else {
+                "cloudcenter_add_aliyun"
+            }
+            Button(
+                onClick = if (group.provider == CloudProvider.ONEDRIVE) onAddOneDrive else onAddAliyun,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(addTag),
+            ) { Text(addLabel) }
             Spacer(modifier = Modifier.height(8.dp))
         }
 
@@ -291,27 +337,6 @@ internal fun CloudCenterContent(
             }
             Spacer(modifier = Modifier.height(8.dp))
         }
-
-        Text(
-            text = "添加账号",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(bottom = 8.dp),
-        )
-        Button(
-            onClick = onAddOneDrive,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("cloudcenter_add_onedrive"),
-        ) { Text(CLOUD_ADD_ONEDRIVE_LABEL) }
-        Spacer(modifier = Modifier.height(8.dp))
-        OutlinedButton(
-            onClick = onAddAliyun,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("cloudcenter_add_aliyun"),
-        ) { Text(CLOUD_ADD_ALIYUN_LABEL) }
 
         Spacer(modifier = Modifier.height(24.dp))
         Text(
