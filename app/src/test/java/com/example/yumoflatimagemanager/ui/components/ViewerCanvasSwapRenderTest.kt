@@ -7,6 +7,7 @@ import android.view.View
 import com.example.yumoflatimagemanager.feature.viewer.CanvasRect
 import com.example.yumoflatimagemanager.feature.viewer.HdCanvasTransition
 import com.github.chrisbanes.photoview.PhotoView
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -121,6 +122,55 @@ class ViewerCanvasSwapRenderTest {
         assertTrue(msg + "（实际=" + fmt(actual) + "，期望=rgba(" + er + "," + eg + "," + eb + ",a=255)）", ok)
     }
 
+    @Test
+    fun `放大拖动后等比原图和有取整误差的原图都原位淡入`() {
+        checkUpgrade(600)
+        checkUpgrade(602)
+    }
+
+    private fun checkUpgrade(fullWidth: Int) {
+        val pv = laidOutPhotoView()
+        val activity = org.robolectric.Robolectric.buildActivity(PhotoViewerActivity::class.java).get()
+        val old = Bitmap.createBitmap(150, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(RED) }
+        pv.setImageDrawable(FilterCrossfadeBitmapDrawable(res(), old).apply { lockIntrinsicSize(150, 300) })
+        pv.setScale(3f, 280f, 1490f, false)
+        val before = android.graphics.RectF(pv.displayRect!!)
+        val cx = viewW / 2f
+        val cy = viewH / 2f
+        val u = (cx - before.left) / before.width()
+        val v = (cy - before.top) / before.height()
+        assertTrue("视野需要偏离中心", u < 0.4f && v > 0.6f)
+        fun checkFocus() {
+            val rect = pv.displayRect!!
+            assertEquals(3f, pv.scale, 0.001f)
+            assertEquals(cx, rect.left + rect.width() * u, 0.5f)
+            assertEquals(cy, rect.top + rect.height() * v, 0.5f)
+        }
+        // 预览的短边取整，高清图的比例略有差异，触发真实的换画布分支。
+        val full = Bitmap.createBitmap(fullWidth, 1200, Bitmap.Config.ARGB_8888).apply { eraseColor(BLUE) }
+        val swap = PhotoViewerActivity::class.java.getDeclaredMethod(
+            "setPhotoViewBitmap", PhotoView::class.java, Bitmap::class.java
+        ).apply { isAccessible = true }
+        swap.invoke(activity, pv, full)
+        val target = pv.drawable as FilterCrossfadeBitmapDrawable
+        // 最快的高清分块已就绪时，首帧也应当只看到预览。
+        val tile = FilterCrossfadeBitmapDrawable.Tile(full, intArrayOf(0, 0, fullWidth, 1200), fullWidth, 1200)
+        target.setTiles(listOf(tile))
+        checkFocus()
+        assertColor(avgArgb(render(pv), 540, 960), RED, 10, "首帧仍是预览")
+        pv.layout(0, 0, viewW, viewH)
+        // 直接驱动真实动画的时间轴，避免依赖设备动画速度或测试环境的帧调度。
+        val animator = target.javaClass.getDeclaredField("upgradeAnimator").apply { isAccessible = true }
+            .get(target) as android.animation.ValueAnimator
+        animator.currentPlayTime = animator.duration / 2
+        checkFocus()
+        val middle = render(pv).getPixel(540, 960)
+        assertTrue("过渡应叠加两张照片", Color.red(middle) in 1..254 && Color.blue(middle) in 1..254)
+        animator.end()
+        checkFocus()
+        assertColor(avgArgb(render(pv), 540, 960), BLUE, 10, "淡入结束只显示原图")
+    }
+
     private fun previewRect(): CanvasRect = HdCanvasTransition.fitRect(400, 400, viewW, viewH)!!
     private fun hdRect(): CanvasRect = HdCanvasTransition.fitRect(4000, 3000, viewW, viewH)!!
 
@@ -155,7 +205,6 @@ class ViewerCanvasSwapRenderTest {
         target.setIntrinsicSize(4000, 3000)
         pv.setImageDrawable(target)
         pv.setScale(plan.target.scale, plan.target.focusX, plan.target.focusY, false)
-        target.cancelShapeMorph()
 
         val after = render(pv)
         val hr = hdRect()

@@ -57,7 +57,8 @@ import com.google.android.exoplayer2.MediaItem
 import com.google.android.exoplayer2.ui.PlayerView
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.RectF
+import com.example.yumoflatimagemanager.sync.media.CloudViewUriMap
+import com.example.yumoflatimagemanager.feature.viewer.ViewerOrientation
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.Color
@@ -158,7 +159,10 @@ class PhotoViewerActivity : AppCompatActivity() {
         val width: Int,
         val height: Int,
         val isOriginal: Boolean = false,
-    )
+        val orientation: ViewerOrientation? = null,
+    ) {
+        val cloudPreview = !isOriginal && CloudViewUriMap.remoteIdOf(uri.toString()) != null
+    }
 
     /** 色度验收：整页红色底是否还挂着（仅 chroma 变体读写，其余变体恒为 false）。 */
     private var chromaRedArmed = false
@@ -1578,7 +1582,7 @@ class PhotoViewerActivity : AppCompatActivity() {
             val imageHeight = drawable?.intrinsicHeight ?: 0
 
             if (drawable != null && imageWidth > 0 && imageHeight > 0) {
-                applyPixelArtFilter(drawable, minOf(imageWidth, imageHeight))
+                applyPixelArtFilter(photoView, drawable, minOf(imageWidth, imageHeight))
             }
 
             // 双击上限：沿用既有口径（按当次解码位图估），保证双击手感与升级前一致
@@ -2032,7 +2036,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                     onSuccess = { _, _ ->
                         val d = photoView.drawable
                         if (d != null && d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
-                            applyPixelArtFilter(d, minOf(d.intrinsicWidth, d.intrinsicHeight))
+                            applyPixelArtFilter(photoView, d, minOf(d.intrinsicWidth, d.intrinsicHeight))
                         }
                         // 预览图已上屏 = 用户已经看到内容，进度层即刻淡出；后续高清替换是静默的。
                         com.example.yumoflatimagemanager.feature.viewer.ViewerProgressOverlay
@@ -2231,7 +2235,8 @@ class PhotoViewerActivity : AppCompatActivity() {
         ) {
             photoView.load(uri) {
                 target(ViewerImageTarget(photoView))
-                crossfade(photoView.drawable !is BitmapDrawable)
+                // 云预览必须直接交给查看器，避免加载器的过渡图层挡住后续的原图淡入。
+                crossfade(sourceMeta[photoView]?.cloudPreview != true && photoView.drawable !is BitmapDrawable)
                 listener(
                     onSuccess = { _, _ ->
                         // 关键：把 Coil 的 drawable 换成自绘的 FilterCrossfadeBitmapDrawable。
@@ -2245,7 +2250,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                         } else {
                             val d = photoView.drawable
                             if (d != null && d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
-                                applyPixelArtFilter(d, minOf(d.intrinsicWidth, d.intrinsicHeight))
+                                applyPixelArtFilter(photoView, d, minOf(d.intrinsicWidth, d.intrinsicHeight))
                             }
                         }
                         // 标准图一条路到底：上屏即完成，进度层淡出
@@ -2334,7 +2339,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                 if (attacher is PhotoViewAttacher) {
                     attacher.setOnScaleChangeListener { scaleFactor, focusX, focusY ->
                         lastLoadedScale = scaleFactor
-                        // 画布过渡和手势抢同一帧会顿一下：手指一动就收尾，画面直接停在新画布上
+                        // 用户继续缩放后，不再让布局回调覆盖新手势。淡入可以继续。
                         cancelCanvasSwap(photoView)
                         // 标记用户已经手动缩放（缩放过就不再自动升级整幅，
                         // 改由 requestDeepDecode 按"需要多清晰"决定，避免与用户意图打架）
@@ -2869,10 +2874,9 @@ class PhotoViewerActivity : AppCompatActivity() {
             com.example.yumoflatimagemanager.ui.performance.ChromaProbe
                 .onViewerFirstContent("standard")
         }
-        val pixelArt = isPixelArt(minOf(bitmap.width, bitmap.height))
+        val pixelArt = viewerPixelArt(photoView, minOf(bitmap.width, bitmap.height))
 
-        // 画布比例要变（云图预览是方形缩略图、原图是另一个比例）→ 走画布切换那条路：
-        // 光原位换图救不了，旧画布会把高清图按自身尺寸裁成左上角一块。
+        // 等比预览短边会取整。只有显示尺寸确实变了才需要重新适配画布。
         val plan = planCanvasSwap(photoView, bitmap)
         if (plan != null && plan.canvasChanged) {
             startCanvasSwap(photoView, bitmap, pixelArt, plan)
@@ -2939,43 +2943,32 @@ class PhotoViewerActivity : AppCompatActivity() {
             viewHeight = photoView.height,
             minScale = photoView.minimumScale,
             maxScale = photoView.maximumScale,
+            displayedRect = photoView.displayRect?.let { CanvasRect(it.left, it.top, it.width(), it.height()) },
         )
     }
 
-    /**
-     * 把画布切到高清图的真实尺寸，并让"用户正看着的那一点"屏幕坐标不动。
-     *
-     * 老做法是"锁住旧 intrinsic、原地换位图"，前提是换进来的图与旧图比例一致；比例一变，
-     * 新图就按自身尺寸铺进旧画布，只剩左上角。这里反过来：画布**立刻**换成新尺寸，
-     * 旧画布在屏幕上的样子作为 [FilterCrossfadeBitmapDrawable.startShapeMorph] 的起点复现出来，
-     * 240ms 匀到新画布；倍率与捏合焦点由 [HdCanvasTransition] 反解，一次摆到位。
-     */
+    /** 换成原图的真实宽高，沿用换图瞬间的倍率和焦点，两层共用同一矩阵淡入。 */
     private fun startCanvasSwap(
         photoView: PhotoView,
         bitmap: Bitmap,
         pixelArt: Boolean,
         plan: CanvasTransitionPlan,
     ) {
-        // planCanvasSwap 已保证新旧画布与视口都有正尺寸，这里可以直接量矩形。
-        val oldWidth = photoView.drawable?.intrinsicWidth
-        val oldHeight = photoView.drawable?.intrinsicHeight
-        val oldScreenRect = RectF(0f, 0f, oldWidth!!.toFloat(), oldHeight!!.toFloat())
-        val oldOnScreen = RectF()
-        photoView.imageMatrix.mapRect(oldOnScreen, oldScreenRect)
-
+        val previous = when (val drawable = photoView.drawable) {
+            is FilterCrossfadeBitmapDrawable -> drawable.current
+            is BitmapDrawable -> drawable.bitmap
+            else -> null
+        }
         cancelCanvasSwap(photoView)
 
         val target = FilterCrossfadeBitmapDrawable(resources, bitmap).apply {
             forceNearest = pixelArt
             setIntrinsicSize(bitmap.width, bitmap.height)
+            if (previous != null) fadeFrom(previous)
         }
-        // setImageDrawable 会同步 update()：基础矩阵按新画布尺寸重算、用户倍率归 1。
-        // 这一步在这里是**必须的**——基础矩阵还按旧画布算的话，画布换了比例也白换。
-        // 紧跟其后的 setScale 立刻把目标倍率摆上去，中间不留一帧空档；
-        // 旧画布的样子由 drawable 自己的变形动画接住，所以看不到跳变。
+        // PhotoView 换画布时会清空手势矩阵，同一帧内恢复。
         photoView.setImageDrawable(target)
         applyCanvasSwapMatrix(photoView, plan)
-        startCanvasMorph(photoView, target, oldOnScreen)
         evaluatePixelMode(photoView)
 
         // 画布尺寸变了，ImageView 会 requestLayout。万一真又来一次布局把矩阵重置了，
@@ -3017,26 +3010,9 @@ class PhotoViewerActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * 变形起点：把"旧画布在屏幕上的样子"反投影到新画布自己的坐标系里。
-     * drawable 只在起点矩形和最终 bounds 之间插值，视图矩阵全程不动。
-     */
-    private fun startCanvasMorph(
-        photoView: PhotoView,
-        target: FilterCrossfadeBitmapDrawable,
-        oldOnScreen: RectF,
-    ) {
-        val startRect = RectF()
-        val inverse = android.graphics.Matrix()
-        if (!photoView.imageMatrix.invert(inverse)) return
-        if (!inverse.mapRect(startRect, oldOnScreen)) return
-        target.startShapeMorph(startRect, FilterCrossfadeBitmapDrawable.DEFAULT_SHAPE_MORPH_MS)
-    }
-
-    /** 画布过渡收尾：动画器停掉、守卫摘掉，画面直接停在新画布上（不留半截状态）。 */
+    /** 只撤销尚未执行的布局修正，手势不会中断透明度动画。 */
     private fun cancelCanvasSwap(photoView: PhotoView) {
         pendingCanvasSwaps.remove(photoView)?.let { photoView.removeOnLayoutChangeListener(it) }
-        (photoView.drawable as? FilterCrossfadeBitmapDrawable)?.cancelShapeMorph()
     }
 
     /**
@@ -3059,8 +3035,15 @@ class PhotoViewerActivity : AppCompatActivity() {
      * 像素画判定 + 滤镜落地。优先走可交叉淡入的 drawable，退化为直接改 paint
      * （Coil 出来的 drawable 可能不是 BitmapDrawable，此时只能放弃渐变）。
      */
-    private fun applyPixelArtFilter(drawable: Drawable, shortestSide: Int) {
-        val pixelArt = isPixelArt(shortestSide)
+    private fun viewerPixelArt(photoView: PhotoView, shortestSide: Int): Boolean {
+        val meta = sourceMeta[photoView]
+        // 云预览的短边常小于像素画阈值，不能因此拦截放大时的原图请求。
+        if (meta?.cloudPreview == true) return false
+        return isPixelArt(if (meta?.isOriginal == true) minOf(meta.width, meta.height) else shortestSide)
+    }
+
+    private fun applyPixelArtFilter(photoView: PhotoView, drawable: Drawable, shortestSide: Int) {
+        val pixelArt = viewerPixelArt(photoView, shortestSide)
         when (drawable) {
             is FilterCrossfadeBitmapDrawable -> {
                 drawable.forceNearest = pixelArt
@@ -3234,21 +3217,26 @@ class PhotoViewerActivity : AppCompatActivity() {
         if (!deepDecodeInFlight.add(photoView)) return
         android.util.Log.d("PhotoViewer", "Deep decode start: uri=${meta.uri} force=$force currentWidth=$currentWidth targetWidth=${meta.width}")
 
-        ViewerDecodeQueue.submit(token, interactive = true, onResult = { bitmap: Bitmap? ->
-            deepDecodeInFlight.remove(photoView)
-            if (photoView.isAttachedToWindowCompat() && photoView.drawable != null && bitmap != null) {
-                swapBitmapKeepViewport(photoView, bitmap)
-                val now = sourceMeta[photoView]
-                android.util.Log.d(
-                    "PhotoViewer",
-                    "Deep decode: ${bitmap.width}x${bitmap.height} for ${now?.width}x${now?.height}"
-                )
+        ViewerDecodeQueue.submit(token, interactive = true, onResult = { result: Pair<SourceMeta, Bitmap>? ->
+            try {
+                if (result != null && photoView.isAttachedToWindowCompat() && photoView.drawable != null) {
+                    val (source, bitmap) = result
+                    // 原图解出后再同时替换尺寸和画面，避免高清瓦片提前盖住预览。
+                    if (source != meta) publishSource(photoView, source)
+                    swapBitmapKeepViewport(photoView, bitmap)
+                    if (source != meta) {
+                        refreshScalingForNewCanvas(photoView)
+                        maybeLoadTiles(photoView)
+                    }
+                }
+            } finally {
+                deepDecodeInFlight.remove(photoView)
             }
         }) {
             // 先解析来源（云端缩略图 → 原图），再按这一份来源解。
             // 尺寸与地址必须同时换：几何口径一旦和像素来源不一致，瓦片就全错位。
             val source = resolveSource(meta)
-            publishSource(photoView, source, token)
+            if (meta.cloudPreview && !source.isOriginal) return@submit null
             val realW = source.width
             val realH = source.height
             val qualitySample = com.example.yumoflatimagemanager.feature.viewer.ViewerPolicy
@@ -3266,7 +3254,9 @@ class PhotoViewerActivity : AppCompatActivity() {
                 inScaled = !isPixelArt(minOf(realW, realH))
             }
             contentResolver.openInputStream(source.uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, options)
+                BitmapFactory.decodeStream(stream, null, options)?.let { raw ->
+                    source to (source.orientation?.orient(raw) ?: raw)
+                }
             }
         }
     }
@@ -3285,33 +3275,21 @@ class PhotoViewerActivity : AppCompatActivity() {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         contentResolver.openInputStream(originalUri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return meta
+        val orientation = ViewerOrientation.read(file, bounds.outWidth, bounds.outHeight)
         val upgraded = ViewerTilePlanner.upgrade(
             current = ViewerTileSource(meta.uri.toString(), meta.width, meta.height),
-            original = ViewerTileSource(originalUri.toString(), bounds.outWidth, bounds.outHeight),
+            original = ViewerTileSource(originalUri.toString(), orientation?.width ?: bounds.outWidth,
+                orientation?.height ?: bounds.outHeight),
         )
         if (upgraded.uri == meta.uri.toString()) return meta
-        return SourceMeta(Uri.parse(upgraded.uri), upgraded.width, upgraded.height, isOriginal = true)
+        return SourceMeta(originalUri, upgraded.width, upgraded.height, isOriginal = true, orientation = orientation)
     }
 
-    /**
-     * 全网改认新来源：几何口径变了，旧瓦片与旧解码器一起作废，再按新口径重算上限与瓦片。
-     * 只能落主线程（sourceMeta / 瓦片表都是主线程独占的）。
-     */
-    private fun publishSource(photoView: PhotoView, next: SourceMeta, token: ViewerDecodeQueue.Token) {
-        val apply: () -> Unit = {
-            val old = sourceMeta[photoView]
-            if (!token.isCancelled() && old != next) {
-                sourceMeta[photoView] = next
-                dropTiles(photoView, photoView.drawable as? FilterCrossfadeBitmapDrawable)
-                if (old != null && old.uri != next.uri) {
-                    // 旧来源的瓦片内容与新几何不再对应，缓存必须丢掉，否则又会张冠李戴。
-                    RegionTileLoader.release(old.uri.toString())
-                }
-                refreshScalingForNewCanvas(photoView)
-                maybeLoadTiles(photoView)
-            }
-        }
-        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) apply() else photoView.post { apply() }
+    /** 解码队列已校验当前页绑定，在主线程一起切换来源并清理旧瓦片。 */
+    private fun publishSource(photoView: PhotoView, next: SourceMeta) {
+        val old = sourceMeta.put(photoView, next)
+        dropTiles(photoView, photoView.drawable as? FilterCrossfadeBitmapDrawable)
+        if (old != null && old.uri != next.uri) RegionTileLoader.release(old.uri.toString())
     }
 
     /**
@@ -3349,6 +3327,8 @@ class PhotoViewerActivity : AppCompatActivity() {
      */
     private fun maybeLoadTiles(photoView: PhotoView) {
         val meta = sourceMeta[photoView] ?: return
+        // 预览仅 300 像素，整张已在内存里，等原图就绪后再分块。
+        if (meta.cloudPreview) return
         val drawable = photoView.drawable as? FilterCrossfadeBitmapDrawable ?: return
         // 像素画本就是最近邻放大，不需要"更清晰的局部"
         if (drawable.forceNearest) return
@@ -3411,12 +3391,14 @@ class PhotoViewerActivity : AppCompatActivity() {
         generation: Int,
     ) {
         val token = viewerTokens[photoView] ?: return
+        val orientation = sourceMeta[photoView]?.orientation
         tileKeys.forEach { key ->
             if (store.containsKey(key)) return@forEach
             ViewerDecodeQueue.submit(token, interactive = true, onResult = { bitmap: Bitmap? ->
                 val current = tileStates[photoView]
                 // 代际已变（换页/换层/换窗口）或已离开：结果作废
-                if (current == null || current.generation != generation) return@submit
+                if (current == null || current.generation != generation ||
+                    sourceMeta[photoView]?.uri?.toString() != sourceKey) return@submit
                 if (bitmap != null && photoView.drawable === drawable) {
                     val target = tileBitmaps.getOrPut(photoView) { HashMap() }
                     target[key] = bitmap
@@ -3430,7 +3412,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                     openRegionDecoder(source)
                 }
                 if (!opened) return@submit null
-                RegionTileLoader.decodeTile(sourceKey, key, srcRect)
+                RegionTileLoader.decodeTile(sourceKey, key, srcRect, orientation)
             }
         }
     }

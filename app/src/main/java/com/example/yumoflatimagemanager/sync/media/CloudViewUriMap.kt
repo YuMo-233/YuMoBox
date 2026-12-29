@@ -9,15 +9,15 @@ package com.example.yumoflatimagemanager.sync.media
  */
 object CloudViewUriMap {
 
-    @Volatile
-    private var map: Map<String, String> = emptyMap()
+    // 相邻页也需要按预览反查原图，逐项登记时避免反复复制整张表。
+    private val map = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     /** 已知是视频的 uri（云端视频直链末段无扩展名，查看器靠它区分视频/图片）。 */
     @Volatile
     private var videoUris: Set<String> = emptySet()
 
     fun register(uri: String, remoteId: String) {
-        map = map + (uri to remoteId)
+        map[uri] = remoteId
     }
 
     fun remoteIdOf(uri: String): String? = map[uri]

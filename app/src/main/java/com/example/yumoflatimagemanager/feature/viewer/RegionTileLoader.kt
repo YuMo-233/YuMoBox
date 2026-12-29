@@ -149,7 +149,9 @@ object RegionTileLoader {
      * @param srcRect 由 [TileGeometry.tileSrcRect] 得到，`[left, top, right, bottom]`。
      * @return 解出的位图；缓存命中时直接返回缓存里的那张（**不要 recycle 它**）。
      */
-    fun decodeTile(sourceKey: String, tile: TileKey, srcRect: IntArray): Bitmap? {
+    internal fun decodeTile(
+        sourceKey: String, tile: TileKey, srcRect: IntArray, orientation: ViewerOrientation? = null,
+    ): Bitmap? {
         val key = cacheKey(sourceKey, tile)
         tileCache.get(key)?.let { return it }
         if (!inFlight.add(key)) return null
@@ -166,7 +168,8 @@ object RegionTileLoader {
             }
             val rect = android.graphics.Rect(srcRect[0], srcRect[1], srcRect[2], srcRect[3])
             val bitmap = try {
-                entry.handle.decoder.decodeRegion(rect, options)
+                val raw = entry.handle.decoder.decodeRegion(orientation?.fileRect(rect) ?: rect, options)
+                if (raw == null) null else orientation?.orient(raw) ?: raw
             } catch (e: Exception) {
                 // HEIF / 云端直链等格式不支持区域解码：安静地失败，调用方保持整幅打底
                 Log.w(TAG, "decodeRegion failed for $key: ${e.message}")

@@ -637,7 +637,7 @@ private fun ImageContent(
             model = image.uri,
             contentDescription = image.name ?: "图片",
             modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop,
+            contentScale = if (image.isCloudOnly) ContentScale.Fit else ContentScale.Crop,
             targetSize = imageSize,
             // 小图只读不写磁盘（decode/本地IO本来就快，写盘只是放大I/O）；超大原图才写缓存
             diskCachePolicy = SimpleImageEngine.gridDiskCachePolicy(image.size),

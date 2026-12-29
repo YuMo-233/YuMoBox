@@ -4,8 +4,12 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.view.View
+import androidx.exifinterface.media.ExifInterface
 import com.example.yumoflatimagemanager.feature.viewer.CanvasRect
 import com.example.yumoflatimagemanager.feature.viewer.HdCanvasTransition
+import com.example.yumoflatimagemanager.feature.viewer.RegionTileLoader
+import com.example.yumoflatimagemanager.feature.viewer.TileKey
+import com.example.yumoflatimagemanager.feature.viewer.ViewerOrientation
 import com.example.yumoflatimagemanager.feature.viewer.ViewerTilePlanner
 import com.example.yumoflatimagemanager.feature.viewer.ViewerTileSource
 import com.github.chrisbanes.photoview.PhotoView
@@ -67,6 +71,35 @@ class CloudHdTileRenderTest {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         bmp.setPixels(px, 0, w, 0, 0, w, h)
         return bmp
+    }
+
+    @Test
+    fun `竖拍照片转正后四角和局部解码方向一致`() {
+        val file = java.io.File.createTempFile("portrait", ".jpg", RuntimeEnvironment.getApplication().cacheDir)
+        val key = file.absolutePath
+        try {
+            file.outputStream().use { quadBitmap(640, 320).compress(Bitmap.CompressFormat.JPEG, 98, it) }
+            ExifInterface(file).apply {
+                setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_ROTATE_90.toString())
+                saveAttributes()
+            }
+            val orientation = checkNotNull(ViewerOrientation.read(file, 640, 320))
+            val photo = orientation.orient(android.graphics.BitmapFactory.decodeFile(key))
+            assertTrue(photo.width == 320 && photo.height == 640)
+            assertTrue(RegionTileLoader.openSource(key) { android.graphics.BitmapRegionDecoder.newInstance(key, false) })
+            for ((i, color) in listOf(BLUE, RED, YELLOW, GREEN).withIndex()) {
+                val x = (i % 2) * 160
+                val y = (i / 2) * 320
+                val tile = checkNotNull(RegionTileLoader.decodeTile(key, TileKey(1, i / 2, i % 2),
+                    intArrayOf(x, y, x + 160, y + 320), orientation))
+                assertTrue(tile.width == 160 && tile.height == 320)
+                assertColor(avgArgb(photo, x + 80, y + 160), color, 12, "整图第 $i 角")
+                assertColor(avgArgb(tile, 80, 160), color, 12, "局部第 $i 角")
+            }
+        } finally {
+            RegionTileLoader.release(key)
+            file.delete()
+        }
     }
 
     private fun laidOutPhotoView(): PhotoView {
@@ -239,7 +272,6 @@ class CloudHdTileRenderTest {
         refDrawable.setIntrinsicSize(originalW, originalH)
         refPv.setImageDrawable(refDrawable)
         refPv.setScale(zoom, focusX, focusY, false)
-        refDrawable.cancelShapeMorph()
         val ref = render(refPv)
 
         // 被测：缩略图 → 原图整幅（深解码降采样到 1000×750 的打底）→ 升格来源 → 瓦片
@@ -251,7 +283,6 @@ class CloudHdTileRenderTest {
         hd.setIntrinsicSize(1000, 750)
         pv.setImageDrawable(hd)
         pv.setScale(zoom, focusX, focusY, false)
-        hd.cancelShapeMorph()
 
         val source = ViewerTilePlanner.upgrade(thumbSource(400, 300), originalSource())
         val plan = ViewerTilePlanner.plan(source, displayRectOf(pv), viewW.toFloat(), viewH.toFloat())

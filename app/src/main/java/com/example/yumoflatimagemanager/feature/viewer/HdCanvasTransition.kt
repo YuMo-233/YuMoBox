@@ -49,9 +49,8 @@ data class CanvasTransitionPlan(
 /**
  * 高清图到位时的画布几何换算（纯函数，无 Android 依赖）。
  *
- * **要解决的问题**：云图的预览是缓存下来的大档缩略图（比例可能是方形），解出的高清原图是另
- * 一个比例。预览期间画布被锁在预览尺寸上，高清图按自身尺寸铺进来、适配矩阵却还是按预览算的
- * → 图只剩左上角一块。
+ * 预览短边取整可能造成比例差。高清图需要重算适配矩形时，从用户当前缩放和拖动后的
+ * 显示区域取锚点，避免重新居中。
  *
  * **做法**：先把新图的适配矩形算出来，再把"用户正在看的那一点"（默认视口中心）在旧画布上的
  * 归一化坐标求出来，最后反解出"让这个归一化点落回同一屏幕坐标"的倍率与捏合焦点。
@@ -185,10 +184,13 @@ object HdCanvasTransition {
         viewHeight: Int,
         minScale: Float,
         maxScale: Float,
+        // 换图瞬间用户实际看到的整图边界，包含缩放和拖动产生的位移。
+        displayedRect: CanvasRect? = null,
     ): CanvasTransitionPlan? {
         val oldRect = fitRect(oldImageWidth, oldImageHeight, viewWidth, viewHeight) ?: return null
         val newRect = fitRect(newImageWidth, newImageHeight, viewWidth, viewHeight) ?: return null
-        val anchor = normalizedOnImage(oldRect, anchorX, anchorY)
+        val visible = displayedRect?.takeIf { it.width > 0f && it.height > 0f } ?: oldRect
+        val anchor = normalizedOnImage(visible, anchorX, anchorY)
         val scale = targetScale(oldScale, minScale, maxScale)
         return CanvasTransitionPlan(
             oldRect = oldRect,

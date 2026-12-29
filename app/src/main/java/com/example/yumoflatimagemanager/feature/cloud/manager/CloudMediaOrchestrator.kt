@@ -8,6 +8,7 @@ import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.SortConfig
 import com.example.yumoflatimagemanager.media.MediaContentManager
+import com.example.yumoflatimagemanager.sync.media.CloudViewUriMap
 import com.example.yumoflatimagemanager.sync.media.MediaCloudActions
 import com.example.yumoflatimagemanager.sync.media.describe
 import com.example.yumoflatimagemanager.sync.media.httpCode
@@ -381,17 +382,10 @@ class CloudMediaOrchestrator(
         val f = com.example.yumoflatimagemanager.sync.media.CloudThumbCache
             .cached(context, remoteId, eTag, com.example.yumoflatimagemanager.sync.media.CloudThumbCache.SIZE_GRID)
             ?: return null
-        return Uri.fromFile(f)
+        return Uri.fromFile(f).also { CloudViewUriMap.register(it.toString(), remoteId) }
     }
 
-    /**
-     * 打开未下载的云图（两档）：先给大档缩略图秒开（[onThumb]），同时后台取原图，
-     * 到达即回调 [onFull] 供无缝替换。见 ADR 0031"两档缩略图"。
-     *
-     * 说明：本项目查看器刻意禁用"放大触发动态分辨率切换"（避免回弹，见 PhotoViewerActivity
-     * setupZoomListener 注释），故这里用"秒开缩略图 + 后台并行拉原图、到达即替换"实现两档，
-     * 不依赖放大动作、无回弹风险。
-     */
+    /** 先给完整预览，放大时查看器再按需取原图。调用方也可以显式请求原图回调。 */
     fun openCloudImage(
         image: ImageItem,
         onThumb: (Uri?) -> Unit,
@@ -408,26 +402,11 @@ class CloudMediaOrchestrator(
             val eTag = com.example.yumoflatimagemanager.sync.media.CloudThumbIndex.eTagOf(remoteId)
             val cache = com.example.yumoflatimagemanager.sync.media.CloudThumbCache
 
-            // 1) **优先复用网格档缓存**（网格显示时已落盘）→ 立即回调，**不联网、不阻塞**。
-            //    真机反馈：此前无条件 ensure(SIZE_VIEW)（token + HTTP + 写盘）才打开，明显滞后。
-            var thumb = cache.cached(context, remoteId, eTag, cache.SIZE_GRID)
-            // 2) 网格档没缓存 → 退而求其次看大档缓存
-            if (thumb == null) thumb = cache.cached(context, remoteId, eTag, cache.SIZE_VIEW)
-            if (thumb != null) {
-                com.example.yumoflatimagemanager.sync.media.CloudViewUriMap
-                    .register(Uri.fromFile(thumb).toString(), remoteId)
-                withContext(Dispatchers.Main) { onThumb(Uri.fromFile(thumb)) }
-            } else {
-                // 3) 两档都没缓存 → 才拉大档（冷启动首次打开）
-                val fetched = cache.ensure(context, remoteId, eTag, cache.SIZE_VIEW)
-                if (fetched != null) {
-                    com.example.yumoflatimagemanager.sync.media.CloudViewUriMap
-                        .register(Uri.fromFile(fetched).toString(), remoteId)
-                }
-                withContext(Dispatchers.Main) { onThumb(fetched?.let { Uri.fromFile(it) }) }
+            val thumb = cache.ensure(context, remoteId, eTag)?.let { file ->
+                Uri.fromFile(file).also { CloudViewUriMap.register(it.toString(), remoteId) }
             }
+            withContext(Dispatchers.Main) { onThumb(thumb) }
 
-            // 4) 原图：仅当调用方**确实要**（wantFull）才后台拉，避免白占带宽。
             if (wantFull) {
                 val acct = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.accountIdForRemoteId(remoteId, context)
                 val dir = java.io.File(context.cacheDir, "cloud_view").apply { mkdirs() }

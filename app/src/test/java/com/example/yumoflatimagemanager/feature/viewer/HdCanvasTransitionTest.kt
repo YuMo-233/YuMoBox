@@ -29,6 +29,24 @@ class HdCanvasTransitionTest {
     }
 
     @Test
+    fun `横图竖图拖到不同位置后按真实显示区域还原焦点`() {
+        for ((w, h) in listOf(150 to 300, 300 to 150, 300 to 300, 60 to 300)) {
+            val fit = HdCanvasTransition.fitRect(w, h, viewW, viewH)!!
+            val cx = viewW / 2f
+            val cy = viewH / 2f
+            val zoom = 8f
+            val displayed = CanvasRect(cx - fit.width * zoom * 0.35f, cy - fit.height * zoom * 0.60f,
+                fit.width * zoom, fit.height * zoom)
+            val plan = HdCanvasTransition.plan(w, h, zoom, cx, cy, w * 10 + 2, h * 10,
+                viewW, viewH, 1f, 10f, displayedRect = displayed)!!
+            assertEquals(zoom, plan.target.scale, 0f)
+            val point = screenOf(plan.newRect, 0.35f, 0.60f, plan.target)
+            assertEquals(cx, point[0], 0.5f)
+            assertEquals(cy, point[1], 0.5f)
+        }
+    }
+
+    @Test
     fun `适配矩形与 PhotoView 的 FIT_CENTER 同口径`() {
         // 方图：宽贴合 1080，上下留白各 660。
         val square = HdCanvasTransition.fitRect(1024, 1024, viewW, viewH)!!

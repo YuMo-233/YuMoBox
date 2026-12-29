@@ -39,14 +39,11 @@ object CloudThumbCache {
     private val writesSinceTrim = java.util.concurrent.atomic.AtomicInteger(0)
     private const val TRIM_EVERY = 24
 
-    /** 网格/封面用固定裁切尺寸；文档实测 `c300x300_crop` 可用（CloudSyncProbeActivity）。 */
-    const val SIZE_GRID = "c300x300_crop"
-
-    /** 查看器"大档"缩略图（屏幕级）：秒开用，放大超过它才需要拉原图。 */
-    const val SIZE_VIEW = "c1024x1024"
+    /** Graph 的宽高是边界。省略 _crop 后等比缩放，长边最多 300，网格与查看器共用。 */
+    const val SIZE_GRID = "c300x300"
 
     /**
-     * 缓存文件。key = `id`+`etag` 的 md5，避免非法文件名字符。
+     * 缓存键包含尺寸，旧版方形裁切图不会被当成完整预览。
      * etag 为空（尚未拿到）时退化为只用 id，仍能命中；内容变后 etag 出现会换键重取。
      */
     fun file(ctx: Context, remoteId: String, eTag: String, size: String = SIZE_GRID): File {
@@ -60,7 +57,7 @@ object CloudThumbCache {
 
     /**
      * 确保缩略图落在本地：命中直接返回；未命中则取 token 拉一次并落盘。
-     * @param size 缩略图尺寸语法（网格 = [SIZE_GRID]，查看器大档 = [SIZE_VIEW]）。
+     * @param size Graph 缩略图尺寸参数。
      * @return 本地文件；失败返回 null（调用方按"加载失败"处理，不崩）。
      */
     suspend fun ensure(ctx: Context, remoteId: String, eTag: String, size: String = SIZE_GRID): File? {

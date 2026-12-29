@@ -89,6 +89,9 @@ fun AlbumDetailLayout(
                         val position = allImages.indexOf(image)
                         val sortType = viewModel.selectedAlbum?.sortConfig?.type
                         if (position >= 0) {
+                            // 相邻页也可能是云照片，包括从本地图片或云视频滑过去的情况。
+                            val resolveOriginal: ((android.net.Uri) -> java.io.File?)? =
+                                if (allImages.any { it.isCloudOnly && !it.isVideo }) viewModel::resolveCloudOriginal else null
                             if (image.isCloudOnly && image.isVideo) {
                                 // 云视频：取直链在线边下边播
                                 viewModel.openCloudVideo(image) { streamUri ->
@@ -100,14 +103,14 @@ fun AlbumDetailLayout(
                                                 else -> item.uri
                                             }
                                         }
-                                        PhotoViewerActivity.cloudOriginalResolver = null
+                                        PhotoViewerActivity.cloudOriginalResolver = resolveOriginal
                                         PhotoViewerActivity.start(activity, uris, position, sortType)
                                     } else {
                                         AppMessageBus.show("云端视频加载失败（可能是网络或直链过期）")
                                     }
                                 }
                             } else if (image.isCloudOnly) {
-                                // 云图（未下载）：先取大档缩略图到缓存，再以本地 uri 打开查看器。
+                                // 网格和查看器共用完整的等比预览。
                                 // 列表内其它云图用其已缓存的缩略图（主页显示时已缓存网格档）替换，
                                 // 没有缓存的保留合成 uri（滑到时留空，不崩）。
                                 viewModel.openCloudImage(image, onThumb = { localUri ->
@@ -120,9 +123,7 @@ fun AlbumDetailLayout(
                                                 else -> item.uri
                                             }
                                         }
-                                        // 放大超档时拉原图（两档）：注入原图解析器
-                                        PhotoViewerActivity.cloudOriginalResolver =
-                                            { uri -> viewModel.resolveCloudOriginal(uri) }
+                                        PhotoViewerActivity.cloudOriginalResolver = resolveOriginal
                                         PhotoViewerActivity.start(activity, uris, position, sortType)
                                     }
                                 })
@@ -131,6 +132,7 @@ fun AlbumDetailLayout(
                                     if (item.isCloudOnly) viewModel.cachedCloudThumbUri(item) ?: item.uri
                                     else item.uri
                                 }
+                                PhotoViewerActivity.cloudOriginalResolver = resolveOriginal
                                 PhotoViewerActivity.start(activity, uris, position, sortType)
                             }
                         }

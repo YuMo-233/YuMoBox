@@ -4,6 +4,11 @@ import android.app.Application
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.example.yumoflatimagemanager.data.Album
+import com.example.yumoflatimagemanager.data.CloudState
+import com.example.yumoflatimagemanager.data.CloudUri
+import com.example.yumoflatimagemanager.data.ImageItem
+import com.example.yumoflatimagemanager.sync.media.CloudThumbCache
+import com.example.yumoflatimagemanager.sync.media.CloudViewUriMap
 import com.example.yumoflatimagemanager.data.AlbumType
 import com.example.yumoflatimagemanager.media.MediaContentManager
 import com.example.yumoflatimagemanager.sync.media.MediaCloudActions
@@ -34,6 +39,32 @@ class CloudMediaOrchestratorTest {
 
     private val app: Application = ApplicationProvider.getApplicationContext()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    @Test fun `云图预览等比限边并隔离旧裁切缓存`() {
+        val remote = "cloud-preview-portrait"
+        val item = ImageItem("1", CloudUri.of(remote), albumId = "test",
+            cloudState = CloudState.CLOUD_ONLY, remoteId = remote)
+        val manager = build(emptyList(), Tracker())
+        val old = CloudThumbCache.file(app, remote, "", "c300x300_crop")
+        val fresh = CloudThumbCache.file(app, remote, "")
+        assertEquals("c300x300", CloudThumbCache.SIZE_GRID)
+        old.parentFile!!.mkdirs()
+        try {
+            old.writeText("旧方图")
+            assertEquals(null, manager.cachedCloudThumbUri(item))
+            fresh.writeText("等比预览")
+            val cached = checkNotNull(manager.cachedCloudThumbUri(item))
+            assertEquals(android.net.Uri.fromFile(fresh), cached)
+            assertEquals(remote, CloudViewUriMap.remoteIdOf(cached.toString()))
+            var delivered: android.net.Uri? = null
+            manager.openCloudImage(item, onThumb = { delivered = it })
+            awaitUntil { delivered != null }
+            assertEquals(cached, delivered)
+        } finally {
+            old.delete()
+            fresh.delete()
+        }
+    }
 
     private class Tracker {
         val calls = mutableListOf<String>()
