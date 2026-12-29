@@ -842,6 +842,38 @@ class MainViewModel private constructor(
         }
     }
 
+    /**
+     * Item 388：网页版扫码授权后落库阿里云盘账号。
+     * 令牌由 [com.example.yumoflatimagemanager.auth.AliyunPanAuthSource] 加密自管（不进 SQLite），
+     * 这里只登记账号行（authRef 只存指针），并刷新账号列表与云盘角标。
+     */
+    fun addAliyunAccount(accountId: String, displayName: String) {
+        if (accountId.isBlank()) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val store = com.example.yumoflatimagemanager.data.cloud.CloudStore(context)
+                    try {
+                        store.insertAccount(
+                            com.example.yumoflatimagemanager.data.cloud.CloudAccount(
+                                id = "aliyun-" + accountId,
+                                provider = com.example.yumoflatimagemanager.data.cloud.CloudProvider.ALIYUN,
+                                providerAccountId = accountId,
+                                displayName = displayName,
+                                authRef = "aliyun-enc",
+                                status = com.example.yumoflatimagemanager.data.cloud.CloudAccountStatus.ACTIVE,
+                            ),
+                        )
+                    } finally {
+                        store.close()
+                    }
+                }
+            }
+            refreshCloudAccounts()
+            refreshCloudAlbumBadges()
+        }
+    }
+
     /** 删除登录：清凭据 + 删账号行与它的相册落点（云端文件不动）。 */
     fun cloudDeleteLogin(accountId: String) {
         viewModelScope.launch {

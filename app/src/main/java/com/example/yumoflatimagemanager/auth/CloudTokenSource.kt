@@ -11,7 +11,7 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * 按账号取令牌的结果（Item 377 阶段 2b）。**失败一律用返回值表达，不抛异常**。
  * 与 [OneDriveTokenResult] 的差别：语义落在"某个 cloud_accounts 账号"上，且多一个
- * [AccountNotFound]（账号未落库 / 已删除 / 不是 OneDrive 服务商）。
+ * [AccountNotFound]（账号未落库 / 已删除 / 该 provider 尚未接入授权源）。
  */
 sealed class TokenOutcome {
     data class Success(val accessToken: String) : TokenOutcome()
@@ -23,8 +23,9 @@ sealed class TokenOutcome {
 /**
  * 按账号取令牌（ADR 0057 R4/R5：云端读写由调用方显式传账号，不依赖全局"当前账号"）。
  *
- * - 入参 [accountId] 是 cloud_accounts.id；内部查 homeAccountId（provider_account_id），
- *   再走 [OneDriveAccountLinker.acquireToken] —— NeedsReauth 由它写库，TransientFailure 不改账号状态。
+ * - 入参 [accountId] 是 cloud_accounts.id；先查库确认账号存在与 provider，
+ *   再按 provider 从 [registry] 取授权源（[CloudAuthSource] 接口）取令牌。
+ * - OneDrive 源复用既有 MSAL 路径；阿里云盘源走网页版扫码直连 + 多站点轮换（Item 388）。
  * - 内存缓存：key = accountId，存 accessToken + expiresAt；过期前 [EXPIRY_SKEW_MS]（5 分钟）即视为过期重取。
  * - [invalidate] 供登出 / 改授权时清（[MsalAuthManager] 已接）。
  *
@@ -33,7 +34,8 @@ sealed class TokenOutcome {
 class CloudTokenSource(
     private val openStore: () -> CloudStore = { CloudStore(AppApplication.appContext) },
     private val session: OneDriveAccountSession = MsalAuthManager,
-    private val clock: () -> Long = { System.currentTimeMillis() }
+    private val clock: () -> Long = { System.currentTimeMillis() },
+    private val registry: CloudAuthSourceRegistry = CloudAuthSourceRegistry.from(openStore, session),
 ) {
 
     private data class CachedToken(val accessToken: String, val expiresAtMillis: Long)
@@ -43,7 +45,7 @@ class CloudTokenSource(
 
     /**
      * 取某个账号的令牌。
-     * 缓存命中且未进入过期窗口 → 直接返回，不再向 MSAL 取；否则按账号回源并更新缓存。
+     * 缓存命中且未进入过期窗口 → 直接返回，不再向源取；否则按账号回源并更新缓存。
      */
     suspend fun tokenFor(accountId: String): TokenOutcome {
         if (accountId.isBlank()) return TokenOutcome.AccountNotFound
@@ -57,24 +59,27 @@ class CloudTokenSource(
             }
             val store = openStore()
             try {
-                val account = store.accountById(accountId) ?: return@withLock TokenOutcome.AccountNotFound
-                if (account.provider != CloudProvider.ONEDRIVE) return@withLock TokenOutcome.AccountNotFound
-                val homeAccountId = account.providerAccountId
-                if (homeAccountId.isBlank()) return@withLock TokenOutcome.AccountNotFound
-                when (val result = OneDriveAccountLinker.acquireToken(session, store, homeAccountId)) {
-                    is OneDriveTokenResult.Success -> {
+                val account = store.accountById(accountId)
+                if (account == null) return@withLock TokenOutcome.AccountNotFound
+                val source = registry.sourceFor(account.provider)
+                    ?: return@withLock TokenOutcome.AccountNotFound
+                when (val result = source.getAccessToken(accountId)) {
+                    is AuthTokenOutcome.Success -> {
                         cache[accountId] = CachedToken(result.accessToken, result.expiresAtMillis)
                         TokenOutcome.Success(result.accessToken)
                     }
-                    OneDriveTokenResult.NeedsReauth -> {
-                        // Linker 已把该行置 NEEDS_REAUTH；这里只清缓存，不影响别的账号。
+                    AuthTokenOutcome.NeedsReauth -> {
                         cache.remove(accountId)
                         TokenOutcome.NeedsReauth
                     }
-                    is OneDriveTokenResult.TransientFailure -> {
-                        // 临时失败：不写库、不写缓存，下次调用重试。
+                    is AuthTokenOutcome.TransientFailure -> {
                         cache.remove(accountId)
                         TokenOutcome.TransientFailure(result.reason)
+                    }
+                    AuthTokenOutcome.NotAuthorized -> {
+                        // 账号已落库但尚未授权：显式引导重新扫码，绝不静默。
+                        cache.remove(accountId)
+                        TokenOutcome.NeedsReauth
                     }
                 }
             } finally {
@@ -100,11 +105,11 @@ class CloudTokenSource(
         /** 过期前 5 分钟视为过期。 */
         const val EXPIRY_SKEW_MS = 5 * 60 * 1000L
 
-        /** 生产实例：开真实库 + 真 MSAL 会话。 */
+        /** 生产实例：开真实库 + 真 MSAL 会话 + 云端授权源注册表。 */
         val Default: CloudTokenSource by lazy {
             CloudTokenSource(
                 openStore = { CloudStore(AppApplication.appContext) },
-                session = MsalAuthManager
+                session = MsalAuthManager,
             )
         }
 

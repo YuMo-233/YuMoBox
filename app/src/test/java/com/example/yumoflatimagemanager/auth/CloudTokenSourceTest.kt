@@ -2,7 +2,9 @@ package com.example.yumoflatimagemanager.auth
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.example.yumoflatimagemanager.data.cloud.CloudAccount
 import com.example.yumoflatimagemanager.data.cloud.CloudAccountStatus
+import com.example.yumoflatimagemanager.data.cloud.CloudProvider
 import com.example.yumoflatimagemanager.data.cloud.CloudStore
 import com.example.yumoflatimagemanager.data.cloud.OneDriveAccountLinker
 import com.google.common.truth.Truth.assertThat
@@ -16,6 +18,9 @@ import org.robolectric.RobolectricTestRunner
 /**
  * 按账号取令牌（Item 377 阶段 2b）：四件事——不串号、缓存语义、NeedsReauth 只动该账号、
  * 临时失败不改状态且可重试。全部用假会话 + 文件库（CloudTokenSource 用完即关，内存库会丢行）。
+ *
+ * Item 388：按 provider 分派到 [CloudAuthSource]——OneDrive 走假会话，阿里云盘走假源，
+ * 验证换源不换账号身份（上层只看到同一个账号的 tokenFor）。
  */
 @RunWith(RobolectricTestRunner::class)
 class CloudTokenSourceTest {
@@ -45,16 +50,48 @@ class CloudTokenSourceTest {
         context.deleteDatabase(dbName)
     }
 
-    private fun newSource(clock: () -> Long = { 1_000_000L }) =
-        CloudTokenSource(openStore = { CloudStore(context, dbName) }, session = fake, clock = clock)
+    private fun newStore() = CloudStore(context, dbName)
+
+    private fun newSource(
+        aliyun: CloudAuthSource = FakeAliyunSource(AuthTokenOutcome.Success("aliyun-token", 0L)),
+        clock: () -> Long = { 1_000_000L },
+    ) = CloudTokenSource(
+        openStore = { newStore() },
+        session = fake,
+        clock = clock,
+        registry = CloudAuthSourceRegistry(
+            mapOf(
+                CloudProvider.ONEDRIVE to OneDriveAuthSource({ newStore() }, fake),
+                CloudProvider.ALIYUN to aliyun,
+            )
+        ),
+    )
 
     private fun accountStatus(accountId: String): CloudAccountStatus? {
-        val store = CloudStore(context, dbName)
+        val store = newStore()
         return try {
             store.accountById(accountId)?.status
         } finally {
             store.close()
         }
+    }
+
+    private fun insertAliyunAccount(id: String): String {
+        val store = newStore()
+        try {
+            store.insertAccount(
+                CloudAccount(
+                    id = id,
+                    provider = CloudProvider.ALIYUN,
+                    providerAccountId = "openid-" + id,
+                    displayName = "阿里云盘" + id,
+                    status = CloudAccountStatus.ACTIVE,
+                )
+            )
+        } finally {
+            store.close()
+        }
+        return id
     }
 
     /** 两个账号各拿各的令牌，绝不串号。 */
@@ -108,6 +145,55 @@ class CloudTokenSourceTest {
         assertThat(accountStatus(accountIdB)).isEqualTo(CloudAccountStatus.ACTIVE)
         fake.setToken("home-B", OneDriveTokenResult.Success("token-B2", 0L))
         assertThat(source.tokenFor(accountIdB)).isEqualTo(TokenOutcome.Success("token-B2"))
+    }
+
+    /** 阿里云盘：按 provider 分派到阿里云盘源，返回源里的令牌，不碰 OneDrive 会话。 */
+    @Test
+    fun `阿里云盘按provider分派并取阿里云盘令牌`(): Unit = runBlocking {
+        val id = insertAliyunAccount("aliyun-1")
+        val source = newSource(
+            aliyun = FakeAliyunSource(AuthTokenOutcome.Success("aliyun-access-token", 7_200_000L))
+        )
+        assertThat(source.tokenFor(id)).isEqualTo(TokenOutcome.Success("aliyun-access-token"))
+        assertThat(fake.tokenCalls).isEmpty()
+    }
+
+    /** 阿里云盘未授权 → 显式 NeedsReauth，绝不静默。 */
+    @Test
+    fun `阿里云盘未授权映射为NeedsReauth`(): Unit = runBlocking {
+        val id = insertAliyunAccount("aliyun-2")
+        val source = newSource(aliyun = FakeAliyunSource(AuthTokenOutcome.NotAuthorized))
+        assertThat(source.tokenFor(id)).isEqualTo(TokenOutcome.NeedsReauth)
+    }
+
+    /** 阿里云盘源临时故障 → TransientFailure，携带原因，不静默。 */
+    @Test
+    fun `阿里云盘源故障映射为TransientFailure`(): Unit = runBlocking {
+        val id = insertAliyunAccount("aliyun-3")
+        val source = newSource(
+            aliyun = FakeAliyunSource(AuthTokenOutcome.TransientFailure("站点不可用"))
+        )
+        assertThat(source.tokenFor(id)).isEqualTo(TokenOutcome.TransientFailure("站点不可用"))
+    }
+
+    /** 账号不存在 → AccountNotFound（原第 61 行的硬阻断改为按库内账号 + 注册表分派）。 */
+    @Test
+    fun `账号不存在返回AccountNotFound`(): Unit = runBlocking {
+        val source = newSource()
+        assertThat(source.tokenFor("nope")).isEqualTo(TokenOutcome.AccountNotFound)
+        assertThat(source.tokenFor("")).isEqualTo(TokenOutcome.AccountNotFound)
+    }
+
+    /** 假阿里云盘源：返回可控结果。 */
+    private class FakeAliyunSource(private val outcome: AuthTokenOutcome) : CloudAuthSource {
+        override val provider: CloudProvider = CloudProvider.ALIYUN
+        override val sourceId: String = "fake-aliyun"
+        override val priority: Int = 0
+        override fun isAuthorized(accountId: String): Boolean = true
+        override suspend fun getAccessToken(accountId: String): AuthTokenOutcome = outcome
+        override suspend fun refresh(accountId: String): AuthTokenOutcome = outcome
+        override suspend fun signOut(accountId: String): Boolean = true
+        override fun health(accountId: String, nowMillis: Long): AuthSourceHealth = AuthSourceHealth.Available
     }
 
     /** 假会话：令牌结果可改；记录每次按哪个 home 取令牌。 */

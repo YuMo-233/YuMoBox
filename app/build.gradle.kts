@@ -338,6 +338,8 @@ dependencies {
     
     // MSAL (Microsoft Authentication Library) for Android
     implementation("com.microsoft.identity.client:msal:5.3.1")
+    // 阿里云盘令牌加密存储（Item 388）：Android Keystore AES-GCM，refresh_token 绝不进 SQLite/明文。
+    implementation(libs.androidx.security.crypto)
     implementation("androidx.browser:browser:1.8.0")
     
     // tiny-pinyin for pinyin search

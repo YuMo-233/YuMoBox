@@ -1,0 +1,5 @@
+[
+  { "sourceId": "aliyun-open-platform", "endpoint": "https://openapi.aliyundrive.com", "priority": 10, "enabled": true },
+  { "sourceId": "aliyun-open-platform-intl", "endpoint": "https://api.alipan.com", "priority": 20, "enabled": true },
+  { "sourceId": "aliyun-web", "endpoint": "https://www.alipan.com", "priority": 30, "enabled": true }
+]
