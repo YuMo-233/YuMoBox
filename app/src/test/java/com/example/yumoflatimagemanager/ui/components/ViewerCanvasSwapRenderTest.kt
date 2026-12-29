@@ -66,7 +66,7 @@ class ViewerCanvasSwapRenderTest {
 
     /** 已完成 measure/layout 的真 PhotoView，尺寸 1080x1920，缩放上下限跟生产 setupPhotoView 一样。 */
     private fun laidOutPhotoView(): PhotoView {
-        val pv = PhotoView(RuntimeEnvironment.getApplication())
+        val pv = ViewerPhotoView(RuntimeEnvironment.getApplication())
         pv.minimumScale = 1f
         pv.mediumScale = 1.75f
         pv.maximumScale = 10f

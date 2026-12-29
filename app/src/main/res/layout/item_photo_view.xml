@@ -9,7 +9,7 @@
     android:layout_height="match_parent">
 
     <!-- PhotoView组件，用于显示和操作单个图片 -->
-    <com.github.chrisbanes.photoview.PhotoView
+    <com.example.yumoflatimagemanager.ui.components.ViewerPhotoView
         android:id="@+id/photo_view"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />

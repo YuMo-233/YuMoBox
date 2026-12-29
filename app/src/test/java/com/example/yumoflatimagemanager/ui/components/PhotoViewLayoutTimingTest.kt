@@ -3,6 +3,7 @@ package com.example.yumoflatimagemanager.ui.components
 import android.graphics.Bitmap
 import android.view.View
 import com.github.chrisbanes.photoview.PhotoView
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,6 +36,69 @@ class PhotoViewLayoutTimingTest {
 
     private fun bmp(w: Int, h: Int): Bitmap =
         Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+
+    private fun viewerPhoto(): PhotoView {
+        val context = RuntimeEnvironment.getApplication()
+        val root = android.view.LayoutInflater.from(context).inflate(
+            com.example.yumoflatimagemanager.R.layout.item_photo_view, null
+        )
+        return root.findViewById<PhotoView>(com.example.yumoflatimagemanager.R.id.photo_view).apply {
+            maximumScale = 10f
+            layoutTo(this, viewW, viewH)
+            setImageDrawable(drawable(150, 300))
+            setScale(3f, 300f, 1750f, false)
+        }
+    }
+
+    private fun upgrade(photo: PhotoView, width: Int) {
+        val viewer = org.robolectric.Robolectric.buildActivity(PhotoViewerActivity::class.java).get()
+        PhotoViewerActivity::class.java.getDeclaredMethod(
+            "setPhotoViewBitmap", PhotoView::class.java, Bitmap::class.java,
+        ).apply { isAccessible = true }.invoke(viewer, photo, bmp(width, 1200))
+    }
+
+    private fun assertRetained(photo: PhotoView, w: Int = viewW, h: Int = viewH) {
+        val before = android.graphics.RectF(photo.displayRect!!)
+        val u = (photo.width / 2f - before.left) / before.width()
+        val v = (photo.height / 2f - before.top) / before.height()
+        val scale = photo.scale
+        assertTrue("测量前必须已放大", scale > 1f)
+        photo.requestLayout()
+        layoutTo(photo, w, h)
+        val after = photo.displayRect!!
+        assertEquals("重新布局后倍率", scale, photo.scale, 0.001f)
+        assertEquals("横向焦点", w / 2f, after.left + u * after.width(), 0.5f)
+        assertEquals("纵向焦点", h / 2f, after.top + v * after.height(), 0.5f)
+    }
+
+    @Test fun sameAspectUpgradeSurvivesRepeatedLayout() {
+        val photo = viewerPhoto()
+        upgrade(photo, 600)
+        repeat(3) { assertRetained(photo) }
+    }
+
+    @Test fun changedAspectSurvivesMoreThanOneLayout() {
+        val photo = viewerPhoto()
+        upgrade(photo, 602)
+        repeat(3) { assertRetained(photo) }
+    }
+
+    @Test fun gestureAfterUpgradeWinsOverPendingLayout() {
+        val photo = viewerPhoto()
+        upgrade(photo, 602)
+        photo.setScale(4f, 790f, 720f, false)
+        assertRetained(photo)
+        assertRetained(photo, viewW - 40, viewH - 120)
+    }
+
+    @Test fun returningToFitBeforeLayoutStaysAtFit() {
+        val photo = viewerPhoto()
+        upgrade(photo, 602)
+        photo.setScale(1f, false)
+        photo.requestLayout()
+        layoutTo(photo, viewW, viewH)
+        assertEquals(1f, photo.scale, 0.001f)
+    }
 
     private fun newPhotoView() = PhotoView(RuntimeEnvironment.getApplication())
 

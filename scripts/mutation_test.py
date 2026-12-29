@@ -1542,6 +1542,20 @@ TARGETS = {
         ],
         "auto": False,
     },
+    "viewer_zoom_retention": {
+        "source": f"{PKG}/ui/components/ViewerPhotoView.kt",
+        "test_class": "*PhotoViewLayoutTimingTest*",
+        "description": "照片重新布局后的倍率、横纵焦点和最新手势",
+        "mutations": [
+            ("    val zoom = scale", "    val zoom = 1f",
+             "丢弃当前手势，重复布局后回到一倍"),
+            ("    val u = (width / 2f - rect.left) / rect.width()", "    val u = 0.5f",
+             "横向平移错误地回到图片中央"),
+            ("    val v = (height / 2f - rect.top) / rect.height()", "    val v = 0.5f",
+             "纵向平移错误地回到图片中央"),
+        ],
+        "auto": False,
+    },
     "hd_canvas_transition": {
         "source": f"{PKG}/feature/viewer/HdCanvasTransition.kt",
         "test_class": "*HdCanvasTransitionTest*",

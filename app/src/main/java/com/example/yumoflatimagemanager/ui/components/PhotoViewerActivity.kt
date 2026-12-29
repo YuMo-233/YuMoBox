@@ -168,9 +168,17 @@ class PhotoViewerActivity : AppCompatActivity() {
     private var chromaRedArmed = false
 
     // 首帧由查看器管理。请求开始后还可能收到系统缩略图，失败时保留当前画面。
-    private class ViewerImageTarget(view: PhotoView) : ImageViewTarget(view) {
+    private inner class ViewerImageTarget(private val photo: PhotoView) : ImageViewTarget(photo) {
+        private val token = viewerTokens[photo]
         override fun onStart(placeholder: Drawable?) = Unit
         override fun onError(error: Drawable?) = Unit
+
+        override fun onSuccess(result: Drawable) {
+            // Coil 先写入 ImageView，随后才通知请求监听器。必须在写入前先记下视野。
+            if (token == null || token.isCancelled() || viewerTokens[photo] !== token) return
+            if (sourceMeta[photo]?.isOriginal == true) return
+            photo.preserveZoom { super.onSuccess(result) }
+        }
     }
 
     /** 后台读取文件头和高清图写盘时间，首屏不等待系统缩略图。 */
@@ -1016,14 +1024,18 @@ class PhotoViewerActivity : AppCompatActivity() {
         viewPager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             override fun onPageSelected(position: Int) {
                 super.onPageSelected(position)
+                val previous = currentPosition
                 currentPosition = position
                 updateImageCounter()
 
                 // 记录是否已滑离入场页（离开后视频不再自动播放）
                 adapter.onPageSelected(position)
                 
-                // 当页面切换完成时，重置上一个页面的缩放状态
-                adapter.resetPreviousPhotoViewZoom()
+                // 预取顺序不是翻页顺序，只有真正切走的页面才恢复初始大小。
+                if (previous != position) {
+                    adapter.resetPreviousPhotoViewZoom(previous)
+                    updateChromeVisibilityForZoom(currentPhotoView()?.scale ?: 1f)
+                }
                 
                 // 暂停非当前页面的视频播放
                 pauseAllVideosExcept(position)
@@ -1192,8 +1204,6 @@ class PhotoViewerActivity : AppCompatActivity() {
         RegionTileLoader.releaseAll()
         tileStates.clear()
         tileBitmaps.clear()
-        // 画布过渡动画全部收网（翻页/换图各自已经收过自己的）
-        pendingCanvasSwaps.keys.toList().forEach { cancelCanvasSwap(it) }
         // 确保在Activity销毁时完全释放所有资源
         releaseAllPlayers()
         // 清理高分辨率图片缓存
@@ -1325,8 +1335,6 @@ class PhotoViewerActivity : AppCompatActivity() {
         private val entryPageIndex: Int
     ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
-        private var lastPosition = -1
-
         // 是否已滑离过入场页。初始 false＝允许入场页自动播放；
         // 一旦滑到其它页（onPageSelected 非入场页）置 true，此后任何视频页（含滑回入场页）都不再自动播放。
         private var hasLeftEntryPage = false
@@ -1428,6 +1436,7 @@ class PhotoViewerActivity : AppCompatActivity() {
             val uri = imageUris[adapterPosition]
             when (holder) {
                 is PhotoViewHolder -> {
+                    if (holder.isBoundTo(uri, position)) return
                     if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
                         com.example.yumoflatimagemanager.ui.performance.ChromaProbe.onViewerStage("bind")
                     }
@@ -1439,8 +1448,8 @@ class PhotoViewerActivity : AppCompatActivity() {
                         frame.pager = viewPager
                         frame.onDismiss = { finish() }
                     }
-                    setupPhotoView(holder.photoView)
-                    holder.setCurrentUri(uri)
+                    setupPhotoView(holder.photoView, position)
+                    holder.setCurrentUri(uri, position)
                     loadImageWithDynamicResolution(holder, uri, position)
                 }
                 is VideoViewHolder -> {
@@ -1499,7 +1508,6 @@ class PhotoViewerActivity : AppCompatActivity() {
                     holder.playGif(adapterPosition == viewPager.currentItem)
                 }
             }
-            lastPosition = adapterPosition
         }
 
         override fun getItemCount(): Int {
@@ -1536,7 +1544,7 @@ class PhotoViewerActivity : AppCompatActivity() {
         /**
          * 设置PhotoView的属性，针对高分辨率图片优化缩放倍率
          */
-        private fun setupPhotoView(photoView: PhotoView) {
+        private fun setupPhotoView(photoView: PhotoView, position: Int) {
             // 先设置基本的PhotoView功能，避免延迟
             photoView.setZoomable(true)
             photoView.isEnabled = true
@@ -1560,13 +1568,15 @@ class PhotoViewerActivity : AppCompatActivity() {
             val attacher = photoView.getAttacher()
             if (attacher is PhotoViewAttacher) {
                 attacher.setOnMatrixChangeListener {
+                    if (photoView is ViewerPhotoView && photoView.restoringLayout) return@setOnMatrixChangeListener
                     evaluatePixelMode(photoView)
                     // 放大到"一源像素铺开成多个屏幕像素"时补可见区域的清晰瓦片。
                     // 内部按"跨块/换层"去重，拖动过程中不会每帧投递。
                     maybeLoadTiles(photoView)
                     // 放大时让位给图片：缩放 > 1.02 视为"用户在看细节"，隐藏顶/底操作栏；
                     // 回到接近 1x（最小化态）再显示。阈值留 2% 余量避免手指微抖导致闪烁。
-                    updateChromeVisibilityForZoom(photoView.scale)
+                    // 相邻页的原图可能在翻页后才到，不能让它改变当前页的布局。
+                    if (position == currentPosition) updateChromeVisibilityForZoom(photoView.scale)
                 }
             }
 
@@ -1984,7 +1994,7 @@ class PhotoViewerActivity : AppCompatActivity() {
                 forceNearest = false
                 lockSize?.let { lockIntrinsicSize(it[0], it[1]) }
             }
-            withViewportPreserved(photoView) {
+            photoView.preserveZoom {
                 photoView.setImageDrawable(placeholder)
             }
             if (this@PhotoViewerActivity.chromaRedArmed) {
@@ -2096,7 +2106,7 @@ class PhotoViewerActivity : AppCompatActivity() {
             val isCurrentPage = imageUris.getOrNull(viewPager.currentItem) == uri
             val startTime = System.currentTimeMillis()
             ViewerDecodeQueue.submit(holder.decodeToken, interactive = isCurrentPage, onResult = { highResBitmap: Bitmap? ->
-                if (photoView.isAttachedToWindowCompat()) {
+                if (photoView.isAttachedToWindowCompat() && sourceMeta[photoView]?.isOriginal != true) {
                     // 换图会让 PhotoView 把缩放重置为 1.0，这里按"画面中心对应的图片坐标"
                     // 复位倍率与平移，避免正在看的像素跳走（ADR 0016）
                     swapBitmapKeepViewport(photoView, highResBitmap)
@@ -2243,8 +2253,10 @@ class PhotoViewerActivity : AppCompatActivity() {
                         // 不换的话 photoView.drawable 是 Coil 自己的类型，`maybeLoadTiles` 第一行
                         // 的类型判断会把这类图挡在区域解码门外——于是"2048 宽的标准图放大到 4 倍"
                         // 这种最需要瓦片的场景，反而永远拿不到瓦片。
-                        val bitmap = (photoView.drawable as? android.graphics.drawable.BitmapDrawable)
-                            ?.bitmap
+                        val current = photoView.drawable
+                        val bitmap = if (current is BitmapDrawable && current !is FilterCrossfadeBitmapDrawable) {
+                            current.bitmap
+                        } else null
                         if (bitmap != null && !bitmap.isRecycled) {
                             setPhotoViewBitmap(photoView, bitmap)
                         } else {
@@ -2281,13 +2293,11 @@ class PhotoViewerActivity : AppCompatActivity() {
         /**
          * 重置上一个页面的缩放状态
          */
-        fun resetPreviousPhotoViewZoom() {
-            val recyclerView = viewPager.getChildAt(0) as? RecyclerView
-            recyclerView?.let {
-                val previousHolder = it.findViewHolderForAdapterPosition(lastPosition)
-                if (previousHolder is PhotoViewHolder && previousHolder.adapterPosition != viewPager.currentItem) {
-                    previousHolder.photoView.scale = 1.0f // 恢复默认缩放
-                }
+        fun resetPreviousPhotoViewZoom(previous: Int) {
+            val recycler = viewPager.getChildAt(0) as? RecyclerView ?: return
+            val holder = recycler.findViewHolderForAdapterPosition(previous) as? PhotoViewHolder ?: return
+            if (holder.bindingAdapterPosition == previous && previous != viewPager.currentItem) {
+                holder.photoView.scale = 1f
             }
         }
 
@@ -2305,6 +2315,7 @@ class PhotoViewerActivity : AppCompatActivity() {
             var decodeToken = ViewerDecodeQueue.Token()
                 private set
             private var currentUri: Uri? = null
+            private var boundPosition = RecyclerView.NO_POSITION
             private var lastLoadedScale = 0f
             internal var userHasZoomed = false
             internal var highResLoadStartTime = 0L
@@ -2339,8 +2350,6 @@ class PhotoViewerActivity : AppCompatActivity() {
                 if (attacher is PhotoViewAttacher) {
                     attacher.setOnScaleChangeListener { scaleFactor, focusX, focusY ->
                         lastLoadedScale = scaleFactor
-                        // 用户继续缩放后，不再让布局回调覆盖新手势。淡入可以继续。
-                        cancelCanvasSwap(photoView)
                         // 标记用户已经手动缩放（缩放过就不再自动升级整幅，
                         // 改由 requestDeepDecode 按"需要多清晰"决定，避免与用户意图打架）
                         userHasZoomed = true
@@ -2417,10 +2426,12 @@ class PhotoViewerActivity : AppCompatActivity() {
             /**
              * 设置当前URI
              */
-            fun setCurrentUri(uri: Uri) {
+            fun isBoundTo(uri: Uri, position: Int): Boolean =
+                currentUri == uri && boundPosition == position && !decodeToken.isCancelled()
+
+            fun setCurrentUri(uri: Uri, position: Int) {
+                boundPosition = position
                 // 换图 = 上一张的所有在途解码立即作废（翻页/复用最关键的一步）
-                // 画布过渡属于上一张图：换图立刻收掉，否则新的一张会被上一张的过渡拽着走
-                cancelCanvasSwap(photoView)
                 photoView.dispose()
                 decodeToken.cancel()
                 decodeToken = ViewerDecodeQueue.Token()
@@ -2907,19 +2918,13 @@ class PhotoViewerActivity : AppCompatActivity() {
             forceNearest = pixelArt
             lockIntrinsicSize(oldWidth, oldHeight)
         }
-        withViewportPreserved(photoView) {
+        photoView.preserveZoom {
             photoView.setImageDrawable(drawable)
         }
         evaluatePixelMode(photoView)
     }
 
     // === 画布换尺寸（高清图比例与预览不一致时） ===
-
-    /**
-     * 待落地的画布切换守卫。只在该 PhotoView 自己换图 / 复用时移除，
-     * 翻页不清就会把上一张的过渡带到新的一页。
-     */
-    private val pendingCanvasSwaps = java.util.WeakHashMap<PhotoView, View.OnLayoutChangeListener>()
 
     /**
      * 换图前后的画布几何方案。
@@ -2959,7 +2964,6 @@ class PhotoViewerActivity : AppCompatActivity() {
             is BitmapDrawable -> drawable.bitmap
             else -> null
         }
-        cancelCanvasSwap(photoView)
 
         val target = FilterCrossfadeBitmapDrawable(resources, bitmap).apply {
             forceNearest = pixelArt
@@ -2971,33 +2975,10 @@ class PhotoViewerActivity : AppCompatActivity() {
         applyCanvasSwapMatrix(photoView, plan)
         evaluatePixelMode(photoView)
 
-        // 画布尺寸变了，ImageView 会 requestLayout。万一真又来一次布局把矩阵重置了，
-        // 这里再摆一次（同样的数字，幂等），并按新尺寸重算缩放上限。
-        val guard = object : View.OnLayoutChangeListener {
-            override fun onLayoutChange(
-                v: View,
-                left: Int,
-                top: Int,
-                right: Int,
-                bottom: Int,
-                oldLeft: Int,
-                oldTop: Int,
-                oldRight: Int,
-                oldBottom: Int,
-            ) {
-                if (pendingCanvasSwaps[photoView] !== this) return
-                pendingCanvasSwaps.remove(photoView)
-                photoView.removeOnLayoutChangeListener(this)
-                if (abs(photoView.scale - plan.target.scale) > 0.01f) {
-                    applyCanvasSwapMatrix(photoView, plan)
-                }
-                refreshScalingForNewCanvas(photoView)
-            }
+        // 后续布局由 ViewerPhotoView 使用当时的手势处理，不回放换图瞬间的旧倍率。
+        photoView.post {
+            if (photoView.drawable === target) refreshScalingForNewCanvas(photoView)
         }
-        pendingCanvasSwaps[photoView] = guard
-        photoView.addOnLayoutChangeListener(guard)
-        // 布局不一定来（画布比例变了但视图尺寸没变），过一帧再兜一次上限重算。
-        photoView.post { refreshScalingForNewCanvas(photoView) }
     }
 
     /** 落一次目标变换；越界在纯函数侧已经夹好，这里只在真抛异常时兜底。 */
@@ -3008,11 +2989,6 @@ class PhotoViewerActivity : AppCompatActivity() {
             // setScale 对越界倍率直接抛 IllegalArgumentException：宁可回到适配，也不要崩
             android.util.Log.w("PhotoViewer", "canvas swap setScale failed: ${e.message}")
         }
-    }
-
-    /** 只撤销尚未执行的布局修正，手势不会中断透明度动画。 */
-    private fun cancelCanvasSwap(photoView: PhotoView) {
-        pendingCanvasSwaps.remove(photoView)?.let { photoView.removeOnLayoutChangeListener(it) }
     }
 
     /**
@@ -3141,55 +3117,6 @@ class PhotoViewerActivity : AppCompatActivity() {
         val rect = photoView.displayRect ?: return 0f
         if (rect.width() <= 0f) return 0f
         return rect.width() / meta.width
-    }
-
-    /**
-     * 执行一次"会重置缩放"的操作（换 drawable / 换位图），并尽量把画面中心落回原处。
-     * PhotoView 的 update() 会把 suppMatrix 清空（倍率回到 1.0），所以换完必须自己复位。
-     */
-    private fun withViewportPreserved(photoView: PhotoView, action: () -> Unit) {
-        val oldScale = photoView.scale
-        val oldRect = photoView.displayRect
-        var nx = 0.5f
-        var ny = 0.5f
-        if (oldRect != null && oldRect.width() > 0f && oldRect.height() > 0f) {
-            nx = ((photoView.width / 2f) - oldRect.left) / oldRect.width()
-            ny = ((photoView.height / 2f) - oldRect.top) / oldRect.height()
-        }
-        action()
-        if (oldScale <= 1.01f) return
-        restoreViewport(photoView, oldScale, nx, ny)
-    }
-
-    /**
-     * 让图片上的归一化点 (nx, ny) 重新落在视图中心，且倍率不变。
-     *
-     * PhotoView 没有平移 API，只能反解捏合焦点：以焦点 F 缩放 s 后，点 P 落到 F + s(P − F)；
-     * 令其等于视图中心 C，得 F = (C − sP) / (1 − s)。这样一次 setScale 就把倍率和位置都摆好。
-     */
-    private fun restoreViewport(photoView: PhotoView, targetScale: Float, nx: Float, ny: Float) {
-        try {
-            // 换图后 scale 已被重置为 1.0，displayRect 即适配矩形
-            if (abs(photoView.scale - 1f) > 0.01f) return
-            val target = targetScale.coerceIn(photoView.minimumScale, photoView.maximumScale)
-            if (target <= photoView.minimumScale + 0.001f) return
-            val fitRect = photoView.displayRect ?: return
-            if (fitRect.width() <= 0f || fitRect.height() <= 0f) return
-            val cx = photoView.width / 2f
-            val cy = photoView.height / 2f
-            val px = fitRect.left + nx * fitRect.width()
-            val py = fitRect.top + ny * fitRect.height()
-            val focusX = (cx - target * px) / (1f - target)
-            val focusY = (cy - target * py) / (1f - target)
-            photoView.setScale(target, focusX, focusY, false)
-        } catch (e: Exception) {
-            // setScale 对越界倍率直接抛 IllegalArgumentException：宁可回到适配，也不要崩
-            android.util.Log.w("PhotoViewer", "restoreViewport failed: ${e.message}")
-            try {
-                photoView.setScale(1.0f, true)
-            } catch (_: Exception) {
-            }
-        }
     }
 
     private fun swapBitmapKeepViewport(photoView: PhotoView, bitmap: Bitmap?) {
