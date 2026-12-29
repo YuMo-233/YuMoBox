@@ -171,9 +171,9 @@ class AliyunPanAuthSourceTest {
         assertThat((states.last() as AliyunWebLoginController.LoginState.SystemBrowserFallback).reason)
             .isEqualTo("no browser")
         assertThat(AliyunWebLoginController.QR_FALLBACK_MESSAGE).contains("需用官方阿里云盘 App 扫码")
-        assertThat(AliyunWebLoginController.RISK_WARNING_MESSAGE).contains("封号")
-        assertThat(AliyunPanAuthSource.RISK_WARNING).contains("封号")
-        assertThat(AliyunPanAuthSource.RISK_WARNING).contains("隐私")
+        assertThat(AliyunWebLoginController.RISK_WARNING_MESSAGE).contains("服务条款")
+        assertThat(AliyunPanAuthSource.RISK_WARNING).contains("服务条款")
+        assertThat(AliyunPanAuthSource.RISK_WARNING).contains("服务条款")
     }
 
     @Test
@@ -215,8 +215,8 @@ class AliyunPanAuthSourceTest {
         assertThat(available.prompt().message).contains("自动刷新")
         assertThat(cooldown.prompt().message).contains("等待")
         assertThat(invalid.prompt().message).contains("手动重新刷新")
-        assertThat(AliyunPanAuthSource.RISK_WARNING).contains("封号")
-        assertThat(AliyunPanAuthSource.RISK_WARNING).contains("隐私")
+        assertThat(AliyunPanAuthSource.RISK_WARNING).contains("服务条款")
+        assertThat(AliyunPanAuthSource.RISK_WARNING).contains("服务条款")
     }
 
     private fun singleEndpoint(
@@ -423,15 +423,19 @@ class AliyunPanAuthSourceTest {
     }
 
     @Test
-    fun builtInSpecs_officialFirst_fallbackSecond_userAddedDefaultLast() {
+    fun builtInSpecs_webFirst_officialFallbackThenRelay_userAddedDefaultLast() {
         val specs = AliyunTokenEndpointPool.builtInSpecs()
 
+        // 网页端点排第一（与登录同源、免注册），官方 / 官方备用域名保留作降级，中继置末兜底。
         assertThat(specs.map { it.id }).containsExactly(
+            AliyunTokenEndpointPool.WEB_ENDPOINT_ID,
             AliyunTokenEndpointPool.OFFICIAL_ENDPOINT_ID,
-            AliyunTokenEndpointPool.FALLBACK_ENDPOINT_ID
+            AliyunTokenEndpointPool.FALLBACK_ENDPOINT_ID,
+            AliyunTokenEndpointPool.RELAY_ENDPOINT_ID
         ).inOrder()
         assertThat(specs[0].priority).isLessThan(specs[1].priority)
-        assertThat(AliyunEndpointSpec.DEFAULT_PRIORITY).isGreaterThan(specs[1].priority)
+        assertThat(specs[2].priority).isLessThan(specs[3].priority)
+        assertThat(AliyunEndpointSpec.DEFAULT_PRIORITY).isGreaterThan(specs.last().priority)
     }
 
     private class FakeTokenStore(initial: AliyunStoredCredentials? = null) : AliyunTokenStore {
