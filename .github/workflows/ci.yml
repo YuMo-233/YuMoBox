@@ -14,10 +14,10 @@ permissions:
   actions: read
 
 # 同一个 ref 只保留最新一次运行：新 push 取消过时 run，旧提交不再占 runner 拖长排队。
-# master 上的运行不取消（合入后的主线验证要跑完）。
+# main 上的运行不取消（合入后的主线验证要跑完）。
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   # 缓存版本号：路径集合或缓存语义变了就 +1，让旧条目自然失效。
