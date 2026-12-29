@@ -30,6 +30,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.yumoflatimagemanager.ui.theme.Spacing
+import com.example.yumoflatimagemanager.ui.theme.StatusColors
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagReferenceEntity
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
@@ -51,7 +53,8 @@ fun TagItem(
     onClickOutside: (() -> Unit)? = null,
     useReferencedTagExpansion: Boolean = false,
     reorderableScope: Any? = null,  // 支持 ReorderableCollectionItemScope 或 ReorderableListItemScope
-    onOpenSubTagAlbum: ((Long) -> Unit)? = null
+    onOpenSubTagAlbum: ((Long) -> Unit)? = null,
+    onOpenTagAlbum: ((Long) -> Unit)? = null
 ) {
     
     val tag = tagWithChildren.tag
@@ -75,7 +78,7 @@ fun TagItem(
     
     // 关键：为"本体/引用"两类同 id 标签提供不同的组合键，防止 Compose 复用状态导致两者联动
     androidx.compose.runtime.key("${if (useReferencedTagExpansion) "ref" else "base"}-${tag.id}") {
-    Column(modifier = Modifier.padding(vertical = 2.dp)) {
+    Column(modifier = Modifier.padding(vertical = Spacing.xs)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -100,7 +103,7 @@ fun TagItem(
                         viewModel.toggleTagFilter(tag.id)
                     }
                 }
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -108,18 +111,22 @@ fun TagItem(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f)
             ) {
-                // 子标签相册网格按钮（有子标签且可打开时才显示）
-                if (hasChildren && onOpenSubTagAlbum != null) {
+                // 网格入口按钮（任意标签都可打开：有子标签进入子标签相册，无引用标签直接打开标签虚拟相册）
+                if (onOpenSubTagAlbum != null) {
                     IconButton(
                         onClick = {
-                            onOpenSubTagAlbum?.invoke(tag.id)
+                            if (hasChildren) {
+                                onOpenSubTagAlbum?.invoke(tag.id)
+                            } else {
+                                onOpenTagAlbum?.invoke(tag.id)
+                            }
                         },
                         modifier = Modifier.size(20.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.GridView,
-                            contentDescription = "子标签相册",
-                            modifier = Modifier.size(14.dp),
+                            imageVector = Icons.Filled.GridView,
+                            contentDescription = if (hasChildren) "子标签相册" else "标签相册",
+                            modifier = Modifier.size(16.dp),
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
@@ -162,7 +169,7 @@ fun TagItem(
                     when (reorderableScope) {
                         is ReorderableCollectionItemScope -> {
                             Icon(
-                                imageVector = Icons.Default.DragIndicator,
+                                imageVector = Icons.Filled.DragIndicator,
                                 contentDescription = "拖拽排序",
                                 modifier = with(reorderableScope) {
                                     Modifier
@@ -175,7 +182,7 @@ fun TagItem(
                         }
                         is ReorderableListItemScope -> {
                             Icon(
-                                imageVector = Icons.Default.DragIndicator,
+                                imageVector = Icons.Filled.DragIndicator,
                                 contentDescription = "拖拽排序",
                                 modifier = with(reorderableScope) {
                                     Modifier
@@ -208,8 +215,8 @@ fun TagItem(
                 if (directImageCount > 0) {
                     Text(
                         text = "($directImageCount)",
-                        fontSize = 12.sp,
-                        color = Color(0xFFFFC107), // 使用固定的金黄色
+                        fontSize = MaterialTheme.typography.labelMedium.fontSize,
+                        color = StatusColors.Gold, // 使用固定的金黄色
                         modifier = Modifier.padding(end = 4.dp)
                     )
                 }
@@ -218,7 +225,7 @@ fun TagItem(
                 if (totalImageCount > 0) {
                     Text(
                         text = "($totalImageCount)",
-                        fontSize = 12.sp,
+                        fontSize = MaterialTheme.typography.labelMedium.fontSize,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                         modifier = Modifier.padding(horizontal = 4.dp)
                     )
@@ -258,16 +265,16 @@ fun TagItem(
                 
                 if (isExcluded) {
                     Icon(
-                        imageVector = Icons.Default.Close,
+                        imageVector = Icons.Filled.Close,
                         contentDescription = "已排除",
-                        tint = Color(0xFFF44336),
+                        tint = StatusColors.Danger,
                         modifier = Modifier.size(16.dp)
                     )
                 } else if (isActive) {
                     Icon(
-                        imageVector = Icons.Default.Check,
+                        imageVector = Icons.Filled.Check,
                         contentDescription = "已激活",
-                        tint = Color(0xFF22C55E),
+                        tint = StatusColors.Active,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -331,7 +338,8 @@ fun TagItem(
                                     level = level + 1,
                                     useReferencedTagExpansion = true,
                                     reorderableScope = this@ReorderableItem,
-                                    onOpenSubTagAlbum = onOpenSubTagAlbum
+                                    onOpenSubTagAlbum = onOpenSubTagAlbum,
+                                    onOpenTagAlbum = onOpenTagAlbum
                                 )
                             }
                         }
@@ -359,7 +367,7 @@ fun PendingReferenceItem(name: String, level: Int) {
         Spacer(modifier = Modifier.width(4.dp))
         Text(
             text = name,
-            fontSize = 13.sp,
+            fontSize = MaterialTheme.typography.bodyMedium.fontSize,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
             fontStyle = FontStyle.Italic
         )
@@ -374,7 +382,8 @@ fun ReferencedTagTreeItem(
     level: Int,
     useReferencedTagExpansion: Boolean = false,
     reorderableScope: ReorderableListItemScope? = null,
-    onOpenSubTagAlbum: ((Long) -> Unit)? = null
+    onOpenSubTagAlbum: ((Long) -> Unit)? = null,
+    onOpenTagAlbum: ((Long) -> Unit)? = null
 ) {
     var childWithChildren by remember(childTagId) { mutableStateOf<TagWithChildren?>(null) }
     // 监听标签引用刷新触发器，当添加或移除引用时重新加载数据
@@ -391,7 +400,7 @@ fun ReferencedTagTreeItem(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = Icons.Default.Tag,
+                imageVector = Icons.Filled.Tag,
                 contentDescription = null,
                 modifier = Modifier.size(12.dp),
                 tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
@@ -399,7 +408,7 @@ fun ReferencedTagTreeItem(
             Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = "#${childTagId}",
-                fontSize = 12.sp,
+                fontSize = MaterialTheme.typography.labelMedium.fontSize,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                 fontStyle = FontStyle.Italic
             )
@@ -413,7 +422,8 @@ fun ReferencedTagTreeItem(
         viewModel = viewModel,
         useReferencedTagExpansion = useReferencedTagExpansion,
         reorderableScope = reorderableScope,
-        onOpenSubTagAlbum = onOpenSubTagAlbum
+        onOpenSubTagAlbum = onOpenSubTagAlbum,
+        onOpenTagAlbum = onOpenTagAlbum
     )
 }
 
@@ -425,7 +435,8 @@ fun SwipeToRemoveReferenceItem(
     viewModel: MainViewModel,
     useReferencedTagExpansion: Boolean = false,
     reorderableScope: ReorderableListItemScope? = null,
-    onOpenSubTagAlbum: ((Long) -> Unit)? = null
+    onOpenSubTagAlbum: ((Long) -> Unit)? = null,
+    onOpenTagAlbum: ((Long) -> Unit)? = null
 ) {
     var offsetX by remember { mutableStateOf(0f) }
     var isReveal by remember { mutableStateOf(false) }
@@ -462,7 +473,7 @@ fun SwipeToRemoveReferenceItem(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xFFFFA000))
+                    .background(StatusColors.Warning)
                     .padding(end = 16.dp),
                 contentAlignment = Alignment.CenterEnd
             ) {
@@ -471,7 +482,7 @@ fun SwipeToRemoveReferenceItem(
                     reset()
                 }) {
                     Icon(
-                        imageVector = Icons.Default.Delete,
+                        imageVector = Icons.Filled.Delete,
                         contentDescription = "移除引用",
                         tint = Color.White
                     )
@@ -492,7 +503,8 @@ fun SwipeToRemoveReferenceItem(
                 level = 1,
                 useReferencedTagExpansion = useReferencedTagExpansion,
                 reorderableScope = reorderableScope,
-                onOpenSubTagAlbum = onOpenSubTagAlbum
+                onOpenSubTagAlbum = onOpenSubTagAlbum,
+                onOpenTagAlbum = onOpenTagAlbum
             )
         }
     }

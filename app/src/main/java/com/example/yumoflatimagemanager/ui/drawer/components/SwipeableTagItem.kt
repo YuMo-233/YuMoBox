@@ -18,6 +18,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.example.yumoflatimagemanager.ui.theme.StatusColors
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
@@ -33,7 +34,8 @@ fun SwipeToDeleteTagItem(
     useReferencedTagExpansion: Boolean = false,
     isDragging: Boolean = false,
     reorderableScope: ReorderableCollectionItemScope? = null,
-    onOpenSubTagAlbum: ((Long) -> Unit)? = null
+    onOpenSubTagAlbum: ((Long) -> Unit)? = null,
+    onOpenTagAlbum: ((Long) -> Unit)? = null
 ) {
     var offsetX by remember { mutableStateOf(0f) }
     var isDeleteRevealed by remember { mutableStateOf(false) }
@@ -83,7 +85,7 @@ fun SwipeToDeleteTagItem(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xFFFF5252))
+                    .background(StatusColors.Destructive)
                     .padding(end = 16.dp),
                 contentAlignment = Alignment.CenterEnd
             ) {
@@ -94,7 +96,7 @@ fun SwipeToDeleteTagItem(
                     }
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Delete,
+                        imageVector = Icons.Filled.Delete,
                         contentDescription = "删除",
                         tint = Color.White
                     )
@@ -120,7 +122,8 @@ fun SwipeToDeleteTagItem(
                 },
                 useReferencedTagExpansion = useReferencedTagExpansion,
                 reorderableScope = reorderableScope,
-                onOpenSubTagAlbum = onOpenSubTagAlbum
+                onOpenSubTagAlbum = onOpenSubTagAlbum,
+                onOpenTagAlbum = onOpenTagAlbum
             )
         }
     }

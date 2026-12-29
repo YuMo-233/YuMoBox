@@ -1,5 +1,6 @@
 package com.example.yumoflatimagemanager.ui.drawer
 
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -17,6 +18,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.yumoflatimagemanager.ui.components.AppScrimAlpha
+import com.example.yumoflatimagemanager.ui.components.AppScrim
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
 import androidx.compose.animation.*
@@ -75,6 +78,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.window.Dialog
 import com.example.yumoflatimagemanager.data.local.TagEntity
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.utils.PinyinUtils
 
 /**
@@ -109,8 +113,7 @@ fun TagManagerDrawer(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     showSubTagAlbumButton: Boolean = true,
-    showScrim: Boolean = true,
-    imeBottomDp: Dp = 0.dp
+    showScrim: Boolean = true
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -136,46 +139,61 @@ fun TagManagerDrawer(
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
     )
     val alpha by animateFloatAsState(
-        targetValue = if (isOpen) 0.5f else 0f,
+        targetValue = if (isOpen) AppScrimAlpha else 0f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
     )
     
     // 背景遮罩 - 使用offset和alpha实现显示/隐藏
     if (showScrim && alpha > 0f) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = alpha))
-                .clickable {
-                    onClose()
-                    keyboardController?.hide()
-                }
-                .zIndex(9f)
+        AppScrim(
+            modifier = Modifier.zIndex(9f),
+            alpha = alpha,
+            onClick = {
+                onClose()
+                keyboardController?.hide()
+            }
         )
     }
-    
+
     // 抽屉内容 - 使用offset实现显示/隐藏
-    Surface(
-        modifier = Modifier
-            .fillMaxHeight()
-            .width(320.dp)
-            .offset(x = offsetX.dp)
-            .zIndex(10f)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding(),
-        shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp), // 改为右边圆角
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 8.dp
-    ) {
-        TagManagerContent(
-            viewModel = viewModel,
-            drawerController = drawerController,
-            onClose = onClose,
-            dragChannel = dragChannel,
-            showSubTagAlbumButton = showSubTagAlbumButton,
-            imeBottomDp = imeBottomDp
-        )
+    //
+    // 冷启动时这棵树不进组合：标签抽屉内含搜索框、标签列表等整套界面，即使被推到屏幕外，
+    // 首帧也要把它们全部组合一遍（实测启动窗口里主线程栈就停在 TagManagerContent 的
+    // OutlinedTextField 上）。改成"从没打开过就不组合"，打开过一次之后保持常驻，
+    // 与原设计"避免销毁 Composable 树"的意图一致（后续开合仍靠 offset 平移）。
+    var hasOpenedBefore by remember { mutableStateOf(false) }
+    if (isOpen) hasOpenedBefore = true
+    if (hasOpenedBefore) {
+        Surface(
+            modifier = Modifier
+                .fillMaxHeight()
+                .width(320.dp)
+                .offset(x = offsetX.dp)
+                .zIndex(10f)
+                // 抽屉要有投影才像"浮在内容之上"（原先只有 tonalElevation，平面观感）。
+                // ambient/spot 用纯黑低透明度，与 TagGroupNavigationBar 的阴影处理一致；
+                // 这是**阴影环境色，不是遮罩（scrim）**——遮罩已统一由 AppScrim 负责。
+                .shadow(
+                    elevation = 8.dp,
+                    shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp),
+                    ambientColor = Color.Black.copy(alpha = 0.2f),
+                    spotColor = Color.Black.copy(alpha = 0.2f)
+                )
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding(),
+            shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp), // 改为右边圆角
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 8.dp
+        ) {
+            TagManagerContent(
+                viewModel = viewModel,
+                drawerController = drawerController,
+                onClose = onClose,
+                dragChannel = dragChannel,
+                showSubTagAlbumButton = showSubTagAlbumButton
+            )
+        }
     }
 }
 
@@ -188,8 +206,7 @@ private fun TagManagerContent(
     drawerController: DrawerController,
     onClose: () -> Unit,
     dragChannel: Channel<Float>,
-    showSubTagAlbumButton: Boolean = true,
-    imeBottomDp: Dp = 0.dp
+    showSubTagAlbumButton: Boolean = true
 ) {
     val coroutineScope = rememberCoroutineScope()
     val tags by viewModel.tagsFlow.collectAsState(initial = emptyList())
@@ -204,24 +221,16 @@ private fun TagManagerContent(
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     
-    // Snackbar状态
-    val snackbarHostState = remember { SnackbarHostState() }
-    
     // 教程弹窗状态
     var showTutorialDialog by rememberSaveable { mutableStateOf(false) }
     var showTutorialAgain by rememberSaveable { mutableStateOf(true) }
-    
+
     // 双击检测状态
     var lastClickTime by remember { mutableStateOf(0L) }
-    
-    // 显示提示信息
+
+    // 显示提示信息（走全应用唯一提示条 AppMessageBus，不再用页面级 Snackbar）
     fun showCreateTagHint() {
-        coroutineScope.launch {
-            snackbarHostState.showSnackbar(
-                message = "请输入标签名称",
-                duration = SnackbarDuration.Short
-            )
-        }
+        AppMessageBus.show("请输入标签名称")
     }
     
     // 处理创建标签按钮点击
@@ -272,22 +281,11 @@ private fun TagManagerContent(
                     return@derivedStateOf tagGroupFilteredTags
                 }
 
-                // 搜索时基于所有标签，使用拼音匹配 + 相似度排序
-                val scored = tags.mapNotNull { tagWithChildren ->
+                // 搜索时基于所有标签，使用拼音匹配 + 相似度排序（纯相似度，不掺标签组权重）
+                tags.mapNotNull { tagWithChildren ->
                     val result = PinyinUtils.matchMultiTerm(listOf(tagWithChildren.tag.name), searchQuery)
                     if (result.matched) tagWithChildren to result.score else null
-                }
-
-                val inGroupIds = if (selectedTagGroupId == null) {
-                    emptySet<Long>()
-                } else {
-                    tagGroupFilteredTags.map { it.tag.id }.toSet()
-                }
-
-                scored.sortedWith(
-                    compareByDescending<Pair<TagWithChildren, Int>> { it.second }
-                        .thenBy { !inGroupIds.contains(it.first.tag.id) }
-                ).map { it.first }
+                }.sortedByDescending { it.second }.map { it.first }
             }
         }
         
@@ -354,9 +352,14 @@ private fun TagManagerContent(
                 viewModel = viewModel,
                 filteredTags = filteredTags,
                 modifier = Modifier.weight(1f),
+                searchActive = searchQuery.isNotBlank(),
                 onOpenSubTagAlbum = if (showSubTagAlbumButton) { { tagId ->
                     val tagName = findTagNameRecursive(tags, tagId)
                     drawerController.openSubTagAlbum(tagId, tagName ?: "标签相册")
+                } } else null,
+                onOpenTagAlbum = if (showSubTagAlbumButton) { { tagId ->
+                    val tagName = findTagNameRecursive(tags, tagId)
+                    drawerController.openVirtualAlbum(tagId, tagName ?: "标签相册")
                 } } else null
             )
             
@@ -364,9 +367,7 @@ private fun TagManagerContent(
             
             // 搜索栏和创建标签按钮
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = imeBottomDp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -379,7 +380,7 @@ private fun TagManagerContent(
                         if (searchQuery.isNotEmpty()) {
                             IconButton(onClick = { searchQuery = "" }) {
                                 Icon(
-                                    imageVector = Icons.Default.Clear,
+                                    imageVector = Icons.Filled.Clear,
                                     contentDescription = "清除搜索"
                                 )
                             }
@@ -394,7 +395,7 @@ private fun TagManagerContent(
                     modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Add,
+                        imageVector = Icons.Filled.Add,
                         contentDescription = "创建标签"
                     )
                 }
@@ -406,16 +407,7 @@ private fun TagManagerContent(
             viewModel = viewModel,
             onClose = onClose
         )
-        
-        // Snackbar显示
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(16.dp)
-                .zIndex(20f)
-        )
-        
+
         // 教程弹窗
         if (showTutorialDialog) {
             AlertDialog(
