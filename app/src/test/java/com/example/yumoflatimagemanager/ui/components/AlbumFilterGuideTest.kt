@@ -1,0 +1,122 @@
+package com.example.yumoflatimagemanager.ui.components
+
+import com.example.yumoflatimagemanager.ui.screens.CustomAlbumFilter
+import com.example.yumoflatimagemanager.ui.screens.AlbumsGridScrollAnchor
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AlbumFilterGuideTest {
+
+    @Test
+    fun 筛选态不为ALL时引导条显示() {
+        assertTrue(AlbumFilterGuide.isVisible(CustomAlbumFilter.LOCAL))
+        assertTrue(AlbumFilterGuide.isVisible(CustomAlbumFilter.CLOUD))
+        assertFalse(AlbumFilterGuide.isVisible(CustomAlbumFilter.ALL))
+    }
+
+    @Test
+    fun 各筛选态可读名字() {
+        assertEquals(AlbumFilterGuide.MODE_LOCAL, AlbumFilterGuide.modeLabel(CustomAlbumFilter.LOCAL))
+        assertEquals(AlbumFilterGuide.MODE_CLOUD, AlbumFilterGuide.modeLabel(CustomAlbumFilter.CLOUD))
+        assertEquals(null, AlbumFilterGuide.modeLabel(CustomAlbumFilter.ALL))
+    }
+
+    @Test
+    fun 隐藏数量用coerceAtLeast兜住脏数据() {
+        assertEquals(2, AlbumFilterGuide.hiddenCount(5, 3))
+        assertEquals(0, AlbumFilterGuide.hiddenCount(3, 5)) // visible > total，不得为负
+        assertEquals(0, AlbumFilterGuide.hiddenCount(4, 4))
+    }
+
+    @Test
+    fun 引导条文案保持原有单行句不变() {
+        assertEquals("当前仅显示 本地相册", AlbumFilterGuide.message(CustomAlbumFilter.LOCAL, 0))
+        assertEquals(
+            "当前仅显示 云端相册 · 有 3 个相册被隐藏",
+            AlbumFilterGuide.message(CustomAlbumFilter.CLOUD, 3),
+        )
+        assertEquals("", AlbumFilterGuide.message(CustomAlbumFilter.ALL, 5))
+    }
+
+    @Test
+    fun 标题只讲模式次行讲数量() {
+        assertEquals("当前仅显示 本地相册", AlbumFilterGuide.title(CustomAlbumFilter.LOCAL))
+        assertEquals("当前仅显示 云端相册", AlbumFilterGuide.title(CustomAlbumFilter.CLOUD))
+        assertEquals("", AlbumFilterGuide.title(CustomAlbumFilter.ALL))
+        // 次行按隐藏数量分两种口径，都不出现「0 个」这种像 bug 的措辞。
+        assertEquals("有 3 个相册被隐藏", AlbumFilterGuide.supporting(CustomAlbumFilter.CLOUD, 3))
+        assertEquals("被筛掉的相册还能一键找回", AlbumFilterGuide.supporting(CustomAlbumFilter.CLOUD, 0))
+    }
+
+    @Test
+    fun 进场时长落在规范区间() {
+        assertTrue(AlbumFilterGuide.ANIM_MILLIS in 80..150)
+    }
+
+    // ---- Item 385 要求 2/5：滚动落点规则 ----
+
+    @Test
+    fun 落点判定完整可见且留呼吸位且在阅读带内() {
+        val viewport = 800f
+        val guide = 72f
+        val bottomInset = 0f
+        // 落到最佳阅读位：下沿 = viewport - 0 - 24 = 776，上沿 = 704，中心 = 740 / 800 = 0.925（在带内）。
+        val top = AlbumFilterGuideLanding.targetTopDp(viewport, guide, bottomInset)
+        assertEquals(704f, top, 0.001f)
+        assertTrue(AlbumFilterGuideLanding.isBestReadingPosition(top, guide, viewport, bottomInset))
+    }
+
+    @Test
+    fun 露出一半不算最佳阅读位() {
+        // 旧规则「只要看得见就停」会接受这种：只露出一半。
+        assertFalse(AlbumFilterGuideLanding.isBestReadingPosition(780f, 72f, 800f, 0f)) // 下沿 852 > 视口
+    }
+
+    @Test
+    fun 贴死底部按钮被遮挡不算最佳阅读位() {
+        // 下沿贴到视口底（底部没有留呼吸位）。
+        assertFalse(AlbumFilterGuideLanding.isBestReadingPosition(728f, 72f, 800f, 0f)) // 下沿 800，等于视口，没留 gap
+        // 被底部按钮区吃掉（bottom inset 40 + gap 24）。
+        assertFalse(AlbumFilterGuideLanding.isBestReadingPosition(700f, 72f, 800f, 40f)) // 下沿 772 > 800-40-24=736
+    }
+
+    @Test
+    fun 被顶栏挤住中心过高不算最佳阅读位() {
+        // 上沿很小，中心低于视口 40%（不是最佳阅读位）。
+        assertFalse(AlbumFilterGuideLanding.isBestReadingPosition(8f, 72f, 800f, 0f)) // 中心 = 44/800 = 0.055
+    }
+
+    @Test
+    fun 末尾滚动余量至少容下引导条自身高度() {
+        // Item 453：末尾余量 = 呼吸位 + 引导条自身高度，保证提示条能完整滚动让位、不被底部按钮裁切。
+        assertEquals(
+            AlbumFilterGuideBarHeightDp + AlbumFilterGuideLanding.BOTTOM_GAP_DP,
+            AlbumFilterGuideLanding.trailingRoomDp(),
+            0.001f,
+        )
+        assertTrue(
+            AlbumFilterGuideLanding.trailingRoomDp() >= AlbumFilterGuideBarHeightDp.toFloat(),
+        )
+    }
+
+    // ---- 引导条作为列表最后一项的下标 ----
+
+    @Test
+    fun 引导条下标为网格末尾() {
+        // 主要相册 2 张 + 自定义可见 3 张 + 有创建卡：0(标题)+2(主要)+1(我的标题)+3(自定义)+1(创建)+1(引导)=8
+        assertEquals(8, AlbumsGridScrollAnchor.filterGuideIndex(2, 3, hasCreateCard = true))
+        // 没有创建卡（多选态）时少一格。
+        assertEquals(7, AlbumsGridScrollAnchor.filterGuideIndex(2, 3, hasCreateCard = false))
+        // 列表为空也只有一个标题 + 引导条。
+        assertEquals(2, AlbumsGridScrollAnchor.filterGuideIndex(0, 0, hasCreateCard = false))
+    }
+
+    @Test
+    fun 筛选行下标等于主要相册数加一() {
+        assertEquals(1, AlbumsGridScrollAnchor.filterRowIndex(0))
+        assertEquals(6, AlbumsGridScrollAnchor.filterRowIndex(5))
+        assertEquals(11, AlbumsGridScrollAnchor.filterRowIndex(10))
+    }
+}

@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="430" viewBox="0 0 1200 430" role="img" aria-labelledby="title description">
+  <title id="title">YuMoBox</title>
+  <desc id="description">YuMoBox 把相册浏览、标签管理与水印隐私集中在一个本地相册里。</desc>
+  <defs>
+    <linearGradient id="background" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#171d25"/>
+      <stop offset="1" stop-color="#090f13"/>
+    </linearGradient>
+    <radialGradient id="light" cx=".78" cy=".45" r=".55">
+      <stop stop-color="#214b47" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#214b47" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="signal" gradientUnits="userSpaceOnUse" x1="760" y1="175" x2="1010" y2="175">
+      <stop stop-color="#37958c"/>
+      <stop offset=".5" stop-color="#9cf8d4"/>
+      <stop offset="1" stop-color="#68dfbe"/>
+    </linearGradient>
+    <pattern id="grid" width="33" height="33" patternUnits="userSpaceOnUse">
+      <path d="M33 0H0v33" fill="none" stroke="#a0decf" stroke-opacity=".12"/>
+    </pattern>
+    <clipPath id="frame"><rect width="1200" height="430" rx="24"/></clipPath>
+  </defs>
+
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="430" fill="url(#background)"/>
+    <rect x="500" width="700" height="430" fill="url(#grid)"/>
+    <rect width="1200" height="430" fill="url(#light)"/>
+    <path d="M76 72H1118M76 360H1118" stroke="#a0decf" stroke-opacity=".21"/>
+
+    <g fill="#92ebce" stroke="#92ebce" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M77 115h9l8-8h12M86 115l8 8h12" fill="none"/>
+      <circle cx="77" cy="115" r="3"/>
+      <circle cx="106" cy="107" r="3"/>
+      <circle cx="106" cy="123" r="3"/>
+    </g>
+    <g font-family="ui-monospace, Consolas, Liberation Mono, monospace">
+      <text x="127" y="121" fill="#92ebce" font-size="16" font-weight="700" letter-spacing="3">LOCAL PICTURE MANAGER</text>
+      <text x="77" y="330" fill="#b2c7ca" font-size="18" letter-spacing=".6">One library. Photos, tags and watermark.</text>
+      <text x="77" y="397" fill="#a6c3c0" font-size="14" letter-spacing="2">GRID BROWSE  /  TAG FILTER  /  WATERMARK</text>
+    </g>
+    <g font-family="Segoe UI, Arial, sans-serif" font-size="80" font-weight="800" letter-spacing="-3">
+      <text x="72" y="210" fill="#f0f7f6">YuMo</text>
+      <text x="72" y="272" fill="#a2f5d6">Box</text>
+    </g>
+
+    <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M762 175h18m210 0h18" stroke="#527779" stroke-width="2" stroke-dasharray="4 7"/>
+      <path d="M762 175h18m210 0h18" stroke="url(#signal)" stroke-width="3.5"/>
+      <circle cx="780" cy="175" r="5" fill="#a2f5d6"/>
+      <circle cx="990" cy="175" r="5" fill="#a2f5d6"/>
+    </g>
+
+    <g font-family="Segoe UI, Arial, sans-serif">
+      <rect x="560" y="105" width="195" height="150" rx="15" fill="#162a2b" stroke="#9af9d6" stroke-width="1.5"/>
+      <rect x="569" y="114" width="177" height="132" rx="12" fill="none" stroke="#9af9d6" stroke-opacity=".28"/>
+      <g fill="none" stroke="#a2f5d6" stroke-width="3" stroke-linejoin="round">
+        <rect x="588" y="138" width="30" height="26" rx="3"/>
+        <rect x="626" y="138" width="30" height="26" rx="3"/>
+        <rect x="588" y="172" width="30" height="26" rx="3"/>
+        <rect x="626" y="172" width="30" height="26" rx="3"/>
+      </g>
+      <text x="668" y="162" fill="#c8f7e7" font-size="18" font-weight="700">相册管理</text>
+      <text x="668" y="188" fill="#b4c6c8" font-size="12">浏览、筛选与整理全部图片</text>
+
+      <rect x="790" y="90" width="195" height="175" rx="15" fill="#182a29" stroke="#9af9d6" stroke-width="1.5"/>
+      <rect x="799" y="99" width="177" height="157" rx="12" fill="none" stroke="#9af9d6" stroke-opacity=".28"/>
+      <g fill="none" stroke="#a2f5d6" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M824 118h28l26 26-26 26h-28l-26-26z"/>
+        <circle cx="848" cy="144" r="4.5"/>
+      </g>
+      <text x="876" y="146" fill="#c8f7e7" font-size="18" font-weight="700">标签系统</text>
+      <text x="876" y="172" fill="#b4c6c8" font-size="12">打标签、按标签筛图</text>
+      <text x="876" y="214" fill="#a2f5d6" font-size="12">多级分类与批量归组</text>
+
+      <rect x="1020" y="105" width="195" height="150" rx="15" fill="#162a2b" stroke="#9af9d6" stroke-width="1.5"/>
+      <rect x="1029" y="114" width="177" height="132" rx="12" fill="none" stroke="#9af9d6" stroke-opacity=".28"/>
+      <g fill="none" stroke="#a2f5d6" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+        <rect x="1050" y="132" width="36" height="26" rx="5"/>
+        <path d="M1068 158v-6a8 8 0 0 0-16 0v6"/>
+        <rect x="1055" y="158" width="26" height="8" rx="3"/>
+      </g>
+      <text x="1088" y="162" fill="#c8f7e7" font-size="18" font-weight="700">水印与隐私</text>
+      <text x="1088" y="188" fill="#b4c6c8" font-size="12">批量水印与隐私保护</text>
+    </g>
+  </g>
+  <rect x=".5" y=".5" width="1199" height="429" rx="23.5" fill="none" stroke="#527073"/>
+</svg>

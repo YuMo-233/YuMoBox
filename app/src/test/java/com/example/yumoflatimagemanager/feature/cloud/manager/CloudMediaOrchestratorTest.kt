@@ -37,6 +37,7 @@ class CloudMediaOrchestratorTest {
 
     private class Tracker {
         val calls = mutableListOf<String>()
+        var attachAccountId: String? = null
     }
 
     private fun album(name: String, type: AlbumType = AlbumType.CUSTOM, driveId: String? = null) =
@@ -66,8 +67,10 @@ class CloudMediaOrchestratorTest {
             refreshMedia = {},
             loadAlbumData = {},
             notify = { tracker.calls.add("notify") },
-            attachRunner = { _, onDone ->
+            notifyOp = { _, _ -> tracker.calls.add("notify") },
+            attachRunner = { _, accountId, onDone ->
                 tracker.calls.add("attach")
+                tracker.attachAccountId = accountId
                 onDone()
             },
             cloudInventorySync = suspend { tracker.calls.add("inventory"); Unit },
@@ -80,7 +83,7 @@ class CloudMediaOrchestratorTest {
                 tracker.calls.add("cancel:${names.sorted()}")
                 emptyList()
             },
-            deleteBackupRunner = { a, onDone ->
+            deleteBackupRunner = { a, _, onDone ->
                 tracker.calls.add("deleteBackup:${a.name}")
                 onDone()
             },
@@ -136,15 +139,23 @@ class CloudMediaOrchestratorTest {
     }
 
     @Test
+    fun `选中账号 accountId 透传到接入链路`() {
+        val t = Tracker()
+        build(listOf(album("A", AlbumType.CUSTOM)), t).attachSelectedAlbumsToCloud("acc-9")
+        awaitUntil { t.calls.contains("inventory") }
+        assertEquals("acc-9", t.attachAccountId)
+    }
+
+    @Test
     fun `取消接入立即进入取消中并提示 收尾后清除`() = runBlocking {
         val t = Tracker()
         val orch = build(listOf(album("A")), t)
         orch.cancelSelectedAlbumsAttach()
         // 点下即：cancellingAlbums 置入 + 立即 notify（不等 joinAll）——这是"点了有反应"的核心。
-        assertTrue("应立即置取消中", orch.cancellingAlbums.value.contains("A"))
+        assertTrue("应立即置取消中", orch.cancellingAlbums.value.contains("id-A"))
         assertTrue("应立即发提示", t.calls.contains("notify"))
-        awaitUntil { !orch.cancellingAlbums.value.contains("A") }
-        assertTrue("收尾应清掉取消中", !orch.cancellingAlbums.value.contains("A"))
+        awaitUntil { !orch.cancellingAlbums.value.contains("id-A") }
+        assertTrue("收尾应清掉取消中", !orch.cancellingAlbums.value.contains("id-A"))
         assertTrue("应刷新清单", t.calls.contains("inventory"))
     }
 

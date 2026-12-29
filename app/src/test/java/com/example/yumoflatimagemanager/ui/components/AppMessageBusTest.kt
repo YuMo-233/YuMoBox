@@ -305,4 +305,66 @@ class AppMessageBusTest {
         )
         assertThat(AppMessageBus.notice.value!!.text).isEqualTo("已删除2张图片")
     }
+
+    @Test
+    fun `点掉进行中提示 同token的结果被抑制`() {
+        val t0 = 2_000_000L
+        AppMessageBus.clock = { t0 }
+        // 第一步：长任务进行中（没有动作按钮，kind 默认 INFO）
+        AppMessageBus.showIndeterminate("正在移动 3 张图片…", opToken = "move:b1")
+        // 用户主动点掉
+        AppMessageBus.dismiss(AppMessageBus.DismissReason.USER_CLICK)
+        // 第二步：同 token 的结果提示 —— 不该再冒出来
+        AppMessageBus.show("已移动 3 张图片", opToken = "move:b1")
+        assertThat(AppMessageBus.notice.value).isNull()
+    }
+
+    @Test
+    fun `进行中提示超时消失 结果照常弹`() {
+        val t0 = 2_000_000L
+        AppMessageBus.clock = { t0 }
+        AppMessageBus.showIndeterminate("正在移动 3 张图片…", opToken = "move:b2")
+        // 不是用户点掉的：倒计时自然消失不登记抑制
+        AppMessageBus.dismiss(AppMessageBus.DismissReason.TIMEOUT)
+        AppMessageBus.show("已移动 3 张图片", opToken = "move:b2")
+        assertThat(AppMessageBus.notice.value!!.text).isEqualTo("已移动 3 张图片")
+    }
+
+    @Test
+    fun `点掉进行中提示 后续错误仍照常弹`() {
+        val t0 = 2_000_000L
+        AppMessageBus.clock = { t0 }
+        AppMessageBus.showIndeterminate("正在移动 3 张图片…", opToken = "move:b3")
+        AppMessageBus.dismiss(AppMessageBus.DismissReason.USER_CLICK)
+        AppMessageBus.show(
+            "移动失败：存储空间不足",
+            opToken = "move:b3",
+            kind = AppMessageBus.NoticeKind.ERROR
+        )
+        val n = AppMessageBus.notice.value
+        assertThat(n).isNotNull()
+        assertThat(n!!.kind).isEqualTo(AppMessageBus.NoticeKind.ERROR)
+    }
+
+    @Test
+    fun `长任务持续刷新 抑制窗口随之顺延 但会自然失效`() {
+        val t0 = 3_000_000L
+        AppMessageBus.clock = { t0 }
+        AppMessageBus.showIndeterminate("正在上传 5 张后释放…", opToken = "release-album:long")
+        AppMessageBus.dismiss(AppMessageBus.DismissReason.USER_CLICK)
+        // 长任务：每隔 10s 一次同 token 的进行中刷新，始终落在抑制窗内
+        AppMessageBus.clock = { t0 + 10_000L }
+        AppMessageBus.showIndeterminate("正在上传 5 张后释放…", opToken = "release-album:long")
+        AppMessageBus.clock = { t0 + 20_000L }
+        AppMessageBus.showIndeterminate("正在上传 5 张后释放…", opToken = "release-album:long")
+        // 已过最初那 12s 窗口，结果提示仍应被抑制
+        AppMessageBus.clock = { t0 + 21_000L }
+        AppMessageBus.show("已释放 3 个本地文件（云端保留）", opToken = "release-album:long")
+        assertThat(AppMessageBus.notice.value).isNull()
+        // 长时间安静后抑制自然失效（有界，不是永久）
+        AppMessageBus.clock = { t0 + 600_000L }
+        AppMessageBus.show("已释放 3 个本地文件（云端保留）", opToken = "release-album:long")
+        assertThat(AppMessageBus.notice.value!!.text).isEqualTo("已释放 3 个本地文件（云端保留）")
+    }
+
 }

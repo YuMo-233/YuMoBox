@@ -53,7 +53,7 @@ set CI=1 && run-tests.bat        无头（AI/CI 用，纯文本 + 退出码，�
 | 维度 | 有 | 缺 |
 |---|---|---|
 | 数据/文件/DB | ✅ 已覆盖 | — |
-| ViewModel/State | ❌ 零 | MainViewModel、TagViewModelNew、各 `feature/*/manager/*` 状态机 |
+| ViewModel/State | ⚠️ `MainViewModel` 冷/热启动构建、首屏状态与主题预设（`StartupPathSmokeTest`） | `MainViewModel` 启动构建以外的状态流转、TagViewModelNew、各 `feature/*/manager/*` 状态机 |
 | 界面交互 | ⚠️ 仅少数叶子对话框 | 约 42 个界面单元（各模块文档列自己的） |
 | 跨界面流程 | ❌ 零 | 全部 |
 | instrumentation | ❌ 仅 1 占位 | 全部 |

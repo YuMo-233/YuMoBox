@@ -1,6 +1,9 @@
 package com.example.yumoflatimagemanager.ui.components
 
 import com.example.yumoflatimagemanager.data.Album
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.graphics.Color
 import com.example.yumoflatimagemanager.data.AlbumType
 import com.example.yumoflatimagemanager.data.CloudState
 import com.example.yumoflatimagemanager.data.CloudUri
@@ -108,5 +111,54 @@ class CloudStatusBadgeTest {
         assertThat(
             badgeForAlbum(album, localCount = 3, cloudCount = 0, cloudStateOfAlbum = MediaCloudActions.STATE_PINNED)
         ).isEqualTo(MediaCloudBadge.PINNED)
+    }
+
+    // ==================== 渲染层颜色映射（badgeTintColor，纯函数） ====================
+
+    @Test
+    fun `错误角标用错误色`() {
+        // 变异体 `MediaCloudBadge.ERROR -> scheme.primary` 靠这条钉死：错误态必须取主题的错误色，不是主色。
+        val light = lightColorScheme()
+        assertThat(badgeTintColor(MediaCloudBadge.ERROR, light)).isEqualTo(light.error)
+        assertThat(badgeTintColor(MediaCloudBadge.ERROR, light)).isNotEqualTo(light.primary)
+        // 深色主题同样取当前主题的错误色，不是写死的某个红。
+        val dark = darkColorScheme()
+        assertThat(badgeTintColor(MediaCloudBadge.ERROR, dark)).isEqualTo(dark.error)
+    }
+
+    @Test
+    fun `本地可用与已固定用主题色`() {
+        val scheme = lightColorScheme()
+        assertThat(badgeTintColor(MediaCloudBadge.LOCAL_AVAILABLE, scheme)).isEqualTo(scheme.primary)
+        assertThat(badgeTintColor(MediaCloudBadge.PINNED, scheme)).isEqualTo(scheme.primary)
+    }
+
+    @Test
+    fun `仅联机混合同步用固定蓝`() {
+        // OneDrive「仅联机」固定蓝，不随主题色走；仅联机 / 混合 / 同步中三种状态共用。
+        val scheme = lightColorScheme()
+        val fixedBlue = Color(0xFF2B7CD3)
+        assertThat(badgeTintColor(MediaCloudBadge.CLOUD_ONLY, scheme)).isEqualTo(fixedBlue)
+        assertThat(badgeTintColor(MediaCloudBadge.MIXED, scheme)).isEqualTo(fixedBlue)
+        assertThat(badgeTintColor(MediaCloudBadge.SYNCING, scheme)).isEqualTo(fixedBlue)
+    }
+
+    @Test
+    fun `六种角标状态颜色映射全覆盖`() {
+        // 逐条钉死，并校验映射表覆盖全部枚举值（新增状态若掉进 else 分支，这里会先报「漏一条」）。
+        val scheme = darkColorScheme()
+        val fixedBlue = Color(0xFF2B7CD3)
+        val expected = mapOf(
+            MediaCloudBadge.CLOUD_ONLY to fixedBlue,
+            MediaCloudBadge.MIXED to fixedBlue,
+            MediaCloudBadge.SYNCING to fixedBlue,
+            MediaCloudBadge.ERROR to scheme.error,
+            MediaCloudBadge.LOCAL_AVAILABLE to scheme.primary,
+            MediaCloudBadge.PINNED to scheme.primary
+        )
+        assertThat(expected.keys).containsExactlyElementsIn(MediaCloudBadge.values().toList())
+        expected.forEach { (badge, color) ->
+            assertThat(badgeTintColor(badge, scheme)).isEqualTo(color)
+        }
     }
 }

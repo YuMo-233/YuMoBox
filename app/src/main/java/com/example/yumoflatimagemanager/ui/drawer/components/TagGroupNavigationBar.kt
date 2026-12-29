@@ -121,10 +121,10 @@ fun TagGroupNavigationBar(
 
             LazyRow(
                 state = rowState,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).height(48.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                contentPadding = PaddingValues(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
+                contentPadding = PaddingValues(start = 16.dp, end = 8.dp)
             ) {
                 items(tagGroups, key = { it.id }) {
                     TagGroupChip(
@@ -751,7 +751,7 @@ private fun TagGroupCard(
 }
 
 @Composable
-private fun TagGroupChip(
+internal fun TagGroupChip(
     tagGroup: TagGroupData,
     isSelected: Boolean,
     onClick: () -> Unit,
@@ -760,51 +760,54 @@ private fun TagGroupChip(
     var lastClickTime by remember { mutableStateOf(0L) }
     val DOUBLE_CLICK_DELAY = 300L
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = if (isSelected) MaterialTheme.colorScheme.primary
-        else MaterialTheme.colorScheme.surfaceVariant,
-        tonalElevation = Elevation.Flat,
-        border = if (isSelected) {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
-        } else null,
-        modifier = Modifier
-            .shadow(
-                elevation = Elevation.Flat,
-                shape = RoundedCornerShape(20.dp),
-                ambientColor = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else Color.Transparent,
-                spotColor = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else Color.Transparent
-            )
-            .clickable {
-                val currentTime = System.currentTimeMillis()
-                if (currentTime - lastClickTime < DOUBLE_CLICK_DELAY && onDoubleClick != null) {
-                    onDoubleClick()
-                } else {
-                    onClick()
-                }
-                lastClickTime = currentTime
+    // Item 345：与方案 A 同语言的 Material 3 FilterChip。
+    // 选中 = 淡紫容器 + 主色文字；未选中 = 透明容器 + 1dp 描边。高度 32dp，不高于原 36dp。
+    val labelColor = if (isSelected) MaterialTheme.colorScheme.primary
+    else MaterialTheme.colorScheme.onSurfaceVariant
+
+    FilterChip(
+        selected = isSelected,
+        onClick = {
+            val currentTime = System.currentTimeMillis()
+            if (currentTime - lastClickTime < DOUBLE_CLICK_DELAY && onDoubleClick != null) {
+                onDoubleClick()
+            } else {
+                onClick()
             }
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-        ) {
-            Text(
-                text = tagGroup.name,
-                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                fontSize = MaterialTheme.typography.bodyMedium.fontSize,
-                color = if (isSelected) MaterialTheme.colorScheme.onPrimary
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "${tagGroup.tagIds.size}",
-                fontSize = MaterialTheme.typography.labelSmall.fontSize,
-                color = if (isSelected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f)
-                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-            )
-        }
-    }
+            lastClickTime = currentTime
+        },
+        label = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
+            ) {
+                Text(
+                    text = tagGroup.name,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    fontSize = MaterialTheme.typography.bodyMedium.fontSize,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${tagGroup.tagIds.size}",
+                    fontSize = MaterialTheme.typography.labelSmall.fontSize,
+                    color = labelColor.copy(alpha = 0.6f)
+                )
+            }
+        },
+        modifier = Modifier.height(32.dp),
+        shape = RoundedCornerShape(8.dp),
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = Color.Transparent,
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.primary
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = isSelected,
+            borderColor = MaterialTheme.colorScheme.outline,
+            selectedBorderColor = Color.Transparent
+        )
+    )
 }

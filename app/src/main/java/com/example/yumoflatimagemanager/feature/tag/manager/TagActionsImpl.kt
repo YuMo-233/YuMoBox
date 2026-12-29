@@ -10,6 +10,7 @@ import com.example.yumoflatimagemanager.data.repo.TagRepository
 import com.example.yumoflatimagemanager.feature.tag.TagActions
 import com.example.yumoflatimagemanager.feature.tag.TagViewModelNew
 import com.example.yumoflatimagemanager.media.MediaContentManager
+import com.example.yumoflatimagemanager.utils.TagFlashTiming
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -36,10 +37,12 @@ class TagActionsImpl(
     private val selectedImagesProvider: () -> List<ImageItem>,
     private val tagsFlowProvider: () -> Flow<List<TagWithChildren>>,
     private val mediaContentManagerProvider: () -> MediaContentManager,
-    private val onApplyTagFlash: (green: Set<String>, red: Set<String>) -> Unit,
+    private val onApplyTagFlash: (green: Set<String>, red: Set<String>) -> Long?,
+    private val onApplyTagFlashClear: (batchId: Long) -> Unit,
     private val onInvalidateFilterCache: () -> Unit,
     private val onRemoveTagCover: (tagId: Long) -> Unit,
-    private val onTagGroupSwitch: (tagId: Long, hasReferences: Boolean) -> Unit
+    private val onTagGroupSwitch: (tagId: Long, hasReferences: Boolean) -> Unit,
+    private val onExitMultiSelect: () -> Unit
 ) : TagActions {
 
     private val tagVm get() = tagViewModelProvider()
@@ -75,8 +78,10 @@ class TagActionsImpl(
         val tagIds = tagVm.selectedTagIdsForOperation.filter { it != -1L }
         scope.launch {
             val result = tagVm.addTagsToSelectedImagesBatch(tagIds, targets)
-            withContext(Dispatchers.Main) {
-                setTagFlash(result.greenUris, result.redUris)
+            // item334：辉光按「批次号」下发。setTagFlash 返回本批批次号（空批返回 null）；
+            // 定时器带着这个号到期，只清自己那批，重叠的下一批不受影响。
+            val batchId = withContext(Dispatchers.Main) {
+                val newBatchId = setTagFlash(result.greenUris, result.redUris)
                 val addedCount = result.greenUris.size
                 val skippedCount = result.redUris.size
                 val names = result.tagNames.joinToString("、")
@@ -90,29 +95,35 @@ class TagActionsImpl(
                     else -> "选中的图片都已有标签 ${names}"
                 }
                 AppMessageBus.show(message)
+                newBatchId
             }
             tagVm.clearTagSelection()
             tagVm.hideTagSelectionDialog()
-            // 编辑标签后**不退出多选**：只关标签选择弹层、清标签选择态，保留选中图片与多选模式，
-            // 便于用户连续给同一批图做后续操作（用户要求）。须在清选中**之前**不做 exitSelection。
-            // 4.2 秒后清除边框闪烁（比淡出时长 4 秒稍长，保证动画播完）
-            launch {
-                delay(4200)
-                clearTagFlash()
+            // 打标签结束即退出多选：先退出，再让边框闪烁自己播完（闪烁在非多选列表里照常渲染）
+            onExitMultiSelect()
+            // 等闪烁淡出播完再清（时长见 TagFlashTiming，是历史 4 秒的 2.5 倍）
+            if (batchId != null) {
+                launch {
+                    delay(TagFlashTiming.CLEAR_AFTER_MILLIS)
+                    clearTagFlash(batchId)
+                }
             }
         }
     }
 
     override fun removeSelectedTagsFromImages() {
         if (tagVm.selectedTagIdsForOperation.isEmpty() || selectedImagesProvider().isEmpty()) return
+        val tagIds = tagVm.selectedTagIdsForOperation
         scope.launch {
-            tagVm.selectedTagIdsForOperation.forEach { tagId ->
+            tagIds.forEach { tagId ->
                 if (tagId != -1L) {
                     tagVm.removeTagFromSelectedImages(selectedImagesProvider(), tagId)
                 }
             }
             tagVm.clearTagSelection()
             tagVm.hideTagSelectionDialog()
+            // 移除标签结束，退出多选
+            onExitMultiSelect()
         }
     }
 
@@ -241,6 +252,23 @@ class TagActionsImpl(
         }
     }
 
+    override fun removeTagReferenceWithUndo(parentTagId: Long, childTagId: Long) {
+        scope.launch {
+            tagVm.removeTagReferenceWithUndo(parentTagId, childTagId)
+
+            // 与 removeTagReference 保持一致：父标签没有引用了就切回普通组
+            val allTags = tagsFlowProvider().first()
+            val parentTag = allTags.find { it.tag.id == parentTagId }
+            if (parentTag != null && parentTag.referencedTags.isEmpty()) {
+                onTagGroupSwitch(parentTagId, false)
+            }
+        }
+    }
+
+    override fun undoDeleteTagReference() {
+        tagVm.undoDeleteTagReference()
+    }
+
     // ── 删除 ────────────────────────────────────────────────────────
 
     override fun deleteTag() {
@@ -347,11 +375,10 @@ class TagActionsImpl(
 
     // ── 边框闪烁 ────────────────────────────────────────────────────
 
-    override fun setTagFlash(green: Set<String>, red: Set<String>) {
-        onApplyTagFlash(green, red)
-    }
+    override fun setTagFlash(green: Set<String>, red: Set<String>): Long? = onApplyTagFlash(green, red)
 
-    override fun clearTagFlash() {
-        onApplyTagFlash(emptySet(), emptySet())
+    /** 到期清理：只清 batchId 那批（号对不上就什么都不做） */
+    override fun clearTagFlash(batchId: Long) {
+        onApplyTagFlashClear(batchId)
     }
 }

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="170" height="38" viewBox="0 0 170 38" role="img" aria-labelledby="title">
+  <title id="title">Apache License 2.0</title>
+  <rect x=".5" y=".5" width="169" height="37" rx="8" fill="#23202f" stroke="#615b8f"/>
+  <path d="M24 10v18m-6 0h12m-15-15h16m-16 0-3 7h6zm16 0-3 7h6z" fill="none" stroke="#d2caff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="42" y="24" fill="#f0edff" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="700">Apache-2.0</text>
+</svg>

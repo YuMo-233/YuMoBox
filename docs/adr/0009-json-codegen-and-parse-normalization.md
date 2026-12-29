@@ -26,7 +26,7 @@
 
 ## 决定
 
-1. **所有 JSON 持久化模型改用 Moshi codegen**（`@JsonClass(generateAdapter = true)`）：`TagData`（含 `ReferencedTag`/`ParentReference`）、`TagGroupData`、`TagRecycleData`/`RecycleEntry`、`SecurityConfig`、`AlbumConfig`、`OrientationGridColumns`、`ScrollPosition`、`SortConfig`、`RandomConfig`、`TagConfig`、`WatermarkConfig`、`ThemeConfig`、`MigrationConfig`。生成的适配器**静态调用**合成构造器，R8 看得见、不会改坏默认值。
+1. **所有 JSON 持久化模型改用 Moshi codegen**（`@JsonClass(generateAdapter = true)`）：`TagData`（含 `ReferencedTag`/`ParentReference`）、`TagGroupData`、`TagRecycleData`/`RecycleEntry`、`SecurityConfig`、`AlbumConfig`、`OrientationGridColumns`、`ScrollPosition`、`SortConfig`、`RandomConfig`、`TagConfig`、`WatermarkConfig`、`ThemeConfig`、`MigrationConfig`、`ReleaseCachePayload`（含 `ReleaseInfo`）。更新检查的 GitHub Releases 响应模型 `ReleaseDto` / `ReleaseAssetDto` 也使用 Moshi codegen。生成的适配器**静态调用**合成构造器，R8 看得见、不会改坏默认值。
 2. **解析后归一**（`normalizeAfterParse`）：`TagData` / `TagGroupData` 在反序列化后立即把可能为 `null` 的集合/Map 补成空集合；实现用 `as Any?` 中转，避免编译器把"非空类型 == null"判成恒假而优化掉兜底。
 3. **解析入口唯一化**：`TagFileManager.parseTagData()` / `TagGroupFileManager.parseTagGroupData()`；业务代码不得再直接写 `moshi.adapter(...).fromJson(...)`。今后新增解析点自动带上归一层。
 4. **不单独回填老档案**：读取端已归一，缺失字段在"该标签被写回"时自然补齐（Moshi 不序列化 null，所以**修好之前**写回连键都不会写——这也是为什么 tag_60/tag_10 被应用写过仍是 17 个键）。

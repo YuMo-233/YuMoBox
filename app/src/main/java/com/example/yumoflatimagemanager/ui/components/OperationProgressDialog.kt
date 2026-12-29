@@ -1,9 +1,7 @@
 package com.example.yumoflatimagemanager.ui.components
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -14,6 +12,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.yumoflatimagemanager.ui.components.progress.CircularProgress
+import com.example.yumoflatimagemanager.ui.components.progress.LinearProgress
+import com.example.yumoflatimagemanager.ui.components.progress.ProgressHeight
+import com.example.yumoflatimagemanager.ui.components.progress.ProgressLabelPlacement
+import com.example.yumoflatimagemanager.ui.components.progress.ProgressMetrics
+import com.example.yumoflatimagemanager.ui.components.progress.ProgressSizes
+import com.example.yumoflatimagemanager.ui.components.progress.ProgressStatus
 
 /**
  * 操作进度对话框
@@ -27,6 +32,7 @@ fun OperationProgressDialog(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val fraction = ProgressMetrics.fraction(progress, total)
     Dialog(
         onDismissRequest = { /* 不允许点击外部关闭 */ },
         properties = DialogProperties(
@@ -50,35 +56,42 @@ fun OperationProgressDialog(
             ) {
                 // 标题
                 Text(
-                    text = "${operationType}中...",
-                    fontSize = MaterialTheme.typography.titleMedium.fontSize,
+                    text = "${operationType}中…",
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                
-                Spacer(modifier = Modifier.height(16.dp))
-                
-                // 进度条
-                LinearProgressIndicator(
-                    progress = if (total > 0) progress.toFloat() / total.toFloat() else 0f,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(4.dp)),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                // 大号环形主视觉：一眼看出"还剩多少"，不靠粗条
+                CircularProgress(
+                    progress = fraction,
+                    size = ProgressSizes.CircularLarge,
+                    strokeWidth = ProgressSizes.CircularStrokeLarge,
+                    status = ProgressStatus.Active,
+                    contentDescription = operationType
                 )
-                
-                Spacer(modifier = Modifier.height(12.dp))
-                
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                // 标准线性进度 + 右侧百分比（tabular 数字，不跳动）
+                LinearProgress(
+                    progress = fraction,
+                    height = ProgressHeight.Standard,
+                    labelPlacement = ProgressLabelPlacement.Trailing
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
                 // 进度文本
                 Text(
                     text = "$progress / $total",
-                    fontSize = MaterialTheme.typography.bodyMedium.fontSize,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                
-                Spacer(modifier = Modifier.height(8.dp))
+
+                Spacer(modifier = Modifier.height(6.dp))
                 
                 // 当前文件名
                 Text(

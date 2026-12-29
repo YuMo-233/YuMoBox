@@ -51,6 +51,11 @@ class TagViewModelNew(
     private val cloudDownloaderProvider: (() -> com.example.yumoflatimagemanager.sync.media.MediaCloudDownloader)? = null
 ) : ViewModel() {
 
+    companion object {
+        /** 批量加标签的批大小（Item 356-B）：每批「读一次标签、写一次标签」。写死，不做自适应。 */
+        const val TAG_BATCH_SIZE = 500
+    }
+
     // 数据库和仓库（ADR 0014：与 MainViewModel 共享同一 FileTagRepositoryImpl 实例，未注入时才自建）
     private val db by lazy { com.example.yumoflatimagemanager.data.local.AppDatabase.get(context) }
     private val tagRepo: TagRepository = tagRepository ?: FileTagRepositoryImpl(db.tagDao(), context)
@@ -119,6 +124,9 @@ class TagViewModelNew(
     
     val activeTagFilterIds: Set<Long> get() = tagState.activeTagFilterIds
     val excludedTagIds: Set<Long> get() = tagState.excludedTagIds
+    // 虚拟相册内的临时标签选择（仅内存，退出即清空，绝不落盘、绝不回写外部集合）
+    val virtualAlbumActiveTagFilterIds: Set<Long> get() = tagState.virtualAlbumActiveTagIds
+    val virtualAlbumExcludedTagIds: Set<Long> get() = tagState.virtualAlbumExcludedTagIds
     val expandedTagIds: Set<Long> get() = tagState.expandedTagIds
     val expandedReferencedTagIds: Set<Long> get() = tagState.expandedReferencedTagIds
     val tagDrawerScrollIndex: Int get() = tagState.tagDrawerScrollIndex
@@ -143,6 +151,9 @@ class TagViewModelNew(
     val recentlyDeletedTagGroup get() = dialogState.recentlyDeletedTagGroup
     val showUndoDeleteTagGroupMessage: Boolean get() = dialogState.showUndoDeleteTagGroupMessage
     val deletedTagGroupName: String get() = dialogState.deletedTagGroupName
+    val recentlyDeletedTagReference get() = dialogState.recentlyDeletedTagReference
+    val showUndoDeleteReferenceMessage: Boolean get() = dialogState.showUndoDeleteReferenceMessage
+    val deletedReferenceName: String get() = dialogState.deletedReferenceName
     val showTagReferenceMessage: Boolean get() = dialogState.showTagReferenceMessage
     val tagReferenceMessage: String get() = dialogState.tagReferenceMessage
     val showResetConfirmationDialog: Boolean get() = dialogState.showResetConfirmationDialog
@@ -224,6 +235,14 @@ class TagViewModelNew(
     }
     
     fun clearTagFilters() = filterManager.clearTagFilters()
+
+    // ==================== 虚拟相册内的临时标签选择（不触发外部刷新/落盘） ====================
+    fun beginVirtualAlbumTagSelection() = tagState.beginVirtualAlbumTagSelection()
+    fun clearVirtualAlbumTagSelection() = tagState.clearVirtualAlbumTagSelection()
+    fun clearVirtualAlbumTagFilters() = tagState.clearVirtualAlbumTagFilters()
+    fun toggleVirtualAlbumTagFilter(tagId: Long) = tagState.toggleVirtualAlbumTagFilter(tagId)
+    fun toggleVirtualAlbumTagExclusion(tagId: Long) = tagState.toggleVirtualAlbumTagExclusion(tagId)
+
     fun clearFilterCache() = filterManager.clearFilterCache()
 
     // ==================== 展开状态（代理到 tagState 和 persistenceManager） ====================
@@ -319,6 +338,20 @@ class TagViewModelNew(
             statisticsManager.updateTagStatistics(childTagId)
         }
     }
+
+    suspend fun removeTagReferenceWithUndo(parentTagId: Long, childTagId: Long) {
+        crudManager.removeTagReferenceWithUndo(parentTagId, childTagId) { tagId ->
+            statisticsManager.updateTagStatistics(tagId)
+        }
+    }
+
+    fun undoDeleteTagReference() {
+        crudManager.undoDeleteTagReference { tagId ->
+            statisticsManager.updateTagStatistics(tagId)
+        }
+    }
+
+    fun hideUndoDeleteReferenceMessage() = dialogState.hideUndoDeleteReferenceMessage()
     
     fun showAddTagReferenceDialog(parentTagId: Long) {
         viewModelScope.launch {
@@ -418,27 +451,38 @@ class TagViewModelNew(
         return downloader.ensureLocal(targets)
     }
 
+    /**
+     * 真批量（Item 356-B）：每 [TAG_BATCH_SIZE] 张**读一次标签、写一次标签**。
+     *
+     * 原来是「每张图 addTagToMedia 一次」（各自 readTag→改→整文件 writeTag，N 张图 N 次全量重写）；
+     * 现在的 chunked 是有落盘语义的真分批：批内一次读一次写，批大小固定，不做自适应。
+     * 返回语义不变：仍逐张给新增/已存在/失败，单张失败不影响其余。
+     */
     private suspend fun batchAddTagToMedia(images: List<ImageItem>, tagId: Long): TagBatchAddResult {
         val addedPaths = mutableListOf<String>()
         val skippedPaths = mutableListOf<String>()
+        val failedPaths = mutableListOf<String>()
         var failureCount = 0
-        val batchSize = 20
-        val batches = images.chunked(batchSize)
-        
-        for (batch in batches) {
-            for (image in batch) {
-                val uri = image.uri.toString()
-                try {
-                    val added = tagRepo.addTagToMedia(uri, tagId)
-                    if (added) addedPaths.add(uri) else skippedPaths.add(uri)
-                } catch (e: Exception) {
+
+        for (batch in images.chunked(TAG_BATCH_SIZE)) {
+            val uris = batch.map { it.uri.toString() }
+            val addedFlags = try {
+                tagRepo.addTagToMediaBatch(uris, tagId)
+            } catch (e: Exception) {
+                // 整批抛异常：整批记为失败，但不影响其它批次
+                uris.forEach { uri ->
                     failureCount++
-                    println("ERROR: 添加标签失败 - 图片: ${image.uri}, 标签ID: $tagId, 错误: ${e.message}")
+                    failedPaths.add(uri)
                 }
+                println("ERROR: 批量添加标签失败 - 标签ID: $tagId, 本批 ${uris.size} 张, 错误: ${e.message}")
+                continue
+            }
+            uris.forEachIndexed { index, uri ->
+                if (addedFlags.getOrElse(index) { false }) addedPaths.add(uri) else skippedPaths.add(uri)
             }
         }
-        
-        return TagBatchAddResult(addedPaths, skippedPaths, failureCount)
+
+        return TagBatchAddResult(addedPaths, skippedPaths, failedPaths, failureCount)
     }
 
     /**
@@ -461,6 +505,8 @@ class TagViewModelNew(
             val result = batchAddTagToMedia(localTargets, tagId)
             greenUris.addAll(result.addedMediaPaths)
             redUris.addAll(result.skippedMediaPaths)
+            // 真正抛异常失败的图也打红光，否则这些图既不绿也不红、毫无反馈
+            redUris.addAll(result.failedMediaPaths)
             failureCount += result.failureCount
             // 统计刷新由 tagChanges 事件驱动（ADR 0014），无需手动失效
             tagNames.add(tagName)

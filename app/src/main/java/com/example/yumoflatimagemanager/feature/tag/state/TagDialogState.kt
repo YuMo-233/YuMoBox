@@ -7,6 +7,7 @@ import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
 import com.example.yumoflatimagemanager.feature.tag.model.DeletedTagCache
 import com.example.yumoflatimagemanager.feature.tag.model.DeletedTagGroupCache
+import com.example.yumoflatimagemanager.feature.tag.model.DeletedTagReferenceCache
 
 /**
  * 标签对话框状态管理类
@@ -89,6 +90,18 @@ class TagDialogState {
     /** 删除的标签组名称 */
     var deletedTagGroupName by mutableStateOf("")
         private set
+
+    /** 最近移除的标签引用缓存（Item 461 / I6） */
+    var recentlyDeletedTagReference by mutableStateOf<DeletedTagReferenceCache?>(null)
+        private set
+
+    /** 显示撤回移除引用消息 */
+    var showUndoDeleteReferenceMessage by mutableStateOf(false)
+        private set
+
+    /** 被移除引用的标签名 */
+    var deletedReferenceName by mutableStateOf("")
+        private set
     
     /** 标签引用操作提示 */
     var showTagReferenceMessage by mutableStateOf(false)
@@ -136,11 +149,15 @@ class TagDialogState {
     }
     
     fun showTagSelection() {
+        // 打开编辑标签页即复位：保证每次进入都是干净起点，杜绝上一次的已选标签残留。
         showTagSelectionDialog = true
+        selectedTagIdsForOperation = emptySet()
     }
     
     fun hideTagSelection() {
         showTagSelectionDialog = false
+        // 取消/退出即清空：确定/移除成功后已先 clearTagSelection，此处二次清空幂等无副作用。
+        selectedTagIdsForOperation = emptySet()
     }
     
     fun showAddReferenceDialog(parentTagId: Long, availableTags: List<TagEntity>) {
@@ -219,6 +236,22 @@ class TagDialogState {
         recentlyDeletedTagGroup = null
         deletedTagGroupName = ""
         showUndoDeleteTagGroupMessage = false
+    }
+
+    fun setDeletedReferenceCache(cache: DeletedTagReferenceCache) {
+        recentlyDeletedTagReference = cache
+        deletedReferenceName = cache.childTagName
+        showUndoDeleteReferenceMessage = true
+    }
+
+    fun hideUndoDeleteReferenceMessage() {
+        showUndoDeleteReferenceMessage = false
+    }
+
+    fun clearDeletedReferenceCache() {
+        recentlyDeletedTagReference = null
+        deletedReferenceName = ""
+        showUndoDeleteReferenceMessage = false
     }
     
     fun showTagReferenceSnackbar(message: String) {

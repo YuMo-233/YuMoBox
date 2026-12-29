@@ -9,6 +9,7 @@ import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.ui.MediaOperationStateManager
 import com.example.yumoflatimagemanager.ui.SelectionManager
+import com.example.yumoflatimagemanager.sync.media.CloudMediaMover
 import com.example.yumoflatimagemanager.utils.CloudGuard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,17 +57,25 @@ class CopyMoveOperations(
     /** 目标相册是否已接入云端（本地+云都有）。决定移动后云端是"move"还是"删源"。可空：视为未接入（删源）。 */
     private val isCloudLinkedProvider: ((Album) -> Boolean)? = null
 ) {
+    /** 下载云图时**无登录态**的标志：调用方据此提示「请先登录云账号」，不再误报「云图下载失败」。 */
+    private val cloudDownloadNotLoggedIn = java.util.concurrent.atomic.AtomicBoolean(false)
+
     /**
      * 下载云图并给出进度反馈（不确定进度条），下载完成/失败后清掉。
      * 返回落地后的本地项列表（云图被替换；下载失败的云图被剔除）。
      */
-    private suspend fun downloadCloudItems(items: List<ImageItem>, action: String): List<ImageItem> {
+    private suspend fun downloadCloudItems(
+        items: List<ImageItem>,
+        action: String,
+        opToken: String? = null
+    ): List<ImageItem> {
+        cloudDownloadNotLoggedIn.set(false)
         if (items.none { it.isCloudOnly }) return items
         val downloader = cloudDownloaderProvider?.invoke()
         if (downloader == null) return CloudGuard.localOnly(context, items, action)
-        withContext(Dispatchers.Main) { AppMessageBus.showIndeterminate("正在下载云图…") }
+        withContext(Dispatchers.Main) { AppMessageBus.showIndeterminate("正在下载云图…", opToken = opToken) }
         return try {
-            downloader.ensureLocal(items)
+            downloader.ensureLocal(items) { cloudDownloadNotLoggedIn.set(true) }
         } finally {
             withContext(Dispatchers.Main) { AppMessageBus.dismiss() }
         }
@@ -82,10 +91,11 @@ class CopyMoveOperations(
         snapshot: List<ImageItem>,
         sourceAlbumNames: Set<String>,
         targetAlbum: Album
-    ): String {
-        val mcm = mediaContentManagerProvider?.invoke() ?: return ""
+    ): Pair<String, Int> {
+        val mcm = mediaContentManagerProvider?.invoke() ?: return "" to 0
+        // 纯本地移动（snapshot 无任何云端句柄）直接跳过，既不删云端也不会误报「未定位」。
         val hasCloud = snapshot.any { it.isCloudOnly || it.remoteId != null }
-        if (!hasCloud && sourceAlbumNames.isEmpty()) return ""
+        if (!hasCloud) return "" to 0
         val targetCloudLinked = isCloudLinkedProvider?.invoke(targetAlbum) == true ||
             targetAlbum.type == com.example.yumoflatimagemanager.data.AlbumType.CLOUD
         val outcome = com.example.yumoflatimagemanager.sync.media.CloudMediaMover.applyCloudSideAfterMove(
@@ -96,7 +106,23 @@ class CopyMoveOperations(
             targetAlbumName = targetAlbum.name,
             targetCloudLinked = targetCloudLinked
         )
-        return if (outcome.failed > 0) "（云端处理失败 ${outcome.failed} 张，源相册云端可能仍保留）" else ""
+        // 删源失败单独返回：调用方要把它变成「部分失败」的明确提示，不能只当成功文案的括号注。
+        return cloudUnresolvedNote(outcome) to outcome.failed
+    }
+
+    /** 只翻译「未定位」这一半：这些项云端**根本没动**，源云端照旧保留。 */
+    private fun cloudUnresolvedNote(outcome: com.example.yumoflatimagemanager.sync.media.CloudMediaMover.Outcome): String =
+        if (outcome.unresolved > 0) "（${outcome.unresolved} 张未定位到云端对应项，未删源）" else ""
+
+    /**
+     * 把云端收尾结果翻译成提示尾巴：**未定位**与**失败**分开说，不合并成「云端处理失败」。
+     * - 未定位（拿不到 remoteId/落点）：云端**根本没动**，源云端照旧保留；
+     * - 失败（move/delete 报错）：请求发了但没成，源云端也照旧保留。
+     */
+    private fun cloudOutcomeNote(outcome: CloudMediaMover.Outcome): String {
+        val unresolved = if (outcome.unresolved > 0) "（${outcome.unresolved} 张未定位到云端对应项，未删源）" else ""
+        val failed = if (outcome.failed > 0) "（云端处理失败 ${outcome.failed} 张，源相册云端可能仍保留）" else ""
+        return unresolved + failed
     }
 
     /**
@@ -108,8 +134,8 @@ class CopyMoveOperations(
         targetAlbum: Album,
         snapshot: List<ImageItem>,
         sourceAlbumNames: Set<String>
-    ): String {
-        val mcmProvider = mediaContentManagerProvider ?: return ""
+    ): Pair<String, Int> {
+        val mcmProvider = mediaContentManagerProvider ?: return "" to 0
         val outcome = com.example.yumoflatimagemanager.sync.media.CloudMediaMover.applyCloudSideAfterMove(
             context = context,
             mediaContentManager = mcmProvider.invoke(),
@@ -121,10 +147,11 @@ class CopyMoveOperations(
         // 源是纯本地图（云端无）的项：移到预期本地目录 Pictures/<目标名>，靠 reconcile 自动上传。
         // 用同一套拆分（纯云图已由上面的云端 move 处理，绝不会落到这里被当本地图搬）。
         val cloudUnresolved = splitMoveSnapshot(snapshot).second.filter { it.remoteId == null }
+        var localMoved = 0
         if (cloudUnresolved.isNotEmpty()) {
             val targetPath = com.example.yumoflatimagemanager.media.FileOperationManager
                 .getAlbumPhysicalPath(context, targetAlbum.name, targetAlbum.isPrivate)
-            com.example.yumoflatimagemanager.media.FileOperationManager.moveFilesToAlbum(
+            val localResult = com.example.yumoflatimagemanager.media.FileOperationManager.moveFilesToAlbum(
                 context = context,
                 images = cloudUnresolved,
                 targetAlbumPath = targetPath,
@@ -133,8 +160,10 @@ class CopyMoveOperations(
                     override fun onCompleted(result: com.example.yumoflatimagemanager.media.FileOperationManager.OperationResult) {}
                 }
             )
+            localMoved = localResult.successCount
         }
-        return if (outcome.failed > 0) "（云端处理失败 ${outcome.failed} 张，源相册云端可能仍保留）" else ""
+        // 真实成功数 = 云端 move 成功 + 本地落成功的纯本地项；不用 snapshot.size（有失败会虚高）。
+        return cloudOutcomeNote(outcome) to (outcome.moved + localMoved)
     }
 
     // 相册选择屏幕的退出动画类型
@@ -245,11 +274,17 @@ class CopyMoveOperations(
         }
 
         val isQueued = operationInProgress.get() && operationQueue.isNotEmpty()
-        AppMessageBus.show(if (isQueued) "已排队移动${snapshotImages.size}张图片到${targetAlbum.name}…"
-            else "正在移动${snapshotImages.size}张图片到${targetAlbum.name}…")
+        // 操作链 token：进行中提示与它的**结果提示**共享，用户点掉进行中提示后结果不再出现。
+        // 每批唯一（图片 id + 目标相册 + 时间戳），不会串到别的批次。
+        val opToken = "move:" + batchToken(snapshotImages, targetAlbum.name)
+        AppMessageBus.show(
+            if (isQueued) "已排队移动${snapshotImages.size}张图片到${targetAlbum.name}…"
+            else "正在移动${snapshotImages.size}张图片到${targetAlbum.name}…",
+            opToken = opToken
+        )
 
         enqueueOperation {
-            executeMoveOperation(targetAlbum, snapshotImages, leavingIds, inPlaceIds)
+            executeMoveOperation(targetAlbum, snapshotImages, leavingIds, inPlaceIds, opToken)
         }
     }
 
@@ -257,7 +292,8 @@ class CopyMoveOperations(
         targetAlbum: Album,
         snapshotImages: List<ImageItem>,
         leavingIds: Set<String>,
-        inPlaceIds: Set<String>
+        inPlaceIds: Set<String>,
+    opToken: String? = null,
     ) {
         currentOperationJob?.cancel()
         currentOperationJob = scope.launch(Dispatchers.IO) {
@@ -266,12 +302,12 @@ class CopyMoveOperations(
 
                 // ⓪ 目标=纯云相册：只做云端 move，不下载、不落本地（纯云→纯云场景）。
                 if (targetAlbum.type == com.example.yumoflatimagemanager.data.AlbumType.CLOUD) {
-                    val note = moveToPureCloudAlbum(targetAlbum, snapshotImages, sourceAlbumNames)
+                    val (note, movedCount) = moveToPureCloudAlbum(targetAlbum, snapshotImages, sourceAlbumNames)
                     withContext(Dispatchers.Main) {
                         if (leavingIds.isNotEmpty()) onRemovePendingOperationImageIds(leavingIds)
                         if (inPlaceIds.isNotEmpty()) onRemoveMovingInPlaceImageIds(inPlaceIds)
                         onRefreshMedia(null)
-                        AppMessageBus.show("已移动${snapshotImages.size}张图片到${targetAlbum.name}$note")
+                        AppMessageBus.show("已移动${movedCount}张图片到${targetAlbum.name}$note")
                     }
                     return@launch
                 }
@@ -282,6 +318,7 @@ class CopyMoveOperations(
                 val targetCloudLinked = isCloudLinkedProvider?.invoke(targetAlbum) == true
                 val (cloudOnlyImages, localOnlyImages) = splitMoveSnapshot(snapshotImages)
                 var directCloudNote = ""
+                var directCloudMoved = 0
                 if (targetCloudLinked && cloudOnlyImages.isNotEmpty()) {
                     directCloudNote = runCatching {
                         val mcm = mediaContentManagerProvider?.invoke()
@@ -295,7 +332,8 @@ class CopyMoveOperations(
                                     targetAlbumName = targetAlbum.name,
                                     targetCloudLinked = true
                                 )
-                            if (outcome.failed > 0) "（云端处理失败 ${outcome.failed} 张，源相册云端可能仍保留）" else ""
+                            directCloudMoved = outcome.moved
+                            cloudOutcomeNote(outcome)
                         }
                     }.getOrElse { e ->
                         android.util.Log.w("MainViewModel", "移动后云端直移失败", e)
@@ -311,19 +349,24 @@ class CopyMoveOperations(
                         if (leavingIds.isNotEmpty()) onRemovePendingOperationImageIds(leavingIds)
                         if (inPlaceIds.isNotEmpty()) onRemoveMovingInPlaceImageIds(inPlaceIds)
                         onRefreshMedia(null)
-                        AppMessageBus.show("已移动${snapshotImages.size}张图片到${targetAlbum.name}$directCloudNote")
+                        // 全纯云直移：真实成功数 = 云端 move 成功数（directCloudMoved），不用选中数。
+                        AppMessageBus.show("已移动${directCloudMoved}张图片到${targetAlbum.name}$directCloudNote", opToken = if (directCloudNote.isEmpty()) opToken else null)
                     }
                     return@launch
                 }
 
                 // ① 云图先落地（IO 协程内挂起等待，主线程空闲，不会死锁）。
-                val localImages = downloadCloudItems(imagesToMoveLocally, "移动")
+                val localImages = downloadCloudItems(imagesToMoveLocally, "移动", opToken = opToken)
                 if (localImages.isEmpty()) {
                     withContext(Dispatchers.Main) {
                         if (leavingIds.isNotEmpty()) onRemovePendingOperationImageIds(leavingIds)
                         if (inPlaceIds.isNotEmpty()) onRemoveMovingInPlaceImageIds(inPlaceIds)
                         onRefreshMedia(null)
-                        AppMessageBus.show("云图下载失败，已取消移动")
+                        // 无登录态不是「下载失败」：云图一张都拉不下来是因为没登录，提示要对症。
+                        AppMessageBus.show(
+                            if (cloudDownloadNotLoggedIn.get()) "请先登录云账号，已取消移动"
+                            else "云图下载失败，已取消移动"
+                        )
                     }
                     return@launch
                 }
@@ -345,20 +388,34 @@ class CopyMoveOperations(
                 )
 
                 // ③ 云端收尾：真移动——源相册云端那份也要消失（目标为云端相册则 move，否则删源）。
-                //    只对**本地搬走的这批**收尾；已走云端直移的纯云图不重复处理（否则重复刷新/误删）。
+                //    只对**本地真正搬成功**的项收尾（[localMoveSubset]）；已走云端直移的纯云图不重复处理。
+                //    红线：本地没搬成功的项**绝不**去删云端源——那会变成「本地没了、云端也没了」。
+                // 基数必须用 localImages（真正喂给 moveFilesToAlbum 的那份）：
+                // ensureLocal 已把云图替换成 id="downloaded_<hash>"、remoteId 保留的本地项，
+                // finalNames 的键是这些下载后的 id；拿原来的 imagesToMoveLocally 去比对会一张都命中不了，
+                // 结果「本地搬成功、云端源却不删」→ 云端留下重复。
+                val cloudSnapshot = localMoveSubset(localImages, result.finalNames)
+                val downloadFailed = (imagesToMoveLocally.size - localImages.size).coerceAtLeast(0)
+                val localMoveFailed = localImages.size - cloudSnapshot.size
                 var cloudNote = ""
+                var cloudFailed = 0
                 if (result.success) {
-                    cloudNote = runCatching {
+                    val cleanup = runCatching {
                         cloudMoveSideAfterLocal(
-                            snapshot = imagesToMoveLocally,
+                            snapshot = cloudSnapshot,
                             sourceAlbumNames = sourceAlbumNames,
                             targetAlbum = targetAlbum
                         )
                     }.getOrElse { e ->
                         android.util.Log.w("MainViewModel", "移动后云端收尾失败", e)
-                        "（云端处理失败，源相册云端可能仍保留）"
+                        "" to cloudSnapshot.size
                     }
+                    cloudNote = cleanup.first
+                    cloudFailed = cleanup.second
                 }
+                // 下载失败/本地未移动的项：云端源都保持不动，必须分别让用户看见，不能笼统「已移动 N 张」。
+                val downloadFailNote = if (downloadFailed > 0) "（${downloadFailed} 张云图下载失败，未移动）" else ""
+                val localFailNote = if (localMoveFailed > 0) "（${localMoveFailed} 张本地未移动，云端源保留）" else ""
 
                 withContext(Dispatchers.Main) {
                     if (result.success) {
@@ -370,7 +427,19 @@ class CopyMoveOperations(
                         if (leavingIds.isNotEmpty()) onRemovePendingOperationImageIds(leavingIds)
                         if (inPlaceIds.isNotEmpty()) onRemoveMovingInPlaceImageIds(inPlaceIds)
                         onRefreshMedia(null)
-                        AppMessageBus.show("已移动${snapshotImages.size}张图片到${targetAlbum.name}$directCloudNote$cloudNote")
+                        // 数量用**本地真正搬成功**的张数（OperationResult.successCount），不是选中的张数。
+                        // 与 finalNames.size 恒等（成功才会写入 finalNames），但用 successCount 语义更直白。
+                        val movedCount = result.successCount
+                        val allNote = directCloudNote + downloadFailNote + localFailNote + cloudNote
+                        // 删源失败**不许静默成功**：明说「已移动，但云端原件没删掉、源云相册仍保留」。
+                        val head = if (cloudFailed > 0)
+                            "已移动${movedCount}张图片到${targetAlbum.name}，但云端原件删除失败${cloudFailed}张（源云相册仍保留）"
+                        else
+                            "已移动${movedCount}张图片到${targetAlbum.name}"
+                        AppMessageBus.show(
+                            head + allNote,
+                            opToken = if (allNote.isEmpty() && cloudFailed == 0) opToken else null
+                        )
                     } else {
                         if (leavingIds.isNotEmpty()) onRemovePendingOperationImageIds(leavingIds)
                         if (inPlaceIds.isNotEmpty()) onRemoveMovingInPlaceImageIds(inPlaceIds)
@@ -411,22 +480,28 @@ class CopyMoveOperations(
         // ★ 乐观更新：立即反馈，不等文件处理完（排队时也立即生效）
         selectionManager.toggleSelectionMode()
         val isQueued = operationInProgress.get() && operationQueue.isNotEmpty()
-        AppMessageBus.show(if (isQueued) "已排队复制${snapshotImages.size}张图片到${targetAlbum.name}…"
-            else "正在复制${snapshotImages.size}张图片到${targetAlbum.name}…")
+        // 操作链 token：进行中提示与结果提示共享（每批唯一）。
+        val opToken = "copy:" + batchToken(snapshotImages, targetAlbum.name)
+        AppMessageBus.show(
+            if (isQueued) "已排队复制${snapshotImages.size}张图片到${targetAlbum.name}…"
+            else "正在复制${snapshotImages.size}张图片到${targetAlbum.name}…",
+            opToken = opToken
+        )
 
         enqueueOperation {
-            executeCopyOperation(targetAlbum, snapshotImages)
+            executeCopyOperation(targetAlbum, snapshotImages, opToken)
         }
     }
 
     private fun executeCopyOperation(
         targetAlbum: Album,
-        snapshotImages: List<ImageItem>
+        snapshotImages: List<ImageItem>,
+    opToken: String? = null,
     ) {
         currentOperationJob?.cancel()
         currentOperationJob = scope.launch(Dispatchers.IO) {
             try {
-                val localImages = downloadCloudItems(snapshotImages, "复制")
+                val localImages = downloadCloudItems(snapshotImages, "复制", opToken = opToken)
                 if (localImages.isEmpty()) {
                     withContext(Dispatchers.Main) { AppMessageBus.show("云图下载失败，已取消复制") }
                     return@launch
@@ -447,8 +522,9 @@ class CopyMoveOperations(
                 withContext(Dispatchers.Main) {
                     if (result.success) {
                         onRefreshMedia(null)
-                        AppMessageBus.show("已复制${snapshotImages.size}张图片到${targetAlbum.name}")
+                        AppMessageBus.show("已复制${snapshotImages.size}张图片到${targetAlbum.name}", opToken = opToken)
                     } else {
+                        // 失败提示不带 token：错误必须看得见，不受抑制影响。
                         AppMessageBus.show("复制操作失败: ${result.message}")
                     }
                 }
@@ -470,5 +546,19 @@ class CopyMoveOperations(
     fun cancelCurrentOperation() {
         currentOperationJob?.cancel()
         mediaOpState.finishProgress()
+    }
+    /**
+     * 批次稳定标识：图片 id 排序后哈希 + 目标相册名 + 时间戳。
+     * 同一批（无论选中顺序）得到同一串，不同批次（哪怕图片与相册完全相同）也绝不重复，
+     * 这样用户的"点掉一次"不会误伤下一次操作。
+     */
+    private fun batchToken(images: List<ImageItem>, targetAlbumName: String): String {
+        val ids = images.map { it.id }.sorted().joinToString(",")
+        var hash = -0x340d631b7bdddcdbL // FNV-1a 64 offset basis
+        for (ch in "${images.size}:$ids:$targetAlbumName") {
+            hash = hash xor ch.code.toLong()
+            hash *= 0x100000001b3L
+        }
+        return hash.toULong().toString(16) + "@" + System.nanoTime().toString(16)
     }
 }

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="55"
-    android:versionName="1.1.3"
+    android:versionCode="66"
+    android:versionName="1.1.13-alpha-2"
     xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Android 13+ (API 33+) 读取图片和视频权限 - 细粒度媒体权限 -->
@@ -56,6 +56,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 应用内更新：下载 APK 后交给系统安装器（不静默安装） -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
@@ -109,6 +111,25 @@
             </intent-filter>
         </activity>
         
+        <!-- 阿里云盘系统浏览器登录回跳（Item 469，对齐 MSAL BrowserTabActivity） -->
+        <activity
+            android:name=".auth.AliyunLoginCallbackActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:noHistory="true"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="aliyunlogin"
+                    android:host="oauth"
+                    android:path="/callback" />
+            </intent-filter>
+        </activity>
+
         <!-- MSAL will read configuration from auth_config.json -->
         <provider
             android:name="androidx.core.content.FileProvider"

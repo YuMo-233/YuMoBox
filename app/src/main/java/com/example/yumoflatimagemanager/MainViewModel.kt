@@ -14,6 +14,7 @@ import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.ConfigManager
+import com.example.yumoflatimagemanager.data.PreferencesManager
 import com.example.yumoflatimagemanager.data.TagConfig
 import com.example.yumoflatimagemanager.data.SortConfig
 import com.example.yumoflatimagemanager.media.MediaContentManager
@@ -133,7 +134,19 @@ class MainViewModel private constructor(
         config.persistentScrollThumb = enabled
         ConfigManager.writeThemeConfig(config)
     }
-    
+
+    // 编辑标签自动聚焦搜索：打开编辑标签页时把焦点落到搜索栏并弹键盘。
+    // 存在 SharedPreferences 里（默认关），Compose 侧读它即时生效，无需重启。
+    var tagSelectionAutoFocus by mutableStateOf(
+        PreferencesManager.getInstance(context).isTagSelectionAutoFocusEnabled()
+    )
+        private set
+
+    fun changeTagSelectionAutoFocus(enabled: Boolean) {
+        tagSelectionAutoFocus = enabled
+        PreferencesManager.getInstance(context).putTagSelectionAutoFocusEnabled(enabled)
+    }
+
     // 媒体操作状态管理器（管理删除/移动/复制/水印的 UI 状态）
     val mediaOpState = com.example.yumoflatimagemanager.ui.MediaOperationStateManager()
 
@@ -188,6 +201,8 @@ class MainViewModel private constructor(
     val privateAlbumConfirmAlbumsInfo: List<com.example.yumoflatimagemanager.ui.components.AlbumSubFoldersInfo> get() = _privateAlbumConfirmAlbumsInfo
     private var _privateAlbumConfirmAction by mutableStateOf<(() -> Unit)?>(null)
     val privateAlbumConfirmAction: (() -> Unit)? get() = _privateAlbumConfirmAction
+    private var _privateAlbumConfirmCancelAction by mutableStateOf<(() -> Unit)?>(null)
+    val privateAlbumConfirmCancelAction: (() -> Unit)? get() = _privateAlbumConfirmCancelAction
 
     // ==================== 水印委托对象 + 水印 UI 状态转发 ====================
     // 说明：水印的具体方法在文件末尾「水印方法」段，此处只是转发
@@ -320,6 +335,10 @@ class MainViewModel private constructor(
     // 当前显示的屏幕
     val currentScreen: Screen
         get() = screenManager.currentScreen
+
+    // 本次导航方向（决定屏幕转场用前进还是返回那一组）
+    val navDirection: com.example.yumoflatimagemanager.ui.NavDirection
+        get() = screenManager.navDirection
     
     // 获取相册列表 - 使用可观察的状态变量
     var mainAlbums: List<Album> by mutableStateOf(emptyList())
@@ -372,16 +391,23 @@ class MainViewModel private constructor(
     internal var _movingInPlaceImageIds by mutableStateOf<Set<String>>(emptySet())
     val movingInPlaceImageIds: Set<String> get() = _movingInPlaceImageIds
     
-    // 打标签后的边框闪烁状态（绿=新增，红=已存在重复）
-    private var _tagFlashGreen by mutableStateOf<Set<String>>(emptySet())
-    private var _tagFlashRed by mutableStateOf<Set<String>>(emptySet())
-    val tagFlashGreen: Set<String> get() = _tagFlashGreen
-    val tagFlashRed: Set<String> get() = _tagFlashRed
+    // 打标签后的边框闪烁状态（绿=新增，红=已存在重复）。item334 起按「批次」管理：
+    // 每次打标签产生一个带批次号的 TagFlashBatch，卡片按批次号重播（同色重复也重播）；
+    // 每批各带自己的清理定时器，到期按批次号清自己那批，互不牵连。
+    private val tagFlashState = com.example.yumoflatimagemanager.feature.tag.model.TagFlashBatchState()
+    /** 仍活着的辉光批次列表（界面据此逐格取色 + 取批次号） */
+    val tagFlashBatches: List<com.example.yumoflatimagemanager.feature.tag.model.TagFlashBatch> get() = tagFlashState.batches
 
-    /** 供 [com.example.yumoflatimagemanager.feature.tag.manager.TagActionsImpl] 写入闪烁状态 */
-    private fun applyTagFlashState(green: Set<String>, red: Set<String>) {
-        _tagFlashGreen = green
-        _tagFlashRed = red
+    /**
+     * 供 [com.example.yumoflatimagemanager.feature.tag.manager.TagActionsImpl] 下发一批辉光。
+     * 返回本批的批次号（空批返回 null）；返回的号要交给清理定时器，到期时按号清自己那批。
+     */
+    private fun applyTagFlashState(green: Set<String>, red: Set<String>): Long? =
+        tagFlashState.apply(green, red)
+
+    /** 供 [TagActionsImpl] 的清理定时器调用：只清 batchId 那批，别的批次不受影响 */
+    private fun clearTagFlashBatch(batchId: Long) {
+        tagFlashState.clear(batchId)
     }
     
     // 创建相册对话框是否显示
@@ -443,6 +469,13 @@ class MainViewModel private constructor(
             ?: com.example.yumoflatimagemanager.data.defaultSortConfigFor("tag_$tagId")
     ): List<ImageItem> = tagAlbumProvider.getTagAlbumImages(tagId, sortConfig)
 
+    // ==================== 虚拟相册内的临时标签选择（不触发外部刷新/落盘） ====================
+    fun beginVirtualAlbumTagSelection() = tagViewModel.beginVirtualAlbumTagSelection()
+    fun clearVirtualAlbumTagSelection() = tagViewModel.clearVirtualAlbumTagSelection()
+    fun clearVirtualAlbumTagFilters() = tagViewModel.clearVirtualAlbumTagFilters()
+    fun toggleVirtualAlbumTagFilter(tagId: Long) = tagViewModel.toggleVirtualAlbumTagFilter(tagId)
+    fun toggleVirtualAlbumTagExclusion(tagId: Long) = tagViewModel.toggleVirtualAlbumTagExclusion(tagId)
+
     /**
      * 获取选中的相册列表
      */
@@ -487,9 +520,14 @@ class MainViewModel private constructor(
     /**
      * 显示私有相册确认对话框
      */
-    internal fun showPrivateAlbumConfirmDialog(albumsInfo: List<com.example.yumoflatimagemanager.ui.components.AlbumSubFoldersInfo>, onConfirm: () -> Unit) {
+    internal fun showPrivateAlbumConfirmDialog(
+        albumsInfo: List<com.example.yumoflatimagemanager.ui.components.AlbumSubFoldersInfo>,
+        onConfirm: () -> Unit,
+        onCancel: () -> Unit
+    ) {
         _privateAlbumConfirmAlbumsInfo = albumsInfo
         _privateAlbumConfirmAction = onConfirm
+        _privateAlbumConfirmCancelAction = onCancel
         showPrivateAlbumConfirmDialog = true
     }
 
@@ -499,6 +537,7 @@ class MainViewModel private constructor(
     fun hidePrivateAlbumConfirmDialog() {
         showPrivateAlbumConfirmDialog = false
         _privateAlbumConfirmAction = null
+        _privateAlbumConfirmCancelAction = null
     }
     
     // ==================== 相册元数据与配置（委托到 albumMetaManager，见 ADR 0022 ⑤3a） ====================
@@ -530,7 +569,40 @@ class MainViewModel private constructor(
     fun updateAlbumGridColumns(album: Album, columns: Int) = albumMetaManager.updateAlbumGridColumns(album, columns)
     /** 当前全局随机排序配置（设置页维护）。排序菜单只读取它，不写全局配置。 */
     fun currentRandomConfig(): com.example.yumoflatimagemanager.data.RandomConfig =
+        randomConfig
+
+    /**
+     * 设置域全局状态（Item 349 方案 B）：一级页 6 行副标题与二级页控件都读这里，改完立即落盘。
+     * 做成 ViewModel 状态而不是二级页各自 remember：否则返回一级页时副标题不会刷新。
+     */
+    var randomConfig: com.example.yumoflatimagemanager.data.RandomConfig by mutableStateOf(
         ConfigManager.readAlbumConfig().randomConfig ?: com.example.yumoflatimagemanager.data.RandomConfig()
+    )
+        private set
+
+    var tagRecycleConfig: TagConfig by mutableStateOf(ConfigManager.readTagConfig())
+        private set
+
+    /** 随机排序总开关（二级页开关 → 一级页副标题 → 相册排序菜单/排序计算三处共读）。 */
+    fun updateRandomConfig(config: com.example.yumoflatimagemanager.data.RandomConfig) {
+        randomConfig = config
+        val albumConfig = ConfigManager.readAlbumConfig()
+        albumConfig.randomConfig = config
+        ConfigManager.writeAlbumConfig(albumConfig)
+    }
+
+    /** 标签回收站失效时间（二级页选项 → 一级页副标题）。 */
+    fun updateTagRecycleConfig(config: TagConfig) {
+        tagRecycleConfig = config
+        ConfigManager.writeTagConfig(config)
+    }
+
+    // ---- 设置导航（Item 349 方案 B）：设置一级页为落地页，6 个二级页返回一级页 ----
+    // navigateToAlbums / navigateToSettings 已由 SelectionActions 委托提供（进入设置时会顺带
+    // 刷新选择模式），这里只补设置域新增的「按入口进二级页」。
+    fun navigateToSettingsEntry(entry: com.example.yumoflatimagemanager.ui.screens.SettingsEntry) =
+        screenManager.navigateToSettingsEntry(entry)
+    fun navigateToAliyunLogin() = screenManager.navigateToAliyunLogin()
     fun updateAlbumsGridColumns(columns: Int) = albumMetaManager.updateAlbumsGridColumns(columns)
     
     /**
@@ -640,7 +712,8 @@ class MainViewModel private constructor(
         wantFull: Boolean = false
     ) = cloudOrchestrator.openCloudImage(image, onThumb, onFull, wantFull)
     fun refreshCloudMedia() = cloudOrchestrator.refreshCloudMedia()
-    fun attachSelectedAlbumsToCloud() = cloudOrchestrator.attachSelectedAlbumsToCloud()
+    fun attachSelectedAlbumsToCloud(accountId: String? = null) =
+        cloudOrchestrator.attachSelectedAlbumsToCloud(accountId)
     fun cancelSelectedAlbumsAttach() = cloudOrchestrator.cancelSelectedAlbumsAttach()
     fun detachSelectedAlbumsFromCloud() = cloudOrchestrator.detachSelectedAlbumsFromCloud()
 
@@ -691,6 +764,398 @@ class MainViewModel private constructor(
         watermarkOps.shareWatermarkPreset(preset)
     fun importWatermarkPreset(uri: android.net.Uri) = watermarkOps.importWatermarkPreset(uri)
 
+    // ==================== 云盘中心（ADR 0057 阶段 3 · 方案 A） ====================
+
+    private val _cloudAccounts = MutableStateFlow<List<com.example.yumoflatimagemanager.data.cloud.CloudAccount>>(emptyList())
+    val cloudAccounts: StateFlow<List<com.example.yumoflatimagemanager.data.cloud.CloudAccount>> get() = _cloudAccounts
+
+    private val _cloudAlbumBadges = MutableStateFlow<Map<String, com.example.yumoflatimagemanager.ui.components.CloudAlbumBadge>>(emptyMap())
+    val cloudAlbumBadges: StateFlow<Map<String, com.example.yumoflatimagemanager.ui.components.CloudAlbumBadge>> get() = _cloudAlbumBadges
+
+    // ==================== 云图去重（Item 406 阶段 B） ====================
+
+    private val _duplicateSuggestions = MutableStateFlow<List<com.example.yumoflatimagemanager.data.cloud.dedup.DuplicateSuggestion>>(emptyList())
+    val duplicateSuggestions: StateFlow<List<com.example.yumoflatimagemanager.data.cloud.dedup.DuplicateSuggestion>> get() = _duplicateSuggestions
+
+    private val _duplicateHintVisible = MutableStateFlow(false)
+    val duplicateHintVisible: StateFlow<Boolean> get() = _duplicateHintVisible
+
+    /** 关闭首次重复提示：写持久化标记，之后不再主动弹。 */
+    fun dismissDuplicateHint() {
+        com.example.yumoflatimagemanager.data.cloud.dedup.DuplicateNoticeStore.markHintShown(context)
+        _duplicateHintVisible.value = false
+    }
+
+    /** 删除重复组里的若干成员（复用现有云端删除路径），完成后重扫刷新角标。 */
+    fun deleteDuplicateMembers(members: List<com.example.yumoflatimagemanager.data.cloud.dedup.DuplicateMember>) {
+        if (members.isEmpty()) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    for ((albumName, list) in members.groupBy { it.albumName }) {
+                        components.mediaCloudActions.deleteCloudCounterparts(
+                            albumName = albumName,
+                            names = list.map { it.name }.toSet(),
+                            remoteIds = list.map { it.remoteId }.toSet(),
+                        )
+                    }
+                }
+            }
+            refreshCloudAlbumBadges()
+        }
+    }
+
+    /** 读云盘账号（云盘中心用）；DB 读走 IO，不阻塞主线程。 */
+    fun refreshCloudAccounts() {
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    val store = com.example.yumoflatimagemanager.data.cloud.CloudStore(context)
+                    try {
+                        store.accounts()
+                    } finally {
+                        store.close()
+                    }
+                }.getOrDefault(emptyList<com.example.yumoflatimagemanager.data.cloud.CloudAccount>())
+            }
+            _cloudAccounts.value = loaded
+            refreshCloudAccountQuotaAndInfo(loaded)
+        }
+    }
+
+    /** 接入云盘动作发起那一刻读一次账号（不把「当前云盘」做成全局状态，ADR 0057 D15）。 */
+    suspend fun loadCloudAccountsForAttach(): List<com.example.yumoflatimagemanager.data.cloud.CloudAccount> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val store = com.example.yumoflatimagemanager.data.cloud.CloudStore(context)
+                try {
+                    store.accounts()
+                } finally {
+                    store.close()
+                }
+            }.getOrDefault(emptyList())
+        }
+
+    /** 账号配额/展示名从 CloudDriveClient 读取并写回 DB（失败静默，不阻塞已有列表展示）。 */
+    private suspend fun refreshCloudAccountQuotaAndInfo(accounts: List<com.example.yumoflatimagemanager.data.cloud.CloudAccount>) {
+        if (accounts.isEmpty()) return
+        val changed = withContext(Dispatchers.IO) {
+            runCatching {
+                val store = com.example.yumoflatimagemanager.data.cloud.CloudStore(context)
+                try {
+                    var any = false
+                    accounts.filter {
+                        it.status == com.example.yumoflatimagemanager.data.cloud.CloudAccountStatus.ACTIVE
+                    }.forEach { acc ->
+                        val client = com.example.yumoflatimagemanager.sync.media.CloudDriveClients
+                            .forProvider(acc.provider, acc.id)
+                        val quota = (client.quota() as? com.example.yumoflatimagemanager.sync.media.CloudDriveResult.Ok<com.example.yumoflatimagemanager.sync.media.CloudDriveQuota>)?.value
+                        if (quota != null) {
+                            store.updateAccountQuota(acc.id, quota.totalBytes, quota.usedBytes)
+                            any = true
+                        }
+                        val info = (client.accountInfo() as? com.example.yumoflatimagemanager.sync.media.CloudDriveResult.Ok<com.example.yumoflatimagemanager.sync.media.CloudDriveAccountInfo>)?.value
+                        val name = info?.displayName?.takeIf { it.isNotBlank() }
+                        if (name != null && name != acc.displayName) {
+                            store.updateAccountProfile(acc.id, name, null)
+                            any = true
+                        }
+                    }
+                    any
+                } finally {
+                    store.close()
+                }
+            }.getOrDefault(false)
+        }
+        if (changed) {
+            val refreshed = withContext(Dispatchers.IO) {
+                runCatching {
+                    val store = com.example.yumoflatimagemanager.data.cloud.CloudStore(context)
+                    try { store.accounts() } finally { store.close() }
+                }.getOrDefault(emptyList())
+            }
+            _cloudAccounts.value = refreshed
+        }
+    }
+
+    /** 主页相册 → 云盘角标（相册名 → 服务商 + 账号 + 是否去重确认的重复副本）。 */
+    fun refreshCloudAlbumBadges() {
+        viewModelScope.launch {
+            val scanned = com.example.yumoflatimagemanager.data.cloud.dedup.DuplicateScan.scan(context)
+            _duplicateSuggestions.value = scanned
+            _duplicateHintVisible.value = com.example.yumoflatimagemanager.ui.cloud.DuplicateUiLogic.shouldShowFirstHint(
+                scanned.isNotEmpty(),
+                com.example.yumoflatimagemanager.data.cloud.dedup.DuplicateNoticeStore.isHintShown(context),
+            )
+            val index = withContext(Dispatchers.IO) {
+                runCatching {
+                    val store = com.example.yumoflatimagemanager.data.cloud.CloudStore(context)
+                    try {
+                        val accounts = store.accounts().associateBy { it.id }
+                        val albumNames = store.logicalAlbums().associate { it.id to it.name }
+                        val confirmed = scanned.filter { it.confidence == com.example.yumoflatimagemanager.data.cloud.dedup.DuplicateConfidence.CONFIRMED }
+                        val map = HashMap<String, com.example.yumoflatimagemanager.ui.components.CloudAlbumBadge>()
+                        for (landing in store.landings()) {
+                            val account = accounts[landing.accountId] ?: continue
+                            val ui = com.example.yumoflatimagemanager.ui.cloud.cloudAccountUi(account)
+                            val name = albumNames[landing.albumId]?.takeIf { it.isNotBlank() } ?: landing.remoteName
+                            if (name.isBlank()) continue
+                            val duplicateCount = confirmed.count { group ->
+                                group.members.any { member ->
+                                    member.accountId == landing.accountId &&
+                                        (member.albumId == landing.albumId ||
+                                            (landing.remoteName.isNotBlank() && member.albumName == landing.remoteName))
+                                }
+                            }
+                            map[name] = com.example.yumoflatimagemanager.ui.components.CloudAlbumBadge(
+                                providerLabel = ui.providerLabel,
+                                accountLabel = ui.displayName,
+                                duplicateCopies = duplicateCount > 0,
+                                duplicateCount = duplicateCount,
+                            )
+                        }
+                        map
+                    } finally {
+                        store.close()
+                    }
+                }.getOrDefault(emptyMap<String, com.example.yumoflatimagemanager.ui.components.CloudAlbumBadge>())
+            }
+            _cloudAlbumBadges.value = index
+        }
+    }
+
+    // ==================== 整本相册迁移（Item 407 阶段 B） ====================
+
+    private val _migratableAlbums = MutableStateFlow<List<com.example.yumoflatimagemanager.ui.cloud.MigratableAlbumUi>>(emptyList())
+    val migratableAlbums: StateFlow<List<com.example.yumoflatimagemanager.ui.cloud.MigratableAlbumUi>> get() = _migratableAlbums
+
+    private val _albumMigrationUi = MutableStateFlow<com.example.yumoflatimagemanager.ui.cloud.AlbumMigrationUiState?>(null)
+    val albumMigrationUi: StateFlow<com.example.yumoflatimagemanager.ui.cloud.AlbumMigrationUiState?> get() = _albumMigrationUi
+
+    /** 读「有云端 PRIMARY 落点」的相册（云盘中心「整本相册迁移」列表）；没有落点的相册不出现。 */
+    fun refreshMigratableAlbums() {
+        viewModelScope.launch {
+            val counts = (customAlbums + mediaContentManager.cloudAlbums).associate { it.name to it.count }
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    val store = com.example.yumoflatimagemanager.data.cloud.CloudStore(context)
+                    try {
+                        val accounts = store.accounts().associateBy { it.id }
+                        val names = store.logicalAlbums().associate { it.id to it.name }
+                        store.landings()
+                            .filter {
+                                it.role == com.example.yumoflatimagemanager.data.cloud.LandingRole.PRIMARY.wire &&
+                                    it.state == com.example.yumoflatimagemanager.data.cloud.LandingState.ACTIVE.wire
+                            }
+                            .mapNotNull { landing ->
+                                val account = accounts[landing.accountId] ?: return@mapNotNull null
+                                if (account.status != com.example.yumoflatimagemanager.data.cloud.CloudAccountStatus.ACTIVE) return@mapNotNull null
+                                val name = names[landing.albumId]?.takeIf { it.isNotBlank() } ?: landing.remoteName
+                                if (name.isBlank()) return@mapNotNull null
+                                com.example.yumoflatimagemanager.ui.cloud.MigratableAlbumUi(
+                                    albumName = name,
+                                    sourceAccountId = account.id,
+                                    sourceAccountLabel = com.example.yumoflatimagemanager.ui.cloud.cloudAccountUi(account).displayName,
+                                    sourceProvider = account.provider,
+                                    imageCount = counts[name] ?: 0,
+                                )
+                            }
+                            .distinctBy { it.sourceAccountId to it.albumName }
+                    } finally {
+                        store.close()
+                    }
+                }.getOrDefault(emptyList())
+            }
+            _migratableAlbums.value = loaded
+        }
+    }
+
+    /** 开始一次迁移（引擎在 IO 跑，进度从 album_migrations 轮询）。运行中拒绝重复触发。 */
+    fun startAlbumMigration(
+        album: com.example.yumoflatimagemanager.ui.cloud.MigratableAlbumUi,
+        target: com.example.yumoflatimagemanager.ui.cloud.CloudAccountUi,
+    ) {
+        if (_albumMigrationUi.value?.running == true) return
+        viewModelScope.launch {
+            _albumMigrationUi.value = com.example.yumoflatimagemanager.ui.cloud.AlbumMigrationUiState(
+                albumName = album.albumName,
+                sourceAccountId = album.sourceAccountId,
+                sourceAccountLabel = album.sourceAccountLabel,
+                targetAccountId = target.id,
+                targetAccountLabel = target.displayName,
+                state = com.example.yumoflatimagemanager.data.cloud.migration.MigrationState.COPYING,
+                totalCount = album.imageCount,
+                running = true,
+            )
+            val poller = launch(Dispatchers.IO) { pollAlbumMigrationProgress(album.albumName, target.id) }
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    com.example.yumoflatimagemanager.data.cloud.migration.AlbumMigrationFactory.start(
+                        context, album.sourceAccountId, target.id, album.albumName,
+                    )
+                }.getOrNull()
+            }
+            poller.cancel()
+            finishAlbumMigration(outcome, target.displayName)
+        }
+    }
+
+    /** 仅 FAILED 且已有记录时可重试：调 engine.recover(record.id)。 */
+    fun retryAlbumMigration() {
+        val current = _albumMigrationUi.value ?: return
+        if (current.running) return
+        val migrationId = current.migrationId ?: return
+        if (!com.example.yumoflatimagemanager.ui.cloud.canRecover(current.state)) return
+        viewModelScope.launch {
+            _albumMigrationUi.value = current.copy(error = null, running = true)
+            val poller = launch(Dispatchers.IO) { pollAlbumMigrationProgress(current.albumName, current.targetAccountId) }
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    com.example.yumoflatimagemanager.data.cloud.migration.AlbumMigrationFactory.recover(context, migrationId)
+                }.getOrNull()
+            }
+            poller.cancel()
+            finishAlbumMigration(outcome, current.targetAccountLabel)
+        }
+    }
+
+    /** 关闭进度弹窗（运行中不可关）。 */
+    fun dismissAlbumMigrationUi() {
+        val current = _albumMigrationUi.value ?: return
+        if (!current.running) _albumMigrationUi.value = null
+    }
+
+    private suspend fun pollAlbumMigrationProgress(albumName: String, targetAccountId: String) {
+        while (true) {
+            val record = withContext(Dispatchers.IO) {
+                runCatching {
+                    val store = com.example.yumoflatimagemanager.data.cloud.CloudStore(context)
+                    try {
+                        com.example.yumoflatimagemanager.data.cloud.migration.CloudStoreAlbumMigrationStore(store)
+                            .migrations()
+                            .filter { it.migration.albumName == albumName && it.migration.targetAccountId == targetAccountId }
+                            .maxByOrNull { it.migration.updatedAt }
+                    } finally {
+                        store.close()
+                    }
+                }.getOrNull()
+            }
+            val current = _albumMigrationUi.value
+            if (record != null && current != null && current.running && current.albumName == albumName) {
+                _albumMigrationUi.value = current.copy(
+                    state = record.migration.state,
+                    copiedCount = record.migration.copiedCount,
+                    totalCount = record.migration.totalCount.takeIf { it > 0 } ?: current.totalCount,
+                    error = record.migration.error,
+                    migrationId = record.migration.id,
+                )
+            }
+            kotlinx.coroutines.delay(500)
+        }
+    }
+
+    private fun finishAlbumMigration(
+        outcome: com.example.yumoflatimagemanager.data.cloud.migration.MigrationOutcome?,
+        targetLabel: String,
+    ) {
+        val current = _albumMigrationUi.value ?: return
+        val done = when (outcome) {
+            is com.example.yumoflatimagemanager.data.cloud.migration.MigrationOutcome.Completed -> current.copy(
+                state = com.example.yumoflatimagemanager.data.cloud.migration.MigrationState.DONE,
+                copiedCount = outcome.migration.copiedCount,
+                totalCount = outcome.migration.totalCount,
+                error = null,
+                migrationId = outcome.migration.id,
+                running = false,
+            )
+            is com.example.yumoflatimagemanager.data.cloud.migration.MigrationOutcome.Failed -> current.copy(
+                state = com.example.yumoflatimagemanager.data.cloud.migration.MigrationState.FAILED,
+                copiedCount = outcome.migration.copiedCount,
+                totalCount = outcome.migration.totalCount,
+                error = outcome.reason,
+                migrationId = outcome.migration.id,
+                running = false,
+            )
+            is com.example.yumoflatimagemanager.data.cloud.migration.MigrationOutcome.Rejected -> current.copy(
+                state = com.example.yumoflatimagemanager.data.cloud.migration.MigrationState.FAILED,
+                error = outcome.reason,
+                running = false,
+            )
+            null -> current.copy(
+                state = com.example.yumoflatimagemanager.data.cloud.migration.MigrationState.FAILED,
+                error = "迁移失败：未知错误",
+                running = false,
+            )
+        }
+        _albumMigrationUi.value = done
+        if (done.state == com.example.yumoflatimagemanager.data.cloud.migration.MigrationState.DONE) {
+            AppMessageBus.show(
+                "相册「" + done.albumName + "」已迁移到 " + targetLabel,
+                kind = AppMessageBus.NoticeKind.INFO,
+            )
+            refreshCloudAccounts()
+            refreshCloudAlbumBadges()
+            refreshMigratableAlbums()
+        }
+    }
+
+    /** 登出：清登录态、账号置 REMOVED，保留相册落点（可再「重新登录」）。 */
+    fun cloudSignOut(accountId: String) {
+        viewModelScope.launch {
+            val account = _cloudAccounts.value.firstOrNull { it.id == accountId } ?: return@launch
+            if (account.provider == com.example.yumoflatimagemanager.data.cloud.CloudProvider.ONEDRIVE) {
+                runCatching { com.example.yumoflatimagemanager.auth.MsalAuthManager.signOutAccount(account.providerAccountId) }
+                com.example.yumoflatimagemanager.data.cloud.OneDriveAccountLinker.linkSignedOut(context, account.providerAccountId)
+            } else {
+                withContext(Dispatchers.IO) {
+                    val store = com.example.yumoflatimagemanager.data.cloud.CloudStore(context)
+                    try {
+                        store.updateAccountStatus(accountId, com.example.yumoflatimagemanager.data.cloud.CloudAccountStatus.REMOVED)
+                    } finally {
+                        store.close()
+                    }
+                }
+            }
+            refreshCloudAccounts()
+            refreshCloudAlbumBadges()
+        }
+    }
+
+    /** 删除登录：清凭据 + 删账号行与它的相册落点（云端文件不动）。 */
+    fun cloudDeleteLogin(accountId: String) {
+        viewModelScope.launch {
+            val account = _cloudAccounts.value.firstOrNull { it.id == accountId }
+            if (account != null && account.provider == com.example.yumoflatimagemanager.data.cloud.CloudProvider.ONEDRIVE) {
+                runCatching { com.example.yumoflatimagemanager.auth.MsalAuthManager.signOutAccount(account.providerAccountId) }
+            }
+            withContext(Dispatchers.IO) {
+                val store = com.example.yumoflatimagemanager.data.cloud.CloudStore(context)
+                try {
+                    store.deleteAccountAndLandings(accountId)
+                } finally {
+                    store.close()
+                }
+            }
+            refreshCloudAccounts()
+            refreshCloudAlbumBadges()
+        }
+    }
+
+    /**
+     * 阿里云盘应用内登录拿到 refresh_token 后收尾（Item 388 第 4 步）：
+     * 令牌落加密库 → 写 / 刷新 cloud_accounts 的 ALIYUN 账号行 → 清该账号 token 缓存。
+     * 任一步失败返回 null（登录页据此显式停在失败态，不静默返回）。
+     */
+    fun cloudCompleteAliyunLogin(
+        captured: com.example.yumoflatimagemanager.auth.CapturedAliyunTokens
+    ): String? {
+        val saved = com.example.yumoflatimagemanager.auth.AliyunPanAuthSource.Default.onLoginCaptured(captured)
+        if (!saved) return null
+        val accountId = com.example.yumoflatimagemanager.data.cloud.AliyunAccountLinker.linkSignedIn(context) ?: return null
+        com.example.yumoflatimagemanager.auth.CloudTokenSource.invalidate(accountId)
+        return accountId
+    }
+
     companion object {
         /**
          * 构造入口。保持 `MainViewModel(context, isColdStart)` 的调用签名不变，
@@ -711,9 +1176,13 @@ class MainViewModel private constructor(
                 tagsFlowProvider = { ref.vm.tagsFlow },
                 mediaContentManagerProvider = { ref.vm.mediaContentManager },
                 onApplyTagFlash = { green, red -> ref.vm.applyTagFlashState(green, red) },
+                // item334：定时器到期按批次号清自己那批（别的批次原样保留），互不牵连
+                onApplyTagFlashClear = { batchId -> ref.vm.clearTagFlashBatch(batchId) },
                 onInvalidateFilterCache = { ref.vm.filterEngine.clearFilterCache() },
                 onRemoveTagCover = { tagId -> ref.vm.removeTagCoverPersistence(tagId) },
-                onTagGroupSwitch = { tagId, hasRefs -> ref.vm.handleTagGroupSwitch(tagId, hasRefs) }
+                onTagGroupSwitch = { tagId, hasRefs -> ref.vm.handleTagGroupSwitch(tagId, hasRefs) },
+                // 打标签 / 移除标签确认后退出多选（幂等：内部自判是否在多选）
+                onExitMultiSelect = { ref.vm.selectionManager.exitSelectionMode() }
             )
             val mediaActions = com.example.yumoflatimagemanager.feature.media.manager.MediaActionsImpl(
                 contextProvider = { ref.vm.context },

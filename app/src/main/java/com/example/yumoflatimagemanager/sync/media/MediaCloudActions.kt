@@ -2,13 +2,12 @@ package com.example.yumoflatimagemanager.sync.media
 
 import android.content.Context
 import android.util.Log
+import com.example.yumoflatimagemanager.auth.CloudTokenSource
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
 import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.ImageItem
-import com.example.yumoflatimagemanager.graph.GraphClientManager
-import com.example.yumoflatimagemanager.graph.GraphResult
 import com.example.yumoflatimagemanager.media.MediaContentManager
 import com.example.yumoflatimagemanager.media.TimeMetadataUpdater
 import com.example.yumoflatimagemanager.secure.SecureModeManager
@@ -19,6 +18,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import com.example.yumoflatimagemanager.data.cloud.CloudIntentKeys
+import com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting
+import com.example.yumoflatimagemanager.data.cloud.hashmap.CloudHashMapSyncRegistry
 
 /**
  * 云媒体动作（阶段二 P2b），三个动作严格区分：
@@ -37,7 +39,30 @@ class MediaCloudActions(
     private val mediaContentManager: MediaContentManager,
     /** 标签仓库（cloudId 槽登记经它读写，业务层不直连 TagFileManager，见 ADR 0039）。 */
     private val tagRepo: com.example.yumoflatimagemanager.data.repo.TagRepository
-) {
+    ) {
+
+    /** 取某账号的令牌：显式账号走 [CloudTokenSource]（按账号缓存），无账号走默认账号口径。 */
+    private suspend fun tokenFor(accountId: String?): String? =
+        if (accountId == null) MsalAuthManager.acquireTokenSilentSuspend()
+        else CloudTokenSource.accessTokenOrNull(accountId)
+
+    /** 相册 → 归属账号（cloud_accounts.id）；解析不到返回 null（走默认账号口径）。 */
+    private fun accountIdOfAlbum(album: Album): String? =
+        CloudAccountRouting.accountIdForAlbum(album.name, album.cloudDriveId)
+
+    /** 相册名 → 归属账号（云端目录 id 未知时按名字查落点表）。 */
+    private fun accountIdOfAlbumName(albumName: String?): String? =
+        CloudAccountRouting.accountIdForAlbum(albumName, null)
+
+    /** 只查云端相册目录 id；失败按既有口径当 null（调用方跳过/判失败）。 */
+    private suspend fun albumFolderIdOf(client: CloudDriveClient, albumName: String): String? =
+        when (val r = client.findAlbumFolderId(albumName)) {
+            is CloudDriveResult.Ok -> r.value
+            is CloudDriveResult.Err -> {
+                Log.w(TAG, "解析云端相册目录失败 $albumName: ${r.error.describe()}")
+                null
+            }
+        }
 
     companion object {
         const val STATE_RELEASED = "RELEASED"
@@ -122,13 +147,13 @@ class MediaCloudActions(
      * @param albumNameOf 取某图所属相册名（=云端目录名），用于解析/创建目标云目录。
      */
     private suspend fun uploadPendingBeforeRelease(
-        token: String,
         pending: List<ImageItem>,
         albumNameOf: (ImageItem) -> String
     ): Map<String, String> {
         if (pending.isEmpty()) return emptyMap()
         val uploaded = HashMap<String, String>(pending.size)
         val folderIdByAlbum = HashMap<String, String?>()
+        // 逐相册按归属账号路由客户端（Item 377 阶段 4c：同一批里不同相册可能属不同账号/服务商）。
         val activityId = "release_upload_${pending.size}_${pending.first().id}"
         MediaActivityTracker.begin(activityId, MediaActivityTracker.Kind.RELEASE, pending.size)
         var processed = 0
@@ -137,8 +162,16 @@ class MediaCloudActions(
         try {
         for (img in pending) {
             val albumName = albumNameOf(img)
+            val albumAcct = accountIdOfAlbumName(albumName)
+            val client = CloudDriveClients.forAccount(albumAcct, context)
             val folderId = folderIdByAlbum.getOrPut(albumName) {
-                GraphClientManager.ensureAlbumFolderId(token, albumName)
+                when (val r = client.ensureAlbumFolderId(albumName)) {
+                    is CloudDriveResult.Ok -> r.value
+                    is CloudDriveResult.Err -> {
+                        Log.w(TAG, "上传前释放：无法解析/创建云端目录 $albumName: ${r.error.describe()}")
+                        null
+                    }
+                }
             }
             if (folderId == null) {
                 Log.w(TAG, "上传前释放：无法解析/创建云端目录 $albumName，跳过 ${img.name}")
@@ -146,11 +179,12 @@ class MediaCloudActions(
             }
             val rid = CloudMediaUploadCore.uploadMediaItem(
                 context = context,
-                token = token,
+                accountId = albumAcct,
                 root = SyncRoot.ROOT_NAME,
                 albumName = albumName,
                 img = img,
-                ifMatch = null
+                ifMatch = null,
+                clientFactory = { _, _ -> client }
             )
             if (rid != null) uploaded[img.id] = rid
             MediaActivityTracker.progress(activityId, ++processed)
@@ -165,9 +199,10 @@ class MediaCloudActions(
     /**
      * 取某相册的云端文件名集合（用于释放前核对"这张图确实上云了"）。无云端目录返回空集。
      * 相册用 `album.name` 匹配云端缓存的相册名（与意图键同口径）。
+     * @param accountId 相册归属账号（cloud_accounts.id）；null 走旧的默认账号分片。
      */
-    private fun cloudNamesOf(albumName: String): Set<String> =
-        ConfigManager.readMediaSyncState().albums.values
+    private fun cloudNamesOf(albumName: String, accountId: String?): Set<String> =
+        ConfigManager.readMediaSyncState(accountId).albums.values
             .firstOrNull { it.name == albumName }
             ?.images?.mapNotNull { it.name }?.toSet()
             ?: emptySet()
@@ -188,18 +223,22 @@ class MediaCloudActions(
             AppMessageBus.show("选中的图片本机没有文件可释放")
             return
         }
+        // 操作链 token：本条「正在上传 N 张后释放…」与它的结果提示共享，用户点掉前者后者不再出现。
+        val opToken = "release-img:" + releaseBatchToken(locals, "img")
         scope.launch(Dispatchers.IO) {
             // **先建"本次要清的 remoteId 集合"，再删文件**——顺序不能反：
             // deleteLocal 会移除 MediaStore 记录，之后 `pathKeyOf(content://…)` 反查不到路径，
             // 落点表匹配失败 → remoteId 清不掉 → 刷新云清单时被 downloadedIds 过滤 → 云占位不显示
             // （真机实测：释放 50 张后相册里只剩 1 张云图占位，本应 50 张）。
-            val state = ConfigManager.readMediaSyncState()
-            val keyToRemote = state.downloadedLocations.entries
+            // 选中图可能跨相册（甚至跨账号）：读时合并各账号清单，写时逐账号清账（remove 不存在的键是空操作）。
+            val accountIds = locals.map { CloudAccountRouting.accountIdForAlbum(it.albumId, null) }.distinct()
+            val states = accountIds.map { ConfigManager.readMediaSyncState(it) }
+            val keyToRemote = states.flatMap { it.downloadedLocations.entries }
                 .associate { (rid, loc) -> CloudTagLinker.pathKeyOf(context, loc) to rid }
 
             // **只删"确认已上云"的图**（同 releaseSpace 红线）。选中图可能跨多个相册，
             // 故按 image.albumId（=本地相册名）逐张取该相册的云端文件名集合来核对。
-            val cloudNamesByAlbum = state.albums.values
+            val cloudNamesByAlbum = states.flatMap { it.albums.values }
                 .associate { it.name to (it.images.mapNotNull { im -> im.name }.toSet()) }
             val initialReleasable = ArrayList<ImageItem>()
             val notUploaded = ArrayList<ImageItem>()
@@ -217,12 +256,10 @@ class MediaCloudActions(
                 ReleasePartition(initialReleasable, emptyList())
             } else {
                 withContext(Dispatchers.Main) {
-                    AppMessageBus.showIndeterminate("正在上传 ${notUploaded.size} 张后释放…")
+                    AppMessageBus.showIndeterminate("正在上传 ${notUploaded.size} 张后释放…", opToken = opToken)
                 }
-                val token = MsalAuthManager.acquireTokenSilentSuspend()
                 val uploaded = try {
-                    if (token == null) emptyMap()
-                    else uploadPendingBeforeRelease(token, notUploaded) { it.albumId }
+                    uploadPendingBeforeRelease(notUploaded) { it.albumId }
                 } finally {
                     withContext(Dispatchers.Main) { AppMessageBus.dismiss() }
                 }
@@ -257,10 +294,12 @@ class MediaCloudActions(
             }
 
             // 事务写：只清本批 remoteId 的落点，不覆盖别的写方。
-            ConfigManager.updateMediaSyncState { st ->
-                remoteIdsToClear.forEach {
-                    st.downloadedIds.remove(it)
-                    st.downloadedLocations.remove(it)
+            for (acct in accountIds) {
+                ConfigManager.updateMediaSyncState(acct) { st ->
+                    remoteIdsToClear.forEach {
+                        st.downloadedIds.remove(it)
+                        st.downloadedLocations.remove(it)
+                    }
                 }
             }
             val skipped = part.notUploaded.size
@@ -268,7 +307,7 @@ class MediaCloudActions(
                 // 同 releaseSpace：立即从内存摘掉刚释放的图，避免 applyCached 的 localKeys
                 // 仍认为本地有而过滤掉云占位（释放后图片暂时消失、需手动刷新）。
                 mediaContentManager.removeImages(releasable.map { it.id }.toSet())
-                AppMessageBus.show(buildString {
+                AppMessageBus.show(opToken = if (skipped == 0) opToken else null, message = buildString {
                     append("已释放 $deleted 张图片的本地文件（云端保留）")
                     if (uploadedNow > 0) append("；$uploadedNow 张先上传后释放")
                     if (skipped > 0) append("；$skipped 张上传失败，已保留")
@@ -282,21 +321,25 @@ class MediaCloudActions(
     /**
      * 释放空间（相册级）：删除该相册的**本地文件**，云端保留，并标记相册 RELEASED。
      */
-    fun releaseSpace(album: Album, localImages: List<ImageItem>, onDone: () -> Unit) {
+    fun releaseSpace(album: Album, localImages: List<ImageItem>, chainToken: String? = null, onDone: () -> Unit) {
         val locals = localImages.filterNot { it.isCloudOnly }
         if (locals.isEmpty()) {
             AppMessageBus.show("该相册没有本地文件可释放")
             return
         }
+        // 操作链 token：本条「正在上传 N 张后释放…」与它的结果提示共享（与图片级各自独立）。
+        val opToken = chainToken ?: ("release-album:" + releaseBatchToken(locals, album.name))
         scope.launch(Dispatchers.IO) {
             // 同 releaseImages：**先反查 remoteId 再删文件**（删文件后 MediaStore 记录消失、
             // pathKeyOf 反查失败，会漏清 downloadedIds → 云占位不显示）。
-            val state = ConfigManager.readMediaSyncState()
+            // 该相册归属哪个云账号，这一整条链路（令牌 / 同步状态）就用哪个账号的（Item 377 阶段 2b）。
+            val acct = accountIdOfAlbum(album)
+            val state = ConfigManager.readMediaSyncState(acct)
             val keyToRemote = state.downloadedLocations.entries
                 .associate { (rid, loc) -> CloudTagLinker.pathKeyOf(context, loc) to rid }
 
             // **只删"确认已上云"的图**：接入传一半时，未上传的本地图不能删（否则本地云端都没有=永久丢失）。
-            val remoteByName = cloudNamesOf(album.name)
+            val remoteByName = cloudNamesOf(album.name, acct)
             val initial = partitionReleasable(
                 locals, remoteByName, keyToRemote,
                 pathKeyOf = { CloudTagLinker.pathKeyOf(context, it) }
@@ -307,12 +350,10 @@ class MediaCloudActions(
                 initial
             } else {
                 withContext(Dispatchers.Main) {
-                    AppMessageBus.showIndeterminate("正在上传 ${initial.notUploaded.size} 张后释放…")
+                    AppMessageBus.showIndeterminate("正在上传 ${initial.notUploaded.size} 张后释放…", opToken = opToken)
                 }
-                val token = MsalAuthManager.acquireTokenSilentSuspend()
                 val uploaded = try {
-                    if (token == null) emptyMap()
-                    else uploadPendingBeforeRelease(token, initial.notUploaded) { album.name }
+                    uploadPendingBeforeRelease(initial.notUploaded) { album.name }
                 } finally {
                     withContext(Dispatchers.Main) { AppMessageBus.dismiss() }
                 }
@@ -345,12 +386,12 @@ class MediaCloudActions(
             }
 
             // 事务写：清落点 + 记 RELEASED，不覆盖别的写方。
-            ConfigManager.updateMediaSyncState { st ->
+            ConfigManager.updateMediaSyncState(acct) { st ->
                 remoteIdsToClear.forEach {
                     st.downloadedIds.remove(it)
                     st.downloadedLocations.remove(it)
                 }
-                st.localCloudState[album.name] = STATE_RELEASED
+                st.localCloudState[CloudIntentKeys.intentKeyOf(album)] = STATE_RELEASED
             }
 
             val skipped = part.notUploaded.size
@@ -360,7 +401,7 @@ class MediaCloudActions(
                 // 认为"本地还有"而过滤掉云占位 → 释放后相册暂时空/消失，得手动刷新才回来（真机反馈）。
                 // 只摘**真删掉**的那些，未上传的仍留在本地、不该摘。
                 mediaContentManager.removeImages(releasable.map { it.id }.toSet())
-                AppMessageBus.show(buildString {
+                AppMessageBus.show(opToken = if (skipped == 0) opToken else null, message = buildString {
                     append("已释放 $deleted 个本地文件（云端保留）")
                     if (uploadedNow > 0) append("；$uploadedNow 张先上传后释放")
                     if (skipped > 0) append("；$skipped 张上传失败，已保留")
@@ -381,31 +422,32 @@ class MediaCloudActions(
      * 与"释放空间"的区别：**不删本地文件**——只解除"持续保留 + 自动下拉"的意图，已下载的文件留着。
      * 想同时腾空间，用户可再点"释放空间"。
      */
-    fun unpinAlbum(album: Album, onDone: () -> Unit) {
+    fun unpinAlbum(album: Album, opToken: String? = null, onDone: () -> Unit) {
         scope.launch(Dispatchers.IO) {
-            val key = album.name
-            ConfigManager.updateMediaSyncState { st -> st.localCloudState.remove(key) }
+            val key = CloudIntentKeys.intentKeyOf(album)
+            ConfigManager.updateMediaSyncState(accountIdOfAlbum(album)) { st -> st.localCloudState.remove(key) }
             withContext(Dispatchers.Main) {
-                AppMessageBus.show("已取消固定（本地文件保留）")
+                AppMessageBus.show("已取消固定（本地文件保留）", opToken = opToken)
                 onDone()
             }
             Log.i(TAG, "取消固定：相册=${album.name}")
         }
     }
 
-    fun pinAlbum(album: Album, onPinned: () -> Unit = {}, onDone: () -> Unit) {
+    fun pinAlbum(album: Album, onPinned: () -> Unit = {}, opToken: String? = null, onDone: () -> Unit) {
         scope.launch(Dispatchers.IO) {
-            val token = MsalAuthManager.acquireTokenSilentSuspend()
+            val acct = accountIdOfAlbum(album)
+            val token = tokenFor(acct)
             if (token == null) {
                 withContext(Dispatchers.Main) {
                     AppMessageBus.show("请先登录 Microsoft 账户")
                 }
                 return@launch
             }
-            // 1) 标记 PINNED（reconcile 读它决定回拉）。键=相册名（与读侧统一，见 P0-3）。
-            val key = album.name
-            ConfigManager.updateMediaSyncState { st -> st.localCloudState[key] = STATE_PINNED }
-            val state = ConfigManager.readMediaSyncState()
+            // 1) 标记 PINNED（reconcile 读它决定回拉）。键=相册稳定 id（ADR 0057，与读侧同口径）。
+            val key = CloudIntentKeys.intentKeyOf(album)
+            ConfigManager.updateMediaSyncState(acct) { st -> st.localCloudState[key] = STATE_PINNED }
+            val state = ConfigManager.readMediaSyncState(acct)
             // 写盘后立即回调（下载开始前）→ UI 按钮当场变"取消固定"，不必等整册下载完。
             withContext(Dispatchers.Main) { onPinned() }
 
@@ -434,7 +476,8 @@ class MediaCloudActions(
                     val r = CloudMediaDownloadCore.downloadOne(
                         context = context, token = token, remoteId = img.remoteId, dir = dir,
                         fileName = img.name, hint = hint, dirIsPrivate = isPrivate,
-                        policy = CloudMediaDownloadCore.DownloadPolicy.SKIP_IF_EXISTS
+                        policy = CloudMediaDownloadCore.DownloadPolicy.SKIP_IF_EXISTS,
+                        accountId = acct
                     )
                     when (r) {
                         is CloudMediaDownloadCore.Result.Skipped -> {
@@ -470,7 +513,7 @@ class MediaCloudActions(
             }
             val okN = ok.get()
             withContext(Dispatchers.Main) {
-                AppMessageBus.show("已固定到本机，下载 $okN 张云图")
+                AppMessageBus.show("已固定到本机，下载 $okN 张云图", opToken = opToken)
                 onDone()
             }
             Log.i(TAG, "固定到本机：相册=${album.name} 下载=$okN")
@@ -481,26 +524,49 @@ class MediaCloudActions(
      * 删除云端（取消接入）：删除该相册的**云端目录**（含其内全部文件），本地保留。
      * 用于设置页云空间面板。
      */
-    fun deleteCloudAlbum(album: Album, onDone: () -> Unit) {
+    fun deleteCloudAlbum(album: Album, onDone: () -> Unit, opToken: String? = null) {
         scope.launch(Dispatchers.IO) {
-            val token = MsalAuthManager.acquireTokenSilentSuspend()
+            val acct = accountIdOfAlbum(album)
+            val token = tokenFor(acct)
             if (token == null) {
                 withContext(Dispatchers.Main) {
                     AppMessageBus.show("请先登录 Microsoft 账户")
                 }
                 return@launch
             }
-            val driveId = album.cloudDriveId ?: GraphClientManager.findAlbumFolderId(token, album.name)
-            val ok = driveId != null && GraphClientManager.deleteItem(token, driveId) is GraphResult.Ok
+            val client = CloudDriveClients.forAccount(acct, context)
+            val driveId = album.cloudDriveId ?: albumFolderIdOf(client, album.name)
+            val ok = driveId != null && client.delete(driveId) is CloudDriveResult.Ok
             if (ok) {
-                ConfigManager.updateMediaSyncState { st ->
-                    st.localCloudState.remove(album.name) // 意图键=相册名（见 P0-3）
+                // Item 404 阶段 2g：清 synced 记录之前先记下整册 remoteId，删完写哈希墓碑。
+                val rids = driveId?.let { id ->
+                    ConfigManager.readMediaSyncState(acct).albums[id]?.images
+                        ?.mapNotNull { it.remoteId }
+                        ?.filter { it.isNotBlank() }
+                } ?: emptyList()
+                ConfigManager.updateMediaSyncState(acct) { st ->
+                    st.localCloudState.remove(CloudIntentKeys.intentKeyOf(album)) // 意图键=相册 id（ADR 0057）
                     st.albums.remove(driveId)
-                    st.pendingAttach.remove(album.name)   // 删云端备份 → 未完成接入一并清掉
+                    st.pendingAttach.remove(album.id)   // 删云端备份 → 未完成接入一并清掉（键=相册 id）
                 }
+                runCatching {
+                    val albumAcct = acct
+                    if (albumAcct != null && rids.isNotEmpty()) {
+                        val hashSync = CloudHashMapSyncRegistry.forAccount(context, albumAcct)
+                        if (hashSync != null) {
+                            rids.forEach { hashSync.markDeleted(it) }
+                            hashSync.scheduleFlush()
+                        }
+                    }
+                }.onFailure { Log.w(TAG, "写哈希墓碑失败（整册）${album.name}", it) }
             }
             withContext(Dispatchers.Main) {
-                AppMessageBus.show(if (ok) "已删除云端备份（本地保留）" else "删除云端失败")
+                // 成功提示与上游「正在删除…的云端备份…」共享 token：用户点掉进行中，结果不再出现。
+                // 失败提示永不被抑制，故不带 token。
+                AppMessageBus.show(
+                    if (ok) "已删除云端备份（本地保留）" else "删除云端失败",
+                    opToken = if (ok) opToken else null
+                )
                 // **失败也要回调**：调用方靠 onDone 清掉"删除中…"态，否则按钮永久卡住。
                 onDone()
             }
@@ -530,20 +596,34 @@ class MediaCloudActions(
         remoteIds: Set<String>
     ) {
         if (names.isEmpty() && remoteIds.isEmpty()) return
-        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: return
-        val folderId = GraphClientManager.findAlbumFolderId(token, albumName) ?: return
-        val children = when (val r = GraphClientManager.listChildren(token, "${SyncRoot.ROOT_NAME}/album/$albumName")) {
-            is GraphResult.Ok -> r.value
-            is GraphResult.Err -> return
+        // 相册名 → 归属账号（Item 377 阶段 4c）：删的是哪个账号的云端目录就用哪个账号/服务商客户端。
+        val client = CloudDriveClients.forAccount(accountIdOfAlbumName(albumName), context)
+        val folderId = albumFolderIdOf(client, albumName) ?: return
+        val children = when (val r = client.listChildren("${SyncRoot.ROOT_NAME}/album/$albumName")) {
+            is CloudDriveResult.Ok -> r.value.items
+            is CloudDriveResult.Err -> return
         }
         var deleted = 0
+        val deletedIds = mutableListOf<String>()
         for (c in children) {
-            val id = c.id ?: continue
+            val id = c.id
+            if (id.isBlank()) continue
             if (MediaCloudActions.shouldDeleteCloudChild(id, c.name, names, remoteIds)) {
-                GraphClientManager.deleteItem(token, id)
+                if (client.delete(id) is CloudDriveResult.Ok) deletedIds.add(id)
                 deleted++
             }
         }
+        // Item 404 阶段 2g：删云端成功后给哈希映射表写墓碑（失败只记日志，不影响删除语义）。
+        runCatching {
+            val acctName = accountIdOfAlbumName(albumName)
+            if (acctName != null && deletedIds.isNotEmpty()) {
+                val sync = CloudHashMapSyncRegistry.forAccount(context, acctName)
+                if (sync != null) {
+                    deletedIds.forEach { sync.markDeleted(it) }
+                    sync.scheduleFlush()
+                }
+            }
+        }.onFailure { Log.w(TAG, "写哈希墓碑失败 $albumName", it) }
         Log.i(TAG, "删除：云端 $albumName 删了 $deleted 个对应文件（folder=$folderId）")
     }
 
@@ -566,8 +646,19 @@ class MediaCloudActions(
 
         // 1) 墓碑 + 清账（磁盘）：删完即便云端那步失败，也不再回拉 / 不再从缓存显示。
         runCatching {
-            ConfigManager.updateMediaSyncState { st ->
-                st.deletedMedia = MediaDeletionTomb.extended(st.deletedMedia, targets, now)
+            // 选中图可能跨相册（甚至跨账号）：逐账号写各自那一片（Item 377 阶段 2b）。
+            val accountIds = targets.map { CloudAccountRouting.accountIdForAlbum(it.albumId, null) }.distinct()
+            for (acct in accountIds)
+            ConfigManager.updateMediaSyncState(acct) { st ->
+                // 墓碑键的相册段统一成稳定意图键（cloud_<driveId>），与 reconcile/仓库读侧同口径。
+                val keyByName = st.albums.values
+                    .filter { it.cloudDriveId.isNotBlank() }
+                    .associate { it.name to MediaCloudScanner.albumIdOf(it.cloudDriveId) }
+                val keyedTargets = targets.map { img ->
+                    val k = keyByName[img.albumId] ?: img.albumId
+                    if (k == img.albumId) img else img.copy(albumId = k)
+                }
+                st.deletedMedia = MediaDeletionTomb.extended(st.deletedMedia, keyedTargets, now)
                 targets.forEach { img ->
                     val name = img.name
                     if (name != null) {
@@ -603,17 +694,15 @@ class MediaCloudActions(
 
     /** 已接入相册改名：走 Graph 改名接口（PATCH name，id 不变），并更新本地缓存的相册名。 */
     suspend fun renameCloudAlbumAwait(album: Album, newName: String): Boolean = withContext(Dispatchers.IO) {
-        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: return@withContext false
-        val driveId = album.cloudDriveId ?: GraphClientManager.findAlbumFolderId(token, album.name) ?: return@withContext false
-        val ok = GraphClientManager.renameItem(token, driveId, newName) is GraphResult.Ok
+        val acct = accountIdOfAlbum(album)
+        val token = tokenFor(acct) ?: return@withContext false
+        val client = CloudDriveClients.forAccount(acct, context)
+        val driveId = album.cloudDriveId ?: albumFolderIdOf(client, album.name) ?: return@withContext false
+        val ok = client.rename(driveId, newName) is CloudDriveResult.Ok
         if (ok) {
-            ConfigManager.updateMediaSyncState { st ->
+            ConfigManager.updateMediaSyncState(acct) { st ->
                 st.albums[driveId]?.let { a -> a.name = newName }
-                // 意图标记（PINNED/RELEASED）键=相册名，改名后**迁移键**，否则固定/释放意图丢失
-                // （审查 P0-3 连带：键若留在旧名，reconcile 按新名读不到）。
-                st.localCloudState.remove(album.name)?.let { st.localCloudState[newName] = it }
-                // 未完成接入的进度也按相册名寻址，同步迁移键（否则"继续接入"跟丢）。
-                st.pendingAttach.remove(album.name)?.let { st.pendingAttach[newName] = it }
+                // 意图键/接入键都已是相册 id（ADR 0057），改名不影响键，无需迁移。
             }
         }
         Log.i(TAG, "云端改名：${album.name} → $newName ok=$ok")
@@ -625,21 +714,23 @@ class MediaCloudActions(
      * @return 是否删掉了云端目录
      */
     suspend fun deleteCloudAlbumAwait(album: Album): Boolean = withContext(Dispatchers.IO) {
-        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: return@withContext false
-        val driveId = album.cloudDriveId ?: GraphClientManager.findAlbumFolderId(token, album.name) ?: return@withContext false
-        val ok = GraphClientManager.deleteItem(token, driveId) is GraphResult.Ok
+        val acct = accountIdOfAlbum(album)
+        val token = tokenFor(acct) ?: return@withContext false
+        val client = CloudDriveClients.forAccount(acct, context)
+        val driveId = album.cloudDriveId ?: albumFolderIdOf(client, album.name) ?: return@withContext false
+        val ok = client.delete(driveId) is CloudDriveResult.Ok
         if (ok) {
-            ConfigManager.updateMediaSyncState { st ->
-                st.localCloudState.remove(album.name) // 意图键=相册名（见 P0-3）
+            ConfigManager.updateMediaSyncState(acct) { st ->
+                st.localCloudState.remove(CloudIntentKeys.intentKeyOf(album)) // 意图键=相册 id（ADR 0057）
                 st.albums.remove(driveId)
-                st.pendingAttach.remove(album.name)   // 删云端备份 → 未完成接入一并清掉
+                st.pendingAttach.remove(album.id)   // 删云端备份 → 未完成接入一并清掉（键=相册 id）
             }
         }
         Log.i(TAG, "删除（含云端）：相册=${album.name} ok=$ok")
         ok
     }
 
-    // 相册名→云端目录 id 统一走 GraphClientManager.findAlbumFolderId（只查）/ensureAlbumFolderId（查+建），
+    // 相册名→云端目录 id 统一走 CloudDriveClient.findAlbumFolderId（只查）/ensureAlbumFolderId（查+建），
     // 原私有 findCloudFolderId 已删（重复实现）。
 
     /**
@@ -674,5 +765,19 @@ class MediaCloudActions(
             Log.w(TAG, "删除本地失败 ${img.uri}: ${e.message}")
             false
         }
+    }
+
+    /**
+     * 释放链路的批次标识：图片 id 排序哈希 + 前缀 + 时间戳。
+     * 不同批次（哪怕图与相册完全相同）绝不重复，用户的"点掉一次"不会误伤下一次操作。
+     */
+    private fun releaseBatchToken(images: List<ImageItem>, label: String): String {
+        val ids = images.map { it.id }.sorted().joinToString(",")
+        var hash = -0x340d631b7bdddcdbL
+        for (ch in "${images.size}:$ids:$label") {
+            hash = hash xor ch.code.toLong()
+            hash *= 0x100000001b3L
+        }
+        return hash.toULong().toString(16) + "@" + System.nanoTime().toString(16)
     }
 }

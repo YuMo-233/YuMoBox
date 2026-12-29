@@ -21,8 +21,8 @@
 | 界面/组件 | 入口 |
 |---|---|
 | 云相册 | 主页「我的相册」区（与本地自定义相册同列），名字为云端目录名 |
-| 云图网格 | 点云相册进入详情页，格子显示云端缩略图 |
-| 云相册封面 | 主页相册卡片，封面取该相册第一张云图的缩略图 |
+| 云图网格 | 点云相册进入详情页；服务商支持缩略图时，格子显示云端缩略图 |
+| 云相册封面 | 主页相册卡片；服务商支持缩略图时，封面取该相册第一张云图的缩略图 |
 
 ### 1.2 锚点（源码 + 实机 dump 核实）
 - 云相册在主页「我的相册」区，卡片标题 = 云端 `album/` 下的目录名。
@@ -32,14 +32,15 @@
 ### 1.3 关键行为（流程级）
 - 云端组织：`{ROOT}/album/{相册名}/`；`album/` 下的目录**即已接入的相册**，主页自动显示（本地相册 ∪ 云端 `album/` 目录）。
 - **全功能（P0-P3）**：只读显示、按需下载 + 保序写回、接入上传、释放空间（云端保留）、固定到本机、删除云端备份、周期 reconcile、云端视频在线流播。
+- **接入上传**：主页长按选中本地相册 →「更多」→「接入云端」。点击时现读账号，只计 `ACTIVE`：0 个提示「去云盘中心」添加账号或重新授权，不发起上传；1 个自动选中；2 个及以上弹「选择云盘账号」，选好后点「接入」。选中项有私密相册且目标为阿里云盘时，两条选中路径均须在「隐私提示」点「仍要接入」才开始上传。
 - **未下载云图**：分享/复制/移动/删除/加水印/改时间等依赖本地文件的操作会**先下载再走原流程**（`MediaCloudDownloader.ensureLocal`）；失败则剔除并提示，不会崩、不会静默出错。
 - **移动 = 真移动（源相册含云端一起变少）**：想两边都留用「复制」。移动的路由由纯函数 `MoveRouting.routeMoveItem` 决定（`feature/mediaops/manager/MoveRouting.kt`），云端侧由 `CloudMediaMover.applyCloudSideAfterMove` 收尾，分档：
-  - **纯云图 + 目标是云相册（纯云**或**已接入云的本地相册）** → 只云端 `GraphClientManager.moveItem`（源云目录→目标云目录），**不下载不落本地**。这是修复点：早期只对"纯云相册"目标做云端直移，混合目标会把纯云图误下载到本地再搬文件。
+  - **纯云图 + 目标是云相册（纯云**或**已接入云的本地相册）** → 只经 `CloudDriveMoveGateway` 调用 `CloudDriveClient.move`（源云目录→目标云目录），**不下载不落本地**。这是修复点：早期只对"纯云相册"目标做云端直移，混合目标会把纯云图误下载到本地再搬文件。
   - 纯云图 + 目标是**纯本地相册（未接入云）** → 先下载到本地再搬 + **删除源云端文件**（进 OneDrive 回收站）——目标没有云端目录，只能落本地。
   - 本地图 → 本地搬；云端那份：目标是云相册则 move，否则删源云端文件（跨设备源云相册也少这张）。
   - **坑（已修，真机 ANR）**：早期 `CopyMoveOperations.resolveLocal` 用 `runBlocking` 在**主线程**等 `ensureLocal`；而 `ensureLocal` 内部要 `withContext(Dispatchers.Main){ removeCloudImage }`，主线程被 runBlocking 占住 → 那个派发永不执行 → 死锁 → ANR → 被杀。现改为下载在 IO 协程里挂起执行，主线程只做快照与乐观 UI。下载期 `showIndeterminate("正在下载云图…")`。
   - **坑（已修，云相册变空）**：下载会写 `downloadedIds`/落点并被 `MediaCloudRepository` 过滤掉云占位；若移动只把本地文件搬走、不清该账，源相册会「本地没有+占位被过滤」= 空。移动的云端收尾必须对成功的 remoteId 清 `downloadedIds`/落点并刷新清单。**验证**：`CloudMediaMover: 云端侧完成：移动 N，删除 0，失败 0` + 全程无 `ensureLocal`/`正在下载云图` 日志 + 本地无落盘。
-- 排序：云图按云端 `fileSystemInfo.createdDateTime`（上传时写入的**拍摄时间**）排序，不是上传时间。下载回本地后会经 EXIF/mtime 写回保序。
+- 排序：OneDrive 云图按云端 `fileSystemInfo.createdDateTime`（上传时写入的**拍摄时间**）排序，不是上传时间。下载回本地后会经 EXIF/mtime 写回保序。
 - **释放空间 = 先上传再释放（无需用户干预）**：图片级（选中几张）与相册级（整册）两个入口一致——本机有、云端没有的图**先把本机这份传上云**（`CloudMediaUploadCore.uploadMediaItem`，`ifMatch=null` 以本地为准覆盖），**传成功才删本地**；上传失败的本地文件**必须保留**（红线：本地删了云端又没有=永久丢失）。此前是弹"尚未上传到云端…已取消"，现已改为静默补传后再释放。上传期 `showIndeterminate("正在上传 N 张后释放…")`。
   - 判"云端是否已有"用 `MediaCloudActions.partitionReleasable`（三依据：图自带 remoteId / 名字命中云端清单 / 落点表）；**本地扫描的图 remoteId 恒为 null**（`MediaManager` 不设），且**接入上传只登记 cloudId 标签槽、不回填 remoteId/落点**，故清单没刷新或名字对不上就会误判"未上传"——这正是此前误弹提示的根因。
   - 新上传的 remoteId 走 `partitionsAfterUpload` 并入可释放集；顺序红线不变：**先算 remoteIdsToClear → linkBeforeRelease（登记 cloudId 槽）→ 删文件 → 清落点**。
@@ -50,15 +51,15 @@
 - **标签关联**：给云图打标签会**先静默下载**再打（合成 uri 算不出内容哈希）。把 `yumocloud://<id>` 写进标签身份卡 cloudId 槽的时机只有两个、且**都零哈希**（不解码、不算内容哈希）：**接入上传成功后**（批量写，remoteId 为上传返回值）、**释放空间删文件前**（remoteId 由落点表反查）。**下载/固定不写**（文件在本地靠路径命中，不需要 cloudId）。**释放空间后标签不丢**靠的就是这个槽。存量无 cloudId 的云图在过滤时归入**疑似分区**（"疑似 N 张，下载后可确认"），不影响正式结果。
 - **聚合视图**：`所有` 相册与标签虚拟相册均含云图（计数与封面一并纳入）。
 - **隔离**：Debug 根 `YuMoBox_Debug` / 正式 `YuMoBox`，云端目录同名、互不相通（同 `cloud_sync_debug.md`）。
-- **大文件上传（>4MB）走分片，小图走直传**：>4MB 走 `GraphClientManager.uploadLargeFile`（createUploadSession + 分片），
-  <4MB 走 `uploadSmallFile`。**两个坑（已修，真机实测）**：① `createUploadSession` 的 body `name` 必须取自**远端路径末段**，
+- **大文件上传（>4MB）走大文件接口，小图走直传**：`CloudMediaUploadCore` 按相册归属账号调用 `CloudDriveClient`，>4MB 走 `uploadLargeFile`，
+  ≤4MB 走 `uploadFile`。OneDrive 适配器分别委托 `GraphClientManager.uploadLargeFile`（createUploadSession + 分片）和 `uploadSmallFile`。**两个坑（已修，真机实测）**：① `createUploadSession` 的 body `name` 必须取自**远端路径末段**，
   不能取本地 `file.name`——大文件走 content:// 时先落临时文件 `upload_core_<id>.tmp`，名字对不上 → Graph 400
   「Name from path does not match name from body」；小图直传 body 不带 name 故不触发（真机"只有最大那张失败"即此）。
   ② **接入与自动同步是两条独立上传路径，无互斥时会同时对同一文件建上传会话 → 409 `resourceModified`**（大图慢、点接入时正好撞）。
   已加 `MediaUploadGate` 全局互斥：接入/释放前上传挂起等待、reconcile 拿不到即整轮让路。**验证**：探针 `--es mode gateReconcile`
   持锁时应 `uploaded=0 downloaded=0`；探针 `--es mode probeLarge --es race 1` 可复现旧 409。
-- **移动保持修改时间**：云端 `moveItem`（PATCH parentReference）会把 `lastModifiedDateTime` 刷成移动时刻；
-  `CloudMediaMover` 移动成功后按缓存原值回写（拍摄时间不可信时**不写** createdDateTime）。
+- **OneDrive 移动保持修改时间**：云端移动（PATCH parentReference）会把 `lastModifiedDateTime` 刷成移动时刻；
+  `CloudMediaMover` 移动成功后按缓存原值回写（拍摄时间不可信时**不写** createdDateTime）。阿里云盘不支持文件时间回写；回写失败记日志，不会回滚已成功的移动。
 - **报错可读性**：全仓云操作出错统一读响应体（`GraphClientManager.errorBodyText`）——OkHttp 在 HTTP/2 下
   `response.message` 恒空，只记它会让日志变成"失败 400: "（空），真因在 body 里。**排查云报错先看 body**。
 - **云占位过滤判据 = 落点文件是否真存在（不是账本）**：`MediaCloudRepository.applyCached` 隐藏"本地已有"的
@@ -79,6 +80,7 @@
   `FilterEngine.suspectedCloudOf`（疑似云图判定）。
 - Robolectric：云图 `ImageItem` 往返（字段不丢）、云相册并入主页列表、**"所有"聚合含云图、媒体 uri 集合含云图、
   removeCloudImage 同步计数**、疑似云图判定、合成 uri 与标签云图槽一致性。
+- 接入分流：`CloudAttachDecisionTest` 覆盖可用账号数与隐私提示；`CloudAttachDialogScreenshotTest` 覆盖选择器、无可用账号提示和隐私确认弹层。
 - 命令与框架见 `test_framework_debug.md`。
 
 ### 2.2 缺口
@@ -90,7 +92,7 @@
 ## 3. 无人调试 SOP（仅本模块）
 
 ### 3.1 前置
-见 `common_debug.md` §2.1；且**必须已登录 OneDrive**（登录流程见 `login_debug.md`）。
+见 `common_debug.md` §2.1。以下 Graph、播种和 delta 探针流程使用 **OneDrive**，需先登录（见 `login_debug.md`）。检查阿里云盘读取时，使用已登录的阿里云盘账号及该账号已有的云相册。
 
 ### 3.1b 用 PC 上的 OneDrive 镜像核对云端（强推）
 开发机装了 OneDrive 桌面客户端时，云端 `YuMoBox_Debug/` 会镜像到本地
@@ -160,7 +162,7 @@ adb logcat -d -s CloudSyncProbe | grep RESULT
 （给 DL2 下载时 xp 的「下载」显示「下载中 16/20」且不可点）。现改为按相册 key / 按 remoteId 目标集合。
 
 ```
-# 前置：两个未接入的本地相册 A、B
+# 前置：两个未接入的本地相册 A、B，且只有一个 ACTIVE 的 OneDrive 账号（跳过账号选择及隐私确认）
 # 1) 选 A → 更多 → 接入云端（A 显示「接入中 x/y」）
 # 2) 退出选择，改选 B → 更多：**期望** 按钮显示「接入云端」且 stateDescription=可用
 #    （旧缺陷：显示 A 的「接入中 x/y」且不可点）
@@ -173,13 +175,15 @@ adb logcat -d -s CloudSyncProbe | grep RESULT
 
 ### 3.4a-2 接入不 ANR + cloudId 零哈希登记（ADR 0032 §10-11，关键回归）
 
-**背景**：旧实现接入时逐张算内容哈希（2.5s/张）→ 50 张 ANR。现为批量零哈希登记。
+**背景**：旧实现接入时逐张算内容哈希（2.5s/张）→ 50 张 ANR。标签身份卡的 cloudId 槽仍按路径匹配、批量零哈希登记。新上传成功的图片另由 `CloudHashMapUploadRecorder` 批量在后台取像素哈希入表（ADR 0059），接入收尾不等待这项工作。
+
+**区分旧云图懒补**：加标签或解绑时，若云图查不到像素哈希，另排一个唯一的一次性任务 `CloudHashMapBackfillWorker`。它只在非计费网络且电量不低时运行，跳过视频和已有有效哈希的云图，逐张处理，单轮最多 50 张、连续 3 张失败即停。补录写入本机哈希映射表，不登记标签身份卡的 cloudId 槽，也不改变当次标签操作的身份结果。
 
 ```
-# 前置：某本地相册（50 张左右）尚未接入云端
+# 前置：某本地相册（50 张左右）尚未接入云端，且只有一个 ACTIVE 的 OneDrive 账号
 # 1) 主页长按选中该相册（可再加一个已接入的相册）→ 更多 → 接入云端
 # 2) **全程界面不卡死**：接入期间可正常滚动/点击（无 "Input dispatching timed out"）
-#    日志反证：**不出现** `ImageHashCache: 计算新哈希` 刷屏
+#    后台入表可能出现 `ImageHashCache: 计算新哈希`，不能用该日志判断标签登记是否算了哈希
 # 3) 完成后日志：
 #    MediaCloudUploader: 接入完成：上传 N，跳过 M，失败 0
 #    CloudTagLinker: 登记云图槽：更新 K 张（路径匹配，零哈希）
@@ -197,24 +201,24 @@ adb shell am start -n <pkg>/<pkg>.CloudSyncProbeActivity --es mode checkTagMatch
 ```
 - 缺陷回归点：若"登记云图槽"未出现、或出现在删除之后 → cloudId 补不上，释放后标签静默丢图。
 
-### 3.4a delta 增量验证（ADR 0032）
+### 3.4a OneDrive delta 增量验证与阿里云盘全量刷新（ADR 0032）
 
 ```
-# 首轮：建立基线并落 deltaLink（日志应显示"全量"或"delta 0 项"，随后再刷为 delta N 项）
+# OneDrive 首轮（无 deltaLink）：建立基线并落 deltaLink（日志应显示"全量"，随后再刷为"增量 N 项"）
 adb shell am start -n <pkg>/<pkg>.CloudSyncProbeActivity --es mode dumpAlbums
 adb logcat -d -s MediaCloudInventory | grep 刷新完成
 
-# 增量：云端加一个相册/图（seed），再刷新 → 日志应为"delta N 项"（N 远小于全量）
+# 增量：云端加一个相册/图（seed），再刷新 → 日志应为"增量 N 项"（N 远小于全量）
 adb shell am start -n <pkg>/<pkg>.CloudSyncProbeActivity --es mode seed
 adb shell am start -n <pkg>/<pkg>.CloudSyncProbeActivity --es mode dumpAlbums
 
 # 删除传播：cleanAlbum 后刷新 → delta 项里含 deleted，相册数与图数应下降
 adb shell am start -n <pkg>/<pkg>.CloudSyncProbeActivity --es mode cleanAlbum --es name 云测试
 
-# 链过期自愈：把 media_sync_state.json 的 deltaLink 改成无效 URL → 刷新日志应
-#   "deltaLink 失效(410/404)，回退全量"，随后恢复正确
+# 链过期自愈：用返回 HTTP 410 或 404 的 deltaLink 刷新 → 日志应提示链失效并回退全量。
 ```
-- **期望**：稳态 `delta N 项`（通常只 1 次请求），不是 50 次分页；删除/新增都能传播；坏链自愈。
+- **OneDrive 期望**：稳态 `增量 N 项`（通常只 1 次请求），不是 50 次分页；删除/新增都能传播；坏链自愈。
+- **阿里云盘期望**：每次成功刷新都显示 `全量`，重建该账号的清单，不保存 `deltaLink`；不要求出现增量日志。
 - 刷新有 Mutex 串行化，日志出现两次刷新属首轮基线 + 前台补跑的先后，不是并发。
 
 ### 3.4b 双相册排序验收（阶段二 T4/T5，双端逐张比对）
@@ -271,7 +275,7 @@ adb shell am start -n <pkg>/.CloudSyncProbeActivity --es mode dumpAlbums
 ### 3.5 卡住判定（命中即暂停报告）
 1. 见 `common_debug.md` §5。
 2. 已登录、云端确有待显示相册，但主页无云相册 → 看 `MediaCloudRepository` 日志；若「0 个相册」而云端确有 → 列目录 `$select` 缺 `folder` 之类字段（会误判目录为文件），暂停报告。
-3. 云相册出现但缩略图全空 → 缩略图拉取失败（限流/鉴权）；看日志是否有 429/401。
+3. 云相册出现但缩略图全空 → 先核对服务商。阿里云盘无缩略图接口，`CloudThumbCache` 会跳过拉取，不用原图替代；OneDrive 则检查缩略图请求日志是否有 429/401。
 4. 长停在加载 → 网络/账号，报告。
 
 ### 3.6 黑名单
@@ -279,7 +283,7 @@ adb shell am start -n <pkg>/.CloudSyncProbeActivity --es mode dumpAlbums
 - 任何登录确认（输入账号 / 密码）。
 
 ### 3.7 双向 reconcile 验证（本地新增自动上传）
-1. 先接入一个相册（主页长按选中 →「更多」→「接入云端」），等云端出现同名目录。
+1. 先接入一个相册（主页长按选中 →「更多」→「接入云端」，按 §1.3 完成账号选择或确认），等云端出现同名目录。
 2. 往该相册本地目录拷一张新图并触发扫描（`cp` + `am broadcast ... MEDIA_SCANNER_SCAN_FILE`）。
 3. 设置页点「立即同步」→ 日志 `MediaSyncReconciler: 双向 reconcile：上传 1，下载 0`。
 4. 探针 `listAlbum` 复核云端文件数 +1。
@@ -432,7 +436,7 @@ adb logcat -d -s CloudSyncProbe | grep releaseGuard
 **写死图片表**（对视频无效）。
 
 **语义决策（用户拍板）**：
-- **拍摄时间与修改时间各自独立保真**：上传→云端→下载，两个时间都跟原来一样，不变成上传/下载时刻。
+- **OneDrive 拍摄时间与修改时间各自独立保真**：上传→云端→下载，两个时间都跟原来一样，不变成上传/下载时刻。阿里云盘不支持文件时间回写，不能保证同样的往返保真；上传成功不等于时间回写成功。
 - **创建时间不管**（云端只有两个可写时间格：`createdDateTime` 承载拍摄、`lastModifiedDateTime` 承载修改）。
 - **不造假**：没有真实拍摄时间时绝不拿上传时刻冒充拍摄时间（保留旧红线）。
 - **默认排序改「按修改时间」**，**相机相册仍按「拍摄时间」**；用户手动设过的不受影响；封面同步新默认序。
@@ -445,8 +449,7 @@ adb logcat -d -s CloudSyncProbe | grep releaseGuard
   ① EXIF 拍摄（自带优先、否则可信云端、否则不写）；② mtime 优先云端 `modifiedMillis`、退自带 EXIF、退可信 taken，**绝不退回下载时刻**；③ 视频显式写 MediaStore 的 **Video 表** `DATE_TAKEN`。
 - 新建 `media/MediaStoreTimeWriter`（从 `FileOperationManager.updateMediaStore` 抽出：scanFile+回调+Q+ update），
   按 `isVideo` 选表；`FileOperationManager.updateMediaStore` 改调它。
-- **上传侧回写云端修改时间**：`GraphClientManager.patchFileSystemTimesBatch`（`FsTimes{createdIso,modifiedIso}`，
-  `$batch` 双字段）取代只写 created 的旧批；上传/跳过自愈分支、`MediaSyncReconciler.uploadOne` 同步带上 `lastModifiedDateTime`。
+- **上传侧回写云端修改时间**：整册接入通过 `CloudDriveClient.patchFileTimesBatch` 提交拍摄和修改时间，OneDrive 适配器用 `GraphClientManager.patchFileSystemTimesBatch`（`$batch` 双字段）；上传/跳过自愈分支、`MediaSyncReconciler.uploadOne` 同步带上修改时间。
 - **私密相册账本**：新增 `SecureModeManager.upsertAlbumTimestampCache`（文件名键 upsert，`synchronized`），
   由 `TimeMetadataUpdater.syncPrivateCacheIfNeeded` 在私密落点后调用——否则 `.metadata_cache` 旧同名条目会盖掉写对的 mtime。
 - **默认排序**：`data/SortOrder.kt` 新增纯函数 `defaultSortConfigFor(id)`（相机→CAPTURE，其余→MODIFY）；

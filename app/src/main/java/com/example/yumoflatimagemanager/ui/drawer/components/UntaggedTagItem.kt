@@ -37,8 +37,11 @@ fun UntaggedTagItem(
     lastClickTime: Long,
     onClickTimeUpdate: (Long) -> Unit
 ) {
-    val isActive = viewModel.tagViewModel.activeTagFilterIds.contains(-1L)
-    val isExcluded = viewModel.tagViewModel.excludedTagIds.contains(-1L)
+    val scope = LocalVirtualAlbumTagFilterScope.current
+    val isActive = scope?.activeTagIds?.contains(-1L)
+        ?: viewModel.tagViewModel.activeTagFilterIds.contains(-1L)
+    val isExcluded = scope?.excludedTagIds?.contains(-1L)
+        ?: viewModel.tagViewModel.excludedTagIds.contains(-1L)
     
     Row(
         modifier = Modifier
@@ -48,15 +51,20 @@ fun UntaggedTagItem(
                 val isDoubleClick = currentTime - lastClickTime < 300
                 onClickTimeUpdate(currentTime)
                 
-                val isExcluded = viewModel.tagViewModel.excludedTagIds.contains(-1L)
-                val isActive = viewModel.tagViewModel.activeTagFilterIds.contains(-1L)
-                
+                val isExcluded = scope?.excludedTagIds?.contains(-1L)
+                    ?: viewModel.tagViewModel.excludedTagIds.contains(-1L)
+                val isActive = scope?.activeTagIds?.contains(-1L)
+                    ?: viewModel.tagViewModel.activeTagFilterIds.contains(-1L)
+
                 if (isDoubleClick) {
-                    viewModel.toggleTagExclusion(-1L)
+                    scope?.onToggleExclusion?.invoke(-1L)
+                        ?: viewModel.toggleTagExclusion(-1L)
                 } else if (isExcluded || isActive) {
-                    viewModel.toggleTagFilter(-1L)
+                    scope?.onToggleActive?.invoke(-1L)
+                        ?: viewModel.toggleTagFilter(-1L)
                 } else {
-                    viewModel.toggleTagFilter(-1L)
+                    scope?.onToggleActive?.invoke(-1L)
+                        ?: viewModel.toggleTagFilter(-1L)
                 }
             }
             .padding(horizontal = Spacing.sm, vertical = Spacing.sm),

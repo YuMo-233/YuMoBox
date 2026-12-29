@@ -16,6 +16,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.yumoflatimagemanager.ui.theme.StatusColors
 import com.example.yumoflatimagemanager.data.model.MigrationStatus
+import com.example.yumoflatimagemanager.ui.components.progress.ProgressRow
+import com.example.yumoflatimagemanager.ui.components.progress.ProgressStatus
 
 /**
  * 标签迁移状态指示器组件
@@ -104,46 +106,12 @@ private fun MigrationInProgressIndicator(
     progress: Float,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(20.dp),
-                strokeWidth = 2.dp
-            )
-            
-            Spacer(modifier = Modifier.width(8.dp))
-            
-            Text(
-                text = "正在迁移到哈希匹配...",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Medium
-            )
-            
-            Spacer(modifier = Modifier.weight(1f))
-            
-            Text(
-                text = "${(progress * 100).toInt()}%",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
-        
-        Spacer(modifier = Modifier.height(4.dp))
-        
-        LinearProgressIndicator(
-            progress = progress,
-            modifier = Modifier.fillMaxWidth(),
-            trackColor = MaterialTheme.colorScheme.surfaceVariant
-        )
-    }
+    ProgressRow(
+        title = "正在迁移到哈希匹配",
+        progress = progress,
+        status = ProgressStatus.Active,
+        modifier = modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+    )
 }
 
 /**

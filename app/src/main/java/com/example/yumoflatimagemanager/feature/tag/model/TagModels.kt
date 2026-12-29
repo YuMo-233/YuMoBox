@@ -30,6 +30,16 @@ data class DeletedTagGroupCache(
 )
 
 /**
+ * 缓存被移除的标签引用，用于撤回（Item 461 / I6）。
+ * 快照记录两侧原来的排序值，撤回时按原值写回，避免引用排到队尾。
+ */
+data class DeletedTagReferenceCache(
+    val snapshot: com.example.yumoflatimagemanager.data.repo.TagReferenceSnapshot,
+    val parentTagName: String,
+    val childTagName: String
+)
+
+/**
  * 批量操作结果
  */
 data class BatchResult(
@@ -43,6 +53,7 @@ data class BatchResult(
 data class TagBatchAddResult(
     val addedMediaPaths: List<String>,   // 真正新增的图片路径
     val skippedMediaPaths: List<String>, // 已存在该标签被跳过的图片路径
+    val failedMediaPaths: List<String>,  // 添加抛异常而失败的图片路径（同样要打红光）
     val failureCount: Int
 )
 
@@ -51,7 +62,7 @@ data class TagBatchAddResult(
  */
 data class TagFlashResult(
     val greenUris: Set<String>,   // 真正新增（绿闪）
-    val redUris: Set<String>,     // 已存在重复（红闪）
+    val redUris: Set<String>,     // 已存在重复或添加失败（红闪）
     val failureCount: Int,
     val tagNames: List<String>    // 涉及的标签名（用于文案）
 )

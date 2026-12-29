@@ -30,6 +30,9 @@ import coil.load
 import com.example.yumoflatimagemanager.R
 import com.example.yumoflatimagemanager.BuildConfig
 import com.example.yumoflatimagemanager.feature.viewer.BlurPolicy
+import com.example.yumoflatimagemanager.feature.viewer.CanvasRect
+import com.example.yumoflatimagemanager.feature.viewer.CanvasTransitionPlan
+import com.example.yumoflatimagemanager.feature.viewer.HdCanvasTransition
 import com.example.yumoflatimagemanager.feature.viewer.PlaceholderBlur
 import com.example.yumoflatimagemanager.feature.viewer.RegionTileLoader
 import com.example.yumoflatimagemanager.feature.viewer.TileGeometry
@@ -38,6 +41,8 @@ import com.example.yumoflatimagemanager.feature.viewer.ViewerDecodeQueue
 import com.example.yumoflatimagemanager.feature.viewer.ViewerLevelPolicy
 import com.example.yumoflatimagemanager.feature.viewer.ViewerPlaceholderPolicy
 import com.example.yumoflatimagemanager.feature.viewer.ViewerProgressOverlay
+import com.example.yumoflatimagemanager.feature.viewer.ViewerTilePlanner
+import com.example.yumoflatimagemanager.feature.viewer.ViewerTileSource
 import com.example.yumoflatimagemanager.feature.viewer.ViewerTrimPolicy
 import com.example.yumoflatimagemanager.feature.viewer.WritingWindowPolicy
 import com.example.yumoflatimagemanager.media.LargeImageGate
@@ -139,7 +144,19 @@ class PhotoViewerActivity : AppCompatActivity() {
     // 防止"替换 drawable → 矩阵变化 → 再次求值"的递归
     private val pixelModeGuard = HashSet<PhotoView>()
 
-    private data class SourceMeta(val uri: Uri, val width: Int, val height: Int)
+    /**
+     * 查看器当前认的**唯一**来源：几何尺寸与解码地址指向同一张图。
+     *
+     * 云端相册点开的是缩略图，原图是另外解析出来的；解析成功就必须整份替换
+     * （见 [resolveSource] / [publishSource]）。只换地址不换尺寸 = 按缩略图切块、
+     * 从原图读像素，解出来的块张冠李戴（ADR 0058）。
+     */
+    private data class SourceMeta(
+        val uri: Uri,
+        val width: Int,
+        val height: Int,
+        val isOriginal: Boolean = false,
+    )
 
     /** 色度验收：整页红色底是否还挂着（仅 chroma 变体读写，其余变体恒为 false）。 */
     private var chromaRedArmed = false
@@ -317,8 +334,6 @@ class PhotoViewerActivity : AppCompatActivity() {
         findViewById<ImageButton>(R.id.btn_info).setOnClickListener { toggleInfoPanel() }
         findViewById<ImageButton>(R.id.btn_share).setOnClickListener { shareCurrentImage() }
 
-        // 下滑关闭手势（dragToDismiss：与 ViewPager2 左右翻页并存，只处理纵向手势）
-        setupDragToDismiss()
     }
 
     /** 当前顶/底栏是否被隐藏（放大看细节 或 视频全屏）。 */
@@ -368,62 +383,6 @@ class PhotoViewerActivity : AppCompatActivity() {
         }
         runCatching { startActivity(Intent.createChooser(intent, "分享图片")) }
     }
-
-    // ===== 下滑关闭（dragToDismiss 手势，photoviewer-incremental）=====
-    private var dragStartY = 0f
-    private var dragTracking = false
-    private var dragDy = 0f
-
-    // 纵向手势识别（等价 detectVerticalDrag）：纵向为主才进入拖拽关闭，横向交给 ViewPager2
-    private fun setupDragToDismiss() {
-        val pagerView = findViewById<View>(R.id.pager)
-        // 用 ViewPager2 的 touch 监听旁路拦截：仅当手势以纵向为主且超过阈值时视为"下滑关闭"，
-        // 横向手势完全不拦截，交给 ViewPager2 翻页。
-        pagerView.setOnTouchListener(object : View.OnTouchListener {
-            private val touchSlop = ViewConfiguration.get(this@PhotoViewerActivity).scaledTouchSlop
-            private var downX = 0f
-
-            override fun onTouch(v: View, event: MotionEvent): Boolean {
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        downX = event.x
-                        dragStartY = event.y
-                        dragTracking = false
-                        dragDy = 0f
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        val dx = kotlin.math.abs(event.x - downX)
-                        val dy = event.y - dragStartY
-                        // 纵向位移明显大于横向，才进入"下滑关闭"判定
-                        if (!dragTracking && dy > touchSlop && dy > dx) {
-                            dragTracking = true
-                        }
-                        if (dragTracking) {
-                            dragDy = dy.coerceAtLeast(0f)
-                            // 透明度跟随：越往下越透，给出"即将关闭"的反馈
-                            val maxDrag = v.height.coerceAtLeast(1)
-                            v.alpha = (1f - dragDy / maxDrag).coerceIn(0.3f, 1f)
-                        }
-                    }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        if (dragTracking) {
-                            val threshold = v.height * 0.2f
-                            if (dragDy > threshold) {
-                                finish()
-                            } else {
-                                v.animate().alpha(1f).setDuration(150).start()
-                            }
-                        }
-                        dragTracking = false
-                        dragDy = 0f
-                    }
-                }
-                // 不消费事件：让 ViewPager2 继续处理横向翻页与 PhotoView 缩放
-                return false
-            }
-        })
-    }
-
     private fun toggleInfoPanel() {
         if (isInfoPanelVisible) {
             hideInfoPanel()
@@ -1035,6 +994,11 @@ class PhotoViewerActivity : AppCompatActivity() {
         // 创建并设置适配器（入场页位置用于"仅入场页自动播放"判定）
         adapter = PhotoPagerAdapter(imageUris, currentPosition)
         viewPager.adapter = adapter
+
+        // 手势单一裁决点：翻页只由 EdgeSwipeFrameLayout 的 fakeDrag 驱动，
+        // ViewPager2 自己不再跟手。否则同一段横滑被两个驱动同时吃，
+        // 就是「放大贴边时用力划也翻不动、只能回弹」这类手感问题的结构根源。
+        viewPager.isUserInputEnabled = false
         
         // 设置页面切换动画 - 参考PictureSelector的优化策略
         viewPager.setPageTransformer(PhotoPageTransformer())
@@ -1222,6 +1186,8 @@ class PhotoViewerActivity : AppCompatActivity() {
         RegionTileLoader.releaseAll()
         tileStates.clear()
         tileBitmaps.clear()
+        // 画布过渡动画全部收网（翻页/换图各自已经收过自己的）
+        pendingCanvasSwaps.keys.toList().forEach { cancelCanvasSwap(it) }
         // 确保在Activity销毁时完全释放所有资源
         releaseAllPlayers()
         // 清理高分辨率图片缓存
@@ -1503,8 +1469,13 @@ class PhotoViewerActivity : AppCompatActivity() {
                         com.example.yumoflatimagemanager.ui.performance.ChromaProbe.onViewerStage("bind")
                     }
                     holder.bindStartUptimeMs = android.os.SystemClock.uptimeMillis()
-                    // 注入翻页目标：EdgeSwipeFrameLayout 在「图已放大且横向顶到边缘」时接管横滑翻页
-                    (holder.itemView as? EdgeSwipeFrameLayout)?.pager = viewPager
+                    // 注入翻页目标 + 下滑关闭回调：横滑翻页、纵向下滑关闭都由
+                    // EdgeSwipeFrameLayout 这一处裁决（未放大时整幅横滑即翻页，
+                    // 放大后先平移、顶到边才翻页；纵向为主且未放大时下滑关闭）。
+                    (holder.itemView as? EdgeSwipeFrameLayout)?.let { frame ->
+                        frame.pager = viewPager
+                        frame.onDismiss = { finish() }
+                    }
                     setupPhotoView(holder.photoView)
                     holder.setCurrentUri(uri)
                     loadImageWithDynamicResolution(holder.photoView, uri, holder)
@@ -2133,16 +2104,21 @@ class PhotoViewerActivity : AppCompatActivity() {
                             setupPhotoViewScaling(photoView)
                         }, 100)
 
-                        if (shouldLoadHighRes) {
-                            loadHighResolutionVersion(photoView, uri, imageInfo, holder)
-                        } else {
-                            android.util.Log.d("PhotoViewer", "Skipping high resolution load due to memory constraints")
-                        }
                     },
                     onError = { _, _ ->
                         android.util.Log.e("PhotoViewer", "Failed to load preview image: $uri")
                     }
                 )
+            }
+
+            if (shouldLoadHighRes) {
+                // 与上面的预览解码并行开跑：整幅高清解码是本方法里最长的任务，它的结果
+                // 不依赖 Coil 预览是否已落地（只用到 photoView / uri / imageInfo / holder），
+                // 挂在预览的 onSuccess 里只会白等一整个预览解码时长。
+                // 内存判定 shouldLoadHighRes 仍在发起前算好，落地仍走 swapBitmapKeepViewport + 交叉淡入。
+                loadHighResolutionVersion(photoView, uri, imageInfo, holder)
+            } else {
+                android.util.Log.d("PhotoViewer", "Skipping high resolution load due to memory constraints")
             }
         }
         
@@ -2230,8 +2206,9 @@ class PhotoViewerActivity : AppCompatActivity() {
                     inScaled = !isPixelArt(minOf(imageInfo.width, imageInfo.height))
                 }
                 
-                val bitmap = BitmapFactory.decodeStream(inputStream, null, options)
-                inputStream?.close()
+                // ?.use{} 保证异常路径（HEIF 不支持的参数、解码中途 IOException 等）也会关流，
+                // 快速翻页时不会攒下未关闭的文件句柄。
+                val bitmap = inputStream?.use { BitmapFactory.decodeStream(it, null, options) }
                 
                 // 记录加载信息
                 if (bitmap != null) {
@@ -2405,6 +2382,11 @@ class PhotoViewerActivity : AppCompatActivity() {
                 // 它带"已够清晰就不重复解""在途去重""大图硬门槛"三道闸。
             }
             
+            /** 画布换成高清图的真实尺寸后，双击/捏合上限要按新尺寸重算。 */
+            fun refreshScalingForNewCanvas() {
+                setupPhotoViewScaling(photoView)
+            }
+
             /**
              * 设置缩放监听器 - 记录用户是否主动缩放过
              */
@@ -2413,6 +2395,8 @@ class PhotoViewerActivity : AppCompatActivity() {
                 if (attacher is PhotoViewAttacher) {
                     attacher.setOnScaleChangeListener { scaleFactor, focusX, focusY ->
                         lastLoadedScale = scaleFactor
+                        // 画布过渡和手势抢同一帧会顿一下：手指一动就收尾，画面直接停在新画布上
+                        cancelCanvasSwap(photoView)
                         // 标记用户已经手动缩放（缩放过就不再自动升级整幅，
                         // 改由 requestDeepDecode 按"需要多清晰"决定，避免与用户意图打架）
                         userHasZoomed = true
@@ -2491,6 +2475,8 @@ class PhotoViewerActivity : AppCompatActivity() {
              */
             fun setCurrentUri(uri: Uri) {
                 // 换图 = 上一张的所有在途解码立即作废（翻页/复用最关键的一步）
+                // 画布过渡属于上一张图：换图立刻收掉，否则新的一张会被上一张的过渡拽着走
+                cancelCanvasSwap(photoView)
                 decodeToken = com.example.yumoflatimagemanager.feature.viewer.ViewerDecodeQueue
                     .newToken(this)
                 // 深解码按 PhotoView 找令牌，这里同步登记
@@ -2945,6 +2931,14 @@ class PhotoViewerActivity : AppCompatActivity() {
         }
         val pixelArt = isPixelArt(minOf(bitmap.width, bitmap.height))
 
+        // 画布比例要变（云图预览是方形缩略图、原图是另一个比例）→ 走画布切换那条路：
+        // 光原位换图救不了，旧画布会把高清图按自身尺寸裁成左上角一块。
+        val plan = planCanvasSwap(photoView, bitmap)
+        if (plan != null && plan.canvasChanged) {
+            startCanvasSwap(photoView, bitmap, pixelArt, plan)
+            return
+        }
+
         // 已经是我们的 drawable：原地换位图，绝不碰 ImageView。
         // 走 setImageDrawable 会让 PhotoView 同步 update() 清空缩放，且尺寸变化触发的布局
         // 会再清一次（setFrame → update），表现为"画面缩一下再弹回"。这条路径彻底不存在。
@@ -2973,6 +2967,152 @@ class PhotoViewerActivity : AppCompatActivity() {
             photoView.setImageDrawable(drawable)
         }
         evaluatePixelMode(photoView)
+    }
+
+    // === 画布换尺寸（高清图比例与预览不一致时） ===
+
+    /**
+     * 待落地的画布切换守卫。只在该 PhotoView 自己换图 / 复用时移除，
+     * 翻页不清就会把上一张的过渡带到新的一页。
+     */
+    private val pendingCanvasSwaps = java.util.WeakHashMap<PhotoView, View.OnLayoutChangeListener>()
+
+    /**
+     * 换图前后的画布几何方案。
+     *
+     * 旧画布尺寸取 drawable 的 **intrinsic**（这才是 ImageView 实际用的画布尺寸），不是位图真实尺寸：
+     * 两者在"尺寸锁"期间故意不一致，用错会把没变化的场景也判成"画布变了"。
+     */
+    private fun planCanvasSwap(photoView: PhotoView, bitmap: Bitmap): CanvasTransitionPlan? {
+        val oldWidth = photoView.drawable?.intrinsicWidth ?: 0
+        val oldHeight = photoView.drawable?.intrinsicHeight ?: 0
+        if (oldWidth <= 0 || oldHeight <= 0) return null
+        return HdCanvasTransition.plan(
+            oldImageWidth = oldWidth,
+            oldImageHeight = oldHeight,
+            oldScale = photoView.scale,
+            anchorX = photoView.width / 2f,
+            anchorY = photoView.height / 2f,
+            newImageWidth = bitmap.width,
+            newImageHeight = bitmap.height,
+            viewWidth = photoView.width,
+            viewHeight = photoView.height,
+            minScale = photoView.minimumScale,
+            maxScale = photoView.maximumScale,
+        )
+    }
+
+    /**
+     * 把画布切到高清图的真实尺寸，并让"用户正看着的那一点"屏幕坐标不动。
+     *
+     * 老做法是"锁住旧 intrinsic、原地换位图"，前提是换进来的图与旧图比例一致；比例一变，
+     * 新图就按自身尺寸铺进旧画布，只剩左上角。这里反过来：画布**立刻**换成新尺寸，
+     * 旧画布在屏幕上的样子作为 [FilterCrossfadeBitmapDrawable.startShapeMorph] 的起点复现出来，
+     * 240ms 匀到新画布；倍率与捏合焦点由 [HdCanvasTransition] 反解，一次摆到位。
+     */
+    private fun startCanvasSwap(
+        photoView: PhotoView,
+        bitmap: Bitmap,
+        pixelArt: Boolean,
+        plan: CanvasTransitionPlan,
+    ) {
+        // planCanvasSwap 已保证新旧画布与视口都有正尺寸，这里可以直接量矩形。
+        val oldWidth = photoView.drawable?.intrinsicWidth
+        val oldHeight = photoView.drawable?.intrinsicHeight
+        val oldScreenRect = RectF(0f, 0f, oldWidth!!.toFloat(), oldHeight!!.toFloat())
+        val oldOnScreen = RectF()
+        photoView.imageMatrix.mapRect(oldOnScreen, oldScreenRect)
+
+        cancelCanvasSwap(photoView)
+
+        val target = FilterCrossfadeBitmapDrawable(resources, bitmap).apply {
+            forceNearest = pixelArt
+            setIntrinsicSize(bitmap.width, bitmap.height)
+        }
+        // setImageDrawable 会同步 update()：基础矩阵按新画布尺寸重算、用户倍率归 1。
+        // 这一步在这里是**必须的**——基础矩阵还按旧画布算的话，画布换了比例也白换。
+        // 紧跟其后的 setScale 立刻把目标倍率摆上去，中间不留一帧空档；
+        // 旧画布的样子由 drawable 自己的变形动画接住，所以看不到跳变。
+        photoView.setImageDrawable(target)
+        applyCanvasSwapMatrix(photoView, plan)
+        startCanvasMorph(photoView, target, oldOnScreen)
+        evaluatePixelMode(photoView)
+
+        // 画布尺寸变了，ImageView 会 requestLayout。万一真又来一次布局把矩阵重置了，
+        // 这里再摆一次（同样的数字，幂等），并按新尺寸重算缩放上限。
+        val guard = object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(
+                v: View,
+                left: Int,
+                top: Int,
+                right: Int,
+                bottom: Int,
+                oldLeft: Int,
+                oldTop: Int,
+                oldRight: Int,
+                oldBottom: Int,
+            ) {
+                if (pendingCanvasSwaps[photoView] !== this) return
+                pendingCanvasSwaps.remove(photoView)
+                photoView.removeOnLayoutChangeListener(this)
+                if (abs(photoView.scale - plan.target.scale) > 0.01f) {
+                    applyCanvasSwapMatrix(photoView, plan)
+                }
+                refreshScalingForNewCanvas(photoView)
+            }
+        }
+        pendingCanvasSwaps[photoView] = guard
+        photoView.addOnLayoutChangeListener(guard)
+        // 布局不一定来（画布比例变了但视图尺寸没变），过一帧再兜一次上限重算。
+        photoView.post { refreshScalingForNewCanvas(photoView) }
+    }
+
+    /** 落一次目标变换；越界在纯函数侧已经夹好，这里只在真抛异常时兜底。 */
+    private fun applyCanvasSwapMatrix(photoView: PhotoView, plan: CanvasTransitionPlan) {
+        try {
+            photoView.setScale(plan.target.scale, plan.target.focusX, plan.target.focusY, false)
+        } catch (e: Exception) {
+            // setScale 对越界倍率直接抛 IllegalArgumentException：宁可回到适配，也不要崩
+            android.util.Log.w("PhotoViewer", "canvas swap setScale failed: ${e.message}")
+        }
+    }
+
+    /**
+     * 变形起点：把"旧画布在屏幕上的样子"反投影到新画布自己的坐标系里。
+     * drawable 只在起点矩形和最终 bounds 之间插值，视图矩阵全程不动。
+     */
+    private fun startCanvasMorph(
+        photoView: PhotoView,
+        target: FilterCrossfadeBitmapDrawable,
+        oldOnScreen: RectF,
+    ) {
+        val startRect = RectF()
+        val inverse = android.graphics.Matrix()
+        if (!photoView.imageMatrix.invert(inverse)) return
+        if (!inverse.mapRect(startRect, oldOnScreen)) return
+        target.startShapeMorph(startRect, FilterCrossfadeBitmapDrawable.DEFAULT_SHAPE_MORPH_MS)
+    }
+
+    /** 画布过渡收尾：动画器停掉、守卫摘掉，画面直接停在新画布上（不留半截状态）。 */
+    private fun cancelCanvasSwap(photoView: PhotoView) {
+        pendingCanvasSwaps.remove(photoView)?.let { photoView.removeOnLayoutChangeListener(it) }
+        (photoView.drawable as? FilterCrossfadeBitmapDrawable)?.cancelShapeMorph()
+    }
+
+    /**
+     * 画布尺寸变了以后按新尺寸重算缩放上限（双击上限是按画布尺寸估的）。
+     * 找不到持有它的 holder 就跳过：上限维持旧值，不影响画布本身。
+     */
+    private fun refreshScalingForNewCanvas(photoView: PhotoView) {
+        if (!::viewPager.isInitialized) return
+        val recyclerView = viewPager.getChildAt(0) as? RecyclerView ?: return
+        for (i in 0 until recyclerView.childCount) {
+            val holder = recyclerView.getChildViewHolder(recyclerView.getChildAt(i))
+            if (holder is PhotoPagerAdapter.PhotoViewHolder && holder.photoView === photoView) {
+                holder.refreshScalingForNewCanvas()
+                return
+            }
+        }
     }
 
     /**
@@ -3147,7 +3287,9 @@ class PhotoViewerActivity : AppCompatActivity() {
         val currentWidth = (drawable as? FilterCrossfadeBitmapDrawable)?.bitmapWidth
             ?: drawable?.intrinsicWidth
             ?: 0
-        if (!force && currentWidth > 0 && currentWidth >= (meta.width * 0.9f).toInt()) return
+        // 云端缩略图（isOriginal=false）还有一档更高分辨率没拿到，必须去解析原图；
+        // 已经是原图、且当前位图够清晰时才真的跳过。
+        if (!force && meta.isOriginal && currentWidth > 0 && currentWidth >= (meta.width * 0.9f).toInt()) return
         if (!deepDecodeInFlight.add(photoView)) return
         android.util.Log.d("PhotoViewer", "Deep decode start: uri=${meta.uri} force=$force currentWidth=$currentWidth targetWidth=${meta.width}")
 
@@ -3155,26 +3297,19 @@ class PhotoViewerActivity : AppCompatActivity() {
             deepDecodeInFlight.remove(photoView)
             if (photoView.isAttachedToWindowCompat() && photoView.drawable != null && bitmap != null) {
                 swapBitmapKeepViewport(photoView, bitmap)
+                val now = sourceMeta[photoView]
                 android.util.Log.d(
                     "PhotoViewer",
-                    "Deep decode: ${bitmap.width}x${bitmap.height} for ${meta.width}x${meta.height}"
+                    "Deep decode: ${bitmap.width}x${bitmap.height} for ${now?.width}x${now?.height}"
                 )
             }
         }) {
-            // 若是云图缩略图，尝试拿原图（放大超档 = 拉原图的时机）。拿不到就沿用缩略图。
-            val sourceFile = cloudOriginalResolver?.invoke(meta.uri)
-            val sourceUri: Uri = sourceFile?.let { Uri.fromFile(it) } ?: meta.uri
-            // 以原图的真实尺寸重建 SourceMeta（缩略图 meta 尺寸偏小，会误判 sampleSize）
-            val realW: Int
-            val realH: Int
-            if (sourceFile != null) {
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                contentResolver.openInputStream(sourceUri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-                realW = if (bounds.outWidth > 0) bounds.outWidth else meta.width
-                realH = if (bounds.outHeight > 0) bounds.outHeight else meta.height
-            } else {
-                realW = meta.width; realH = meta.height
-            }
+            // 先解析来源（云端缩略图 → 原图），再按这一份来源解。
+            // 尺寸与地址必须同时换：几何口径一旦和像素来源不一致，瓦片就全错位。
+            val source = resolveSource(meta)
+            publishSource(photoView, source)
+            val realW = source.width
+            val realH = source.height
             val qualitySample = com.example.yumoflatimagemanager.feature.viewer.ViewerPolicy
                 .deepDecodeSampleSize(realW, realH)
             // 叠加内存安全下限：这是四条整幅解码路径里唯一原先没有接 LargeImageGate 的一条，
@@ -3189,10 +3324,53 @@ class PhotoViewerActivity : AppCompatActivity() {
                 inDither = true
                 inScaled = !isPixelArt(minOf(realW, realH))
             }
-            contentResolver.openInputStream(sourceUri)?.use { stream ->
+            contentResolver.openInputStream(source.uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream, null, options)
             }
         }
+    }
+
+    /**
+     * 解析出这张图的最高档来源。
+     *
+     * 云端相册点开的是缩略图，原图要另外下载：解析出来就**整份**替换——尺寸与地址一起换。
+     * 之后瓦片几何、区域解码地址、超限上限、深解码判定都只认这一份。
+     * 拿不到原图（本地图 / 下载失败）就原样返回当前来源。
+     */
+    private fun resolveSource(meta: SourceMeta): SourceMeta {
+        if (meta.isOriginal) return meta
+        val file = cloudOriginalResolver?.invoke(meta.uri) ?: return meta
+        val originalUri = Uri.fromFile(file)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(originalUri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return meta
+        val upgraded = ViewerTilePlanner.upgrade(
+            current = ViewerTileSource(meta.uri.toString(), meta.width, meta.height),
+            original = ViewerTileSource(originalUri.toString(), bounds.outWidth, bounds.outHeight),
+        )
+        if (upgraded.uri == meta.uri.toString()) return meta
+        return SourceMeta(Uri.parse(upgraded.uri), upgraded.width, upgraded.height, isOriginal = true)
+    }
+
+    /**
+     * 全网改认新来源：几何口径变了，旧瓦片与旧解码器一起作废，再按新口径重算上限与瓦片。
+     * 只能落主线程（sourceMeta / 瓦片表都是主线程独占的）。
+     */
+    private fun publishSource(photoView: PhotoView, next: SourceMeta) {
+        val apply: () -> Unit = {
+            val old = sourceMeta[photoView]
+            if (old != next) {
+                sourceMeta[photoView] = next
+                dropTiles(photoView, photoView.drawable as? FilterCrossfadeBitmapDrawable)
+                if (old != null && old.uri != next.uri) {
+                    // 旧来源的瓦片内容与新几何不再对应，缓存必须丢掉，否则又会张冠李戴。
+                    RegionTileLoader.release(old.uri.toString())
+                }
+                refreshScalingForNewCanvas(photoView)
+                maybeLoadTiles(photoView)
+            }
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) apply() else photoView.post { apply() }
     }
 
     /**
@@ -3234,92 +3412,53 @@ class PhotoViewerActivity : AppCompatActivity() {
      */
     private fun maybeLoadTiles(photoView: PhotoView) {
         val meta = sourceMeta[photoView] ?: return
-        if (meta.width <= 0 || meta.height <= 0) return
         val drawable = photoView.drawable as? FilterCrossfadeBitmapDrawable ?: return
         // 像素画本就是最近邻放大，不需要"更清晰的局部"
         if (drawable.forceNearest) return
 
         val displayRect = photoView.displayRect ?: return
-        if (displayRect.width() <= 0f || displayRect.height() <= 0f) return
-        val viewWidth = photoView.width.toFloat()
-        val viewHeight = photoView.height.toFloat()
-        if (viewWidth <= 0f || viewHeight <= 0f) return
-
-        val pixelRatio = displayRect.width() / meta.width
-        if (!ViewerLevelPolicy.shouldPreferRegion(pixelRatio)) {
+        // 想切哪几块、从哪张图解码，都只认这一份来源（ViewerTileSource）。
+        val source = ViewerTileSource(meta.uri.toString(), meta.width, meta.height)
+        val plan = ViewerTilePlanner.plan(
+            source = source,
+            display = CanvasRect(
+                left = displayRect.left,
+                top = displayRect.top,
+                width = displayRect.width(),
+                height = displayRect.height(),
+            ),
+            viewWidth = photoView.width.toFloat(),
+            viewHeight = photoView.height.toFloat(),
+        )
+        if (plan == null) {
             dropTiles(photoView, drawable)
             return
         }
-
-        val level = TileGeometry.levelFor(1f / pixelRatio)
-        // 相邻粗层（同时准备当前层 + 一层更粗）。粗层块数只有精层的 1/4，
-        // 解出来快得多，先铺上去让"这一块"不至于和周围观感不一致；0 表示已到最粗档。
-        val coarseLevel = TileGeometry.coarseLevelOf(level)
-
-        // 可见视口 → 源图坐标。displayRect 是图片在视图坐标系里的位置，
-        // 所以 (视图坐标 − displayRect.left) / displayRect.width × 源宽 = 源坐标。
-        val scaleX = meta.width / displayRect.width()
-        val scaleY = meta.height / displayRect.height()
-        val srcLeft = (-displayRect.left * scaleX)
-        val srcTop = (-displayRect.top * scaleY)
-        val srcRight = ((viewWidth - displayRect.left) * scaleX)
-        val srcBottom = ((viewHeight - displayRect.top) * scaleY)
-
-        val srcLeftI = kotlin.math.floor(srcLeft).toInt()
-        val srcTopI = kotlin.math.floor(srcTop).toInt()
-        val srcRightI = kotlin.math.ceil(srcRight).toInt()
-        val srcBottomI = kotlin.math.ceil(srcBottom).toInt()
-
-        val keys = TileGeometry.tilesCovering(
-            level = level,
-            sourceWidth = meta.width,
-            sourceHeight = meta.height,
-            srcLeft = srcLeftI,
-            srcTop = srcTopI,
-            srcRight = srcRightI,
-            srcBottom = srcBottomI,
-            marginTiles = 1,
-        )
-        if (keys.isEmpty()) return
-
-        // 粗层同样覆盖可见区（外扩同量）。粗层方块边长是精层的 2 倍，块数约为 1/4。
-        val coarseKeys = if (coarseLevel > 0) {
-            TileGeometry.tilesCovering(
-                level = coarseLevel,
-                sourceWidth = meta.width,
-                sourceHeight = meta.height,
-                srcLeft = srcLeftI,
-                srcTop = srcTopI,
-                srcRight = srcRightI,
-                srcBottom = srcBottomI,
-                marginTiles = 1,
-            )
-        } else {
-            emptyList()
-        }
+        val keys = plan.keys
+        val coarseKeys = plan.coarseKeys
 
         val state = tileStates.getOrPut(photoView) { TileRequestState() }
-        if (state.lastLevel == level && state.lastKeys == keys.toSet()) return
+        if (state.lastLevel == plan.level && state.lastKeys == keys.toSet()) return
 
-        state.lastLevel = level
+        state.lastLevel = plan.level
         state.lastKeys = keys.toSet()
         val generation = ++state.generation
 
-        val sourceKey = meta.uri.toString()
+        val sourceKey = source.uri
         android.util.Log.d(
             "PhotoViewer",
-            "Tiles requested: level=$level coarse=$coarseLevel fine=${keys.size} coarseCount=${coarseKeys.size} ratio=$pixelRatio src=${meta.width}x${meta.height}"
+            "Tiles requested: level=${plan.level} coarse=${plan.coarseLevel} fine=${keys.size} coarseCount=${coarseKeys.size} src=${source.width}x${source.height} uri=${source.uri}"
         )
         val store = tileBitmaps.getOrPut(photoView) { HashMap() }
         // 丢掉已不在窗口里的瓦片，避免长期放大后越攒越多。
         // 保留条件是"精层或粗层任一在窗口内"——粗层块覆盖面积更大，不能按精层键清。
         val keep = (keys + coarseKeys).toSet()
         store.keys.retainAll(keep)
-        drawable.setTiles(buildTileList(meta, store))
+        drawable.setTiles(buildTileList(source, store))
 
         // 先投粗层：它的块数只有精层的 1/4，几乎总能更早回来，先铺上避免该区域观感断层。
-        submitTileRequests(photoView, drawable, meta, sourceKey, coarseKeys, store, generation)
-        submitTileRequests(photoView, drawable, meta, sourceKey, keys, store, generation)
+        submitTileRequests(photoView, drawable, source, sourceKey, coarseKeys, store, generation)
+        submitTileRequests(photoView, drawable, source, sourceKey, keys, store, generation)
     }
 
     /**
@@ -3328,7 +3467,7 @@ class PhotoViewerActivity : AppCompatActivity() {
     private fun submitTileRequests(
         photoView: PhotoView,
         drawable: FilterCrossfadeBitmapDrawable,
-        meta: SourceMeta,
+        source: ViewerTileSource,
         sourceKey: String,
         tileKeys: List<TileKey>,
         store: MutableMap<TileKey, Bitmap>,
@@ -3343,16 +3482,14 @@ class PhotoViewerActivity : AppCompatActivity() {
                 if (bitmap != null && photoView.drawable === drawable) {
                     val target = tileBitmaps.getOrPut(photoView) { HashMap() }
                     target[key] = bitmap
-                    drawable.setTiles(buildTileList(meta, target))
+                    drawable.setTiles(buildTileList(source, target))
                 }
             }) {
-                val srcRect = TileGeometry
-                    .tileSrcRect(key.level, key.row, key.col, meta.width, meta.height)
-                    ?: return@submit null
+                val srcRect = source.tileRect(key) ?: return@submit null
                 // 首次进入时打开解码器（内部幂等，已开过直接返回）。
                 // 云端缩略图要换原图才有全分辨率可解，这里沿用深解码的解析逻辑。
                 val opened = RegionTileLoader.openSource(sourceKey) {
-                    openRegionDecoder(meta)
+                    openRegionDecoder(source)
                 }
                 if (!opened) return@submit null
                 RegionTileLoader.decodeTile(sourceKey, key, srcRect)
@@ -3361,16 +3498,15 @@ class PhotoViewerActivity : AppCompatActivity() {
     }
 
     /** 打开一张源图的区域解码器。不支持区域解码的格式（HEIF 等）返回 null，调用方静默退回整幅。 */
-    private fun openRegionDecoder(meta: SourceMeta): android.graphics.BitmapRegionDecoder? {
-        val sourceFile = cloudOriginalResolver?.invoke(meta.uri)
-        val sourceUri: Uri = sourceFile?.let { Uri.fromFile(it) } ?: meta.uri
-        return contentResolver.openInputStream(sourceUri)?.use { stream ->
+    private fun openRegionDecoder(source: ViewerTileSource): android.graphics.BitmapRegionDecoder? {
+        // 只读来源自己指的那张图：原图该不该换、什么时候换，由 resolveSource 一处决定。
+        return contentResolver.openInputStream(Uri.parse(source.uri))?.use { stream ->
             android.graphics.BitmapRegionDecoder.newInstance(stream, false)
         }
     }
 
     private fun buildTileList(
-        meta: SourceMeta,
+        source: ViewerTileSource,
         store: Map<TileKey, Bitmap>,
     ): List<FilterCrossfadeBitmapDrawable.Tile> {
         if (store.isEmpty()) return emptyList()
@@ -3386,25 +3522,25 @@ class PhotoViewerActivity : AppCompatActivity() {
             )
             .forEach { (key, bitmap) ->
                 val rect = TileGeometry
-                    .tileSrcRect(key.level, key.row, key.col, meta.width, meta.height)
+                    .tileSrcRect(key.level, key.row, key.col, source.width, source.height)
                     ?: return@forEach
                 out.add(
                     FilterCrossfadeBitmapDrawable.Tile(
                         bitmap = bitmap,
                         srcRect = rect,
-                        sourceWidth = meta.width,
-                        sourceHeight = meta.height,
+                        sourceWidth = source.width,
+                        sourceHeight = source.height,
                     )
                 )
             }
         return out
     }
 
-    private fun dropTiles(photoView: PhotoView, drawable: FilterCrossfadeBitmapDrawable) {
+    private fun dropTiles(photoView: PhotoView, drawable: FilterCrossfadeBitmapDrawable?) {
         val state = tileStates.remove(photoView) ?: return
         state.generation++
         tileBitmaps.remove(photoView)
-        drawable.clearTiles()
+        drawable?.clearTiles()
     }
 
     /**

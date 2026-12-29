@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
+import com.example.yumoflatimagemanager.ui.components.progress.CircularProgressIndeterminate
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -213,7 +214,10 @@ fun ImagePickerScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator()
+                        CircularProgressIndeterminate(
+                            size = 40.dp,
+                            strokeWidth = 4.dp
+                        )
                     }
                 } else if (selectedAlbum == null) {
                     // 显示相册列表

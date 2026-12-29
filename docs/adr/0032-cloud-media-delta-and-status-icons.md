@@ -15,15 +15,15 @@
 
 ### 1. delta 增量同步（根级作用域）
 
-对 `{ROOT}/album` 做**一次** delta（不是逐相册）：
+OneDrive 对 `{ROOT}/album` 做**一次** delta（不是逐相册）；阿里云盘不支持 delta，每次刷新都分页读取全树并重建清单，不保存 `deltaLink`。OneDrive 的流程：
 
 - 首轮（无 `deltaLink`）：`GET .../album:/delta`，Graph 返回该子树**当前全量**，同时给出
   `@odata.deltaLink`；据此建立缓存基线并落链。
 - 后续：带上次的 `deltaLink`，只返回自那以后的**变更项**（新增/更新/删除）。
 - `410`/`404`（链过期）：清链、回退首轮全量重建，并落新链——自愈。
-- 变更应用是纯函数 `MediaCloudScanner.applyDelta(existing, delta, scopeRootId)`：
-  目录项建/删相册（以 driveItem id 为身份）、文件项按 `parentReference.id` 归组、
-  删除项 `deleted != null` 移除、**未变更项原样保留**（delta 只给变更，重建会丢未变内容）。
+- 变更应用是纯函数 `MediaCloudScanner.applyDriveDeltaDetailed(existing, delta, scopeRootId)`：
+  用 `CloudDriveItem` 的 id 建/删相册、按父目录 id 归组文件、
+  移除标记为已删除的项、**未变更项原样保留**（delta 只给变更，重建会丢未变内容）。
 
 **为什么根级而非逐相册**：相册数会随使用增长（几十个），逐相册各维护链 → 请求数 = 相册数；
 根级一次即覆盖全树，稳态通常是 1 次请求。
@@ -116,7 +116,7 @@
 - **多选退出**：新增 `SelectionManager.exitSelectionMode()`，下载/释放/临时展示/设时间/打标签/分享
   **发起即退出**（顺序：先触发动作再退出，避免选区被清空）。
 - **下载反馈**：`MediaCloudDownloader.downloadProgress` StateFlow，按钮显示"下载中 N/M"并禁用 + Toast。
-- **云图秒开**：`openCloudImage` 先查**网格档缓存**立即回调（不联网），无缓存才拉大档；原图仅 `wantFull` 时拉。
+- **云图秒开**：`openCloudImage` 先查**网格档缓存**立即回调（不联网），无缓存且服务商支持缩略图时才拉大档；原图仅 `wantFull` 时拉。
 - **按钮裁字**：底栏固定 `height(64.dp)` 把文字底部裁出"切割感" → 改 `heightIn(min = 64.dp)`。
 
 ## Considered Options（续）

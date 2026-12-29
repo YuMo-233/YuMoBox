@@ -9,6 +9,8 @@ import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.SortConfig
 import com.example.yumoflatimagemanager.media.MediaContentManager
 import com.example.yumoflatimagemanager.sync.media.MediaCloudActions
+import com.example.yumoflatimagemanager.sync.media.describe
+import com.example.yumoflatimagemanager.sync.media.httpCode
 import com.example.yumoflatimagemanager.sync.media.MediaCloudDownloader
 import com.example.yumoflatimagemanager.sync.media.MediaCloudUploader
 import com.example.yumoflatimagemanager.ui.SelectionManager
@@ -50,9 +52,16 @@ class CloudMediaOrchestrator(
     private val loadAlbumData: () -> Unit,
     /** 用户提示文案。 */
     private val notify: (String) -> Unit,
+    /**
+     * 带操作链 token 的提示：进行中与结果共用同一个 token，用户点掉进行中提示后结果不再出现。
+     * 默认直接走全局提示条；只关心文案的宿主继续用 [notify] 即可。
+     */
+    private val notifyOp: (String, String?) -> Unit = { text, opToken ->
+        com.example.yumoflatimagemanager.ui.components.AppMessageBus.show(text, opToken = opToken)
+    },
     /** 接入上传：默认走 [MediaCloudUploader.attachAlbums]；测试可注入假实现并立即回调完成。 */
-    private val attachRunner: (Map<String, List<ImageItem>>, () -> Unit) -> Unit = { albums, onDone ->
-        mediaCloudUploader.attachAlbums(albums, onDone)
+    private val attachRunner: (Map<String, List<ImageItem>>, String?, () -> Unit) -> Unit = { albums, accountId, onDone ->
+        mediaCloudUploader.attachAlbums(albums, accountId, onDone)
     },
     /**
      * 接入/取消接入后同步云端清单：先刷库存，再重建内存云图表。
@@ -73,8 +82,8 @@ class CloudMediaOrchestrator(
         mediaCloudUploader.cancelAttach(names)
     },
     /** 设置页"删除云端备份"：默认走 [MediaCloudActions.deleteCloudAlbum]。测试可注入假实现。 */
-    private val deleteBackupRunner: (Album, () -> Unit) -> Unit = { album, onDone ->
-        mediaCloudActions.deleteCloudAlbum(album, onDone)
+    private val deleteBackupRunner: (Album, String?, () -> Unit) -> Unit = { album, opToken, onDone ->
+        mediaCloudActions.deleteCloudAlbum(album, onDone, opToken)
     },
     /**
      * 取消接入后清理选择态。默认与旧行为一致：清空选择并切一次选择模式。
@@ -110,9 +119,23 @@ class CloudMediaOrchestrator(
      */
     fun downloadSelectedCloudImages(orderedItems: List<ImageItem>) {
         mediaCloudDownloader.downloadSelected(orderedItems) {
-            refreshMedia()
+            // 与 pinAlbumToDevice 共用同一套收尾（见 [reloadAfterCloudBatch]）：刷新云意图、重扫本地、
+            // 重载相册数据。此前只 refreshMedia + 退出多选，不重载详情网格，导致下载完成后云相册详情
+            // 被清空（缺陷 B，item333）。下载期间仍不退出多选（见上），完成才退出。
+            reloadAfterCloudBatch()
             selectionManager.exitSelectionMode() // 下载完成才退出，全程保留进度按钮
         }
+    }
+
+    /**
+     * 云端图片下载/固定完成后的统一收尾：刷新云意图状态 → 重扫本地媒体 → 重载相册数据。
+     * 抽成一处防止与 [pinAlbumToDevice] 再次分叉（此前下载收尾漏了 refreshCloudAlbumState 与
+     * loadAlbumData，是详情页空列表的直接原因，item333 缺陷 B）。
+     */
+    private fun reloadAfterCloudBatch() {
+        refreshCloudAlbumState()
+        refreshMedia()
+        loadAlbumData()
     }
 
     // ==================== 本地相册接入云端（阶段二 P2a） ====================
@@ -174,10 +197,10 @@ class CloudMediaOrchestrator(
     }
 
     /** 释放空间（相册级）：删本地文件、云端保留。 */
-    fun releaseSpaceForAlbum(album: Album) {
+    fun releaseSpaceForAlbum(album: Album, opToken: String? = null) {
         selectionManager.exitSelectionMode()
         val locals = mediaContentManager.getImagesByAlbumId(album.id, SortConfig()).filterNot { it.isCloudOnly }
-        mediaCloudActions.releaseSpace(album, locals) {
+        mediaCloudActions.releaseSpace(album, locals, opToken) {
             refreshCloudAlbumState() // 意图状态变了，让角标实时变"已释放"
             refreshCloudInventory()
             loadAlbumData()
@@ -193,8 +216,10 @@ class CloudMediaOrchestrator(
         }
         selectionManager.exitSelectionMode()
         // 即时反馈：整册下载较多时，先告诉用户"开始了"，按钮随后变"取消固定"。
-        notify("正在固定 ${targets.size} 个相册到本机…")
-        targets.forEach { pinAlbumToDevice(it) }
+        // 操作链 token：本条「正在固定…」与各相册的固定结果共享。
+        val opToken = "pin:" + batchOpTokenOf(targets.joinToString(",") { it.name })
+        notifyOp("正在固定 ${targets.size} 个相册到本机…", opToken)
+        targets.forEach { pinAlbumToDevice(it, opToken) }
     }
 
     /** 主页相册多选：把选中的已固定相册逐个**取消固定**（保留本地文件、停止自动回拉）。 */
@@ -205,9 +230,11 @@ class CloudMediaOrchestrator(
             return
         }
         selectionManager.exitSelectionMode()
-        notify("正在取消固定 ${targets.size} 个相册…")
+        // 操作链 token：本条「正在取消固定…」与各相册的结果共享。
+        val opToken = "unpin:" + batchOpTokenOf(targets.joinToString(",") { it.name })
+        notifyOp("正在取消固定 ${targets.size} 个相册…", opToken)
         targets.forEach { album ->
-            mediaCloudActions.unpinAlbum(album) {
+            mediaCloudActions.unpinAlbum(album, opToken) {
                 refreshCloudAlbumState()
                 loadAlbumData()
             }
@@ -222,8 +249,10 @@ class CloudMediaOrchestrator(
             return
         }
         selectionManager.exitSelectionMode()
-        notify("正在释放 ${targets.size} 个相册的本地空间…")
-        targets.forEach { releaseSpaceForAlbum(it) }
+        // 操作链 token：本条「正在释放…」与各相册的释放结果共享。
+        val opToken = "release-batch:" + batchOpTokenOf(targets.joinToString(",") { it.name })
+        notifyOp("正在释放 ${targets.size} 个相册的本地空间…", opToken)
+        targets.forEach { releaseSpaceForAlbum(it, opToken) }
     }
 
     /**
@@ -251,8 +280,10 @@ class CloudMediaOrchestrator(
     fun deleteCloudBackup(album: Album) {
         // 立即反馈：按钮"删除中…" + 提示条（否则点了确认后界面毫无变化 —— 真机反馈）。
         _deletingBackups.value = _deletingBackups.value + album.name
-        notify("正在删除「${album.name}」的云端备份…")
-        deleteBackupRunner(album) {
+        // 操作链 token：本条「正在删除…的云端备份…」与 [MediaCloudActions] 的结果提示共享。
+        val opToken = "del-cloud:" + batchOpTokenOf(album.name)
+        notifyOp("正在删除「${album.name}」的云端备份…", opToken)
+        deleteBackupRunner(album, opToken) {
             scope.launch(Dispatchers.IO) {
                 // **重建内存云清单**：deleteCloudAlbum 只清了磁盘状态，设置页读的是内存
                 // `cloudAlbums`/`cloudAlbumNames`，不 refresh 就会一直显示旧卡（真机 bug：重启才消失）。
@@ -268,12 +299,12 @@ class CloudMediaOrchestrator(
     }
 
     /** 固定到本机（相册级）：下载云端内容并持续保持。 */
-    fun pinAlbumToDevice(album: Album) {
+    fun pinAlbumToDevice(album: Album, opToken: String? = null) {
         // onPinned：写盘 PINNED 后**立即**触发（下载开始前），让按钮当场变"取消固定"；
         // 否则下载整册期间文案仍停在"固定到设备"（真机反馈）。
-        mediaCloudActions.pinAlbum(album, onPinned = { refreshCloudAlbumState() }) {
-            refreshCloudAlbumState() // 下载完再刷一次（角标/计数）
-            refreshMedia(); loadAlbumData()
+        mediaCloudActions.pinAlbum(album, onPinned = { refreshCloudAlbumState() }, opToken = opToken) {
+            // 下载完的收尾与直接下载云图共用同一套（[reloadAfterCloudBatch]），避免两处口径分叉。
+            reloadAfterCloudBatch()
         }
     }
 
@@ -287,11 +318,19 @@ class CloudMediaOrchestrator(
         val dir = java.io.File(context.cacheDir, "cloud_view").apply { mkdirs() }
         val sink = java.io.File(dir, "full_${remoteId.hashCode()}.img")
         if (sink.exists() && sink.length() > 0) return sink
-        val token = runCatching {
-            runBlocking {
-                com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
+        // 原图按 remoteId 归属账号/服务商路由（Item 377 阶段 4b）；无账号行时退回旧 Graph 口径。
+        val acct = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.accountIdForRemoteId(remoteId, context)
+        if (acct != null) {
+            val provider = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.providerOf(acct, context)
+                ?: com.example.yumoflatimagemanager.data.cloud.CloudProvider.ONEDRIVE
+            val client = com.example.yumoflatimagemanager.sync.media.CloudDriveClients.forProvider(provider, acct)
+            val ok = runBlocking {
+                client.downloadFileRanged(remoteId, sink) is com.example.yumoflatimagemanager.sync.media.CloudDriveResult.Ok
             }
-        }.getOrNull() ?: return null
+            return if (ok && sink.exists()) sink else null
+        }
+        val token = runCatching { runBlocking { com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend() } }
+            .getOrNull() ?: return null
         // 大原图（查看器放大才拉）：直链 + 按大小自动 Range 并行（>10MB 才真并行，小图单流无额外开销）。
         return if (com.example.yumoflatimagemanager.graph.GraphClientManager
                 .downloadFileRangedBlocking(token, remoteId, sink)) sink else null
@@ -304,12 +343,27 @@ class CloudMediaOrchestrator(
     fun openCloudVideo(image: ImageItem, onReady: (Uri?) -> Unit) {
         scope.launch(Dispatchers.IO) {
             val remoteId = image.remoteId
-            val token = com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
-            if (remoteId == null || token == null) {
+            val acct = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.accountIdForRemoteId(remoteId, context)
+            if (remoteId == null) {
                 withContext(Dispatchers.Main) { onReady(null) }
                 return@launch
             }
-            val url = com.example.yumoflatimagemanager.graph.GraphClientManager.getDownloadUrl(token, remoteId)
+            val url: String? = if (acct != null) {
+                val provider = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.providerOf(acct, context)
+                    ?: com.example.yumoflatimagemanager.data.cloud.CloudProvider.ONEDRIVE
+                val client = com.example.yumoflatimagemanager.sync.media.CloudDriveClients.forProvider(provider, acct)
+                when (val r = client.getDownloadUrl(remoteId)) {
+                    is com.example.yumoflatimagemanager.sync.media.CloudDriveResult.Ok -> r.value
+                    is com.example.yumoflatimagemanager.sync.media.CloudDriveResult.Err -> {
+                        android.util.Log.w("CloudMediaOrchestrator", "直链失败 ${r.error.httpCode()} ${r.error.describe()}")
+                        null
+                    }
+                }
+            } else {
+                val token = com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
+                if (token == null) null
+                else com.example.yumoflatimagemanager.graph.GraphClientManager.getDownloadUrl(token, remoteId)
+            }
             android.util.Log.i("CloudMediaOrchestrator", "openCloudVideo remoteId=$remoteId url=${url?.take(60)}")
             if (url != null) {
                 com.example.yumoflatimagemanager.sync.media.CloudViewUriMap.registerVideo(url)
@@ -375,15 +429,21 @@ class CloudMediaOrchestrator(
 
             // 4) 原图：仅当调用方**确实要**（wantFull）才后台拉，避免白占带宽。
             if (wantFull) {
-                val token = com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
-                if (token != null) {
-                    val dir = java.io.File(context.cacheDir, "cloud_view").apply { mkdirs() }
-                    val sink = java.io.File(dir, "full_${remoteId.hashCode()}.img")
-                    val ok = sink.exists() || com.example.yumoflatimagemanager.graph.GraphClientManager
+                val acct = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.accountIdForRemoteId(remoteId, context)
+                val dir = java.io.File(context.cacheDir, "cloud_view").apply { mkdirs() }
+                val sink = java.io.File(dir, "full_${remoteId.hashCode()}.img")
+                val ok = sink.exists() || if (acct != null) {
+                    val provider = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.providerOf(acct, context)
+                        ?: com.example.yumoflatimagemanager.data.cloud.CloudProvider.ONEDRIVE
+                    val client = com.example.yumoflatimagemanager.sync.media.CloudDriveClients.forProvider(provider, acct)
+                    client.downloadFile(remoteId, sink) is com.example.yumoflatimagemanager.sync.media.CloudDriveResult.Ok
+                } else {
+                    val token = com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
+                    token != null && com.example.yumoflatimagemanager.graph.GraphClientManager
                         .downloadFile(token, remoteId, sink) is com.example.yumoflatimagemanager.graph.GraphResult.Ok
-                    withContext(Dispatchers.Main) {
-                        onFull(if (ok && sink.exists()) Uri.fromFile(sink) else null)
-                    }
+                }
+                withContext(Dispatchers.Main) {
+                    onFull(if (ok && sink.exists()) Uri.fromFile(sink) else null)
                 }
             }
         }
@@ -391,7 +451,9 @@ class CloudMediaOrchestrator(
 
     /** 手动/自动触发一次云媒体同步：先双向 reconcile（上/下/冲突），再刷新清单到 UI。 */
     fun refreshCloudMedia() {
-        notify("正在同步云媒体…")
+        // 操作链 token：本条「正在同步云媒体…」与它的结果提示共享。
+        val opToken = "sync:" + batchOpTokenOf("reconcile")
+        notifyOp("正在同步云媒体…", opToken)
         // 一路媒体活动（设置页进度条据此显示"同步中"）。总量未知 → 用不定长进度。
         val activityId = "reconcile"
         com.example.yumoflatimagemanager.sync.media.MediaActivityTracker.begin(
@@ -408,10 +470,11 @@ class CloudMediaOrchestrator(
                 context, mediaContentManager
             ).refresh()
             withContext(Dispatchers.Main) {
-                notify(
+                notifyOp(
                     if (r == null) "云媒体同步失败"
                     else if (r.first == 0 && r.second == 0) "云媒体已是最新"
-                    else "云媒体同步完成：上传 ${r.first}，下载 ${r.second}"
+                    else "云媒体同步完成：上传 ${r.first}，下载 ${r.second}",
+                    if (r == null) null else opToken
                 )
                 loadAlbumData()
             }
@@ -424,7 +487,7 @@ class CloudMediaOrchestrator(
     }
 
     /** 把选中的本地相册接入云端：上传其全部图片，完成后刷新云相册清单。 */
-    fun attachSelectedAlbumsToCloud() {
+    fun attachSelectedAlbumsToCloud(accountId: String? = null) {
         val all = selectedAlbumsProvider()
         // 可接入判定统一走 isAttachable（与 UI 置灰口径同一处）。
         val selected = all.filter {
@@ -439,9 +502,9 @@ class CloudMediaOrchestrator(
             return
         }
         val albums = selected.associate { album ->
-            album.name to mediaContentManager.getImagesByAlbumId(album.id, SortConfig())
+            album.id to mediaContentManager.getImagesByAlbumId(album.id, SortConfig())
         }
-        attachRunner(albums) {
+        attachRunner(albums, accountId) {
             // 上传完成后必须**刷新云端清单**（只 loadAlbumData 只重扫本地，新云相册不会出现——
             // 真机实测："接入成功但设置页/主页看不到"的直接原因）。
             scope.launch(Dispatchers.IO) {
@@ -459,11 +522,13 @@ class CloudMediaOrchestrator(
     fun cancelSelectedAlbumsAttach() {
         val names = selectedAlbumsProvider()
             .filterNot { it.type == AlbumType.MAIN }
-            .map { it.name }
+            .map { it.id }
         if (names.isEmpty()) return
         // **立即**给反馈：按钮变"取消中…" + 提示条，别让用户以为没点上（真机反馈）。
         _cancellingAlbums.value = _cancellingAlbums.value + names.toSet()
-        notify("正在取消接入…")
+        // 操作链 token：本条「正在取消接入…」与它的结果提示共享。
+        val opToken = "cancel-attach:" + batchOpTokenOf(names.joinToString(","))
+        notifyOp("正在取消接入…", opToken)
         val jobs = cancelAttachRunner(names)
         scope.launch(Dispatchers.IO) {
             // 最多等 10 秒：阻塞 IO 请求不响应取消，只能等其返回；卡太久也不能无限转圈。
@@ -475,9 +540,10 @@ class CloudMediaOrchestrator(
             refreshCloudAlbumState()
             withContext(Dispatchers.Main) {
                 _cancellingAlbums.value = _cancellingAlbums.value - names.toSet()
-                notify(
+                notifyOp(
                     if (finished) "已取消接入（已上传的保留，可继续接入）"
-                    else "已停止后续上传（剩余的正在收尾，已上传的保留）"
+                    else "已停止后续上传（剩余的正在收尾，已上传的保留）",
+                    if (finished) opToken else null
                 )
                 loadAlbumData()
             }
@@ -499,7 +565,7 @@ class CloudMediaOrchestrator(
         }
         scope.launch(Dispatchers.IO) {
             // **先取消在飞接入**：否则上传器会把即将被删掉的云端目录又建回来。
-            val jobs = cancelAttachRunner(selected.map { it.name })
+            val jobs = cancelAttachRunner(selected.map { it.id })
             runCatching { jobs.joinAll() }
             var ok = 0
             for (album in selected) {
@@ -518,4 +584,7 @@ class CloudMediaOrchestrator(
             }
         }
     }
+    /** 操作链 token：标签哈希 + 时间戳，保证每批唯一，用户的"点掉一次"不误伤下一次操作。 */
+    private fun batchOpTokenOf(label: String): String =
+        label.hashCode().toUInt().toString(16) + "@" + System.nanoTime().toString(16)
 }

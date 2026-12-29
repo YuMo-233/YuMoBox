@@ -216,7 +216,9 @@ internal class MainComponents(
         imagesProvider = { vm.images },
         onImagesChanged = { list -> vm.images = list },
         onUpdateGridColumnCount = { album -> mediaActions.updateGridColumnCountForOrientation(album) },
-        pendingOperationImageIdsProvider = { vm._pendingOperationImageIds }
+        pendingOperationImageIdsProvider = { vm._pendingOperationImageIds },
+        virtualAlbumActiveTagIdsProvider = { vm.tagViewModel.virtualAlbumActiveTagFilterIds },
+        virtualAlbumExcludedTagIdsProvider = { vm.tagViewModel.virtualAlbumExcludedTagIds }
     )
 
     // 相册隐私切换（ADR 0022 ⑤5）
@@ -226,8 +228,8 @@ internal class MainComponents(
         selectionManager = vm.selectionManager,
         mediaContentManager = vm.mediaContentManager,
         findAlbumRealPath = { albumId -> vm.getAlbumRealPath(albumId) },
-        onRequestSubfolderConfirm = { albumsInfo, onConfirm ->
-            vm.showPrivateAlbumConfirmDialog(albumsInfo, onConfirm)
+        onRequestSubfolderConfirm = { albumsInfo, onConfirm, onCancel ->
+            vm.showPrivateAlbumConfirmDialog(albumsInfo, onConfirm, onCancel)
         },
         onLoadAlbumData = { albumLoadManager.loadAlbumData() }
     )

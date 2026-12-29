@@ -1058,10 +1058,38 @@ object SecureModeManager {
         }
     }
     
+    // ==================== 私密状态乐观覆盖（Item 356-A：点下去立刻看到效果） ====================
+    // 「先把切换后的状态显示出来，文件操作放后台继续」——覆盖是**纯内存**的：
+    // 进程一重启就没了，磁盘上的私密清单只由真正的文件操作结果决定，
+    // 因此不会出现「配置说私密、文件夹却还叫原名」的持久错位。
+    //
+    // 每条覆盖带一个**批次 owner**：旧批次的收尾只能撤自己盖的那一层，
+    // 不会把新一次点击（后点覆盖前点）刚盖上的状态抹掉。
+    private class PrivacyOverride(val isPrivate: Boolean, val owner: Long)
+
+    private val privacyOverrides = java.util.concurrent.ConcurrentHashMap<String, PrivacyOverride>()
+    private val privacyOwnerSeq = java.util.concurrent.atomic.AtomicLong(0)
+
+    /** 开一批乐观覆盖，返回批次 token；同一批次的 mark/clear 必须传同一个 token */
+    fun beginPrivacyOverrideBatch(): Long = privacyOwnerSeq.incrementAndGet()
+
+    /** 乐观预置若干相册的私密状态（**不动磁盘配置**） */
+    fun markPrivacyPending(albumIds: Collection<String>, isPrivate: Boolean, owner: Long) {
+        albumIds.forEach { privacyOverrides[it] = PrivacyOverride(isPrivate, owner) }
+    }
+
+    /** 撤销本批次的乐观状态：只撤 owner 匹配的，之后一律以磁盘配置为准 */
+    fun clearPrivacyPending(albumIds: Collection<String>, owner: Long) {
+        albumIds.forEach { id ->
+            privacyOverrides.computeIfPresent(id) { _, v -> if (v.owner == owner) null else v }
+        }
+    }
+
     /**
-     * 检查相册是否为私密相册
+     * 检查相册是否为私密相册（乐观覆盖优先，其次才是磁盘配置）
      */
     fun isAlbumPrivate(context: Context, albumId: String): Boolean {
+        privacyOverrides[albumId]?.let { return it.isPrivate }
         return getPrivateAlbumIds(context).contains(albumId)
     }
 

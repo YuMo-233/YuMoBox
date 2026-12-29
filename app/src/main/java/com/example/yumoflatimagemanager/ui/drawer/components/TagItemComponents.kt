@@ -26,12 +26,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.yumoflatimagemanager.ui.theme.Spacing
 import com.example.yumoflatimagemanager.ui.theme.StatusColors
+import com.example.yumoflatimagemanager.ui.components.progress.CircularProgressIndeterminate
+import com.example.yumoflatimagemanager.ui.components.progress.ProgressColors
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagReferenceEntity
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
@@ -41,6 +44,24 @@ import sh.calvin.reorderable.ReorderableColumn
 import sh.calvin.reorderable.ReorderableItem
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+
+/**
+ * 标签虚拟相册抽屉里的临时标签选择作用域。
+ *
+ * `null` 表示外部选择（网格 / 相册详情）：读写全局 activeTagFilterIds / excludedTagIds；
+ * 非 `null` 表示正处在标签虚拟相册的抽屉里：读写仅存内存的临时集合，退出虚拟相册即清空，
+ * 与外部集合互不影响。抽屉树由 [androidx.compose.runtime.CompositionLocalProvider] 注入。
+ */
+internal data class VirtualAlbumTagFilterScope(
+    val activeTagIds: Set<Long>,
+    val excludedTagIds: Set<Long>,
+    val onToggleActive: (Long) -> Unit,
+    val onToggleExclusion: (Long) -> Unit,
+    val onClearAll: () -> Unit
+)
+
+internal val LocalVirtualAlbumTagFilterScope =
+    staticCompositionLocalOf<VirtualAlbumTagFilterScope?> { null }
 
 /**
  * 标签项组件
@@ -53,10 +74,13 @@ fun TagItem(
     onClickOutside: (() -> Unit)? = null,
     useReferencedTagExpansion: Boolean = false,
     reorderableScope: Any? = null,  // 支持 ReorderableCollectionItemScope 或 ReorderableListItemScope
-    onOpenSubTagAlbum: ((Long) -> Unit)? = null
+    onOpenSubTagAlbum: ((Long) -> Unit)? = null,
+    onOpenTagAlbum: ((Long) -> Unit)? = null
 ) {
     
     val tag = tagWithChildren.tag
+    // CompositionLocal 必须在 composable 作用域读取；clickable 等普通 lambda 里只能用这个值
+    val virtualAlbumScope = LocalVirtualAlbumTagFilterScope.current
     val isExpanded = if (useReferencedTagExpansion) {
         viewModel.tagViewModel.expandedReferencedTagIds.contains(tag.id)
     } else {
@@ -77,10 +101,21 @@ fun TagItem(
     
     // 关键：为"本体/引用"两类同 id 标签提供不同的组合键，防止 Compose 复用状态导致两者联动
     androidx.compose.runtime.key("${if (useReferencedTagExpansion) "ref" else "base"}-${tag.id}") {
+    // 状态在组合期读取：驱动行容器/文字/尾部指示的绘制，两页（主页 + 虚拟相册）共用同一套。
+    val rowSelectionScope = virtualAlbumScope
+    val isTagActive = rowSelectionScope?.activeTagIds?.contains(tag.id)
+        ?: viewModel.tagViewModel.activeTagFilterIds.contains(tag.id)
+    val isTagExcluded = rowSelectionScope?.excludedTagIds?.contains(tag.id)
+        ?: viewModel.tagViewModel.excludedTagIds.contains(tag.id)
     Column(modifier = Modifier.padding(vertical = Spacing.xs)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(
+                    if (isTagActive) MaterialTheme.colorScheme.primaryContainer
+                    else Color.Transparent
+                )
                 .clickable {
                     onClickOutside?.invoke() // 先处理外部点击事件
                     
@@ -88,18 +123,24 @@ fun TagItem(
                     val isDoubleClick = currentTime - lastClickTime < 300 // 300ms内为双击
                     lastClickTime = currentTime
                     
-                    val isExcluded = viewModel.tagViewModel.excludedTagIds.contains(tag.id)
-                    val isActive = viewModel.tagViewModel.activeTagFilterIds.contains(tag.id)
-                    
+                    val scope = virtualAlbumScope
+                    val isExcluded = scope?.excludedTagIds?.contains(tag.id)
+                        ?: viewModel.tagViewModel.excludedTagIds.contains(tag.id)
+                    val isActive = scope?.activeTagIds?.contains(tag.id)
+                        ?: viewModel.tagViewModel.activeTagFilterIds.contains(tag.id)
+
                     if (isDoubleClick) {
                         // 双击：切换排除模式
-                        viewModel.toggleTagExclusion(tag.id)
+                        scope?.onToggleExclusion?.invoke(tag.id)
+                            ?: viewModel.toggleTagExclusion(tag.id)
                     } else if (isExcluded || isActive) {
                         // 单击：如果已处于排除或激活状态，取消选择
-                        viewModel.toggleTagFilter(tag.id)
+                        scope?.onToggleActive?.invoke(tag.id)
+                            ?: viewModel.toggleTagFilter(tag.id)
                     } else {
                         // 单击：未选择状态，进入激活模式
-                        viewModel.toggleTagFilter(tag.id)
+                        scope?.onToggleActive?.invoke(tag.id)
+                            ?: viewModel.toggleTagFilter(tag.id)
                     }
                 }
                 .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
@@ -110,17 +151,21 @@ fun TagItem(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f)
             ) {
-                // 子标签相册网格按钮（有子标签且可打开时才显示）
-                if (hasChildren && onOpenSubTagAlbum != null) {
+                // 网格入口按钮（任意标签都可打开：有子标签进入子标签相册，无引用标签直接打开标签虚拟相册）
+                if (onOpenSubTagAlbum != null) {
                     IconButton(
                         onClick = {
-                            onOpenSubTagAlbum?.invoke(tag.id)
+                            if (hasChildren) {
+                                onOpenSubTagAlbum?.invoke(tag.id)
+                            } else {
+                                onOpenTagAlbum?.invoke(tag.id)
+                            }
                         },
                         modifier = Modifier.size(20.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.GridView,
-                            contentDescription = "子标签相册",
+                            contentDescription = if (hasChildren) "子标签相册" else "标签相册",
                             modifier = Modifier.size(16.dp),
                             tint = MaterialTheme.colorScheme.primary
                         )
@@ -195,8 +240,18 @@ fun TagItem(
                 Text(
                     text = tag.name,
                     fontSize = if (level == 0) 16.sp else 14.sp,
-                    fontWeight = if (level == 0) FontWeight.Normal else FontWeight.Light,
-                    color = if (level == 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = when {
+                        isTagActive -> FontWeight.Medium
+                        level == 0 -> FontWeight.Normal
+                        else -> FontWeight.Light
+                    },
+                    color = when {
+                        isTagExcluded -> MaterialTheme.colorScheme.onSurfaceVariant
+                        isTagActive -> MaterialTheme.colorScheme.primary
+                        level == 0 -> MaterialTheme.colorScheme.onSurface
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    textDecoration = if (isTagExcluded) TextDecoration.LineThrough else null,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -255,21 +310,18 @@ fun TagItem(
                     }
                 
                 // 激活状态图标
-                val isActive = viewModel.tagViewModel.activeTagFilterIds.contains(tag.id)
-                val isExcluded = viewModel.tagViewModel.excludedTagIds.contains(tag.id)
-                
-                if (isExcluded) {
+                if (isTagExcluded) {
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "已排除",
                         tint = StatusColors.Danger,
                         modifier = Modifier.size(16.dp)
                     )
-                } else if (isActive) {
+                } else if (isTagActive) {
                     Icon(
                         imageVector = Icons.Filled.Check,
                         contentDescription = "已激活",
-                        tint = StatusColors.Active,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -333,7 +385,8 @@ fun TagItem(
                                     level = level + 1,
                                     useReferencedTagExpansion = true,
                                     reorderableScope = this@ReorderableItem,
-                                    onOpenSubTagAlbum = onOpenSubTagAlbum
+                                    onOpenSubTagAlbum = onOpenSubTagAlbum,
+                                    onOpenTagAlbum = onOpenTagAlbum
                                 )
                             }
                         }
@@ -353,10 +406,10 @@ fun PendingReferenceItem(name: String, level: Int) {
             .padding(start = (level * 24).dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        CircularProgressIndicator(
-            modifier = Modifier.size(12.dp),
+        CircularProgressIndeterminate(
+            size = 12.dp,
             strokeWidth = 1.5.dp,
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+            colors = ProgressColors.monochrome(MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
         )
         Spacer(modifier = Modifier.width(4.dp))
         Text(
@@ -376,7 +429,8 @@ fun ReferencedTagTreeItem(
     level: Int,
     useReferencedTagExpansion: Boolean = false,
     reorderableScope: ReorderableListItemScope? = null,
-    onOpenSubTagAlbum: ((Long) -> Unit)? = null
+    onOpenSubTagAlbum: ((Long) -> Unit)? = null,
+    onOpenTagAlbum: ((Long) -> Unit)? = null
 ) {
     var childWithChildren by remember(childTagId) { mutableStateOf<TagWithChildren?>(null) }
     // 监听标签引用刷新触发器，当添加或移除引用时重新加载数据
@@ -415,7 +469,8 @@ fun ReferencedTagTreeItem(
         viewModel = viewModel,
         useReferencedTagExpansion = useReferencedTagExpansion,
         reorderableScope = reorderableScope,
-        onOpenSubTagAlbum = onOpenSubTagAlbum
+        onOpenSubTagAlbum = onOpenSubTagAlbum,
+        onOpenTagAlbum = onOpenTagAlbum
     )
 }
 
@@ -427,7 +482,8 @@ fun SwipeToRemoveReferenceItem(
     viewModel: MainViewModel,
     useReferencedTagExpansion: Boolean = false,
     reorderableScope: ReorderableListItemScope? = null,
-    onOpenSubTagAlbum: ((Long) -> Unit)? = null
+    onOpenSubTagAlbum: ((Long) -> Unit)? = null,
+    onOpenTagAlbum: ((Long) -> Unit)? = null
 ) {
     var offsetX by remember { mutableStateOf(0f) }
     var isReveal by remember { mutableStateOf(false) }
@@ -469,7 +525,7 @@ fun SwipeToRemoveReferenceItem(
                 contentAlignment = Alignment.CenterEnd
             ) {
                 IconButton(onClick = {
-                    viewModel.removeTagReference(parentTagId, tagWithChildren.tag.id)
+                    viewModel.removeTagReferenceWithUndo(parentTagId, tagWithChildren.tag.id)
                     reset()
                 }) {
                     Icon(
@@ -494,10 +550,10 @@ fun SwipeToRemoveReferenceItem(
                 level = 1,
                 useReferencedTagExpansion = useReferencedTagExpansion,
                 reorderableScope = reorderableScope,
-                onOpenSubTagAlbum = onOpenSubTagAlbum
+                onOpenSubTagAlbum = onOpenSubTagAlbum,
+                onOpenTagAlbum = onOpenTagAlbum
             )
         }
     }
 }
-
 

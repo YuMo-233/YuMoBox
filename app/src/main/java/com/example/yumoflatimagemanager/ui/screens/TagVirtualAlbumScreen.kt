@@ -11,6 +11,8 @@ import androidx.compose.material.icons.filled.Help
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import com.example.yumoflatimagemanager.ui.drawer.components.LocalVirtualAlbumTagFilterScope
+import com.example.yumoflatimagemanager.ui.drawer.components.VirtualAlbumTagFilterScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -123,7 +125,18 @@ fun TagVirtualAlbumScreen(
         viewModel.updateVirtualAlbumCover(tagId, newConfig)
     }
 
-    LaunchedEffect(tagId, sortConfig) {
+    // 打开虚拟相册时：把外部当前选择复制一份到临时集合（外部与临时互不影响）
+    val virtualAlbumActive = viewModel.tagViewModel.virtualAlbumActiveTagFilterIds
+    val virtualAlbumExcluded = viewModel.tagViewModel.virtualAlbumExcludedTagIds
+    LaunchedEffect(tagId) {
+        viewModel.beginVirtualAlbumTagSelection()
+    }
+    // 退出虚拟相册时：清空临时集合，外部 activeTagFilterIds/excludedTagIds 保持不动
+    DisposableEffect(tagId) {
+        onDispose { viewModel.clearVirtualAlbumTagSelection() }
+    }
+    // 加载图片（监听 tagId、排序方式与临时标签选择变化：任一变化即重取图）
+    LaunchedEffect(tagId, sortConfig, virtualAlbumActive, virtualAlbumExcluded) {
         isLoading = true
         val result = viewModel.getTagAlbumImages(tagId, sortConfig)
         images = result
@@ -369,16 +382,28 @@ fun TagVirtualAlbumScreen(
         if (readOnly) {
             Box(modifier = Modifier.fillMaxSize()) { gridAndChrome() }
         } else {
-            TagDrawerHost(
-                viewModel = viewModel,
-                drawerController = drawerController,
-                isOpen = isTagDrawerOpen,
-                onOpen = { isTagDrawerOpen = true },
-                onClose = { isTagDrawerOpen = false },
-                showSubTagAlbumButton = false,
-                showFab = !selectionManager.isSelectionMode
-            ) {
-                Box(modifier = Modifier.fillMaxSize()) { gridAndChrome() }
+            // 虚拟相册抽屉里的标签选择走临时作用域：只改内存临时集合，退出即清空，绝不回写外部
+            val virtualAlbumScope = remember(virtualAlbumActive, virtualAlbumExcluded) {
+                VirtualAlbumTagFilterScope(
+                    activeTagIds = virtualAlbumActive,
+                    excludedTagIds = virtualAlbumExcluded,
+                    onToggleActive = { viewModel.toggleVirtualAlbumTagFilter(it) },
+                    onToggleExclusion = { viewModel.toggleVirtualAlbumTagExclusion(it) },
+                    onClearAll = { viewModel.clearVirtualAlbumTagFilters() }
+                )
+            }
+            CompositionLocalProvider(LocalVirtualAlbumTagFilterScope provides virtualAlbumScope) {
+                TagDrawerHost(
+                    viewModel = viewModel,
+                    drawerController = drawerController,
+                    isOpen = isTagDrawerOpen,
+                    onOpen = { isTagDrawerOpen = true },
+                    onClose = { isTagDrawerOpen = false },
+                    showSubTagAlbumButton = false,
+                    showFab = !selectionManager.isSelectionMode
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) { gridAndChrome() }
+                }
             }
         }
 

@@ -1,5 +1,8 @@
 package com.example.yumoflatimagemanager.data.repo
 
+import com.example.yumoflatimagemanager.data.CloudUri
+import com.example.yumoflatimagemanager.data.cloud.hashmap.CloudHashMapBackfill
+import com.example.yumoflatimagemanager.data.cloud.hashmap.CloudHashMapLookup
 import com.example.yumoflatimagemanager.data.local.MediaTagCrossRef
 import com.example.yumoflatimagemanager.data.local.TagDao
 import com.example.yumoflatimagemanager.data.local.TagEntity
@@ -30,6 +33,20 @@ data class TagWithReferenceOrder(
     val referenceSortOrder: Int
 )
 
+/**
+ * 引用删除前的快照（Item 461 / I6）。
+ * 记录父侧、子侧各自的 sortOrder：引用关系是双向记录的，撤回时要按原值写回，
+ * 否则重新 addTagReference 会把引用排到队尾，出现"撤回后顺序变了"。
+ */
+data class TagReferenceSnapshot(
+    val parentTagId: Long,
+    val childTagId: Long,
+    val parentTagName: String,
+    val childTagName: String,
+    val parentSortOrder: Int,
+    val childSortOrder: Int
+)
+
 interface TagRepository {
 	fun observeRootTags(): Flow<List<TagWithChildren>>
 	fun getAllTags(): Flow<List<TagEntity>>
@@ -43,6 +60,15 @@ interface TagRepository {
 	suspend fun renameTag(id: Long, newName: String, parentId: Long? = null)
 	suspend fun deleteTag(id: Long)
 	suspend fun addTagToMedia(mediaPath: String, tagId: Long): Boolean
+
+    /**
+     * 批量加标签：一次读盘、内存里逐个追加、最后**一次**写盘（Item 356-B）。
+     * 返回与 mediaPaths 等长、按原顺序的「是否新加入」布尔列表。
+     *
+     * 默认实现是「逐张走 addTagToMedia」的慢路径，只给没有批量能力的实现兜底。
+     */
+    suspend fun addTagToMediaBatch(mediaPaths: List<String>, tagId: Long): List<Boolean> =
+        mediaPaths.map { addTagToMedia(it, tagId) }
 	suspend fun removeTagFromMedia(mediaPath: String, tagId: Long)
 	suspend fun removeAllTagsFromMedia(mediaPath: String)
 	
@@ -95,6 +121,15 @@ interface TagRepository {
 	// 新的标签功能
 	suspend fun addTagReference(parentTagId: Long, childTagId: Long): Boolean
 	suspend fun removeTagReference(parentTagId: Long, childTagId: Long)
+
+	/**
+	 * 删除引用前快照（Item 461 / I6）。
+	 * 引用不存在或任一侧标签缺失时返回 null，调用方据此决定是否提供撤回。
+	 */
+	suspend fun snapshotTagReference(parentTagId: Long, childTagId: Long): TagReferenceSnapshot?
+
+	/** 按快照恢复被删除的引用（Item 461 / I6）。幂等：已存在则只修 sortOrder。 */
+	suspend fun restoreTagReference(snapshot: TagReferenceSnapshot)
 	suspend fun getTagReferences(parentTagId: Long): List<TagWithReferenceOrder>
 	suspend fun getTagReferencesByChildId(childTagId: Long): List<TagReferenceEntity>
 	suspend fun getTagStatistics(tagId: Long): TagStatistics
@@ -307,6 +342,29 @@ class FileTagRepositoryImpl(
         }
     }
     
+    /**
+     * 标签路径的内容身份：优先本地像素哈希；云图（本机无文件）退回只读本地哈希映射表；
+     * 仍拿不到再走原有的封面帧 dHash 兜底。不下载、不刷新映射表。
+     */
+    private suspend fun identityHash(mediaPath: String): String? {
+        val uri = runCatching { android.net.Uri.parse(mediaPath) }.getOrNull() ?: return null
+        var hash = runCatching { ImageHashCache.getOrComputeHash(context, uri) }.getOrNull()
+        var cloudLookupMissed = false
+        if (hash == null && CloudUri.isCloud(uri)) {
+            hash = runCatching { CloudHashMapLookup.pixelHashForCloudUri(context, mediaPath) }.getOrNull()
+            cloudLookupMissed = hash == null
+        }
+        if (hash == null) {
+            hash = runCatching {
+                com.example.yumoflatimagemanager.utils.VideoIdentityUtils.computeFrameDHash(context, uri)
+            }.getOrNull()
+        }
+        if (cloudLookupMissed) {
+            runCatching { CloudHashMapBackfill.schedule(context) }
+        }
+        return hash
+    }
+
     override suspend fun addTagToMedia(mediaPath: String, tagId: Long): Boolean = withContext(Dispatchers.IO) {
         val tagData = TagFileManager.readTag(tagId)
         if (tagData == null) return@withContext false
@@ -314,22 +372,10 @@ class FileTagRepositoryImpl(
         
         // 新逻辑：使用哈希匹配而不是路?
         try {
-            // 1. 计算图片?SHA-256 哈希?
-        // 将 mediaPath 解析为 Uri
-        val uri = try {
-            android.net.Uri.parse(mediaPath)
-        } catch (e: Exception) {
-            android.util.Log.e("TagRepository", "解析 URI 失败：$mediaPath", e)
-            return@withContext false
-        }
-        
-            var hash = ImageHashCache.getOrComputeHash(context, uri)
-            if (hash == null) {
-                // 视频算不出像素哈希：改用"封面帧 dHash"作为内容身份（见 ADR 0006）
-                hash = com.example.yumoflatimagemanager.utils.VideoIdentityUtils.computeFrameDHash(context, uri)
-            }
+            val hash = identityHash(mediaPath)
             
             if (hash != null) {
+                val uri = android.net.Uri.parse(mediaPath)
                 // 2. 添加哈希到标?
                 if (!tagData.imageHashes.contains(hash)) {
                     // 记录身份 + 地址（按形态入槽）+ 文件大小；大小用于日后地址校验与按大小找回
@@ -371,26 +417,92 @@ class FileTagRepositoryImpl(
         return@withContext added
     }
     
+    /**
+     * 批量加标签（Item 356-B）：**读一次 → 内存逐个追加 → 写一次**。
+     *
+     * 旧路径 addTagToMedia 每张图都 readTag→改→writeTag，N 张图 = N 次全量重写整个标签 JSON，
+     * 字节量 O(N²)（标签已含 1 万哈希时，加 100 张要重写 133 MB，外推 5000 张 ≈ 6.7 GB）。
+     * 这里把 N 次读压成 1 次、N 次写压成 1 次，字节量降到 O(标签体积)。
+     *
+     * **原子性**：所有改动落在 TagFileManager.copyForWrite 出的副本上，只有最后一次
+     * TagFileManager.writeTag 成功才让副本进缓存；写失败时磁盘与内存都保持原文件不变
+     *（底层 AtomicFile 先写 .tmp 再 rename，最坏情况旧文件原样还在，不会留半截 JSON）。
+     * 单张图的哈希/地址计算失败只影响那一张（返回 false），不影响其余。
+     *
+     * @return 与输入等长、按原顺序的「是否新加入」；mediaPaths 为空返回空列表；
+     *         标签不存在则全为 false；写盘失败抛 IOException（磁盘保持原样，由调用方按整批失败处理）。
+     */
+    override suspend fun addTagToMediaBatch(mediaPaths: List<String>, tagId: Long): List<Boolean> =
+        withContext(Dispatchers.IO) {
+            val results = MutableList(mediaPaths.size) { false }
+            if (mediaPaths.isEmpty()) return@withContext results
+
+            // 一次读回（命中缓存则不再落盘）
+            val source = TagFileManager.readTag(tagId) ?: return@withContext results
+            // 在副本上改：写盘失败时内存与磁盘都保持旧数据
+            val working = TagFileManager.copyForWrite(source)
+            var mutated = false
+
+            mediaPaths.forEachIndexed { index, mediaPath ->
+                try {
+                    // 1. 计算图片 SHA-256 哈希
+                    val hash = identityHash(mediaPath)
+
+                    if (hash != null) {
+                        val uri = android.net.Uri.parse(mediaPath)
+                        // 2. 添加哈希到标签
+                        if (working.imageHashes.contains(hash)) {
+                            android.util.Log.d("TagRepository", "哈希已存在于标签：tagId=$tagId")
+                        } else {
+                            val size = com.example.yumoflatimagemanager.utils.MediaAddressUtils.fileSizeOf(context, uri)
+                            working.addImageHash(hash, mediaPath, if (size > 0) size else null)
+                            // 双地址写入：公开态下顺手记下文件路径槽，进安全模式后可零成本命中
+                            com.example.yumoflatimagemanager.utils.MediaAddressUtils.resolveFilePath(context, uri)
+                                ?.let { working.recordAddress(hash, it) }
+                            results[index] = true
+                            mutated = true
+                        }
+                    } else {
+                        // 哈希计算失败，回退到旧方法（向后兼容）
+                        android.util.Log.w("TagRepository", "哈希计算失败，回退到路径匹配：mediaPath=$mediaPath")
+                        if (!working.mediaPaths.contains(mediaPath)) {
+                            @Suppress("DEPRECATION", "kotlin:S1874")
+                            working.mediaPaths.add(mediaPath)
+                            // 记账按哈希口径（ADR 0014）：仅落 mediaPaths 的遗留成员不计入 directImageCount
+                            working.directImageCount = working.imageHashes.size
+                            results[index] = true
+                            mutated = true
+                        }
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.e("TagRepository", "添加标签失败：mediaPath=$mediaPath, tagId=$tagId", e)
+                    if (!working.mediaPaths.contains(mediaPath)) {
+                        @Suppress("DEPRECATION", "kotlin:S1874")
+                        working.mediaPaths.add(mediaPath)
+                        working.directImageCount = working.imageHashes.size
+                        results[index] = true
+                        mutated = true
+                    }
+                }
+            }
+
+            if (mutated) {
+                if (!TagFileManager.writeTag(working)) {
+                    // 写盘失败：磁盘与内存都保持原文件。抛出去让调用方按「整批失败」处理，
+                    // 不能返回全 false（那会被上层误算成「已存在、跳过」，等于静默失败）。
+                    android.util.Log.e("TagRepository", "批量写标签失败：tagId=$tagId，磁盘保持原样")
+                    throw java.io.IOException("批量写标签失败：tagId=$tagId，磁盘保持原样")
+                }
+            }
+            results
+        }
     override suspend fun removeTagFromMedia(mediaPath: String, tagId: Long) = withContext(Dispatchers.IO) {
         val tagData = TagFileManager.readTag(tagId)
         if (tagData == null) return@withContext
         
         // 新逻辑：使用哈希匹配而不是路?
         try {
-            // 1. 计算图片?SHA-256 哈希?
-        // 将 mediaPath 解析为 Uri
-        val uri = try {
-            android.net.Uri.parse(mediaPath)
-        } catch (e: Exception) {
-            android.util.Log.e("TagRepository", "解析 URI 失败：$mediaPath", e)
-            return@withContext
-        }
-        
-            var hash = ImageHashCache.getOrComputeHash(context, uri)
-            if (hash == null) {
-                // 视频等算不出像素哈希：改用封面帧身份，否则解绑会漏掉身份、留下残留（见 ADR 0006）
-                hash = com.example.yumoflatimagemanager.utils.VideoIdentityUtils.computeFrameDHash(context, uri)
-            }
+            val hash = identityHash(mediaPath)
             
             if (hash != null) {
                 // 2. 从标签移除哈?
@@ -431,12 +543,7 @@ class FileTagRepositoryImpl(
         // 计算哈希?
         var hash: String? = null
         try {
-            hash = ImageHashCache.getOrComputeHash(mediaPath)
-            if (hash == null) {
-                // 视频等算不出像素哈希：改用封面帧身份，否则解绑会漏掉身份、留下残留（见 ADR 0006）
-                hash = com.example.yumoflatimagemanager.utils.VideoIdentityUtils
-                    .computeFrameDHash(context, android.net.Uri.parse(mediaPath))
-            }
+            hash = identityHash(mediaPath)
         } catch (e: Exception) {
             android.util.Log.e("TagRepository", "计算哈希失败：mediaPath=$mediaPath", e)
         }
@@ -846,6 +953,50 @@ class FileTagRepositoryImpl(
         }
     }
     
+    // 删除引用前快照（Item 461 / I6）：引用不存在或任一侧标签缺失时返回 null
+    override suspend fun snapshotTagReference(parentTagId: Long, childTagId: Long): TagReferenceSnapshot? = withContext(Dispatchers.IO) {
+        val parentTagData = TagFileManager.readTag(parentTagId)
+        val childTagData = TagFileManager.readTag(childTagId)
+        if (parentTagData == null || childTagData == null) return@withContext null
+
+        val parentRef = parentTagData.referencedTags.firstOrNull { it.childTagId == childTagId }
+        val childRef = childTagData.parentReferences.firstOrNull { it.parentTagId == parentTagId }
+        if (parentRef == null || childRef == null) return@withContext null
+
+        TagReferenceSnapshot(
+            parentTagId = parentTagId,
+            childTagId = childTagId,
+            parentTagName = parentTagData.name,
+            childTagName = childTagData.name,
+            parentSortOrder = parentRef.sortOrder,
+            childSortOrder = childRef.sortOrder
+        )
+    }
+
+    // 按快照恢复引用（Item 461 / I6）：按原 sortOrder 写回两侧，幂等
+    override suspend fun restoreTagReference(snapshot: TagReferenceSnapshot) = withContext(Dispatchers.IO) {
+        val parentTagData = TagFileManager.readTag(snapshot.parentTagId)
+        val childTagData = TagFileManager.readTag(snapshot.childTagId)
+        if (parentTagData == null || childTagData == null) return@withContext
+
+        val parentRef = parentTagData.referencedTags.firstOrNull { it.childTagId == snapshot.childTagId }
+        if (parentRef == null) {
+            parentTagData.referencedTags.add(TagData.ReferencedTag(childTagId = snapshot.childTagId, sortOrder = snapshot.parentSortOrder))
+        } else {
+            parentRef.sortOrder = snapshot.parentSortOrder
+        }
+
+        val childRef = childTagData.parentReferences.firstOrNull { it.parentTagId == snapshot.parentTagId }
+        if (childRef == null) {
+            childTagData.parentReferences.add(TagData.ParentReference(parentTagId = snapshot.parentTagId, sortOrder = snapshot.childSortOrder))
+        } else {
+            childRef.sortOrder = snapshot.childSortOrder
+        }
+
+        TagFileManager.writeTag(parentTagData)
+        TagFileManager.writeTag(childTagData)
+    }
+
     // 获取标签的引用标签（包含引用关系的排序值）
     override suspend fun getTagReferences(parentTagId: Long): List<TagWithReferenceOrder> = withContext(Dispatchers.IO) {
         val tagsById = TagFileManager.getAllTagsById()

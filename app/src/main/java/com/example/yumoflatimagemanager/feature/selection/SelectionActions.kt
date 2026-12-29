@@ -35,5 +35,6 @@ interface SelectionActions {
     fun navigateToAlbums()
     fun navigateToSettings()
     fun navigateToAbout()
+    fun navigateToUpdate()
     fun navigateToAlbumEdit()
 }

@@ -3,16 +3,17 @@ package com.example.yumoflatimagemanager.sync.media
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import com.example.yumoflatimagemanager.auth.CloudTokenSource
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
+import com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting
 import com.example.yumoflatimagemanager.ui.components.AppMessageBus
+import com.example.yumoflatimagemanager.data.CachedCloudAlbum
+import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.ImageItem
-import com.example.yumoflatimagemanager.graph.GraphClientManager
-import com.example.yumoflatimagemanager.graph.GraphResult
 import com.example.yumoflatimagemanager.media.MediaContentManager
 import com.example.yumoflatimagemanager.media.TimeMetadataUpdater
 import com.example.yumoflatimagemanager.sync.SyncConcurrency
 import com.example.yumoflatimagemanager.sync.mapConcurrent
-import com.example.yumoflatimagemanager.utils.SyncRoot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
@@ -68,7 +69,9 @@ class MediaCloudDownloader(
         }
         val targetIds = fresh.mapNotNull { it.remoteId }.toSet()
         val total = fresh.size
-        AppMessageBus.show("正在下载 $total 张云图…")
+        // 操作链 token：本条「正在下载…」与本批的结果提示共享（每批唯一，并发批次互不干扰）。
+        val opToken = "dl:" + targetIds.hashCode().toUInt().toString(16) + "@" + System.nanoTime().toString(16)
+        AppMessageBus.show("正在下载 $total 张云图…", opToken = opToken)
         // 登记本批（各自独立一条，互不覆盖）。
         val batch = DownloadBatch(targets = targetIds, done = 0, total = total)
         _downloads.value = _downloads.value + batch
@@ -81,53 +84,57 @@ class MediaCloudDownloader(
           val failCount = java.util.concurrent.atomic.AtomicInteger(0)
           val processed = java.util.concurrent.atomic.AtomicInteger(0)
           try {
-            val token = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
+            // 按账号路由（Item 377 阶段 2b）：选中图可能来自多个账号，各用各自账号的令牌与缓存清单。
+            val accounts = fresh.map { CloudAccountRouting.accountIdForRemoteId(it.remoteId, context) }.distinct()
+            val tokensByAccount = java.util.concurrent.ConcurrentHashMap<String?, String?>()
+            suspend fun tokenForAccount(acct: String?): String? {
+                val key = acct ?: ""
+                tokensByAccount[key]?.let { return it }
+                val t = if (acct == null) MsalAuthManager.acquireTokenSilentSuspend()
+                else CloudTokenSource.accessTokenOrNull(acct)
+                tokensByAccount[key] = t
+                return t
+            }
+            val anyToken = accounts.any { tokenForAccount(it) != null }
+            if (accounts.isNotEmpty() && !anyToken) {
                 withContext(Dispatchers.Main) {
                     AppMessageBus.show("请先登录 Microsoft 账户")
                 }
                 return@launch
             }
-            // 相册 → 该相册云端子项。**并行下不能用 getOrPut**：循环前对相册去重后一次性预取成只读 Map。
-            val albumNames = fresh.map { it.albumId }.distinct()
-            val listed = albumNames.mapConcurrent(SyncConcurrency.LIST_PREFETCH) { albumName ->
-                val r = GraphClientManager.listChildrenExpanded(
-                    token, "${SyncRoot.ROOT_NAME}/album/$albumName"
-                )
-                val byId = when (r) {
-                    is GraphResult.Ok -> r.value.associateBy { it.id ?: "" }
-                    is GraphResult.Err -> {
-                        Log.w(TAG, "列相册失败 $albumName: ${r.code} ${r.message}")
-                        emptyMap()
-                    }
-                }
-                albumName to byId
-            }.toMap()
+            // 下载目标只由「条目自带的 remoteId + 本地缓存清单」解析：**不列云端目录**
+            // （旧实现按相册名重列 album/ 再按 id 反查，任何偏差就整批判失败；见 CloudDownloadPlan）。
+            val mergedAlbums = HashMap<String, CachedCloudAlbum>()
+            for (acct in accounts) mergedAlbums.putAll(ConfigManager.readMediaSyncState(acct).albums)
+            val cachedById = CloudDownloadPlan.index(mergedAlbums)
 
             // 落点收集（并发安全）：循环后一次批量写盘，取代每张 2 次整份 JSON 读写。
             val locations = java.util.concurrent.ConcurrentHashMap<String, String>()
             // removeCloudImage 非线程安全：循环内只收集，循环后在主线程串行执行。
             val removedIds = java.util.concurrent.ConcurrentLinkedQueue<String>()
+            // 失败明细（P7）：循环内收集 remoteId，循环后汇总一条 Log.w，便于现场取证。
+            val failedIds = java.util.concurrent.ConcurrentLinkedQueue<String>()
 
             fresh.mapConcurrent(SyncConcurrency.MEDIA_DOWNLOAD) { item ->
                 val remoteId = item.remoteId!!
-                val albumName = item.albumId
-                val byId = listed[albumName] ?: emptyMap()
-                val dto = byId[remoteId]
-                if (dto == null) {
-                    Log.w(TAG, "云端找不到 $remoteId（$albumName）")
-                    failCount.incrementAndGet()
-                    bumpProgress(targetIds, processed.incrementAndGet(), total)
-                    return@mapConcurrent
-                }
-                val fileName = dto.name ?: "cloud_$remoteId"
-                val hint = CloudMediaDownloadCore.hintOf(dto)
+                val plan = CloudDownloadPlan.of(item, remoteId, cachedById[remoteId])
+                val albumName = plan.albumName
+                val fileName = plan.fileName
+                val hint = plan.hint
 
                 val (albumDir, isPrivate) = CloudMediaDownloadCore.albumDir(context, albumName)
+                val acct = CloudAccountRouting.accountIdForRemoteId(remoteId, context)
+                val token = tokenForAccount(acct) ?: run {
+                    failedIds.add(remoteId)
+                    failCount.incrementAndGet()
+                    return@mapConcurrent null
+                }
                 // 按需下载：**遇重名加序号另存**，绝不覆盖本地已有文件。
                 when (val r = CloudMediaDownloadCore.downloadOne(
                     context = context, token = token, remoteId = remoteId, dir = albumDir,
                     fileName = fileName, hint = hint, dirIsPrivate = isPrivate,
-                    policy = CloudMediaDownloadCore.DownloadPolicy.UNIQUE_NAME
+                    policy = CloudMediaDownloadCore.DownloadPolicy.UNIQUE_NAME,
+                    accountId = acct
                 )) {
                     is CloudMediaDownloadCore.Result.Ok -> {
                         // **不在此登记 cloudId 槽**：下载后文件在本地，过滤靠 path 命中；
@@ -138,10 +145,16 @@ class MediaCloudDownloader(
                         okCount.incrementAndGet()
                     }
                     is CloudMediaDownloadCore.Result.Skipped -> {
+                        // 本地已有同名文件（跳过重下）：同样记落点 + 移除云占位，与 Ok 对齐。
+                        // 此前漏 removedIds（P5）→ 若将来改回 SKIP_IF_EXISTS，云占位会永久残留。
                         locations[remoteId] = CloudMediaDownloadCore.locationOf(r.sink)
+                        removedIds.add(remoteId)
                         okCount.incrementAndGet()
                     }
-                    is CloudMediaDownloadCore.Result.Failed -> failCount.incrementAndGet()
+                    is CloudMediaDownloadCore.Result.Failed -> {
+                        failedIds.add(remoteId)
+                        failCount.incrementAndGet()
+                    }
                 }
                 val done = processed.incrementAndGet()
                 bumpProgress(targetIds, done, total)
@@ -162,13 +175,19 @@ class MediaCloudDownloader(
 
             val ok = okCount.get()
             val fail = failCount.get()
+            // P7：失败明细汇总（本层此前无任何失败日志，排障要翻 CloudMediaDownloadCore）。
+            if (failedIds.isNotEmpty()) {
+                Log.w(TAG, "下载失败 ${failedIds.size} 张：${failedIds.joinToString(",")}")
+            }
             withContext(Dispatchers.Main) {
                 val msg = when {
                     fail == 0 -> "已下载 $ok 张云图"
                     ok == 0 -> "下载失败 $fail 张"
                     else -> "下载完成 $ok 张，失败 $fail 张"
                 }
-                AppMessageBus.show(msg)
+                // 结果提示**必弹**（P6）：不再复用进行中提示的 opToken，否则用户点掉进行中提示后
+                // 「已下载 N 张」会被同 token 抑制吞掉，下载完完全没有反馈。
+                AppMessageBus.show(msg, opToken = null)
                 if (ok > 0) onDone()
             }
           } catch (e: Exception) {
@@ -197,17 +216,29 @@ class MediaCloudDownloader(
      * 确保列表中所有云图都落到本地（分享/复制等的"先下载再走原流程"）。
      * @return 原始顺序的列表，云图项替换为下载后的本地 file:// 项；下载失败的云图项被**剔除**。
      */
-    suspend fun ensureLocal(orderedItems: List<ImageItem>): List<ImageItem> = withContext(Dispatchers.IO) {
-        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: return@withContext orderedItems.filterNot { it.isCloudOnly }
-        // 相册去重后并行预取（只读 Map），避免并行下 getOrPut 竞态。
-        val albumNames = orderedItems.filter { it.isCloudOnly }.map { it.albumId }.distinct()
-        val listed = albumNames.mapConcurrent(SyncConcurrency.LIST_PREFETCH) { albumName ->
-            val byId = when (val r = GraphClientManager.listChildrenExpanded(token, "${SyncRoot.ROOT_NAME}/album/$albumName")) {
-                is GraphResult.Ok -> r.value.associateBy { it.id ?: "" }
-                is GraphResult.Err -> emptyMap()
-            }
-            albumName to byId
-        }.toMap()
+    suspend fun ensureLocal(
+        orderedItems: List<ImageItem>,
+        /** 无登录态时的回调（调用方据此提示「请先登录云账号」，而不是误报「云图下载失败」）。 */
+        onNotLoggedIn: (() -> Unit)? = null
+    ): List<ImageItem> = withContext(Dispatchers.IO) {
+        // 同 downloadSelected：目标由 remoteId + 缓存清单解析，不列云端目录（旧实现列失败/找不到
+        // 直接静默丢弃这项 → 分享/复制少图，且页面上没有任何提示）。
+        // 按账号路由（Item 377 阶段 2b）：逐账号取令牌并按账号合并缓存清单。
+        val accounts = orderedItems.filter { it.isCloudOnly && it.remoteId != null }
+            .map { CloudAccountRouting.accountIdForRemoteId(it.remoteId, context) }.distinct()
+        val tokensByAccount = java.util.concurrent.ConcurrentHashMap<String?, String?>()
+        suspend fun tokenForAccount(acct: String?): String? {
+            val key = acct ?: ""
+            tokensByAccount[key]?.let { return it }
+            val t = if (acct == null) MsalAuthManager.acquireTokenSilentSuspend()
+            else CloudTokenSource.accessTokenOrNull(acct)
+            tokensByAccount[key] = t
+            return t
+        }
+        val mergedAlbums = HashMap<String, CachedCloudAlbum>()
+        for (acct in accounts) mergedAlbums.putAll(ConfigManager.readMediaSyncState(acct).albums)
+        val cachedById = CloudDownloadPlan.index(mergedAlbums)
+        var notifiedNotLoggedIn = false
 
         val locations = java.util.concurrent.ConcurrentHashMap<String, String>()
         val removedIds = java.util.concurrent.ConcurrentLinkedQueue<String>()
@@ -215,17 +246,31 @@ class MediaCloudDownloader(
         // mapConcurrent 返回与输入同序；云图成功项替换为本地项、失败项编码为 null，最后剔除 null。
         val mapped: List<ImageItem?> = orderedItems.mapConcurrent(SyncConcurrency.MEDIA_DOWNLOAD) { item ->
             if (!item.isCloudOnly) return@mapConcurrent item
-            val remoteId = item.remoteId ?: return@mapConcurrent null
-            val albumName = item.albumId
-            val dto = listed[albumName]?.get(remoteId) ?: return@mapConcurrent null
-            val fileName = dto.name ?: "cloud_$remoteId"
-            val hint = CloudMediaDownloadCore.hintOf(dto)
+            if (item.remoteId == null) {
+                Log.w(TAG, "云图占位缺少 remoteId，跳过（${item.albumId}/${item.name}）")
+                return@mapConcurrent null
+            }
+            val remoteId = item.remoteId
+            val plan = CloudDownloadPlan.of(item, remoteId, cachedById[remoteId])
+            val albumName = plan.albumName
+            val fileName = plan.fileName
+            val hint = plan.hint
             val (dir, isPrivate) = CloudMediaDownloadCore.albumDir(context, albumName)
+            val acct = CloudAccountRouting.accountIdForRemoteId(remoteId, context)
+            val token = tokenForAccount(acct) ?: run {
+                if (!notifiedNotLoggedIn) {
+                    notifiedNotLoggedIn = true
+                    Log.w(TAG, "未登录：云图无法下载（${item.albumId}/${item.name}）")
+                    onNotLoggedIn?.invoke()
+                }
+                return@mapConcurrent null
+            }
             // 按需下载：遇重名加序号另存，绝不覆盖本地已有文件。
             when (val r = CloudMediaDownloadCore.downloadOne(
                 context = context, token = token, remoteId = remoteId, dir = dir,
                 fileName = fileName, hint = hint, dirIsPrivate = isPrivate,
-                policy = CloudMediaDownloadCore.DownloadPolicy.UNIQUE_NAME
+                policy = CloudMediaDownloadCore.DownloadPolicy.UNIQUE_NAME,
+                accountId = acct
             )) {
                 is CloudMediaDownloadCore.Result.Ok, is CloudMediaDownloadCore.Result.Skipped -> {
                     val sink = (r as? CloudMediaDownloadCore.Result.Ok)?.sink

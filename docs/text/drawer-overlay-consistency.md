@@ -9,7 +9,7 @@
 
 | | 标签抽屉 | 子标签相册 | 虚拟相册 |
 |---|---|---|---|
-| 容器 | `Surface` 320dp，右侧 16dp 圆角，`tonalElevation 8` | 全屏 `Surface`，无圆角/阴影 | 全屏，透明顶栏+滚动渐变 |
+| 容器 | `Surface` 320dp，右侧 16dp 圆角，`tonalElevation = 8.dp`，另有 `Modifier.shadow(8.dp)` | 全屏 `Surface`，无圆角/阴影 | 全屏，透明顶栏+滚动渐变 |
 | 进入动画 | `spring` 位移 -320dp | `tween` 页面滑入 | 同左 |
 | 关闭方式 | 点 scrim / 右拖 / 返回 | 顶栏 **X 图标** | 顶栏 **返回箭头** |
 | 遮罩 | `Color.Black alpha 0.5` | — | — |
@@ -19,7 +19,7 @@
 - `TagDrawerHost.kt:73` 又自绘 scrim `Black alpha 0.3`，且 `:85` 传 `showScrim=false` 让内层不加。
 - → 同一个抽屉两种力度、两份实现。
 
-关闭图标 **X vs 返回箭头** 混用；`TagManagerDrawer` 无 `shadowElevation`（只有 tonalElevation），与弹层 `shadowElevation=8` 语义不同。
+全屏覆盖层的关闭图标 **X vs 返回箭头** 混用；标签抽屉标题栏的 **X** 是「重置标签状态」，不会关闭抽屉。抽屉的投影由 `Modifier.shadow` 绘制，弹层则用 `shadowElevation`。
 
 ## 期望
 
@@ -49,7 +49,7 @@
    ```bash
    rg --no-filename -o 'Color\.Black\.copy\(alpha\s*=\s*[0-9.]+' $PKG/ui/drawer | sort | uniq -c
    ```
-   期望：无 `0.3`/`0.5` 两种遮罩值（现存唯一值 `0.15` 属 TagGroupNavigationBar 阴影 ambient/spot 色，不是 scrim）
+   期望：无 `0.3`/`0.5` 两种黑色遮罩值（`0.15` 和 `0.2` 分别属 `TagGroupNavigationBar` 和 `TagManagerDrawer` 的阴影 ambient/spot 色，不是 scrim）
 3. **统一 scrim 组件存在**：
    ```bash
    rg -l 'fun AppScrim' $PKG/ui | wc -l

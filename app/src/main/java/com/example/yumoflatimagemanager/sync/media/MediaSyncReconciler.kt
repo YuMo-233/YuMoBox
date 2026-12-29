@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
+import com.example.yumoflatimagemanager.auth.CloudTokenSource
+import com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting
 import com.example.yumoflatimagemanager.data.CachedCloudAlbum
 import com.example.yumoflatimagemanager.data.CloudMediaSyncConfig
 import com.example.yumoflatimagemanager.data.ConfigManager
@@ -22,6 +24,7 @@ import com.example.yumoflatimagemanager.utils.SyncRoot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import com.example.yumoflatimagemanager.data.cloud.CloudIntentKeys
 
 /**
  * 自动双向 reconcile 的执行器（阶段二 P3a）：把 [MediaSyncPlanner] 的计划落到实际 IO。
@@ -47,11 +50,17 @@ class MediaSyncReconciler(
      */
     suspend fun runOnce(
         allLocalImages: List<ImageItem>,
-        config: CloudMediaSyncConfig = ConfigManager.readCloudMediaSyncConfig()
+        config: CloudMediaSyncConfig = ConfigManager.readCloudMediaSyncConfig(),
+        accountId: String? = null
     ): Pair<Int, Int> =
         withContext(Dispatchers.IO) {
             if (!config.enabled) return@withContext 0 to 0
-            val token = MsalAuthManager.acquireTokenSilentSuspend() ?: return@withContext 0 to 0
+            // 按账号路由（Item 377 阶段 2b）：显式传入的账号优先，否则落默认 OneDrive 账号；
+            // 库里还没有账号行（旧档）时保持旧的默认 MSAL 账号口径。
+            val acct = accountId ?: CloudAccountRouting.defaultOneDriveAccountId(context)
+            val token = (if (acct != null) CloudTokenSource.accessTokenOrNull(acct)
+                         else MsalAuthManager.acquireTokenSilentSuspend())
+                ?: return@withContext 0 to 0
 
             // **上传通道互斥**：reconcile 是机会式后台任务，拿不到（接入/释放前上传正在传）就
             // 整轮让路、绝不等——否则会与那些上传对同一文件各建会话 → 409（真机只有大图失败）。
@@ -63,14 +72,14 @@ class MediaSyncReconciler(
 
             // 先刷云端清单（写缓存）。**返回 true 才说明本轮清单权威**——只有权威时才允许
             // "云端为准→删本地"（见 P0-5），避免一次失败/降级的 delta 误删本地照片。
-            val remoteAuthoritative = MediaCloudInventory.refresh(context)
-            val state = ConfigManager.readMediaSyncState()
+            val remoteAuthoritative = MediaCloudInventory.refresh(context, acct)
+            val state = ConfigManager.readMediaSyncState(acct)
 
             // 墓碑过期清理（防无限增长）：每轮 reconcile 顺带 prune 一次。
             runCatching {
                 val pruned = MediaDeletionTomb.pruned(state.deletedMedia, System.currentTimeMillis())
                 if (pruned.size != state.deletedMedia.size) {
-                    ConfigManager.updateMediaSyncState { st -> st.deletedMedia = pruned }
+                    ConfigManager.updateMediaSyncState(acct) { st -> st.deletedMedia = pruned }
                 }
             }
 
@@ -83,7 +92,7 @@ class MediaSyncReconciler(
 
             // 云端把目录改名时（delta 记为同 id 换名），reconcile 每轮开头让本地目录跟随改名，
             // 否则本地旧名目录匹配落空 → 云图判"仅云端有" → 重复下载（审查 P0-6）。
-            applyPendingRenames()
+            applyPendingRenames(acct)
 
             // 私密相册的本地图不在 allLocalImages 里（走独立支路 allPrivateImages）。若不补，已接入的
             // 私密相册其本地图会被误判"仅云端有" → 反复重复下载（审查 P0-1 的连带面）。
@@ -114,11 +123,10 @@ class MediaSyncReconciler(
                     continue
                 }
                 val remoteByName = cached.images.associateBy { it.name }
-                // 意图键（PINNED/RELEASED）统一用**相册名**：写侧（MediaCloudActions）本地相册
-                // cloudDriveId==null 时键=相册名，读侧若用 driveId 则永不相等 → 释放被回拉、固定不回拉
-                // （审查 P0-3）。两侧统一按名寻址。
-                val released = state.localCloudState[albumName] == MediaCloudActions.STATE_RELEASED
-                val pinned = state.localCloudState[albumName] == MediaCloudActions.STATE_PINNED
+                // 意图键（PINNED/RELEASED）统一用相册稳定 id（cloud_<driveId>，ADR 0057）。
+                val intentKey = CloudIntentKeys.canonicalAlbumKey(cached.cloudDriveId, albumName)
+                val released = state.localCloudState[intentKey] == MediaCloudActions.STATE_RELEASED
+                val pinned = state.localCloudState[intentKey] == MediaCloudActions.STATE_PINNED
 
                 val localImages = allLocal.filter { it.albumId == albumName && !it.isCloudOnly }
                 val localByName = localImages.mapNotNull { img ->
@@ -132,7 +140,7 @@ class MediaSyncReconciler(
 
                 val diskNames = localFileNamesOnDisk(albumName)
                 // 删除墓碑：本相册下本机明确删过的文件名 → 绝不回拉（"删了又回来"的根治）。
-                val albTombKeys = MediaDeletionTomb.keysForAlbum(state.deletedMedia, albumName)
+                val albTombKeys = MediaDeletionTomb.keysForAlbum(state.deletedMedia, intentKey)
                 val plan = MediaSyncPlanner.plan(
                     local = localCapture,
                     remote = remoteByName,
@@ -168,7 +176,7 @@ class MediaSyncReconciler(
                                 // 乐观锁：同名云端条目已有 eTag 时带 If-Match，云端若已被别处改则 412，
                                 // 不覆盖（以云端为准，审查 P0-8）。
                                 val cachedEtag = remoteByName[action.name]?.eTag?.takeIf { it.isNotBlank() }
-                                uploadOne(token, root, albumName, img, cachedEtag)?.let { newId ->
+                                uploadOne(acct, root, albumName, img, cachedEtag)?.let { newId ->
                                     up.incrementAndGet()
                                     uploadedLocations[newId] = img.uri.toString()
                                 }
@@ -181,7 +189,7 @@ class MediaSyncReconciler(
                                     token, albumName, action.name, action.remoteId,
                                     action.remoteCaptureMillis, cachedImg?.captureTrusted == true,
                                     cachedImg?.lastModifiedMillis ?: 0, cachedImg?.isVideo == true,
-                                    remoteSize, locations
+                                    remoteSize, locations, acct
                                 )
                             ) {
                                 down.incrementAndGet()
@@ -213,7 +221,7 @@ class MediaSyncReconciler(
 
             if (uploaded > 0 || downloaded > 0) {
                 Log.i(TAG, "双向 reconcile：上传 $uploaded，下载 $downloaded")
-                MediaCloudInventory.refresh(context) // 结果写回缓存
+                MediaCloudInventory.refresh(context, acct) // 结果写回缓存
             }
             uploaded to downloaded
             } finally {
@@ -223,8 +231,8 @@ class MediaSyncReconciler(
 
     /** 上传一张图；成功返回其云端 remoteId（供调用方登记落点），失败返回 null。 */
     private suspend fun uploadOne(
-        token: String, root: String, albumName: String, img: ImageItem, ifMatch: String? = null
-    ): String? = CloudMediaUploadCore.uploadMediaItem(context, token, root, albumName, img, ifMatch)
+        accountId: String?, root: String, albumName: String, img: ImageItem, ifMatch: String? = null
+    ): String? = CloudMediaUploadCore.uploadMediaItem(context, accountId, root, albumName, img, ifMatch)
 
     /**
      * 本地磁盘上该相册目录里实际存在的文件名（用于抑制"仅云端有→下载"的误判）。
@@ -270,8 +278,8 @@ class MediaSyncReconciler(
      * - 私密相册：改 `.旧名`→`.新名` 并同步更新私密清单（否则私密变明文）。
      * 改名失败仅记日志（下轮全量会重新纠正），不阻断 reconcile。
      */
-    private suspend fun applyPendingRenames() {
-        val state = ConfigManager.readMediaSyncState()
+    private suspend fun applyPendingRenames(accountId: String?) {
+        val state = ConfigManager.readMediaSyncState(accountId)
         if (state.pendingRenames.isEmpty()) return
         val changed = HashMap<String, String>()
         for ((driveId, oldName) in state.pendingRenames.toMap()) {
@@ -301,7 +309,7 @@ class MediaSyncReconciler(
         }
         if (changed.isNotEmpty()) {
             // 事务写：只清已处理的 pendingRenames，不覆盖别的写方。
-            ConfigManager.updateMediaSyncState { st ->
+            ConfigManager.updateMediaSyncState(accountId) { st ->
                 changed.keys.forEach { st.pendingRenames.remove(it) }
             }
         }
@@ -315,7 +323,8 @@ class MediaSyncReconciler(
     private suspend fun downloadOne(
         token: String, albumName: String, name: String, remoteId: String,
         captureMillis: Long, captureTrusted: Boolean, cloudModifiedMillis: Long, isVideo: Boolean,
-        @Suppress("UNUSED_PARAMETER") remoteSize: Long, locations: MutableMap<String, String>
+        @Suppress("UNUSED_PARAMETER") remoteSize: Long, locations: MutableMap<String, String>,
+        accountId: String? = null
     ): Boolean {
         // 私密相册的云图必须落 `.名` 目录（含 `.nomedia`）。写死 isPrivate=false 时会落 `Pictures/名`
         // （无 .nomedia，被系统图库索引）→ 私密内容外泄（审查 P0-1）。
@@ -326,7 +335,8 @@ class MediaSyncReconciler(
         )
         return when (val r = CloudMediaDownloadCore.downloadOne(
             context = context, token = token, remoteId = remoteId, dir = dir, fileName = name,
-            hint = hint, dirIsPrivate = isPrivate, policy = CloudMediaDownloadCore.DownloadPolicy.SKIP_IF_EXISTS
+            hint = hint, dirIsPrivate = isPrivate, policy = CloudMediaDownloadCore.DownloadPolicy.SKIP_IF_EXISTS,
+            accountId = accountId
         )) {
             is CloudMediaDownloadCore.Result.Ok -> {
                 // **不在此登记 cloudId 槽**（同上传）：文件在本地靠 path 命中。

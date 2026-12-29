@@ -55,7 +55,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.LinearProgressIndicator
+import com.example.yumoflatimagemanager.ui.components.progress.CircularProgressIndeterminate
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.Icons
@@ -66,6 +66,7 @@ import androidx.core.view.doOnNextLayout
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.example.yumoflatimagemanager.update.UpdateManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.example.yumoflatimagemanager.permissions.PermissionsManager
@@ -76,6 +77,7 @@ import com.example.yumoflatimagemanager.ui.screens.AlbumDetailScreen
 import com.example.yumoflatimagemanager.ui.components.AlbumsTopAppBar
 import com.example.yumoflatimagemanager.ui.screens.AlbumsScreen
 import com.example.yumoflatimagemanager.ui.screens.Screen
+import com.example.yumoflatimagemanager.ui.screens.isSettingsDomain
 import com.example.yumoflatimagemanager.ui.drawer.DrawerController
 import com.example.yumoflatimagemanager.ui.drawer.TagManagerDrawer
 import com.example.yumoflatimagemanager.ui.components.WatermarkPresetDialog
@@ -96,7 +98,6 @@ import androidx.core.view.WindowInsetsCompat
 import android.provider.MediaStore
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.filled.Add
@@ -404,8 +405,9 @@ class MainActivity : AppCompatActivity() {
                     .background(MaterialTheme.colorScheme.background),
                 contentAlignment = Alignment.Center
             ) {
-                CircularProgressIndicator(
-                    color = MaterialTheme.colorScheme.primary
+                CircularProgressIndeterminate(
+                    size = 40.dp,
+                    strokeWidth = 4.dp
                 )
             }
             return
@@ -419,6 +421,8 @@ class MainActivity : AppCompatActivity() {
 
         // 获取当前屏幕状态
         val currentScreen = viewModel.currentScreen
+        // 本次导航方向：所有屏幕的 enter/exit 都按它从 ScreenTransitions 取
+        val navDirection = viewModel.navDirection
         // 获取是否处于相册详情页顶部的状态
         val isAlbumDetailNearTop = viewModel.isAlbumDetailNearTop
         // 获取是否处于选择模式的状态
@@ -552,11 +556,25 @@ class MainActivity : AppCompatActivity() {
             // 移除重复的BackHandler，使用Activity级别的OnBackPressedCallback统一处理
             // 根据当前屏幕显示不同内容，使用AnimatedVisibility添加切换动画
             
+            // 更新检查：进相册时先弹上次留下的结果，再低优先级后台查一次
+            // （结果本轮不弹，写进 pending，下次进入相册才提示一次，见 UpdateManager）
+            val updateContext = LocalContext.current
+            val updateScope = rememberCoroutineScope()
+            LaunchedEffect(currentScreen) {
+                if (currentScreen is Screen.Albums) {
+                    // 后台更新检查属尽力而为：任何失败（含初始化异常）都不得拖垮主应用
+                    runCatching {
+                        UpdateManager.presentPending(updateContext) { viewModel.navigateToUpdate() }
+                        UpdateManager.checkInBackground(updateContext, updateScope)
+                    }
+                }
+            }
+
             // 相册列表屏幕 - 添加进入和退出动画
             AnimatedVisibility(
                 visible = currentScreen is Screen.Albums,
-                enter = ScreenTransitions.backEnter,
-                exit = ScreenTransitions.backExit,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
                 modifier = Modifier.fillMaxSize()
             ) {
                 AlbumsScreen(
@@ -581,8 +599,8 @@ class MainActivity : AppCompatActivity() {
             // 设置页面
             AnimatedVisibility(
                 visible = currentScreen is Screen.Settings,
-                enter = ScreenTransitions.forwardEnter,
-                exit = ScreenTransitions.forwardExit,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
                 modifier = Modifier.fillMaxSize()
             ) {
                 com.example.yumoflatimagemanager.ui.screens.SettingsScreen(
@@ -590,11 +608,101 @@ class MainActivity : AppCompatActivity() {
                     modifier = Modifier.padding(innerPadding)
                 )
             }
+
+            // 设置二级页（Item 349 方案 B）：6 个入口各一页，返回键/左上角返回回一级页
+            AnimatedVisibility(
+                visible = currentScreen is Screen.SettingsAccounts,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                com.example.yumoflatimagemanager.ui.screens.SettingsAccountsScreen(
+                    viewModel = viewModel,
+                    modifier = Modifier.padding(innerPadding)
+                )
+            }
+            AnimatedVisibility(
+                visible = currentScreen is Screen.SettingsCloudMedia,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                com.example.yumoflatimagemanager.ui.screens.SettingsCloudMediaScreen(
+                    viewModel = viewModel,
+                    modifier = Modifier.padding(innerPadding)
+                )
+            }
+            AnimatedVisibility(
+                visible = currentScreen is Screen.SettingsCloudCenter,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                com.example.yumoflatimagemanager.ui.screens.SettingsCloudCenterScreen(
+                    viewModel = viewModel,
+                    modifier = Modifier.padding(innerPadding)
+                )
+            }
+            AnimatedVisibility(
+                visible = currentScreen is Screen.SettingsAliyunLogin,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                com.example.yumoflatimagemanager.ui.screens.SettingsAliyunLoginScreen(
+                    viewModel = viewModel,
+                    modifier = Modifier.padding(innerPadding)
+                )
+            }
+            AnimatedVisibility(
+                visible = currentScreen is Screen.SettingsRandomSort,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                com.example.yumoflatimagemanager.ui.screens.SettingsRandomSortScreen(
+                    viewModel = viewModel,
+                    modifier = Modifier.padding(innerPadding)
+                )
+            }
+            AnimatedVisibility(
+                visible = currentScreen is Screen.SettingsTagRecycle,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                com.example.yumoflatimagemanager.ui.screens.SettingsTagRecycleScreen(
+                    viewModel = viewModel,
+                    modifier = Modifier.padding(innerPadding)
+                )
+            }
+            AnimatedVisibility(
+                visible = currentScreen is Screen.SettingsPixelArt,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                com.example.yumoflatimagemanager.ui.screens.SettingsPixelArtScreen(
+                    viewModel = viewModel,
+                    modifier = Modifier.padding(innerPadding)
+                )
+            }
+            AnimatedVisibility(
+                visible = currentScreen is Screen.SettingsAppearance,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                com.example.yumoflatimagemanager.ui.screens.SettingsAppearanceScreen(
+                    viewModel = viewModel,
+                    modifier = Modifier.padding(innerPadding)
+                )
+            }
             // 关于页面
             AnimatedVisibility(
                 visible = currentScreen is Screen.About,
-                enter = ScreenTransitions.forwardEnter,
-                exit = ScreenTransitions.forwardExit,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
                 modifier = Modifier.fillMaxSize()
             ) {
                 AboutScreen(
@@ -602,11 +710,23 @@ class MainActivity : AppCompatActivity() {
                     modifier = Modifier.padding(innerPadding)
                 )
             }
+            // 软件内更新页（GitHub Releases 详情 + APK 下载安装）
+            AnimatedVisibility(
+                visible = currentScreen is Screen.Update,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                com.example.yumoflatimagemanager.ui.screens.UpdateScreen(
+                    viewModel = viewModel,
+                    modifier = Modifier.padding(innerPadding)
+                )
+            }
             // 相册详情页布局 - 添加进入和退出动画
             AnimatedVisibility(
                 visible = currentScreen is Screen.AlbumDetail,
-                enter = ScreenTransitions.forwardEnter,
-                exit = ScreenTransitions.forwardExit,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
                 modifier = Modifier.fillMaxSize()
             ) {
                 AlbumDetailLayout(
@@ -673,6 +793,8 @@ class MainActivity : AppCompatActivity() {
                         viewModel.hidePrivateAlbumConfirmDialog()
                     },
                     onDismiss = {
+                        // 用户关掉确认框 = 放弃本次设为私密：撤掉乐观态并从磁盘重刷（不静默留脏状态）
+                        viewModel.privateAlbumConfirmCancelAction?.invoke()
                         viewModel.hidePrivateAlbumConfirmDialog()
                     }
                 )
@@ -682,8 +804,8 @@ class MainActivity : AppCompatActivity() {
             // 分类相册编辑页面
             AnimatedVisibility(
                 visible = currentScreen is Screen.AlbumEdit,
-                enter = ScreenTransitions.forwardEnter,
-                exit = ScreenTransitions.forwardExit,
+                enter = ScreenTransitions.enter(navDirection),
+                exit = ScreenTransitions.exit(navDirection),
                 modifier = Modifier
                     .fillMaxSize()
                     .zIndex(1000f)
@@ -778,7 +900,7 @@ class MainActivity : AppCompatActivity() {
         // 监听屏幕变化，切换到特定页面时自动关闭抽屉
         LaunchedEffect(viewModel.currentScreen) {
             if (viewModel.currentScreen is Screen.AlbumDetail ||
-                viewModel.currentScreen is Screen.Settings ||
+                viewModel.currentScreen.isSettingsDomain() ||
                 viewModel.currentScreen is Screen.About) {
                 drawerController.closeTagManager()
             }
@@ -806,11 +928,11 @@ class MainActivity : AppCompatActivity() {
             onClose = { drawerController.closeTagManager() }
         )
         
-        // 子标签相册全屏页面 - 叠加层，从右侧滑入滑出
+        // 子标签相册全屏页面 - 叠加层：打开按前进从右入，关闭按返回向右出
         AnimatedVisibility(
             visible = drawerController.isSubTagAlbumOpen,
-            enter = ScreenTransitions.forwardEnter,
-            exit = ScreenTransitions.forwardExit,
+            enter = ScreenTransitions.enter(drawerController.subTagAlbumNavDirection),
+            exit = ScreenTransitions.exit(drawerController.subTagAlbumNavDirection),
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(200f)
@@ -829,8 +951,8 @@ class MainActivity : AppCompatActivity() {
         // 虚拟相册全屏页面 - 叠加在子标签相册之上，独立标签抽屉
         AnimatedVisibility(
             visible = drawerController.isVirtualAlbumOpen,
-            enter = ScreenTransitions.forwardEnter,
-            exit = ScreenTransitions.forwardExit,
+            enter = ScreenTransitions.enter(drawerController.virtualAlbumNavDirection),
+            exit = ScreenTransitions.exit(drawerController.virtualAlbumNavDirection),
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(250f)
@@ -904,6 +1026,7 @@ class MainActivity : AppCompatActivity() {
                 onCancel = { viewModel.tagViewModel.hideTagSelectionDialog() },
                 onCreateTag = {}, // 不再使用，直接在组件内处理
                 viewModel = viewModel,
+                autoFocusSearch = viewModel.tagSelectionAutoFocus,
                 drawerController = drawerController
             )
         }
@@ -926,6 +1049,17 @@ class MainActivity : AppCompatActivity() {
                     "已删除标签组 ${tagViewModel.deletedTagGroupName}", "撤回",
                     opToken = groupId?.let { "del-tag-group:$it" }
                 ) { tagViewModel.undoDeleteTagGroup() }
+            }
+        }
+        // 移除引用撤回条（Item 461 / I6）：opToken 含父/子 id，父 id 重复删时仍能重启 effect。
+        LaunchedEffect(tagViewModel.showUndoDeleteReferenceMessage, tagViewModel.deletedReferenceName) {
+            if (tagViewModel.showUndoDeleteReferenceMessage && tagViewModel.deletedReferenceName.isNotEmpty()) {
+                val parentTagId = tagViewModel.recentlyDeletedTagReference?.snapshot?.parentTagId
+                val childTagId = tagViewModel.recentlyDeletedTagReference?.snapshot?.childTagId
+                AppMessageBus.showAction(
+                    "已移除引用 ${tagViewModel.deletedReferenceName}", "撤回",
+                    opToken = childTagId?.let { "del-tag-ref:$parentTagId:$it" }
+                ) { tagViewModel.undoDeleteTagReference() }
             }
         }
         // 照片/云图删除：删除后立即弹「撤回」条（窗口内可恢复，时长见 NoticeDurations）。
@@ -962,6 +1096,7 @@ class MainActivity : AppCompatActivity() {
             // 清掉各页面"待撤销"的源状态，避免下次组合又弹一次。
             viewModel.tagViewModel.hideUndoDeleteMessage()
             tagViewModel.hideUndoDeleteTagGroupMessage()
+            tagViewModel.hideUndoDeleteReferenceMessage()
             tagViewModel.hideTagReferenceMessage()
         }
         AppNoticeBarHost(
@@ -986,6 +1121,7 @@ class MainActivity : AppCompatActivity() {
             Screen.AlbumDetail -> "相册详情"
             Screen.Settings -> "设置"
             Screen.About -> "关于"
+            Screen.Update -> "更新"
             Screen.AlbumEdit -> "分类编辑"
             else -> currentScreen.toString()
         }

@@ -326,12 +326,12 @@ class CloudSyncProbeActivity : Activity() {
 
     /** 验证 P0-10 云端改名返回值：对不存在的云端相册改名 → renameCloudAlbumAwait 应返回 false。 */
     /**
-     * 验证 P0-9 真跨账号不串号（不依赖登录两个账号）：用反射改 MsalAuthManager.cachedAccountId，
+     * 验证 P0-9 真跨账号不串号（不依赖登录两个账号）：用反射改 MsalAuthManager.defaultAccountId，
      * 模拟"A 登录写 A 的片 → B 登录读"，断言 B 读不到 A 的相册（分片隔离）。
      */
     private suspend fun accountShardProbe() {
         val f = com.example.yumoflatimagemanager.auth.MsalAuthManager::class.java
-            .getDeclaredField("cachedAccountId").apply { isAccessible = true }
+            .getDeclaredField("defaultAccountId").apply { isAccessible = true }
         val A = "PROBE_ACCT_A"
         val B = "PROBE_ACCT_B"
         // 1) 以 A 身份写一片含独特相册

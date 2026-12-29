@@ -28,6 +28,8 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material3.*
+import com.example.yumoflatimagemanager.ui.components.progress.CircularProgressIndeterminate
+import com.example.yumoflatimagemanager.ui.components.progress.ProgressColors
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +37,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.*
@@ -77,13 +80,19 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import com.example.yumoflatimagemanager.utils.VibrationHelper
 import com.example.yumoflatimagemanager.ui.performance.ScrollLoadMode
+import com.example.yumoflatimagemanager.utils.TagFlashTiming
 
 // 从极快档(HOLD)恢复 LOAD 时的交错铺满参数：格子按(窗口内序号×步长)延迟启动，避免整屏同时弹出
 private const val HOLD_RELEASE_WINDOW = 32
 private const val HOLD_RELEASE_STEP_MS = 6L
+
+// 标签闪光动画总长 = 整格收束(500ms) + 边框慢淡(10000ms)。收束段把整格染色擦干净、
+// 收束成现有那圈 3dp 边框；慢淡段沿用原逻辑。拆开写是为了让「什么时候不再是整格色」一目了然。
+private val FLASH_TOTAL_MILLIS: Long = TagFlashTiming.SWEEP_MILLIS + TagFlashTiming.DISPLAY_MILLIS
 
 // 全局记录"曾成功加载过的图片 URI"（跨格子生命周期，滚回秒显、不闪空白）。
 // 用 SnapshotStateMap：composition 按 key 读取只会订阅该 key，不会整表失效。
@@ -130,6 +139,9 @@ fun SimplifiedImageCard(
     showMovingSpinner: Boolean = false, // 显示"移动中"旋转圈（原地移动期间）
     cloudBadge: MediaCloudBadge? = null, // 云状态角标（阶段二）：仅联机/本地可用/固定
     flashColor: Color? = null, // 边框闪烁颜色（绿=新增，红=已存在）
+    // item334：本格所属批次的批次号。**重播的钥匙是它，不是 flashColor**——
+    // 同一张图同色连打两次标签时颜色不变，只有批次号会变，所以动画必须认批次号才重播。
+    flashBatchId: Long? = null, // 本格当前所属批次号（不在本批的格子为 null，不闪）
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -276,17 +288,30 @@ fun SimplifiedImageCard(
         label = "selScale"
     )
 
-    // 边框闪烁动画：亮起后约 4 秒淡出
-    val flashAlpha = remember { Animatable(0f) }
-    LaunchedEffect(flashColor) {
-        if (flashColor != null) {
-            flashAlpha.snapTo(1f)
-            flashAlpha.animateTo(0f, animationSpec = tween(4000))
+    // 标签闪光动画：0~500ms 把整格半透明闪光色擦干净（中心一个软边圆向外扩），
+    // 收束成与旧版一致的 3dp 边框；之后边框再按原逻辑 alpha 1→0 慢淡 10 秒。
+    // 时间轴只推一条线性时钟，半径/染色 alpha/边框 alpha 全部由 TagFlashOverlay 的纯函数算出来——
+    // 于是「某一刻应该长什么样」能被单测逐个采样钉住，不必起 Compose 测试。
+    val flashClock = remember { Animatable(0f) }
+    // item334：动画的启动键是**批次号**，不是颜色。
+    // 旧实现以 flashColor 为键，而颜色只有 null/绿/红三种，同一张图同色连打两次标签时
+    // 键不变 -> 协程不重启 -> 时钟仍停在第一次的时间轴上 -> 0.5 秒整格染色层整层不画，
+    // 观感就是「这次没闪」。换成批次号后，每打一次标签都是一个新号，必定从头重播。
+    LaunchedEffect(flashBatchId) {
+        if (flashBatchId != null) {
+            // 从头播：打新一批、滑回/复用同一格时 flashBatchId 由空变非空或换号，时钟归零重来。
+            flashClock.snapTo(0f)
+            flashClock.animateTo(
+                targetValue = FLASH_TOTAL_MILLIS.toFloat(),
+                animationSpec = tween(FLASH_TOTAL_MILLIS.toInt(), easing = LinearEasing)
+            )
         } else {
-            flashAlpha.snapTo(0f)
+            flashClock.snapTo(0f)
         }
     }
-    val flashBorderColor = flashColor?.copy(alpha = flashAlpha.value)
+    val flashElapsed = flashClock.value.toLong()
+    val flashSweep = TagFlashOverlay.sweepFraction(flashElapsed)
+    val flashBorderColor = flashColor?.copy(alpha = TagFlashOverlay.borderAlpha(flashElapsed))
 
     Box(
         modifier = (if (interactive) pointerModifier else modifier.fillMaxWidth().forceSquare())
@@ -324,6 +349,40 @@ fun SimplifiedImageCard(
             )
         }
         
+        // 标签闪光染色层：整格盖一层半透明闪光色（图仍看得见），中心一个软边圆向外扩，
+        // 圆内是「没有闪光色的原图」，圆外仍是整格闪光色；0.5 秒时圆扩满，整格色完全消失。
+        // 软边用径向渐变画（见 TagFlashOverlay），不用 Modifier.blur/RenderEffect：minSdk 26 下
+        // 真模糊在 API<31 是空实现，只有渐变能保证全版本观感一致。
+        //
+        // **图层顺序硬约束**：图片 → 本层 → 选中遮罩(primary alpha) → 勾选角标。
+        // 染色不许盖住勾选角标，所以角标必须画在它之后；这里只有绘制、没有 pointerInput，不拦触摸。
+        if (flashColor != null && flashSweep < 1f) {
+            val stainColor = flashColor
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(4.dp))
+                    .drawBehind {
+                        if (size.width <= 0f || size.height <= 0f) return@drawBehind
+                        val maxRadius = TagFlashOverlay.halfDiagonal(size.width, size.height)
+                        val softEdge = TagFlashOverlay.softEdgeWidth(size.width, size.height)
+                        val circle = TagFlashOverlay.circleRadius(flashSweep, maxRadius, softEdge)
+                        val stops = TagFlashOverlay.stainGradientStops(circle, maxRadius, softEdge)
+                        val colorStops = Array(stops.size / 2) { i ->
+                            stops[i * 2] to stainColor.copy(alpha = stops[i * 2 + 1])
+                        }
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                *colorStops,
+                                center = center,
+                                radius = maxRadius,
+                                tileMode = TileMode.Clamp
+                            )
+                        )
+                    }
+            )
+        }
+
         // 选中高亮遮罩 - 保持原有UI效果
         Box(
             modifier = Modifier
@@ -411,10 +470,10 @@ fun SimplifiedImageCard(
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(12.dp),
-                    color = Color.White,
-                    strokeWidth = 1.5.dp
+                CircularProgressIndeterminate(
+                    size = 12.dp,
+                    strokeWidth = 1.5.dp,
+                    colors = ProgressColors.monochrome(Color.White, trackAlpha = 0.25f)
                 )
             }
         }

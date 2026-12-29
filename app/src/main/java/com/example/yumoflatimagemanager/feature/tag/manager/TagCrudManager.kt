@@ -10,6 +10,7 @@ import com.example.yumoflatimagemanager.data.local.TagReferenceEntity
 import com.example.yumoflatimagemanager.data.model.TagGroupFileManager
 import com.example.yumoflatimagemanager.data.repo.TagRepository
 import com.example.yumoflatimagemanager.feature.tag.model.DeletedTagCache
+import com.example.yumoflatimagemanager.feature.tag.model.DeletedTagReferenceCache
 import com.example.yumoflatimagemanager.feature.tag.state.TagDialogState
 import com.example.yumoflatimagemanager.feature.tag.state.TagState
 import kotlinx.coroutines.CoroutineScope
@@ -31,6 +32,7 @@ class TagCrudManager(
     private val scope: CoroutineScope
 ) {
     private var undoDeleteJob: Job? = null
+    private var undoDeleteReferenceJob: Job? = null
     private val debounceHelper = DebounceHelper(scope)
     
     // ==================== 标签 CRUD ====================
@@ -400,6 +402,75 @@ class TagCrudManager(
         } catch (e: Exception) {
             e.printStackTrace()
         }
+    }
+
+    /**
+     * 移除标签引用（带撤回，Item 461 / I6）。
+     * 先快照后删除：无快照（引用不存在）时按普通删除处理，不提供撤回。
+     */
+    suspend fun removeTagReferenceWithUndo(
+        parentTagId: Long,
+        childTagId: Long,
+        onStatisticsUpdate: (Long) -> Unit
+    ) {
+        undoDeleteReferenceJob?.cancel()
+
+        try {
+            // 先快照后删除：引用本来就不存在时按普通删除处理，不弹撤回条
+            val snapshot = tagRepo.snapshotTagReference(parentTagId, childTagId)
+                ?: return
+
+            tagRepo.removeTagReference(parentTagId, childTagId)
+            tagState.triggerTagReferenceRefresh()
+            onStatisticsUpdate(parentTagId)
+            onStatisticsUpdate(childTagId)
+
+            withContext(Dispatchers.Main) {
+                dialogState.setDeletedReferenceCache(
+                    DeletedTagReferenceCache(
+                        snapshot = snapshot,
+                        parentTagName = snapshot.parentTagName,
+                        childTagName = snapshot.childTagName
+                    )
+                )
+            }
+
+            // 窗口到期自动隐藏撤回消息：时长与提示条存活一致（同 deleteTagWithUndo）。
+            undoDeleteReferenceJob = scope.launch {
+                delay(NoticeDurations.countdownMillis)
+                dialogState.hideUndoDeleteReferenceMessage()
+                dialogState.clearDeletedReferenceCache()
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    /** 撤回移除引用（Item 461 / I6）：按快照原样恢复。 */
+    fun undoDeleteTagReference(onStatisticsUpdate: (Long) -> Unit) {
+        undoDeleteReferenceJob?.cancel()
+
+        val cache = dialogState.recentlyDeletedTagReference ?: return
+
+        scope.launch(Dispatchers.IO) {
+            try {
+                tagRepo.restoreTagReference(cache.snapshot)
+                tagState.triggerTagReferenceRefresh()
+                onStatisticsUpdate(cache.snapshot.parentTagId)
+                onStatisticsUpdate(cache.snapshot.childTagId)
+
+                withContext(Dispatchers.Main) {
+                    AppMessageBus.show("已恢复引用 " + cache.childTagName)
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+                withContext(Dispatchers.Main) {
+                    AppMessageBus.show("恢复引用失败: " + e.message)
+                }
+            }
+        }
+
+        dialogState.clearDeletedReferenceCache()
     }
     
     /**

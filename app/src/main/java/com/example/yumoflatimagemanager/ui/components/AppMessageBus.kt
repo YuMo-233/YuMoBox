@@ -95,6 +95,24 @@ object AppMessageBus {
         return false
     }
 
+    /**
+     * 抑制窗滑动续期：抑制期内同一 opToken 再有提示经过（长任务的进度刷新、后续分段），
+     * 把截止时间再往后推一个窗口；连续两个窗口都没有该 token 的动静，抑制才失效。
+     * 只续已有登记，不会凭空登记；有界不长存，避免 token 表泄漏。
+     */
+    private fun renewSuppression(opToken: String?) {
+        if (opToken == null) return
+        val expireAt = suppressed[opToken] ?: return
+        val now = clock()
+        if (now < expireAt) suppressed[opToken] = now + suppressTtlMillis else suppressed.remove(opToken)
+    }
+
+    /** 清掉已过期的登记（表只增不减会泄漏）。 */
+    private fun pruneSuppressions() {
+        val now = clock()
+        suppressed.entries.removeIf { it.value <= now }
+    }
+
     /** 只有"信息型 + 有 token + 该 token 处于抑制窗口"才丢弃；ERROR 永远放行。 */
     private fun shouldDrop(opToken: String?, kind: NoticeKind): Boolean =
         kind == NoticeKind.INFO && opToken != null && isSuppressed(opToken)
@@ -130,6 +148,7 @@ object AppMessageBus {
         yieldToInteractive: Boolean = false
     ) {
         if (message.isBlank()) return
+        renewSuppression(opToken)
         if (shouldDrop(opToken, kind)) return
         if (yieldToInteractive && kind == NoticeKind.INFO && isOtherBatchInteractive(opToken)) return
         pendingAction = null // 覆盖旧提示时，旧的动作按钮必须失效，否则会误触发
@@ -144,6 +163,7 @@ object AppMessageBus {
         kind: NoticeKind = NoticeKind.INFO
     ) {
         if (text.isBlank()) return
+        renewSuppression(opToken)
         if (shouldDrop(opToken, kind)) return
         pendingAction = null
         _notice.value = Notice(
@@ -156,7 +176,7 @@ object AppMessageBus {
     }
 
     /** 不确定进度的长任务提示（"正在取消接入…""正在删除…"）。 */
-    fun showIndeterminate(text: String) = showProgress(text, null)
+    fun showIndeterminate(text: String, opToken: String? = null) = showProgress(text, null, opToken = opToken)
 
     /**
      * 带动作按钮的提示（如"已删除 N 张" + "撤回"）。[onAction] 在点按钮时回调一次。
@@ -171,6 +191,7 @@ object AppMessageBus {
         onAction: () -> Unit
     ) {
         if (text.isBlank()) return
+        renewSuppression(opToken)
         pendingAction = onAction
         _notice.value = Notice(
             seq.incrementAndGet(),
@@ -193,16 +214,21 @@ object AppMessageBus {
 
     /**
      * 主动清空提示。
-     * @param reason 消失原因。仅当 [DismissReason.USER_CLICK] 且当前是带 token 的
-     *   [NoticeKind.INTERACTIVE] 提示时，登记"抑制该 opToken 的后继 INFO 提示"。
+     * @param reason 消失原因。仅当 [DismissReason.USER_CLICK] 且当前提示带 token 且不是
+     *   [NoticeKind.ERROR] 时，登记"抑制该 opToken 的后继 INFO 提示"。
+     *   超时消失、程序性消失、点动作按钮都不登记抑制。
      */
     fun dismiss(reason: DismissReason = DismissReason.PROGRAMMATIC) {
         val current = _notice.value
         if (reason == DismissReason.USER_CLICK &&
             current != null &&
-            current.kind == NoticeKind.INTERACTIVE &&
+            current.kind != NoticeKind.ERROR &&
             current.opToken != null
         ) {
+            // 用户主动关掉 = 这条操作链后面的结果也不用看了。
+            // 不限定交互型：进行中的长任务提示（如「正在移动3张图片…」）同样是**第一步**，
+            // 关掉它之后对应的**第二步结果**（如「已移动3张图片」）也必须不再出现。
+            pruneSuppressions()
             suppressed[current.opToken] = clock() + suppressTtlMillis
         }
         pendingAction = null

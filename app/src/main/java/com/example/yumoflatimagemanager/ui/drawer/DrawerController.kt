@@ -5,12 +5,17 @@ import android.view.WindowManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.example.yumoflatimagemanager.ui.NavDirection
 
 class DrawerController {
     var isTagManagerOpen by mutableStateOf(false)
         private set
 
     var isSubTagAlbumOpen by mutableStateOf(false)
+        private set
+
+    /** 子标签相册叠加层本次开/关方向：打开 = 前进（右入），关闭 = 返回（右出） */
+    var subTagAlbumNavDirection by mutableStateOf(NavDirection.Forward)
         private set
 
     var subTagAlbumParentId by mutableStateOf<Long?>(null)
@@ -20,6 +25,10 @@ class DrawerController {
         private set
 
     var isVirtualAlbumOpen by mutableStateOf(false)
+        private set
+
+    /** 虚拟相册叠加层本次开/关方向：打开 = 前进（右入），关闭 = 返回（右出） */
+    var virtualAlbumNavDirection by mutableStateOf(NavDirection.Forward)
         private set
 
     var virtualAlbumTagId by mutableStateOf<Long?>(null)
@@ -58,20 +67,24 @@ class DrawerController {
     fun openSubTagAlbum(parentTagId: Long, parentTagName: String) {
         subTagAlbumParentId = parentTagId
         subTagAlbumParentName = parentTagName
+        subTagAlbumNavDirection = NavDirection.Forward
         isSubTagAlbumOpen = true
     }
 
     fun closeSubTagAlbum() {
+        subTagAlbumNavDirection = NavDirection.Back
         isSubTagAlbumOpen = false
     }
 
     fun openVirtualAlbum(tagId: Long, tagName: String) {
         virtualAlbumTagId = tagId
         virtualAlbumTagName = tagName
+        virtualAlbumNavDirection = NavDirection.Forward
         isVirtualAlbumOpen = true
     }
 
     fun closeVirtualAlbum() {
+        virtualAlbumNavDirection = NavDirection.Back
         isVirtualAlbumOpen = false
     }
 

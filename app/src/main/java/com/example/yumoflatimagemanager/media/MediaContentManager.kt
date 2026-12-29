@@ -13,6 +13,7 @@ import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.SortConfig
 import com.example.yumoflatimagemanager.data.effectiveSortConfigFor
 import com.example.yumoflatimagemanager.R
+import com.example.yumoflatimagemanager.sync.media.MediaCloudScanner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -615,6 +616,21 @@ class MediaContentManager(private val context: Context) {
     }
 
     /**
+     * 云相册卡 id（`cloud_<driveId>`）对应的相册名，供 [filterForAlbum] 让详情页按云卡 id
+     * 取图时也匹配到归属为该相册名的本地文件（item333 方向 A：下载完成后详情页不被清空）。
+     * 只从已有映射/缓存取，不猜、不再查云端：
+     * 1) 稳定的 driveId→相册名映射（cloudDriveIdByName，下载完云占位 removeCloudImage 删除后仍存活）；
+     * 2) 兜底：当前缓存云图条目的 albumId 即相册名。
+     * 非云卡 id 返回 null。
+     */
+    private fun albumNameForCardId(cardId: String): String? {
+        val driveId = MediaCloudScanner.cloudDriveIdOf(cardId) ?: return null
+        return cloudDriveIdByName.entries.firstOrNull { it.value == driveId }?.key
+            ?: (cloudImagesByAlbum[cardId] ?: cloudImagesByName[cardId])
+                ?.firstOrNull()?.albumId
+    }
+
+    /**
      * 相册过滤（**不排序**）。首页角标计数与网格取图共用同一份过滤逻辑，避免两处各写一遍导致语义分叉。
      * 参数可显式传入，供 [badgeCountsState] 在 derivedStateOf 内以快照值计算（不重复读 state）。
      */
@@ -658,8 +674,17 @@ class MediaContentManager(private val context: Context) {
                 // 先查常规相册，再查私密相册，最后并入云图。
                 // 云的 key 可能是 `cloud_<driveId>`（详情页按卡 id 取）或裸相册名（按名配对）；
                 // 两者都试，避免私密/本地卡吸收云图时漏取（审查 P0-2 连带）。
-                val normalImages = allMediaItems.filter { it.albumId == albumId }
-                val privateImagesMatched = privateImages.filter { it.albumId == albumId }
+                // **云卡详情页的本地项对称匹配（item333 方向 A）**：详情页按云卡 id 取图，而本地
+                // 文件 albumId 是相册名、与卡 id 永不相等。当 albumId 是云卡 id 时，额外按该云卡的
+                // 相册名匹配本地项——否则下载完成、云占位被 removeCloudImage 删除后详情页被清空，
+                // 用户误以为「下载不了」。
+                val cardAlbumName = albumNameForCardId(albumId)
+                val normalImages = allMediaItems.filter {
+                    it.albumId == albumId || (cardAlbumName != null && it.albumId == cardAlbumName)
+                }
+                val privateImagesMatched = privateImages.filter {
+                    it.albumId == albumId || (cardAlbumName != null && it.albumId == cardAlbumName)
+                }
                 val locals = normalImages + privateImagesMatched
                 // 下载中暂态去重：本地已有同名文件时，隐藏同名的云占位。否则下载落盘的图（content://）
                 // 与云占位（yumocloud://）uri 不同、distinctBy 合不掉，会在**下载过程中**同一张图重复

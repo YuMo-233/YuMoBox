@@ -1,6 +1,7 @@
 package com.example.yumoflatimagemanager.sync.engine
 
 import android.util.Log
+import com.example.yumoflatimagemanager.auth.CloudTokenSource
 import com.example.yumoflatimagemanager.auth.MsalAuthManager
 import com.example.yumoflatimagemanager.data.BaselineEntry
 import com.example.yumoflatimagemanager.data.ConfigManager
@@ -12,6 +13,11 @@ import com.example.yumoflatimagemanager.data.SyncStateFile
 import com.example.yumoflatimagemanager.data.Tomb
 import com.example.yumoflatimagemanager.graph.GraphClientManager
 import com.example.yumoflatimagemanager.graph.GraphResult
+import com.example.yumoflatimagemanager.sync.media.CloudDriveClients
+import com.example.yumoflatimagemanager.sync.media.CloudDriveResult
+import com.example.yumoflatimagemanager.sync.media.describe
+import com.example.yumoflatimagemanager.sync.media.httpCode
+import com.example.yumoflatimagemanager.sync.media.retryable
 import com.example.yumoflatimagemanager.sync.SyncConcurrency
 import com.example.yumoflatimagemanager.sync.UploadTargets
 import com.example.yumoflatimagemanager.sync.mapConcurrent
@@ -65,23 +71,23 @@ object SyncEngine {
      * UI 按钮 / 触发链调用：发起后立即返回，进度走 [state]。
      * @param previousStateOnSkip 抢锁失败时回滚到的状态；默认回到 Idle。
      */
-    fun start(force: Boolean = false) {
+    fun start(force: Boolean = false, accountId: String? = null) {
         _state.value = SyncState.Preparing
-        scope.launch { runOnce(force) }
+        scope.launch { runOnce(force, accountId) }
     }
 
     /**
      * 跑一次同步并挂起到结束，返回终态；已有任务在跑时返回 null（不排队）。
      * Worker 与 [start] 共用此函数，唯一竞争判定是 [runMutex]。
      */
-    suspend fun runOnce(force: Boolean = false): SyncState? {
+    suspend fun runOnce(force: Boolean = false, accountId: String? = null): SyncState? {
         if (!runMutex.tryLock()) {
             Log.d(TAG, "已有同步任务在跑，跳过本次")
             return null
         }
         return try {
             _state.value = SyncState.Preparing
-            runSync()
+            runSync(accountId)
             _state.value
         } catch (e: Exception) {
             Log.e(TAG, "同步异常: ${e.message}", e)
@@ -91,12 +97,18 @@ object SyncEngine {
         }
     }
 
-    private suspend fun runSync() {
+    private suspend fun runSync(accountId: String?) {
         val startedAt = System.currentTimeMillis()
         // 幂等确保 MSAL 已初始化：进程冷启且 BackgroundInitService 尚未跑过时，
         // 直接取 token 会因"客户端未初始化"误报"请先登录"（账户其实还在）。
         MsalAuthManager.initialize(com.example.yumoflatimagemanager.AppApplication.appContext)
-        var token: String = MsalAuthManager.acquireTokenSilentSuspend() ?: run {
+        // 后台任务链路显式带账号（Item 377 阶段 2b）；没有账号的全局入口（设置页手动同步）保持旧口径。
+        val initialToken = if (accountId.isNullOrBlank()) {
+            MsalAuthManager.acquireTokenSilentSuspend()
+        } else {
+            CloudTokenSource.accessTokenOrNull(accountId)
+        }
+        var token: String = initialToken ?: run {
             _state.value = SyncState.Failed("请先登录 Microsoft 账户", retryable = false)
             return
         }
@@ -105,7 +117,7 @@ object SyncEngine {
         runCatching { DeleteJournal.purgeExpired() }
 
         // 1) 建云端目录结构（幂等）
-        if (!ensureRemoteDirs(token)) {
+        if (!ensureRemoteDirs(token, accountId)) {
             _state.value = SyncState.Failed("创建云端目录失败，请检查网络后重试", retryable = true)
             return
         }
@@ -182,7 +194,8 @@ object SyncEngine {
                         val outcome = executeItem(
                             tokenRef.get(), item, stateFile,
                             updateToken = { fresh -> tokenRef.set(fresh) },
-                            baselineUpdates = baselineUpdates
+                            baselineUpdates = baselineUpdates,
+                            accountId = accountId
                         )
                         when (outcome) {
                             ItemOutcome.OK -> {
@@ -342,13 +355,14 @@ object SyncEngine {
         item: SyncPlanItem,
         stateFile: SyncStateFile,
         updateToken: (String) -> Unit,
-        baselineUpdates: MutableMap<String, BaselineEntry?>
+        baselineUpdates: MutableMap<String, BaselineEntry?>,
+        accountId: String? = null
     ): ItemOutcome {
         val localFile = UploadTargets.localFileFor(item.relPath)
         return when (item.action) {
-            SyncAction.UPLOAD -> doUpload(token, item, localFile, baselineUpdates, updateToken)
-            SyncAction.DOWNLOAD -> doDownload(token, item, localFile, baselineUpdates, updateToken)
-            SyncAction.DELETE_REMOTE -> doDeleteRemote(token, item, baselineUpdates, updateToken)
+            SyncAction.UPLOAD -> doUpload(token, item, localFile, baselineUpdates, updateToken, accountId)
+            SyncAction.DOWNLOAD -> doDownload(token, item, localFile, baselineUpdates, updateToken, accountId)
+            SyncAction.DELETE_REMOTE -> doDeleteRemote(token, item, baselineUpdates, updateToken, accountId)
             SyncAction.DELETE_LOCAL -> {
                 // 规划→执行之间文件可能已被改写（用户刚新建同名文件、标签 id 复用）。
                 // 与规划时的 size/mtime 快照比对，不一致就放弃删除——这是 ADR 0044 的最后一道闸。
@@ -377,7 +391,8 @@ object SyncEngine {
         item: SyncPlanItem,
         localFile: File?,
         baselineUpdates: MutableMap<String, BaselineEntry?>,
-        updateToken: (String) -> Unit
+        updateToken: (String) -> Unit,
+        accountId: String? = null
     ): ItemOutcome {
         if (localFile == null || !localFile.isFile) return ItemOutcome.FAILED
         // 正在写的文件跳过本轮，避免上传半截内容。用区间判断：mtime 在未来（时钟偏移/测试）
@@ -403,34 +418,42 @@ object SyncEngine {
         var currentToken = token
         var reauthed = false
         while (true) {
-            when (val r = GraphClientManager.uploadSmallFile(currentToken, remotePath, bytes, ifMatch = item.remoteEtag)) {
-                is GraphResult.Ok -> {
+            val client = CloudDriveClients.forAccountWithToken(accountId, currentToken)
+            when (val r = client.uploadFile(remotePath, bytes, ifMatch = item.remoteEtag)) {
+                is CloudDriveResult.Ok -> {
                     // 回写 mtime：让云端时间 = 本地真实时间，冲突策略才可比
-                    val patched = GraphClientManager.patchItemMtime(
-                        currentToken, r.value.id ?: return ItemOutcome.FAILED, localFile.lastModified()
-                    )
-                    val finalItem = (patched as? GraphResult.Ok)?.value ?: r.value
-                    finalItem.id?.let { id ->
-                        baselineUpdates[item.relPath] = BaselineEntry(
-                            localSize = localFile.length(),
-                            localMtime = localFile.lastModified(),
-                            remoteEtag = finalItem.eTag ?: "",
-                            remoteId = id
-                        )
+                    val id = r.value.id
+                    if (id.isBlank()) return ItemOutcome.FAILED
+                    val finalItem = when (val patched = client.patchFileTime(id, modifiedMillis = localFile.lastModified())) {
+                        is CloudDriveResult.Ok -> patched.value
+                        is CloudDriveResult.Err -> {
+                            Log.w(TAG, "上传后回写时间失败 ${item.relPath}: ${patched.error.describe()}")
+                            r.value
+                        }
                     }
+                    baselineUpdates[item.relPath] = BaselineEntry(
+                        localSize = localFile.length(),
+                        localMtime = localFile.lastModified(),
+                        remoteEtag = finalItem.eTag ?: "",
+                        remoteId = id
+                    )
                     return ItemOutcome.OK
                 }
-                is GraphResult.Err -> {
-                    if (r.code == 401 && !reauthed) {
+                is CloudDriveResult.Err -> {
+                    if (r.error.httpCode() == 401 && !reauthed) {
                         reauthed = true
-                        val fresh = MsalAuthManager.acquireTokenSilentSuspend()
+                        val fresh = if (accountId.isNullOrBlank()) {
+                            MsalAuthManager.acquireTokenSilentSuspend()
+                        } else {
+                            CloudTokenSource.accessTokenOrNull(accountId)
+                        }
                         if (fresh != null) { currentToken = fresh; updateToken(fresh); continue }
                         return ItemOutcome.FAILED
                     }
-                    if (r.retryable && attempt < MAX_RETRIES) {
+                    if (r.error.retryable && attempt < MAX_RETRIES) {
                         delay(RETRY_BASE_MS * (1L shl attempt)); attempt++; continue
                     }
-                    Log.w(TAG, "上传失败 ${item.relPath}: ${r.message}")
+                    Log.w(TAG, "上传失败 ${item.relPath}: ${r.error.describe()}")
                     return ItemOutcome.FAILED
                 }
             }
@@ -443,7 +466,8 @@ object SyncEngine {
         item: SyncPlanItem,
         localFile: File?,
         baselineUpdates: MutableMap<String, BaselineEntry?>,
-        updateToken: (String) -> Unit
+        updateToken: (String) -> Unit,
+        accountId: String? = null
     ): ItemOutcome {
         val id = item.remoteId ?: return ItemOutcome.FAILED
         val sink = localFile ?: return ItemOutcome.FAILED
@@ -466,7 +490,11 @@ object SyncEngine {
                 is GraphResult.Err -> {
                     if (r.code == 401 && !reauthed) {
                         reauthed = true
-                        val fresh = MsalAuthManager.acquireTokenSilentSuspend()
+                        val fresh = if (accountId.isNullOrBlank()) {
+                            MsalAuthManager.acquireTokenSilentSuspend()
+                        } else {
+                            CloudTokenSource.accessTokenOrNull(accountId)
+                        }
                         if (fresh != null) { currentToken = fresh; updateToken(fresh); continue }
                         return ItemOutcome.FAILED
                     }
@@ -484,7 +512,8 @@ object SyncEngine {
         token: String,
         item: SyncPlanItem,
         baselineUpdates: MutableMap<String, BaselineEntry?>,
-        updateToken: (String) -> Unit
+        updateToken: (String) -> Unit,
+        accountId: String? = null
     ): ItemOutcome {
         val id = item.remoteId ?: run {
             baselineUpdates[item.relPath] = null; return ItemOutcome.OK
@@ -493,24 +522,29 @@ object SyncEngine {
         var currentToken = token
         var reauthed = false
         while (true) {
-            when (val r = GraphClientManager.deleteItem(currentToken, id)) {
-                is GraphResult.Ok -> {
+            val client = CloudDriveClients.forAccountWithToken(accountId, currentToken)
+            when (val r = client.delete(id)) {
+                is CloudDriveResult.Ok -> {
                     // 云端删除落实：清掉这条本地删除证据（否则会一直挂着，下轮重新判一次）
                     DeleteJournal.clear(item.relPath, Tomb.ORIGIN_LOCAL)
                     baselineUpdates[item.relPath] = null
                     return ItemOutcome.OK
                 }
-                is GraphResult.Err -> {
-                    if (r.code == 401 && !reauthed) {
+                is CloudDriveResult.Err -> {
+                    if (r.error.httpCode() == 401 && !reauthed) {
                         reauthed = true
-                        val fresh = MsalAuthManager.acquireTokenSilentSuspend()
+                        val fresh = if (accountId.isNullOrBlank()) {
+                            MsalAuthManager.acquireTokenSilentSuspend()
+                        } else {
+                            CloudTokenSource.accessTokenOrNull(accountId)
+                        }
                         if (fresh != null) { currentToken = fresh; updateToken(fresh); continue }
                         return ItemOutcome.FAILED
                     }
-                    if (r.retryable && attempt < MAX_RETRIES) {
+                    if (r.error.retryable && attempt < MAX_RETRIES) {
                         delay(RETRY_BASE_MS * (1L shl attempt)); attempt++; continue
                     }
-                    Log.w(TAG, "删除云端失败 ${item.relPath}: ${r.message}")
+                    Log.w(TAG, "删除云端失败 ${item.relPath}: ${r.error.describe()}")
                     return ItemOutcome.FAILED
                 }
             }
@@ -555,16 +589,17 @@ object SyncEngine {
         return result
     }
 
-    private suspend fun ensureRemoteDirs(token: String): Boolean {
-        if (GraphClientManager.ensureFolder(token, "", UploadTargets.REMOTE_ROOT) is GraphResult.Err) {
+    private suspend fun ensureRemoteDirs(token: String, accountId: String?): Boolean {
+        val client = CloudDriveClients.forAccountWithToken(accountId, token)
+        if (client.ensureFolder("", UploadTargets.REMOTE_ROOT) is CloudDriveResult.Err) {
             return false
         }
         // 5 个子目录互不依赖，并行创建（幂等；409=已存在视为就绪）。
         val results = UploadTargets.all.mapConcurrent(SyncConcurrency.LIST_PREFETCH) { target ->
-            target.dirName to GraphClientManager.ensureFolder(token, UploadTargets.REMOTE_ROOT, target.dirName)
+            target.dirName to client.ensureFolder(UploadTargets.REMOTE_ROOT, target.dirName)
         }
         for ((dirName, r) in results) {
-            if (r is GraphResult.Err) {
+            if (r is CloudDriveResult.Err) {
                 Log.w(TAG, "建云端子目录失败 $dirName")
                 return false
             }

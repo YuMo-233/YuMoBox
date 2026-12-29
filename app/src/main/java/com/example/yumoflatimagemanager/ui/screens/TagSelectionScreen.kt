@@ -8,6 +8,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -21,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.alpha
@@ -35,9 +38,13 @@ import androidx.compose.ui.zIndex
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
 import com.example.yumoflatimagemanager.ui.theme.Radius
 import com.example.yumoflatimagemanager.ui.theme.Spacing
 import com.example.yumoflatimagemanager.ui.theme.StatusColors
+import com.example.yumoflatimagemanager.ui.screens.components.SelectedTagBar
+import com.example.yumoflatimagemanager.ui.screens.components.buildSelectedChips
+import com.example.yumoflatimagemanager.ui.screens.components.missingSelectedTagIds
 import com.example.yumoflatimagemanager.MainViewModel
 import com.example.yumoflatimagemanager.data.local.TagEntity
 import com.example.yumoflatimagemanager.data.local.TagWithChildren
@@ -61,6 +68,8 @@ fun TagSelectionScreen(
     onCancel: () -> Unit,
     onCreateTag: () -> Unit,
     viewModel: MainViewModel?,
+    // 打开本页时是否自动聚焦搜索栏并弹键盘（Item 348，设置项「编辑标签自动聚焦搜索」，默认关）
+    autoFocusSearch: Boolean = false,
     // 进入虚拟相册详情需要 DrawerController（在选择页内部渲染覆盖层，避免 zIndex 层级冲突）
     drawerController: DrawerController? = null,
     modifier: Modifier = Modifier
@@ -71,6 +80,7 @@ fun TagSelectionScreen(
     val selectedTagGroupId by remember { derivedStateOf { tagViewModel?.selectedTagGroupId } }
     var currentGroupTagIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     val keyboardController = LocalSoftwareKeyboardController.current
+    val searchFocusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
     
     // 子标签网格页覆盖层状态：进入后先显示网格，网格内可再进虚拟相册详情
     var gridParentTagId by remember { mutableStateOf<Long?>(null) }
@@ -108,6 +118,15 @@ fun TagSelectionScreen(
         keyboardController?.hide()
         onRemove()
     }
+
+    // 自动聚焦搜索栏（设置项「编辑标签自动聚焦搜索」，默认关）：开启时进页面即聚焦并弹软键盘；
+    // 关闭时什么都不做，保持原行为（不抢焦点、不弹键盘）。
+    LaunchedEffect(autoFocusSearch) {
+        if (autoFocusSearch) {
+            searchFocusRequester.requestFocus()
+            keyboardController?.show()
+        }
+    }
     
     // 处理系统返回键：先逐层关闭覆盖层（虚拟相册详情 → 子标签网格），最后关闭整个选择页
     BackHandler(enabled = showDetail || showGrid) {
@@ -128,6 +147,13 @@ fun TagSelectionScreen(
         gridParentTagId = tagId
         gridParentTagName = tagName
         showGrid = true
+    }
+
+    // 处理标签虚拟相册入口：无引用标签直接打开自己的虚拟相册（图片列表）详情页
+    val openAlbum: (Long, String) -> Unit = { tagId, tagName ->
+        detailTagId = tagId
+        detailTagName = tagName
+        showDetail = true
     }
 
     // 收集标签数据
@@ -182,6 +208,34 @@ fun TagSelectionScreen(
         }
     }
     
+    // 已选标签条数据：名称优先从 tags 树取；树里查不到的 id 异步补名，仍无则「标签#id」
+    val missingSelectedIds = remember(tags, selectedTagIds) {
+        missingSelectedTagIds(tags, selectedTagIds)
+    }
+    val resolvedTagNames by produceState<Map<Long, String>>(
+        initialValue = emptyMap(),
+        missingSelectedIds,
+        viewModel
+    ) {
+        value = if (missingSelectedIds.isEmpty()) {
+            emptyMap()
+        } else {
+            val vm = viewModel
+            if (vm == null) {
+                emptyMap()
+            } else {
+                val resolved = LinkedHashMap<Long, String>()
+                missingSelectedIds.forEach { id ->
+                    vm.getTagNameById(id)?.let { resolved[id] = it }
+                }
+                resolved
+            }
+        }
+    }
+    val selectedChips = remember(tags, selectedTagIds, resolvedTagNames) {
+        buildSelectedChips(tags, selectedTagIds, resolvedTagNames)
+    }
+
     // 使用Box确保层级正确，避免被其他UI元素挡住
     Box(
         modifier = modifier
@@ -226,7 +280,9 @@ fun TagSelectionScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(searchFocusRequester),
                     placeholder = { Text("搜索标签…") },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
@@ -238,7 +294,22 @@ fun TagSelectionScreen(
                             }
                         }
                     },
-                    singleLine = true
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (searchQuery.isNotEmpty()) {
+                                // 有搜索词：只清空搜索词，保留焦点与键盘，方便接着搜下一个
+                                searchQuery = ""
+                            } else if (selectedTagIds.isNotEmpty()) {
+                                // 无搜索词且有已选标签：等价于点「确定」，收键盘并执行确认
+                                confirmWithKeyboard()
+                            } else {
+                                // 无搜索词也没有已选标签：只收键盘，没有可确认的内容，不提示不报错
+                                keyboardController?.hide()
+                            }
+                        }
+                    )
                 )
                 
                 // 创建标签按钮
@@ -253,6 +324,12 @@ fun TagSelectionScreen(
                 }
             }
             
+            // 已选标签条（方案 A）：搜索行下方固定单行，0 个已选时整条隐藏
+            SelectedTagBar(
+                chips = selectedChips,
+                onRemove = onToggleTag
+            )
+
             // 标签列表
             if (tags.isEmpty()) {
                 // 显示空状态
@@ -331,7 +408,8 @@ fun TagSelectionScreen(
                                 level = 0,
                                 viewModel = viewModel,
                                 selectedTagIds = selectedTagIds,
-                                onOpenGrid = openGrid
+                                onOpenGrid = openGrid,
+                                onOpenAlbum = openAlbum
                             )
                         }
                     } else {
@@ -362,7 +440,8 @@ fun TagSelectionScreen(
                                     level = 0,
                                     viewModel = viewModel,
                                     selectedTagIds = selectedTagIds,
-                                    onOpenGrid = openGrid
+                                    onOpenGrid = openGrid,
+                                    onOpenAlbum = openAlbum
                                 )
                             }
                         }
@@ -404,7 +483,8 @@ fun TagSelectionScreen(
                                     level = 0,
                                     viewModel = viewModel,
                                     selectedTagIds = selectedTagIds,
-                                    onOpenGrid = openGrid
+                                    onOpenGrid = openGrid,
+                                    onOpenAlbum = openAlbum
                                 )
                             }
                         }
@@ -557,7 +637,8 @@ private fun TagSelectionTreeItem(
     level: Int,
     viewModel: MainViewModel?,
     selectedTagIds: Set<Long>,
-    onOpenGrid: ((Long, String) -> Unit)? = null
+    onOpenGrid: ((Long, String) -> Unit)? = null,
+    onOpenAlbum: ((Long, String) -> Unit)? = null
 ) {
     val tag = tagWithChildren.tag
     val hasChildren = tagWithChildren.children.isNotEmpty() || tagWithChildren.referencedTags.isNotEmpty()
@@ -598,21 +679,30 @@ private fun TagSelectionTreeItem(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
+                if (onOpenGrid != null) {
+                    // 网格入口：有子标签进入子标签网格选择；无引用标签直接打开该标签虚拟相册详情
+                    IconButton(
+                        onClick = {
+                            if (hasChildren) {
+                                onOpenGrid?.invoke(tag.id, tag.name)
+                            } else {
+                                onOpenAlbum?.invoke(tag.id, tag.name)
+                            }
+                        },
+                        modifier = Modifier.size(20.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.GridView,
+                            contentDescription = if (hasChildren) "子标签网格选择" else "标签相册",
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                } else if (hasChildren) {
+                    Spacer(modifier = Modifier.width(20.dp))
+                }
                 // 展开/折叠（带动画）
                 if (hasChildren) {
-                    // 子标签网格入口：位置在展开箭头左侧，与标签抽屉的 GridView 按钮一致
-                    if (onOpenGrid != null) {
-                        IconButton(onClick = { onOpenGrid(tag.id, tag.name) }, modifier = Modifier.size(20.dp)) {
-                            Icon(
-                                imageVector = Icons.Filled.GridView,
-                                contentDescription = "子标签网格选择",
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    } else {
-                        Spacer(modifier = Modifier.width(20.dp))
-                    }
                     IconButton(onClick = { onToggleExpand(tag.id) }, modifier = Modifier.size(20.dp)) {
                         val rotation by animateFloatAsState(
                             targetValue = if (isExpanded) 90f else 0f,
@@ -748,7 +838,8 @@ private fun TagSelectionTreeItem(
                             level = 0, // 在白色背景内，不需要额外缩进
                             viewModel = viewModel,
                             selectedTagIds = selectedTagIds,
-                            onOpenGrid = onOpenGrid
+                            onOpenGrid = onOpenGrid,
+                            onOpenAlbum = onOpenAlbum
                         )
                     } else {
                         // 如果无法获取完整信息，显示为叶子项
@@ -869,7 +960,8 @@ private fun TagSelectionTreeItemWithGrayText(
     level: Int,
     viewModel: MainViewModel?,
     selectedTagIds: Set<Long>,
-    onOpenGrid: ((Long, String) -> Unit)? = null
+    onOpenGrid: ((Long, String) -> Unit)? = null,
+    onOpenAlbum: ((Long, String) -> Unit)? = null
 ) {
     val tag = tagWithChildren.tag
     val hasChildren = tagWithChildren.children.isNotEmpty() || tagWithChildren.referencedTags.isNotEmpty()
@@ -908,21 +1000,30 @@ private fun TagSelectionTreeItemWithGrayText(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f)
             ) {
+                if (onOpenGrid != null) {
+                    // 网格入口：有子标签进入子标签网格选择；无引用标签直接打开该标签虚拟相册详情
+                    IconButton(
+                        onClick = {
+                            if (hasChildren) {
+                                onOpenGrid?.invoke(tag.id, tag.name)
+                            } else {
+                                onOpenAlbum?.invoke(tag.id, tag.name)
+                            }
+                        },
+                        modifier = Modifier.size(20.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.GridView,
+                            contentDescription = if (hasChildren) "子标签网格选择" else "标签相册",
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                } else if (hasChildren) {
+                    Spacer(modifier = Modifier.width(20.dp))
+                }
                 // 展开/折叠（带动画）
                 if (hasChildren) {
-                    // 子标签网格入口：位置在展开箭头左侧，与标签抽屉的 GridView 按钮一致
-                    if (onOpenGrid != null) {
-                        IconButton(onClick = { onOpenGrid(tag.id, tag.name) }, modifier = Modifier.size(20.dp)) {
-                            Icon(
-                                imageVector = Icons.Filled.GridView,
-                                contentDescription = "子标签网格选择",
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    } else {
-                        Spacer(modifier = Modifier.width(20.dp))
-                    }
                     IconButton(onClick = { onToggleExpand(tag.id) }, modifier = Modifier.size(20.dp)) {
                         val rotation by animateFloatAsState(
                             targetValue = if (isExpanded) 90f else 0f,
@@ -1054,7 +1155,8 @@ private fun TagSelectionTreeItemWithGrayText(
                     level = level + 1,
                     viewModel = viewModel,
                     selectedTagIds = selectedTagIds,
-                    onOpenGrid = onOpenGrid
+                    onOpenGrid = onOpenGrid,
+                    onOpenAlbum = onOpenAlbum
                 )
             } else {
                 var tagName by remember(ref.childTagId) { mutableStateOf("标签#${ref.childTagId}") }
@@ -1186,4 +1288,3 @@ private fun splitByRefs(list: List<TagWithChildren>, keepSearchOrder: Boolean = 
     }
     return Pair(withRefs, withoutRefs)
 }
-

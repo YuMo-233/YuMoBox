@@ -1,5 +1,6 @@
 package com.example.yumoflatimagemanager.ui.drawer
 
+import com.example.yumoflatimagemanager.ui.drawer.components.LocalVirtualAlbumTagFilterScope
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -67,6 +68,9 @@ import com.example.yumoflatimagemanager.ui.drawer.components.TagGroupNavigationB
 import com.example.yumoflatimagemanager.ui.drawer.components.UntaggedTagItem
 import com.example.yumoflatimagemanager.ui.drawer.components.TagDialogsContainer
 import com.example.yumoflatimagemanager.ui.drawer.components.TagListContent
+import com.example.yumoflatimagemanager.ui.screens.components.SelectedTagBar
+import com.example.yumoflatimagemanager.ui.screens.components.buildSelectedChips
+import com.example.yumoflatimagemanager.ui.screens.components.missingSelectedTagIds
 import kotlin.math.roundToInt
 import androidx.compose.ui.text.font.FontStyle
 import kotlinx.coroutines.channels.Channel
@@ -83,8 +87,15 @@ import com.example.yumoflatimagemanager.utils.PinyinUtils
 
 /**
  * 在标签树中递归查找标签名称
+ *
+ * [lookupTagName] 用于引用标签：引用节点只存 childTagId，名称按已有入口
+ * TagRepository.getTagById 查询，查不到时由调用方回退到默认文案。
  */
-private fun findTagNameRecursive(tags: List<TagWithChildren>, tagId: Long): String? {
+internal suspend fun findTagNameRecursive(
+    tags: List<TagWithChildren>,
+    tagId: Long,
+    lookupTagName: suspend (Long) -> String?
+): String? {
     for (tagWithChildren in tags) {
         if (tagWithChildren.tag.id == tagId) return tagWithChildren.tag.name
         for (child in tagWithChildren.children) {
@@ -92,10 +103,8 @@ private fun findTagNameRecursive(tags: List<TagWithChildren>, tagId: Long): Stri
         }
         for (ref in tagWithChildren.referencedTags) {
             if (ref.childTagId == tagId) {
-                // 从标签引用中无法直接获取名称，延迟到下一级递归
-                // 但递归查 childTagId 等于 tagId 的引用标签需要查询 tagRepo
-                // 对于引用标签，我们跳过深层递归以避免复杂度，使用默认回退
-                return null
+                // 引用标签不在标签树节点中，复用已有查询按 id 取名称
+                return lookupTagName(tagId)
             }
         }
     }
@@ -318,23 +327,34 @@ private fun TagManagerContent(
                 )
             }
         ) {
+            // CompositionLocal 必须在 composable 作用域读取；onResetClick 回调里只能用这个值
+            val virtualAlbumScope = LocalVirtualAlbumTagFilterScope.current
             // 标题栏
             TagManagerHeader(
                 onResetClick = {
-                    // 检查当前是否有标签被选择（激活或排除的标签）
-                    val hasSelectedTags = viewModel.tagViewModel.activeTagFilterIds.isNotEmpty() || viewModel.tagViewModel.excludedTagIds.isNotEmpty()
-                    if (hasSelectedTags) {
-                        // 清除所有标签选择
-                        viewModel.clearTagFilters()
+                    val scope = virtualAlbumScope
+                    if (scope != null) {
+                        // 虚拟相册抽屉里：只清临时集合，不碰外部 activeTagFilterIds，也不折叠全局标签树
+                        scope.onClearAll()
                     } else {
-                        // 折叠所有标签树
-                        viewModel.tagViewModel.clearAllTagFilters()
+                        // 检查当前是否有标签被选择（激活或排除的标签）
+                        val hasSelectedTags = viewModel.tagViewModel.activeTagFilterIds.isNotEmpty() || viewModel.tagViewModel.excludedTagIds.isNotEmpty()
+                        if (hasSelectedTags) {
+                            // 清除所有标签选择
+                            viewModel.clearTagFilters()
+                        } else {
+                            // 折叠所有标签树
+                            viewModel.tagViewModel.clearAllTagFilters()
+                        }
                     }
                 }
             )
             
             // 标签组导航栏
             TagGroupNavigationBar(viewModel = viewModel)
+
+            // 已选标签条（与标签选择页共用 SelectedTagBar），放在标签组下方、未分类之前
+            DrawerSelectedTagBar(viewModel = viewModel, tags = tags)
             
             Spacer(modifier = Modifier.height(16.dp))
             
@@ -354,8 +374,20 @@ private fun TagManagerContent(
                 modifier = Modifier.weight(1f),
                 searchActive = searchQuery.isNotBlank(),
                 onOpenSubTagAlbum = if (showSubTagAlbumButton) { { tagId ->
-                    val tagName = findTagNameRecursive(tags, tagId)
-                    drawerController.openSubTagAlbum(tagId, tagName ?: "标签相册")
+                    coroutineScope.launch {
+                        val tagName = findTagNameRecursive(tags, tagId) {
+                            viewModel.tagRepo.getTagById(it)?.name
+                        }
+                        drawerController.openSubTagAlbum(tagId, tagName ?: "标签相册")
+                    }
+                } } else null,
+                onOpenTagAlbum = if (showSubTagAlbumButton) { { tagId ->
+                    coroutineScope.launch {
+                        val tagName = findTagNameRecursive(tags, tagId) {
+                            viewModel.tagRepo.getTagById(it)?.name
+                        }
+                        drawerController.openVirtualAlbum(tagId, tagName ?: "标签相册")
+                    }
                 } } else null
             )
             
@@ -438,4 +470,63 @@ private fun TagManagerContent(
             )
         }
     }
+}
+
+/**
+ * 抽屉顶部（标签组导航栏之下、未分类之前）的已选标签条。
+ *
+ * 主页与标签虚拟相册页共用同一个抽屉，所以数据源分两种情况：
+ * - [LocalVirtualAlbumTagFilterScope] 非空 = 正处在标签虚拟相册页：只读写临时作用域，
+ *   退出虚拟相册即清空，绝不回写外部全局集合；
+ * - 为空 = 主页（网格 / 相册详情）：读写全局 activeTagFilterIds / excludedTagIds。
+ *
+ * 标签名优先从抽屉已有的 [tags] 树取；树里没有的 id 用 tagRepo 补名，仍取不到则「标签#id」
+ * 兜底，兜底项照样可点取消。
+ */
+@Composable
+private fun DrawerSelectedTagBar(
+    viewModel: MainViewModel,
+    tags: List<TagWithChildren>
+) {
+    // CompositionLocal 必须在 composable 作用域读取；点击回调里只能用这个值
+    val virtualAlbumScope = LocalVirtualAlbumTagFilterScope.current
+    val activeIds = virtualAlbumScope?.activeTagIds ?: viewModel.tagViewModel.activeTagFilterIds
+    val excludedIds = virtualAlbumScope?.excludedTagIds ?: viewModel.tagViewModel.excludedTagIds
+
+    val missingIds = remember(tags, activeIds, excludedIds) {
+        missingSelectedTagIds(tags, activeIds + excludedIds)
+    }
+    val resolvedNames by produceState<Map<Long, String>>(
+        initialValue = emptyMap(),
+        missingIds,
+        viewModel
+    ) {
+        value = if (missingIds.isEmpty()) {
+            emptyMap()
+        } else {
+            val resolved = LinkedHashMap<Long, String>()
+            missingIds.forEach { id ->
+                viewModel.tagViewModel.getTagNameById(id)?.let { resolved[id] = it }
+            }
+            resolved
+        }
+    }
+    val chips = remember(tags, activeIds, excludedIds, resolvedNames) {
+        buildSelectedChips(tags, activeIds + excludedIds, resolvedNames)
+    }
+
+    SelectedTagBar(
+        chips = chips,
+        onRemove = { id ->
+            val scope = virtualAlbumScope
+            if (scope != null) scope.onToggleActive(id) else viewModel.toggleTagFilter(id)
+        },
+        excludedIds = excludedIds,
+        onRemoveExcluded = { id ->
+            val scope = virtualAlbumScope
+            if (scope != null) scope.onToggleExclusion(id) else viewModel.toggleTagExclusion(id)
+        },
+        // 抽屉 Column 已自带 16dp 内边距，这里传 0 避免双重缩进
+        contentPadding = PaddingValues(horizontal = 0.dp)
+    )
 }

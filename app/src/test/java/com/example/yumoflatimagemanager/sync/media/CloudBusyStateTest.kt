@@ -58,13 +58,13 @@ class CloudBusyStateTest {
     }
 
     @Test
-    fun `相册 key 统一用相册名（带 driveId 也一样）`() {
+    fun `相册 key 统一用相册 id（带 driveId 也一样）`() {
         val a = com.example.yumoflatimagemanager.data.Album(
             id = "x", name = "xp", coverImage = 0, count = 0,
             type = com.example.yumoflatimagemanager.data.AlbumType.CLOUD,
             cloudDriveId = "drive_123"
         )
-        assertThat(albumKeyOf(a)).isEqualTo("xp")
+        assertThat(albumKeyOf(a)).isEqualTo("x")
     }
 
     @Test

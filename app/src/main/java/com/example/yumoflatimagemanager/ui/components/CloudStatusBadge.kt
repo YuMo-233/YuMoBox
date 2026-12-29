@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -137,6 +138,21 @@ private val CloudOnlyStrokeColor = Color(0xFF2B7CD3)
 private val CloudStrokeInset = 1.2.dp
 
 /**
+ * 角标颜色映射（纯函数）：把「角标状态 → 颜色」从 Composable 里抽出来，便于单测逐条钉死。
+ *
+ * - 仅联机 / 混合 / 同步中 → 固定蓝 [CloudOnlyStrokeColor]
+ * - 错误 → [scheme].error（红）
+ * - 其余（本地可用 / 已固定）→ [scheme].primary（主题色）
+ *
+ * 抽出前后渲染结果完全一致：Composable 里原 `when (badge)` 的唯一职责就是这个映射。
+ */
+fun badgeTintColor(badge: MediaCloudBadge, scheme: ColorScheme): Color = when (badge) {
+    MediaCloudBadge.CLOUD_ONLY, MediaCloudBadge.MIXED, MediaCloudBadge.SYNCING -> CloudOnlyStrokeColor
+    MediaCloudBadge.ERROR -> scheme.error
+    else -> scheme.primary
+}
+
+/**
  * 云状态角标（形如 OneDrive）：**不画外圈圆**，云朵直接撑满角标；云有描边、内部留白（白云）。
  *
  * 三态（用户口径）：
@@ -154,12 +170,8 @@ fun CloudStatusBadge(
     sizeDp: Int = 18
 ) {
     val theme = MaterialTheme.colorScheme
-    // 描边色：仅联机=固定蓝；其余=主题色；错误=红
-    val strokeColor = when (badge) {
-        MediaCloudBadge.CLOUD_ONLY, MediaCloudBadge.MIXED, MediaCloudBadge.SYNCING -> CloudOnlyStrokeColor
-        MediaCloudBadge.ERROR -> theme.error
-        else -> theme.primary
-    }
+    // 描边色：仅联机=固定蓝；其余=主题色；错误=红（映射见 [badgeTintColor]）
+    val strokeColor = badgeTintColor(badge, theme)
     val isError = badge == MediaCloudBadge.ERROR
     // 右下标记：本地可用→对钩；已固定→图钉；仅联机→无
     val markerIcon = when (badge) {
@@ -173,7 +185,7 @@ fun CloudStatusBadge(
             Icon(
                 imageVector = Icons.Filled.Close,
                 contentDescription = "云状态:$badge",
-                tint = theme.error,
+                tint = strokeColor, // 错误态下 strokeColor 即 scheme.error
                 modifier = Modifier.align(Alignment.Center).size((sizeDp - 2).dp)
             )
         } else {

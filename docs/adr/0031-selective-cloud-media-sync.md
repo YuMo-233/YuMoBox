@@ -44,7 +44,7 @@ Files On-Demand）——本地与云端同级显示，相册可"选择性接入"
 无 EXIF 的图（截图/下载图/微信图）按需下载后 `DATE_ADDED` 会变成"下载时刻"，顺序必乱。而
 `DATE_ADDED` 是系统列、写不回去；`DATE_TAKEN` 可写。
 
-方案：
+OneDrive 方案（阿里云盘不支持文件时间回写，适配器返回明确的不可重试错误，不能保证同样的往返时间保真；见 ADR 0057）：
 - **上传**：把本地 `captureTime`（毫秒）写入云端 `fileSystemInfo.createdDateTime`（Graph 的**客户端**创建时间，
   与服务的 `driveItem.createdDateTime` 不同）。
 - **下载**：读回 `createdDateTime` → 经 `media/TimeMetadataUpdater.updateTakenTimeWithExif` 写 EXIF
@@ -56,7 +56,7 @@ Files On-Demand）——本地与云端同级显示，相册可"选择性接入"
 **增补（2026-11-14，时间保真）**：真机发现"下载后文件的**修改时间**变成下载那一刻"，「按修改时间排序」
 把老图顶到最前。修正为**拍摄时间与修改时间各自独立保真**：
 - 上传：`captureTime` → `createdDateTime`；`modifyTime`（本地文件真实 mtime）→ `lastModifiedDateTime`
-  （`GraphClientManager.patchFileSystemTimesBatch` 一条 `$batch` 同时写两个字段）。否则 OneDrive 会把
+  （整册接入调用 `CloudDriveClient.patchFileTimesBatch`，OneDrive 适配器用 `GraphClientManager.patchFileSystemTimesBatch` 在 `$batch` 中同时写两个字段）。否则 OneDrive 会把
   `lastModifiedDateTime` 自动填成"上传时刻"，修改时间就丢真。
 - 下载：`finalizeDownloadedTime(context, file, CloudTimeHint(taken,trusted,modified,isVideo))` **解耦**对齐——
   mtime 优先云端 `lastModifiedDateTime`，EXIF 拍摄优先文件自带，**绝不拿上传时刻冒充拍摄时间、也不停在下载时刻**。
@@ -80,7 +80,7 @@ Files On-Demand）——本地与云端同级显示，相册可"选择性接入"
 ### 6. 双引擎并存
 
 配置同步（`sync/engine/SyncEngine`）与媒体同步（`sync/media/MediaCloudRepository`）是两个独立引擎，
-共享 `GraphClientManager`/`MsalAuthManager`/`SyncRoot`，互不干扰。媒体引擎**不复用** `SyncPlanner` 的
+OneDrive 路径共享 `GraphClientManager`/`MsalAuthManager`/`SyncRoot`，互不干扰。媒体清单、下载、缩略图、原图、视频直链和写入按归属账号的服务商走 `CloudDriveClient`（见 ADR 0057）。配置同步的上传、时间回写、删除和建目录也经 `CloudDriveClient`；delta、下载和列目录仍走 Graph。媒体引擎**不复用** `SyncPlanner` 的
 "本地没了 + 基线里有 → 删云端"逻辑——那条逻辑会把"释放空间"误判成"删云端"（**数据真丢**）。媒体引擎需
 独立的**意图/动作层**（P2 实现）。
 
@@ -144,8 +144,7 @@ c2560x2560 / c4096x4096` 全部 HTTP 200 可用 → 上限 ≥4096；查看器�
 **云端相册可经 PC 上 OneDrive 镜像目录 `C:\Users\<用户>\OneDrive\YuMoBox_Debug\album\` 直接查看。**
 
 **未做（后续，仅剩真未做项）**：
-- **delta / Webhook 增量同步优化**：当前为周期全量刷新相册清单（`MediaCloudInventory.refresh` 枚举
-  `album/` 全树），50 张量级足够；属性能后续项，非功能红线。
+- **Webhook 优化**：`MediaCloudInventory.refresh` 对 OneDrive 使用根级 delta（见 ADR 0032）；阿里云盘不支持 delta，每次全量刷新 `album/` 清单，不保存 `deltaLink`。
 - 同秒并列图的毫秒序号方案：实测样本（含刻意同秒）未触发错位，靠文件名自然序稳定；暂不引入。
 - **旧 `/sdcard/YuMoBox`（debug 根）数据不做迁移**：debug 版的媒体根是 `YuMoBox_Debug`，旧根目录下的历史
   数据（若有）视为"全新开始"，不迁移、不读取；正式版根 `YuMoBox` 与本阶段无关。
@@ -154,13 +153,14 @@ c2560x2560 / c4096x4096` 全部 HTTP 200 可用 → 上限 ≥4096；查看器�
 
 ## 标签与云图的关联（阶段二补齐，2026-11-10）
 
-**缺陷**：`cloudId` 地址槽此前只有基础设施、无生产写入方。于是"标签 + 释放空间"会静默丢标签——
+**最初的缺陷**：`cloudId` 地址槽此前只有基础设施、无生产写入方。于是"标签 + 释放空间"会静默丢标签——
 本地文件被删后 `uri`/`path` 两槽变死槽，唯一还能认图的 `cloudId` 却是空的；云图又因无 provider 算不出内容哈希。
 过滤三段式（地址 → 大小预筛 → 内容哈希）全部走不通，云图被判"非成员"。
 
 **决策**：
-1. **写入只发生在"本机有真实文件"的时刻**（唯一能算出与档案一致内容哈希的时机）：打标签前下载、接入上传、
-   按需下载、固定到本机。新增 `sync/media/CloudTagLinker`，用内容哈希找到含该图的标签身份卡，写 `cloudId` 槽。
+1. **有本地文件时**（打标签前下载、接入上传、按需下载、固定到本机），`sync/media/CloudTagLinker` 用内容哈希找到含该图的标签身份卡，写 `cloudId` 槽。
+
+   **没有本地文件也可按内容身份打标签**：`TagRepository` 单张或批量加标签、解绑单个或全部标签时，优先取本地像素哈希；取不到时，云图 URI 按账号和 `remoteId` 查本机哈希映射表快照（见 ADR 0057、0059）。只接受非空白的 `pixel-sha256-v1` 哈希，查询不刷新映射表、不下载原图、不计算哈希。按哈希添加成员时，`cloudId` 槽保留原 URI 字面。查不到则沿用封面帧 dHash 兜底，仍无身份则回退到 `mediaPaths`；查表未命中还会调度旧云图哈希懒补（见 ADR 0059），在后台逐张下载缺哈希的图片并补录本机映射表，不改变当次身份结果。此查询不用于标签过滤。
 2. **存量补登记只认已知一一对应**：`media_sync_state.json` 增 `downloadedLocations`（remoteId → 本机落点），
    过滤启动时对"落点仍在当前列表"的项补登记。**绝不按文件名/字节大小反推 remoteId**（名字不是身份）。
 3. **无法判定的存量云图不猜**：大小命中标签候选尺寸、但无 cloudId 又算不出哈希 → 归为**疑似云图**，
@@ -188,9 +188,9 @@ c2560x2560 / c4096x4096` 全部 HTTP 200 可用 → 上限 ≥4096；查看器�
 
 ## 后果
 
-- 主页相册列表 = 本地相册 ∪ 云端 `{ROOT}/album/` 目录；云图在相册详情、主页卡片、聚合视图均可见（缩略图）。
+- 主页相册列表 = 本地相册 ∪ 云端 `{ROOT}/album/` 目录；支持缩略图的服务商可在相册详情、主页卡片、聚合视图显示云端缩略图。
 - 云端 `album/` 下目录即"已接入的相册"；设备 B 首次登录即可见并可固定/下载（无需主动"接入"动作）。
-- 缩略图走 `cacheDir/cloud_thumbnails/`（键 = remoteId+eTag），Coil Fetcher 统一渲染。
+- 缩略图走 `cacheDir/cloud_thumbnails/`（键 = remoteId+eTag），Coil Fetcher 统一渲染。阿里云盘不支持缩略图，跳过拉取，不用原图代替。
 - **风险**：`createdDateTime` 是个人版行为，商业版 SharePoint 可能不同；`thumbnail` 有临时鉴权过期（约 1 小时），
   长视频/挂起恢复需重取；个人版限流按账号算（降并发 + 遵守 `Retry-After`）。
 - 云图参与标签过滤与聚合相册、疑似分区、cloudId 写入与存量补登记均已实现（见"标签与云图的关联"节）。
