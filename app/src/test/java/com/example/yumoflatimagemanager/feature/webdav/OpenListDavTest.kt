@@ -84,6 +84,17 @@ class OpenListDavTest {
         assertEquals(0, server.requestCount)
     }
 
+    @Test fun forbiddenUploadExplainsBothRequiredPermissions() {
+        reply("/dav/")
+        server.enqueue(MockResponse().setResponseCode(403))
+        val denied = assertThrows(DavFailure::class.java) {
+            client.upload(emptyList(), "photo.jpg", temp.newFile())
+        }
+        assertTrue(denied.message.orEmpty().contains("WebDAV 管理权限"))
+        assertTrue(denied.message.orEmpty().contains("目标目录的写入权限"))
+        assertEquals(2, server.requestCount)
+    }
+
     @Test fun refusesToOverwriteExistingPhotos() {
         reply("/dav/", "/dav/old.JPG")
         assertThrows(DavFailure::class.java) { client.upload(emptyList(), "old.jpg", temp.newFile()) }

@@ -66,7 +66,7 @@ private fun ConnectionForm(saved: DavConnection?, busy: Boolean, forget: () -> U
             TextButton(onClick = { context.openCompanion(MOBILE_RELEASES) }) { Text("安装页") }
             TextButton(onClick = { context.openCompanion(GUIDE) }) { Text("挂载指南") }
         }
-        Text("使用单独的 OpenList 账号。浏览需 WebDAV 读取权限，备份还需管理权限。请勿填写阿里云盘密码或验证码。", style = MaterialTheme.typography.bodySmall)
+        Text("使用单独的 OpenList 账号。浏览需 WebDAV 读取权限，备份还需 WebDAV 管理权限和目标目录的写入权限。请勿填写阿里云盘密码或验证码。", style = MaterialTheme.typography.bodySmall)
         OutlinedTextField(address, { address = it; password = "" }, enabled = !busy, singleLine = true,
             label = { Text("WebDAV 地址") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             modifier = Modifier.fillMaxWidth().testTag("dav_address"))

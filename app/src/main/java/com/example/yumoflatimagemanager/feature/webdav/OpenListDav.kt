@@ -76,9 +76,10 @@ internal class OpenListDav(private val connection: DavConnection) {
     private fun request(url: HttpUrl) = Request.Builder().url(url)
         .header("Authorization", Credentials.basic(connection.user, connection.password, Charsets.UTF_8))
 
-    private fun checkStatus(code: Int): Nothing = throw DavFailure(when (code) {
+    private fun checkStatus(code: Int, upload: Boolean = false): Nothing = throw DavFailure(when (code) {
         401 -> "WebDAV 用户名或密码错误，请使用 OpenList 账号"
-        403 -> "没有权限，请检查 OpenList 的 WebDAV 读取或管理权限"
+        403 -> if (upload) "上传被拒绝，请检查 WebDAV 管理权限和目标目录的写入权限"
+            else "访问被拒绝，请检查 OpenList 账号状态和 WebDAV 读取权限"
         404, 405 -> "找不到目录或不支持 WebDAV，请检查挂载路径和 /dav/ 地址"
         409, 412 -> "目标文件已存在或目录不可写，未覆盖原文件"
         507 -> "云盘空间不足"
@@ -144,7 +145,7 @@ internal class OpenListDav(private val connection: DavConnection) {
         if (list(folder).any { it.name.equals(name, ignoreCase = true) }) checkStatus(412)
         val req = request(url).header("If-None-Match", "*")
             .put(source.asRequestBody("application/octet-stream".toMediaType())).build()
-        client.newCall(req).execute().use { if (!it.isSuccessful) checkStatus(it.code) }
+        client.newCall(req).execute().use { if (!it.isSuccessful) checkStatus(it.code, upload = true) }
     }
 }
 
