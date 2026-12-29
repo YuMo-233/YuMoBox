@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
@@ -46,6 +47,7 @@ import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.example.yumoflatimagemanager.data.CloudUri
+import com.example.yumoflatimagemanager.media.SizeTierTable
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.media.DecodeThrottle
 import com.example.yumoflatimagemanager.media.SimpleImageEngine
@@ -144,6 +146,17 @@ internal fun cacheKeyBelongsTo(key: String, modelText: String): Boolean {
 internal fun cachedImageFor(model: Any?, targetSize: Int?): ImageBitmap? {
     val key = decodedCacheKey(model, targetSize)
     return decodedBitmapCache.get(key) ?: thumbBitmapCache.get(key)
+}
+
+/** 大图页只借用网格缓存，不扫描整个缓存，也不回收共享位图。 */
+internal fun cachedViewerPreview(uri: Uri): Bitmap? {
+    for (columns in 2..8) {
+        val size = SizeTierTable.gridPx(columns)
+        val bitmap = cachedImageFor(uri, size)?.asAndroidBitmap() ?: continue
+        // 超长图的中心裁片不代表整张照片。
+        if (!bitmap.isRecycled && stripRegionCache.get("$uri#$size") !== bitmap) return bitmap
+    }
+    return null
 }
 
 /**

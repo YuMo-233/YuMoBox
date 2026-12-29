@@ -3,8 +3,6 @@ package com.example.yumoflatimagemanager.feature.viewer
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import java.util.Collections
-import java.util.WeakHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -56,39 +54,15 @@ object ViewerDecodeQueue {
 
     /** 每个宿主（PhotoView）的取消令牌。 */
     class Token internal constructor() {
-        internal val cancelled = AtomicBoolean(false)
+        private val cancelled = AtomicBoolean(false)
         fun isCancelled(): Boolean = cancelled.get()
-    }
-
-    /** 宿主 → 当前令牌。弱引用：ViewHolder 回收后不阻止 GC。 */
-    private val tokens: MutableMap<Any, Token> =
-        Collections.synchronizedMap(WeakHashMap<Any, Token>())
-
-    /**
-     * 为一个宿主创建新令牌；创建时会**先取消该宿主之前的令牌**，
-     * 保证同一 PhotoView 不会有两代任务同时写屏（翻页/复用最典型）。
-     */
-    fun newToken(host: Any): Token {
-        cancel(host)
-        val token = Token()
-        tokens[host] = token
-        return token
-    }
-
-    fun cancel(host: Any) {
-        tokens.remove(host)?.cancelled?.set(true)
-    }
-
-    /** 全局取消（Activity 销毁）。 */
-    fun cancelAll() {
-        val snapshot = synchronized(tokens) { tokens.keys.toList() }
-        snapshot.forEach { cancel(it) }
+        internal fun cancel() = cancelled.set(true)
     }
 
     /**
      * 提交一次解码。
      *
-     * @param token 由 [newToken] 获得。
+     * @param token 本次页面绑定持有的 [Token]。
      * @param onResult 在主线程回调；**令牌已取消时不会被调用**。
      * @param task 在后台线程执行，返回要投递的结果（可以是 Bitmap 或 null）。
      */
