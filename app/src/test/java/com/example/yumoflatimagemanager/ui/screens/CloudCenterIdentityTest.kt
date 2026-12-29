@@ -82,6 +82,6 @@ class CloudCenterIdentityTest {
         setContent(accounts = listOf(ui("ali_1", CloudProvider.ALIYUN)))
         compose.onNodeWithTag("cloudcenter_account_setprimary_ali_1").assertDoesNotExist()
         compose.onNodeWithTag("cloudcenter_pool_ALIYUN").assertIsDisplayed()
-        compose.onNodeWithText("添加阿里云盘账号").assertIsDisplayed()
+        compose.onNodeWithText("通过 OpenList 访问阿里云盘").assertIsDisplayed()
     }
 }

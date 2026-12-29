@@ -14,7 +14,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** 云盘中心「添加阿里云盘账号」入口（Item 388 第 4 步）：可点、指向登录页、不再置灰。 */
+/** 云盘中心「通过 OpenList 访问阿里云盘」入口（Item 388 第 4 步）：可点、指向 WebDAV 连接页、不再置灰。 */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w411dp-h891dp")
 class CloudCenterAddAliyunTest {
@@ -39,7 +39,7 @@ class CloudCenterAddAliyunTest {
         compose.waitForIdle()
         compose.onNodeWithTag("cloudcenter_add_aliyun").assertIsEnabled().performClick()
         assertEquals(1, clicked[0])
-        compose.onNodeWithText("添加阿里云盘账号").assertIsDisplayed()
+        compose.onNodeWithText("通过 OpenList 访问阿里云盘").assertIsDisplayed()
         compose.onNodeWithTag("cloudcenter_add_aliyun_note").assertDoesNotExist()
         compose.onNodeWithTag("cloudcenter_add_aliyun_disabled").assertDoesNotExist()
     }

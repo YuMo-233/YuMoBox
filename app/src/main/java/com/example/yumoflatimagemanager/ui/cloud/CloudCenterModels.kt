@@ -14,9 +14,9 @@ import java.util.Locale
  */
 
 const val CLOUD_ADD_ONEDRIVE_LABEL = "添加 OneDrive 账号"
-const val CLOUD_ADD_ALIYUN_LABEL = "添加阿里云盘账号"
+const val CLOUD_ADD_ALIYUN_LABEL = "通过 OpenList 访问阿里云盘"
 const val CLOUD_CENTER_EMPTY_TITLE = "还没有接入云盘账号"
-const val CLOUD_CENTER_EMPTY_NOTE = "接入云盘后，云相册会和本地相册一起出现在主页相册列表里。"
+const val CLOUD_CENTER_EMPTY_NOTE = "OneDrive 云相册可在主页查看。OpenList 的照片和视频请从下方入口浏览或手动备份。"
 const val CLOUD_PICK_DISABLED_SPACE = "剩余空间不足"
 /** 私密相册接入页的隐私风险提示（ADR 0057 D5）：接入页与后续迁移确认弹窗两处共用同一句。 */
 const val CLOUD_PRIVACY_HINT = "私密相册推荐用 OneDrive：阿里云盘会做云端内容检测，存在封号风险。"

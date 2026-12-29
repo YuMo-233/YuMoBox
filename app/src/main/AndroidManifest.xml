@@ -63,6 +63,7 @@
 
     <!-- 查询设置页意图，便于跳转请求“管理所有文件”权限 -->
     <queries>
+        <package android:name="com.openlist.mobile" />
         <intent>
             <action android:name="android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION" />
             <data android:scheme="package" />
@@ -74,6 +75,7 @@
 
     <application
         android:name=".AppApplication"
+        android:networkSecurityConfig="@xml/openlist_network_security"
         android:requestLegacyExternalStorage="true"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"

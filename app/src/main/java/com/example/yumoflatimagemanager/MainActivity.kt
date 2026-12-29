@@ -649,8 +649,8 @@ class MainActivity : AppCompatActivity() {
                 exit = ScreenTransitions.exit(navDirection),
                 modifier = Modifier.fillMaxSize()
             ) {
-                com.example.yumoflatimagemanager.ui.screens.SettingsAliyunLoginScreen(
-                    viewModel = viewModel,
+                com.example.yumoflatimagemanager.ui.screens.OpenListScreen(
+                    onExit = { viewModel.navigateToSettingsEntry(com.example.yumoflatimagemanager.ui.screens.SettingsEntry.CLOUD_CENTER) },
                     modifier = Modifier.padding(innerPadding)
                 )
             }
