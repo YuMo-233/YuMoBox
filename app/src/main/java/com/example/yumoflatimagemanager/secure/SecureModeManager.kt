@@ -21,6 +21,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -43,6 +45,7 @@ object SecureModeManager {
 
     // 同化监控
     private val assimilationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mediaScanScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var assimilationJob: Job? = null
     private var assimilationLastRunMs = 0L
 
@@ -149,10 +152,10 @@ object SecureModeManager {
     
     /**
      * 检查是否正在处理安全模式切换
-     * @return 是否正在处理（暂时返回 false）
+     * @return 是否正在处理
      */
     fun isProcessing(): Boolean {
-        return processing.get()
+        return processing.value
     }
     
     /**
@@ -203,7 +206,8 @@ object SecureModeManager {
     /**
      * 切换安全模式状态
      */
-    private val processing = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val processing = MutableStateFlow(false)
+    internal val processingState = processing.asStateFlow()
 
     /**
      * 媒体库同步"代数号"：每次切换递增。后台分批扫描发现代数过期即提前收工，
@@ -211,6 +215,12 @@ object SecureModeManager {
      */
     @Volatile
     private var mediaSyncGeneration = 0
+
+    // 系统图库异步收录期间可能查不到刚改名的相册。只在内存中保留实际切换过的目录。
+    private val switchedFolders = java.util.concurrent.ConcurrentHashMap<String, Set<File>>()
+
+    internal fun lastPrivateFolder(albumId: String): String? = switchedFolders[albumId]
+        ?.firstOrNull { it.name == ".$albumId" && it.isDirectory }?.absolutePath
 
     /**
      * 非阻塞的异步切换安全模式。调用方应在UI层禁用开关直到回调返回。
@@ -229,7 +239,7 @@ object SecureModeManager {
         // 立即检查必要权限并警告，但不阻塞UI
         if (!PermissionsManager.hasRequiredPermissions(context)) {
             FileLogger.e("Storage permission not granted")
-            processing.set(false)
+            processing.value = false
             onComplete(false)
             return
         }
@@ -242,27 +252,24 @@ object SecureModeManager {
             }
         }
 
-        // 获取私密相册ID
-        val privateAlbumIds = getPrivateAlbumIds(context)
-        if (privateAlbumIds.isEmpty()) {
-            FileLogger.i("No private albums to process")
-            processing.set(false)
-            onComplete(true)
-            return
-        }
-
-        // 在后台执行切换操作，添加详细日志以便诊断成功/失败原因
         CoroutineScope(Dispatchers.IO).launch {
             var overallSuccess = true
-            FileLogger.i("toggleSecureModeAsync START: target=$isEnabled, albums=${privateAlbumIds.joinToString()}")
             try {
-                val concurrency = (Runtime.getRuntime().availableProcessors().coerceAtLeast(2))
+                val privateAlbumIds = getPrivateAlbumIds(context).distinct()
+                switchedFolders.keys.retainAll(privateAlbumIds.toSet())
+                // 关闭时所有相册共用一次存储卷查询。
+                val roots = if (isEnabled || privateAlbumIds.isEmpty()) emptySet() else storageRoots(context)
+                if (!isEnabled) {
+                    stopAssimilationWatcher()
+                    cachedContext = null
+                }
+                val concurrency = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
                 val semaphore = kotlinx.coroutines.sync.Semaphore(concurrency)
 
                 val deferred = privateAlbumIds.map { albumId ->
                     async(Dispatchers.IO) {
                         semaphore.withPermit {
-                            processAlbum(context, albumId, isEnabled)
+                            processAlbum(context, albumId, isEnabled, roots)
                         }
                     }
                 }
@@ -274,35 +281,21 @@ object SecureModeManager {
                     FileLogger.w("Some album operations failed: ${privateAlbumIds.filterIndexed { idx, _ -> !results[idx] }}")
                 }
 
-                // 管理同化监控（开启时启动定时检查+媒体变更触发，关闭时停止）
-                if (isEnabled && overallSuccess) {
-                    cachedContext = context
-                    startAssimilationWatcher(context, privateAlbumIds)
-                } else if (!isEnabled) {
-                    stopAssimilationWatcher()
-                    cachedContext = null
-                }
+                val config = ConfigManager.readSecurityConfig().copy(isSecureModeEnabled = isEnabled && overallSuccess)
+                if (!ConfigManager.writeSecurityConfig(config)) overallSuccess = false
 
-                // 持久化安全模式配置（在所有工作完成后反映真实状态）
-                val beforeConfig = ConfigManager.readSecurityConfig()
-                FileLogger.i("SecurityConfig before write: isSecureModeEnabled=${beforeConfig.isSecureModeEnabled}, privateAlbumIds=${beforeConfig.privateAlbumIds}")
-                var writeResult = false
-                try {
-                    val securityConfig = beforeConfig
-                    securityConfig.isSecureModeEnabled = isEnabled && overallSuccess
-                    writeResult = ConfigManager.writeSecurityConfig(securityConfig)
-                    FileLogger.i("SecurityConfig write attempted: desired=${securityConfig.isSecureModeEnabled}, writeResult=$writeResult")
-                } catch (e: Exception) {
-                    FileLogger.e("Exception writing security config: ${e.message}")
-                    writeResult = false
+                if (isEnabled && overallSuccess && privateAlbumIds.isNotEmpty()) {
+                    val app = context.applicationContext ?: context
+                    cachedContext = app
+                    startAssimilationWatcher(app, privateAlbumIds)
                 }
             } catch (e: Exception) {
                 FileLogger.e("Exception while toggling secure mode: ${e.message}")
                 overallSuccess = false
             } finally {
                 FileLogger.i("toggleSecureModeAsync END: overallSuccess=$overallSuccess")
-                processing.set(false)
                 withContext(Dispatchers.Main) {
+                    processing.value = false
                     onComplete(overallSuccess)
                 }
             }
@@ -314,7 +307,7 @@ object SecureModeManager {
      */
     fun toggleSecureMode(context: Context, isEnabled: Boolean): Boolean {
         // 如果已有任务在执行，则拒绝请求
-        if (processing.get()) return false
+        if (processing.value) return false
         toggleSecureModeAsync(context, isEnabled) { /* no-op */ }
         return true
     }
@@ -359,6 +352,7 @@ object SecureModeManager {
      * 安全模式未开启或未到防抖间隔时自动跳过。
      */
     fun requestAssimilation(context: Context) {
+        if (processing.value) return
         val now = System.currentTimeMillis()
         if (now - assimilationLastRunMs < ASSIMILATION_DEBOUNCE_MS) return
         if (!isSecureModeEnabled(context)) return
@@ -386,10 +380,15 @@ object SecureModeManager {
     private suspend fun processAlbum(
         context: Context,
         albumId: String,
-        isEnabled: Boolean
+        isEnabled: Boolean,
+        roots: Set<File>
     ): Boolean {
         // 获取所有匹配的相册路径
-        val allPaths = mutableListOf<String>()
+        val allPaths = linkedSetOf<String>()
+        val sourceName = if (isEnabled) albumId else ".$albumId"
+        switchedFolders[albumId]?.forEach { dir ->
+            if (dir.name == sourceName && dir.isDirectory) allPaths.add(dir.absolutePath)
+        }
         
         if (isEnabled) {
             // 启用安全模式：优先找非点号原始路径
@@ -404,7 +403,7 @@ object SecureModeManager {
                 // ① 尝试 MediaStore 查询（可能因 .nomedia 不返回结果）
                 allPaths.addAll(AlbumPathManager.getAllAlbumRealPaths(context, dotId))
                 // ② ★ 文件系统扫描所有存储卷，补全 MediaStore 漏掉的路径
-                allPaths.addAll(scanPrivateFolderPaths(context, dotId))
+                allPaths.addAll(scanPrivateFolderPaths(roots, dotId))
             }
             // ③ 仍为空 → 尝试非点号路径
             if (allPaths.isEmpty()) {
@@ -414,8 +413,10 @@ object SecureModeManager {
         
         if (allPaths.isNotEmpty()) {
             // 对每个找到的路径执行安全模式切换操作
-            for (albumPath in allPaths) {
-                val folderFile = java.io.File(albumPath)
+            // RELATIVE_PATH 往往有尾斜杠，先转 File 去重，避免同一目录处理两次。
+            val changed = linkedSetOf<File>()
+            for (folderFile in allPaths.mapTo(linkedSetOf(), ::File)) {
+                val albumPath = folderFile.absolutePath
                 if (!folderFile.exists()) {
                     // 文件夹已被删除 → 跳过
                     FileLogger.w("Album folder no longer exists, skipping: $albumPath")
@@ -434,7 +435,12 @@ object SecureModeManager {
                     FileLogger.e("Failed to ${if (isEnabled) "privatize" else "publicize"} album: $albumId at path: $albumPath")
                     return false
                 }
+                val target = if (isEnabled) ".$albumId" else albumId
+                if (folderFile.name == sourceName || folderFile.name == target) {
+                    changed.add(File(folderFile.parentFile, target))
+                }
             }
+            if (changed.isNotEmpty()) switchedFolders[albumId] = changed
         } else {
             // 路径完全找不到 → 跳过（可能是已删除的失效配置）
             FileLogger.w("Cannot find album path for $albumId, skipping")
@@ -555,7 +561,7 @@ object SecureModeManager {
                 val newFile = File(parentDir, newName)
                 
                 // 先删除.nomedia文件
-                deleteNomediaFile(albumPath)
+                if (!deleteNomediaFile(albumPath)) return@withContext false
                 
                 // 检查新名称是否已存在
                 if (newFile.exists()) {
@@ -897,8 +903,9 @@ object SecureModeManager {
             val (smallerDir, largerDir) = if (fromFiles.size <= toFiles.size) fromDir to toDir else toDir to fromDir
             val needsSwap = (smallerDir == toDir)  // 如果少的那边是目标，移完后需要把大的改名为目标名
 
-            val smallerFiles = smallerDir.listFiles()?.filter { it.isFile && !it.name.startsWith(".") } ?: emptyList()
-            val largerFilesSet = largerDir.listFiles()?.filter { it.isFile && !it.name.startsWith(".") }?.map { it.name }?.toSet() ?: emptySet()
+            // 上面已枚举过两边。直接复用，避免大相册逐文件再检查一次。
+            val smallerFiles = if (needsSwap) toFiles else fromFiles
+            val largerFilesSet = (if (needsSwap) fromFiles else toFiles).mapTo(HashSet()) { it.name }
 
             // 把文件从小的移到大的
             for (file in smallerFiles) {
@@ -996,7 +1003,7 @@ object SecureModeManager {
     fun resolvePrivateAlbumDir(context: Context, albumName: String): File {
         val dotId = if (albumName.startsWith(".")) albumName else ".$albumName"
         // ① 文件系统扫描（.nomedia 目录 MediaStore 不索引，必须扫盘）
-        scanPrivateFolderPaths(context, dotId).firstOrNull()?.let { return File(it) }
+        scanPrivateFolderPaths(storageRoots(context), dotId).firstOrNull()?.let { return File(it) }
         // ② MediaStore / 直连路径兜底
         AlbumPathManager.getAllAlbumRealPaths(context, dotId).firstOrNull()?.let { return File(it) }
         // ③ 都找不到 → 兜底 Pictures/.名（与 getAlbumPhysicalPath(isPrivate=true) 口径一致）
@@ -1054,6 +1061,7 @@ object SecureModeManager {
         val currentIds = getPrivateAlbumIds(context).toMutableList()
         if (currentIds.contains(albumId)) {
             currentIds.remove(albumId)
+            switchedFolders.remove(albumId)
             savePrivateAlbumIds(context, currentIds)
         }
     }
@@ -1095,18 +1103,7 @@ object SecureModeManager {
 
     // ==================== 文件系统扫描（绕过 MediaStore） ====================
 
-    /**
-     * 直接扫描文件系统查找私密文件夹路径（绕过 MediaStore）。
-     * 私密文件夹有 .nomedia + 点号前缀，MediaStore 不索引，必须扫文件系统。
-     * @param context 上下文
-     * @param privateAlbumId 带点号的相册 ID，如 ".test"
-     * @return 所有匹配的文件系统目录路径
-     */
-    private fun scanPrivateFolderPaths(context: Context, privateAlbumId: String): List<String> {
-        val results = mutableListOf<String>()
-        if (!privateAlbumId.startsWith(".")) return results
-
-        // 收集所有存储根目录
+    private fun storageRoots(context: Context): Set<File> {
         val roots = mutableSetOf<java.io.File>()
         // 主存储
         try {
@@ -1126,10 +1123,14 @@ object SecureModeManager {
                 }
             }
         } catch (_: Exception) {}
+        return roots.filterTo(linkedSetOf()) { it.isDirectory }
+    }
 
-        // 在每个根下搜索私密文件夹
+    /** 仅探测约定的私密目录，不递归遍历照片。 */
+    private fun scanPrivateFolderPaths(roots: Set<File>, privateAlbumId: String): List<String> {
+        if (!privateAlbumId.startsWith(".")) return emptyList()
+        val results = mutableListOf<String>()
         for (root in roots) {
-            if (!root.exists() || !root.isDirectory) continue
             val dirsToCheck = listOf(
                 java.io.File(root, privateAlbumId),
                 java.io.File(root, "DCIM/$privateAlbumId"),
@@ -1138,7 +1139,7 @@ object SecureModeManager {
                 java.io.File(root, "${SyncRoot.ROOT_NAME}/$privateAlbumId")
             )
             for (dir in dirsToCheck) {
-                if (dir.exists() && dir.isDirectory && dir.absolutePath !in results) {
+                if (dir.isDirectory && dir.absolutePath !in results) {
                     FileLogger.i("scanPrivateFolderPaths found: ${dir.absolutePath}")
                     results.add(dir.absolutePath)
                 }
@@ -1188,29 +1189,13 @@ object SecureModeManager {
      */
     private fun scheduleMediaStoreScan(context: Context, publicFolderPath: String) {
         val generationAtStart = mediaSyncGeneration
-        val files = File(publicFolderPath).listFiles()
-            ?.filter { it.isFile }
-            ?.map { it.absolutePath }
-            ?: emptyList()
-        if (files.isEmpty()) return
-
-        CoroutineScope(Dispatchers.IO).launch {
-            FileLogger.i("媒体库同步（公开化）：开始分批收录 ${files.size} 个文件, path=$publicFolderPath")
-            var submitted = 0
-            for (batch in files.chunked(200)) {
-                if (mediaSyncGeneration != generationAtStart) {
-                    FileLogger.i("媒体库同步（公开化）：检测到新一轮切换，旧扫描提前收工（已提交 $submitted/${files.size}）")
-                    return@launch
-                }
-                try {
-                    MediaScannerConnection.scanFile(context, batch.toTypedArray(), null, null)
-                    submitted += batch.size
-                } catch (e: Exception) {
-                    FileLogger.w("媒体库同步（公开化）批次提交失败（忽略）：${e.message}")
-                }
-                delay(250)
+        val app = context.applicationContext ?: context
+        mediaScanScope.schedulePublicAlbumScan(File(publicFolderPath), { mediaSyncGeneration == generationAtStart }) { batch ->
+            try {
+                MediaScannerConnection.scanFile(app, batch, null, null)
+            } catch (e: Exception) {
+                FileLogger.w("媒体库同步（公开化）批次提交失败：${e.javaClass.simpleName}")
             }
-            FileLogger.i("媒体库同步（公开化）：提交完成 $submitted 个文件")
         }
     }
 

@@ -735,22 +735,19 @@ class MediaContentManager(private val context: Context) {
         val privateImages = mutableListOf<ImageItem>()
         val albumList = mutableListOf<Album>()
 
-        for (albumId in privateAlbumIds) {
-            // 获取带 . 前缀的私密文件夹路径
-            val paths = com.example.yumoflatimagemanager.media.AlbumPathManager.getAllAlbumRealPaths(context, ".$albumId")
-            if (paths.isEmpty()) continue
-
-            val folderPath = paths.first()
-            val folderFile = java.io.File(folderPath)
-            if (!folderFile.exists() || !folderFile.isDirectory) continue
+        val sortConfigs = com.example.yumoflatimagemanager.data.ConfigManager.readAlbumConfig().sortConfigs
+        for (albumId in idsSet) {
+            // 只使用首个目录，命中即停，避免遍历该相册所有媒体库记录。
+            val folderPath = com.example.yumoflatimagemanager.secure.SecureModeManager.lastPrivateFolder(albumId)
+                ?: AlbumPathManager.getAlbumRealPath(context, ".$albumId") ?: continue
 
             // 扫描该目录下的所有媒体文件
             val images = MediaManager.loadImagesFromPrivateFolder(context, folderPath, albumId)
             privateImages.addAll(images)
 
             // 读取该相册自己的排序配置
-            val albumSortConfig = com.example.yumoflatimagemanager.data.ConfigManager.readAlbumConfig()
-                .sortConfigs[albumId] ?: com.example.yumoflatimagemanager.data.defaultSortConfigFor(albumId)
+            val albumSortConfig = sortConfigs[albumId]
+                ?: com.example.yumoflatimagemanager.data.defaultSortConfigFor(albumId)
 
             // 使用 MediaCoverHelper 按排序获取封面
             val (coverUri, _) = com.example.yumoflatimagemanager.media.MediaCoverHelper.getBestCoverFromMediaList(

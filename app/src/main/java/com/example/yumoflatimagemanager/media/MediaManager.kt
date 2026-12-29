@@ -516,16 +516,25 @@ object MediaManager {
             val timestampCache = com.example.yumoflatimagemanager.secure.SecureModeManager.loadAlbumTimestampsCache(folderPath)
 
             val files = folder.listFiles() ?: return images
-            val mediaExtensions = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "mp4", "3gp", "webm", "mkv")
+            val videos = setOf("mp4", "3gp", "webm", "mkv")
+            val photos = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp")
 
             files.forEach { file ->
-                if (file.isDirectory) return@forEach
                 val ext = file.extension.lowercase()
-                if (ext !in mediaExtensions) return@forEach
-
-                val isVideo = ext in setOf("mp4", "3gp", "webm", "mkv")
+                val isVideo = ext in videos
+                if (!isVideo && ext !in photos) return@forEach
+                // 一次读取文件类型、大小、修改时间。目录中正在移动的单个文件失效时继续扫其余文件。
+                val attrs = try {
+                    java.nio.file.Files.readAttributes(file.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java,
+                        java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                } catch (_: java.io.IOException) {
+                    return@forEach
+                } catch (_: SecurityException) {
+                    return@forEach
+                }
+                if (!attrs.isRegularFile) return@forEach
                 val uri = Uri.fromFile(file)
-                val lastMod = file.lastModified()
+                val lastMod = attrs.lastModifiedTime().toMillis()
 
                 // ★ 从缓存获取原始时间戳，缺失则用 lastModified()
                 val cached = timestampCache[file.name]
@@ -543,7 +552,7 @@ object MediaManager {
                         captureTime = captureTime,
                         modifyTime = modifyTime,
                         createTime = createTime,
-                        size = file.length()
+                        size = attrs.size()
                     )
                 )
             }

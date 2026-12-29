@@ -686,6 +686,8 @@ private fun AlbumGridClearImagePreloader(
                 for (idx in start until end) {
                     val image = images.getOrNull(idx) ?: continue
                     if (image.isVideo) continue // 视频缩略图解码独立且较重，不在此预取
+                    // file:// 已有内存采样预览，跳过额外的磁盘预取。
+                    if (image.uri.scheme == android.content.ContentResolver.SCHEME_FILE) continue
                     // 预取阈值：从「仅≥5MB 大图」放宽到「≥1MB」，让多数照片在停稳时被预解成磁盘缩略图，
                     // 滚入时磁盘直接命中 → 减少滚动出图空白。仍只写磁盘、不占内存缓存（见下方策略）。
                     // 若真机出现滚动 jank（磁盘 I/O 竞争），把阈值调回 GRID_DISK_CACHE_LARGE_IMAGE_BYTES。

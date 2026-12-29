@@ -67,7 +67,7 @@ class AlbumPathEnumerationPerfTest {
         var probes = 0
         AlbumPathManager.directoryProbe = { f ->
             probes++
-            f.absolutePath == target
+            f == File(target)
         }
         AlbumPathManager.queryRunner = { _, _, _, _, _, _ -> cursorFor(List(10_000) { "DCIM/Cam" }) }
 
@@ -87,7 +87,7 @@ class AlbumPathEnumerationPerfTest {
         var probes = 0
         AlbumPathManager.directoryProbe = { f ->
             probes++
-            f.absolutePath == target
+            f == File(target)
         }
         AlbumPathManager.queryRunner = { _, _, _, _, _, _ -> cursorFor(List(10_000) { "DCIM/Cam" }) }
 
@@ -102,11 +102,11 @@ class AlbumPathEnumerationPerfTest {
     @Test
     fun `多目录只按不同目录探测`() {
         val ext = StoragePathCompat.getExternalStorageDirectory(ctx).absolutePath
-        val existing = setOf("$ext/DCIM/A", "$ext/Pictures/B", "$ext/DCIM/C")
+        val existing = setOf("$ext/DCIM/A", "$ext/Pictures/B", "$ext/DCIM/C").mapTo(mutableSetOf(), ::File)
         var probes = 0
         AlbumPathManager.directoryProbe = { f ->
             probes++
-            f.absolutePath in existing
+            f in existing
         }
         // 900 行散在 3 个目录：DCIM/A 400、Pictures/B 300、DCIM/C 200
         val rows = List(400) { "DCIM/A" } + List(300) { "Pictures/B" } + List(200) { "DCIM/C" }
@@ -123,8 +123,8 @@ class AlbumPathEnumerationPerfTest {
     fun `单条路径与全量枚举首项一致`() {
         val ext = StoragePathCompat.getExternalStorageDirectory(ctx).absolutePath
         val dirs = listOf("DCIM/A", "Pictures/B", "DCIM/A")
-        val existing = setOf("$ext/DCIM/A", "$ext/Pictures/B")
-        AlbumPathManager.directoryProbe = { f -> f.absolutePath in existing }
+        val existing = setOf("$ext/DCIM/A", "$ext/Pictures/B").mapTo(mutableSetOf(), ::File)
+        AlbumPathManager.directoryProbe = { f -> f in existing }
         AlbumPathManager.queryRunner = { _, _, _, _, _, _ -> cursorFor(dirs) }
 
         val all = AlbumPathManager.getAllAlbumRealPaths(ctx, "A")

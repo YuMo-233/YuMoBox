@@ -157,6 +157,8 @@ object AlbumPathManager {
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun getAllAlbumRealPathsForQ(context: Context, albumId: String): List<String> {
         val paths = mutableSetOf<String>()
+        val externalStorageDir = com.example.yumoflatimagemanager.utils.StoragePathCompat
+            .getExternalStorageDirectory(context).absolutePath
         
         // 在Android 10及以上版本，我们需要通过MediaStore查询来获取实际路径
         val projection = arrayOf(
@@ -185,12 +187,9 @@ object AlbumPathManager {
             // 结果集与顺序与老实现完全一致（去重的只是「同一路径的重复探测」）。
             val probed = mutableSetOf<String>()
             if (cursor != null) {
+                val relativePathIndex = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.RELATIVE_PATH)
                 while (cursor.moveToNext()) {
-                    val relativePathIndex = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.RELATIVE_PATH)
                     val relativePath = cursor.getString(relativePathIndex) ?: continue
-
-                    // 构建完整路径
-                    val externalStorageDir = com.example.yumoflatimagemanager.utils.StoragePathCompat.getExternalStorageDirectory(context).absolutePath
                     val fullPath = "$externalStorageDir/$relativePath"
                     if (!probed.add(fullPath)) continue
                     if (isExistingDirectory(File(fullPath))) {
@@ -203,7 +202,7 @@ object AlbumPathManager {
         }
 
         // 如果通过bucket_display_name没有找到，尝试直接使用albumId作为路径
-        val directPath = if (albumId.startsWith(File.separator)) albumId else "${com.example.yumoflatimagemanager.utils.StoragePathCompat.getExternalStorageDirectory(context).absolutePath}/$albumId"
+        val directPath = if (albumId.startsWith(File.separator)) albumId else "$externalStorageDir/$albumId"
         val directFile = File(directPath)
         if (isExistingDirectory(directFile)) {
             paths.add(directFile.absolutePath)

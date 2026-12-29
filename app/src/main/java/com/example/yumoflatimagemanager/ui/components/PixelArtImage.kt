@@ -196,6 +196,20 @@ private val thumbBitmapCache = object : LruCache<String, ImageBitmap>(56 * 1024 
 // 排队尾格要等 3~4 轮，洋红峰值 ~12 格；10 路把排队压到 1~2 轮。
 internal val lowResThrottle = kotlinx.coroutines.sync.Semaphore(10)
 
+// 私密照片没有系统缩略图。单独限制采样并发，不占用可见格的清晰解码许可。
+// 可视区保留一路，避免已上屏的格子排在几十个屏外预取任务之后。
+private val filePrefetchPermit = kotlinx.coroutines.sync.Semaphore(1)
+private val fileVisiblePermit = kotlinx.coroutines.sync.Semaphore(1)
+private val filePreviewLocks = Array(16) { kotlinx.coroutines.sync.Semaphore(1) }
+private val previewExtensions = setOf("jpg", "jpeg", "png", "bmp", "webp", "gif", "heic", "heif", "avif")
+
+private fun filePhoto(model: Any?): File? {
+    val uri = model as? Uri ?: return null
+    if (uri.scheme != ContentResolver.SCHEME_FILE) return null
+    val file = File(uri.path ?: return null)
+    return file.takeIf { it.extension.lowercase() in previewExtensions }
+}
+
 /**
  * 按系统内存压力释放本文件的三张自建缓存。
  *
@@ -239,8 +253,7 @@ internal fun clearChromaImageCaches() {
 /**
  * 预取一张低清缩略图进 [thumbBitmapCache]，供**即将滚入视口**的格子首帧直接命中。
  *
- * 与已删除的"方向预取"根本区别：这里走系统 [ContentResolver.loadThumbnail]，
- * **完全不碰 Coil 解码线程池**，不会像 Coil.enqueue 那样（无优先级）占满线程饿死可见格子。
+ * 公开图片取系统缩略图，私密文件按小尺寸采样，结果只进内存。
  *
  * 已缓存清晰图/低清图则直接跳过。必须在 IO 线程调用（内部做磁盘读取）。
  */
@@ -249,7 +262,9 @@ internal fun preloadLowResThumbnail(context: Context, model: Any?, targetSize: I
     // 缩略图缓存（云端已生成好的小图）：命中时只需一次解码，和本地 loadThumbnail 同级代价。
     // 不接这一层，云图在重新进屏时只能等网络，回摇/重进必现长占位（实测 180-270ms）。
     if (preloadCloudLowRes(context, model, targetSize)) return
-    if (!canLoadSystemThumbnail(model, targetSize)) return
+    if (targetSize == null || targetSize <= 0) return
+    val photo = filePhoto(model)
+    if (photo == null && !canLoadSystemThumbnail(model, targetSize)) return
     val key = decodedCacheKey(model, targetSize)
     if (decodedBitmapCache.get(key) != null) return // 清晰图已在，无需低清
     if (thumbBitmapCache.get(key) != null) return   // 低清已缓存
@@ -259,10 +274,13 @@ internal fun preloadLowResThumbnail(context: Context, model: Any?, targetSize: I
     val now = SystemClock.uptimeMillis()
     val lastFail = lowResFailAt[failKey]
     if (lastFail != null && now - lastFail < LOW_RES_RETRY_BACKOFF_MS) return
-    val uri = model as Uri
     val t0 = SystemClock.uptimeMillis()
     val low = runCatching {
-        context.contentResolver.loadThumbnail(uri, android.util.Size(targetSize!!, targetSize!!), null)
+        if (photo != null) {
+            FastLocalThumbDecoder.decodeFile(photo.path, minOf(targetSize, 160), preview = true)?.bitmap
+        } else {
+            context.contentResolver.loadThumbnail(model as Uri, android.util.Size(targetSize, targetSize), null)
+        }
     }.getOrNull()
     if (com.example.yumoflatimagemanager.BuildConfig.CHROMA) {
         // 色度验收埋点：低清取图**实测耗时**。此前"单张十几毫秒"是假设值，
@@ -358,10 +376,20 @@ internal fun putLowResThumbnailCache(model: Any?, targetSize: Int?, bitmap: andr
 internal suspend fun preloadLowResThumbnailThrottled(
     context: Context,
     model: Any?,
-    targetSize: Int?
+    targetSize: Int?,
+    visible: Boolean = false
 ) {
-    lowResThrottle.withPermit {
-        preloadLowResThumbnail(context, model, targetSize)
+    if ((model as? Uri)?.scheme != ContentResolver.SCHEME_FILE) {
+        lowResThrottle.withPermit { preloadLowResThumbnail(context, model, targetSize) }
+        return
+    }
+    if (cachedImageFor(model, targetSize) != null) return
+    val permit = if (visible) fileVisiblePermit else filePrefetchPermit
+    permit.withPermit {
+        // 两路碰到同一张图时，后到者复用已写入的缓存。固定数量的锁不持有路径。
+        filePreviewLocks[model.hashCode().ushr(1) % filePreviewLocks.size].withPermit {
+            preloadLowResThumbnail(context, model, targetSize)
+        }
     }
 }
 
@@ -866,7 +894,9 @@ fun PixelArtAsyncImage(
                         }
                         // 硬件位图：纹理由 GPU 常驻，Canvas 每帧 draw 不再逐帧上传软件位图（快滚卡顿的关键缓解）
                         allowHardware(true)
-                        diskCachePolicy(diskCachePolicy)
+                        diskCachePolicy(if ((model as? Uri)?.scheme == ContentResolver.SCHEME_FILE) {
+                            CachePolicy.DISABLED
+                        } else diskCachePolicy)
                         crossfade(false)
                     }.build()
                     val d = runCatching { context.imageLoader.execute(request).drawable }
@@ -931,9 +961,23 @@ fun PixelArtAsyncImage(
     // 刻意延迟 LOW_RES_PLACEHOLDER_DELAY_MS 再取：缓存命中的图清晰图会先到，直接跳过低清（不双份解码）。
     // 这是 ADR 0001 回退教训的反面：低清只在慢路径、且全程 IO 线程，绝不在主线程同步读盘。
     LaunchedEffect(model, targetSize, allowNewDecode) {
+        if (bitmap == null && placeholderBitmap == null && (model as? Uri)?.scheme == ContentResolver.SCHEME_FILE) {
+            // 快速滚动暂停清晰图解码时，仍可用内存预览垫底。正常显示时不重复读原文件。
+            if (!allowNewDecode) {
+                withContext(Dispatchers.IO) { preloadLowResThumbnailThrottled(context, model, targetSize, visible = true) }
+            }
+            thumbBitmapCache.get(decodedCacheKey(model, targetSize))?.let { preview ->
+                if (bitmap == null) {
+                    clearAlpha = 0f
+                    placeholderBitmap = preview
+                    placeholderShownAt = SystemClock.uptimeMillis()
+                }
+            }
+            return@LaunchedEffect
+        }
         // 云图：磁盘上已有 300x300 小图就直接垫底（只解码、不联网）。这是云端格子在
         // "首次可见但清晰图还没到"时的唯一低清来源——没有它，回摇/重进只能等网络往返。
-        if (bitmap == null && placeholderBitmap == null) {
+        if (bitmap == null && placeholderBitmap == null && (model as? Uri)?.let(CloudUri::remoteIdOf) != null) {
             val cloudLow = withContext(Dispatchers.IO) { loadCloudLowResFromDisk(context, model, targetSize) }
             if (cloudLow != null && !cloudLow.isRecycled && bitmap == null) {
                 val lowImage = cloudLow.asImageBitmap()

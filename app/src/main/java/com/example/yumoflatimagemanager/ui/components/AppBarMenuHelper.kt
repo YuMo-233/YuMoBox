@@ -28,13 +28,34 @@ import com.example.yumoflatimagemanager.secure.SecureModeManager
 import android.content.res.Configuration
 import androidx.compose.ui.platform.LocalConfiguration
 import com.example.yumoflatimagemanager.ui.screens.Screen
-import kotlinx.coroutines.delay
 
 /**
  * AppBar菜单辅助工具类，提供统一的菜单实现，便于在不同组件中复用
  */
 object AppBarMenuHelper {
-    
+    @Composable
+    internal fun SecureModeSwitch(viewModel: MainViewModel) {
+        val context = LocalContext.current
+        val busy by SecureModeManager.processingState.collectAsState()
+        var enabled by remember(busy) { mutableStateOf(SecureModeManager.isSecureModeEnabled(context)) }
+        Switch(
+            checked = enabled,
+            enabled = !busy,
+            onCheckedChange = { target ->
+                AppMessageBus.showIndeterminate(if (target) "正在隐藏私密相册…" else "正在恢复相册…")
+                SecureModeManager.toggleSecureModeAsync(context, target) { success ->
+                    if (success) {
+                        enabled = target
+                        AppMessageBus.show(if (target) "已开启安全模式" else "已关闭安全模式，系统图库将在后台更新")
+                        viewModel.refreshMedia()
+                    } else {
+                        AppMessageBus.show("切换安全模式失败", kind = AppMessageBus.NoticeKind.ERROR)
+                    }
+                }
+            }
+        )
+    }
+
     /**
      * 排序按钮及其下拉菜单组件
      * @param viewModel 主视图模型
@@ -292,14 +313,10 @@ object AppBarMenuHelper {
         var showGridColumnsDialog by remember { mutableStateOf(false) }
         var currentGridColumns by remember { mutableStateOf(4) }
         var showSecureModeInfoDialog by remember { mutableStateOf(false) }
-        val context = LocalContext.current
         val configuration = LocalConfiguration.current
         val orientation = configuration.orientation
         // 通过当前屏幕判断是否在相册详情页，避免 selectedAlbum 残留导致主页面使用相册配置
         val isInAlbumDetail = viewModel.currentScreen is Screen.AlbumDetail
-        val isSecureModeEnabled = remember {
-            mutableStateOf(SecureModeManager.isSecureModeEnabled(context))
-        }
         
         // 根据是否在相册详情页选择当前值
         LaunchedEffect(isInAlbumDetail, orientation) {
@@ -351,35 +368,7 @@ object AppBarMenuHelper {
                         }
                     },
                     trailingIcon = {
-                        // 使用SecureModeManager的全局处理状态，确保状态持久化
-                        var isProcessing by remember {
-                            mutableStateOf(SecureModeManager.isProcessing())
-                        }
-
-                        // 监听处理状态变化
-                        LaunchedEffect(key1 = Unit) {
-                            while (true) {
-                                delay(100)
-                                isProcessing = SecureModeManager.isProcessing()
-                            }
-                        }
-
-                        Switch(
-                            checked = isSecureModeEnabled.value,
-                            enabled = !isProcessing,
-                            onCheckedChange = { newValue ->
-                                SecureModeManager.toggleSecureModeAsync(context, newValue) { success ->
-                                    // 回到主线程后更新UI状态
-                                    if (success) {
-                                        isSecureModeEnabled.value = newValue
-                                        viewModel.refreshMedia()
-                                    } else {
-                                        // 失败时给用户提示
-                                        AppMessageBus.show("切换安全模式失败")
-                                    }
-                                }
-                            }
-                        )
+                        SecureModeSwitch(viewModel)
                     },
                     onClick = {
                         showMoreMenu = false

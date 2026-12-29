@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.exifinterface.media.ExifInterface
 
 /**
  * 直解结果：位图 + 源图短边。
@@ -20,9 +21,8 @@ internal class FastThumb(val bitmap: Bitmap, val sourceShortSide: Int)
  * （请求构建、缓存键、拦截器、调度、变换）。实测同一张 1080×1440 的 JPEG，通用链路耗时
  * 0.5~3 秒，而这里「读字节 + 带采样率解码」只要 10~140 毫秒，差一到两个数量级。首页首屏
  * 封面全显示的时间基本就由这个差距决定。
- *
- * 只处理「本地、有明确目标尺寸、体积不大」的静态图；其余（云图、超大图、动图、视频帧）
- * 一律返回 null，由调用方回落到原链路——这条路径**不许**成为新的失败点。
+ * file:// 使用文件采样，content:// 才有整读的字节上限。云图、未指定尺寸和直解失败的请求
+ * 都交回原加载链路。
  *
  * 为什么一次读完再解、而不是「读尺寸/解码/读 EXIF」各开一次流：每次 openInputStream 走
  * MediaStore 的 ContentProvider 都要一次跨进程往返（实测单次几十到上百毫秒），拆成三次
@@ -48,6 +48,10 @@ internal object FastLocalThumbDecoder {
         if (targetSize == null || targetSize <= 0) return null
         val uri = model as? Uri ?: return null
         if (!isLocalScheme(uri.scheme)) return null
+        if (uri.scheme == "file") {
+            val path = uri.path ?: return null
+            return runCatching { decodeFile(path, targetSize) }.getOrNull()
+        }
 
         val bytes = runCatching {
             context.contentResolver.openInputStream(uri)?.use { input ->
@@ -82,8 +86,33 @@ internal object FastLocalThumbDecoder {
             .getOrNull()
             ?.takeIf { !it.isRecycled } ?: return null
 
-        val ready = applyExifRotation(bytes, shrinkTowardTarget(decoded, targetSize))
+        val ready = applyExifRotation(shrinkTowardTarget(decoded, targetSize)) {
+            ExifInterface(java.io.ByteArrayInputStream(bytes))
+        }
         return FastThumb(ready, minOf(bounds.outWidth, bounds.outHeight))
+    }
+
+    /** file:// 可直接按采样率解码，不必像 ContentProvider 那样为了省跨进程调用而整读。 */
+    internal fun decodeFile(path: String, targetSize: Int, preview: Boolean = false): FastThumb? {
+        if (targetSize <= 0) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        val width = bounds.outWidth
+        val height = bounds.outHeight
+        if (width <= 0 || height <= 0) return null
+        val options = BitmapFactory.Options().apply {
+            // 预览按长边限量，清晰图保持原有短边采样策略。特别长的图由网格的中心区域解码兜底。
+            val longer = maxOf(width, height)
+            inSampleSize = if (preview) sampleSizeFor(longer, longer, targetSize)
+                else sampleSizeFor(width, height, targetSize)
+            while ((width.toLong() / inSampleSize) * (height / inSampleSize) > 4_194_304L) {
+                inSampleSize *= 2
+            }
+            inScaled = false
+        }
+        val decoded = BitmapFactory.decodeFile(path, options)?.takeUnless { it.isRecycled } ?: return null
+        val ready = applyExifRotation(shrinkTowardTarget(decoded, targetSize)) { ExifInterface(path) }
+        return FastThumb(ready, minOf(width, height))
     }
 
     /**
@@ -147,14 +176,10 @@ internal object FastLocalThumbDecoder {
      * 属于"清晰度没降但观感退化"，比慢更不可接受。方向为正常/读不到 EXIF 时原样返回，
      * 需要旋转时新建一张并回收原图（多一份瞬时内存，缩略图级别可以接受）。
      */
-    private fun applyExifRotation(bytes: ByteArray, bitmap: Bitmap): Bitmap {
+    private inline fun applyExifRotation(bitmap: Bitmap, exif: () -> ExifInterface): Bitmap {
         val orientation = runCatching {
-            androidx.exifinterface.media.ExifInterface(java.io.ByteArrayInputStream(bytes))
-                .getAttributeInt(
-                    androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
-                    androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL
-                )
-        }.getOrDefault(androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL)
+            exif().getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
 
         val matrix = android.graphics.Matrix()
         when (orientation) {

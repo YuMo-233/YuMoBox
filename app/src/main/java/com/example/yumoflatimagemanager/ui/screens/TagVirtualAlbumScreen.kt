@@ -40,7 +40,6 @@ import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.SortConfig
 import com.example.yumoflatimagemanager.data.defaultSortConfigFor
-import com.example.yumoflatimagemanager.secure.SecureModeManager
 import com.example.yumoflatimagemanager.ui.components.AppBarMenuHelper
 import com.example.yumoflatimagemanager.ui.components.PhotoViewerActivity
 import com.example.yumoflatimagemanager.ui.drawer.DrawerController
@@ -90,7 +89,6 @@ fun TagVirtualAlbumScreen(
     // 无 key 的 remember 不会重算 → 横竖屏列数会停在上一次的档位。加 key 使转屏时
     // 与"重建后重算"行为等价。
     var gridColumns by remember(orientation) { mutableIntStateOf(if (orientation == Configuration.ORIENTATION_LANDSCAPE) 5 else 4) }
-    var isSecureMode by remember { mutableStateOf(SecureModeManager.isSecureModeEnabled(context)) }
 
     // 只读模式：使用独立选择管理器，与外层相册/标签选择完全隔离（没有选中项、不进入选择模式、不显示底部工具栏）；
     // 完整模式：保持与全局 SelectionManager 共享（分享/删除/打标等底部操作绑定全局选中）
@@ -349,18 +347,7 @@ fun TagVirtualAlbumScreen(
                                             }
                                         },
                                         trailingIcon = {
-                                            Switch(
-                                                checked = isSecureMode,
-                                                onCheckedChange = { newValue ->
-                                                    SecureModeManager.toggleSecureModeAsync(context, newValue) { success ->
-                                                        if (success) {
-                                                            isSecureMode = newValue
-                                                            viewModel.refreshMedia()
-                                                        }
-                                                    }
-                                                },
-                                                enabled = !SecureModeManager.isProcessing()
-                                            )
+                                            AppBarMenuHelper.SecureModeSwitch(viewModel)
                                         },
                                         onClick = { }
                                     )
