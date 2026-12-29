@@ -71,3 +71,6 @@ __pycache__/
 macrobenchmark/build/
 /app/build/outputs/apk/benchmark/
 build_logs/
+
+# 数据层性能探针的本地输出（云端由 artifact 收集）
+app/perf-out.ndjson
