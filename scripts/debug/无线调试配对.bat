@@ -1,48 +1,126 @@
 @echo off
-chcp 65001 >nul
-setlocal
+chcp 936 >nul
+setlocal enabledelayedexpansion
 
-echo ==========================================
-echo   ADB æ— çº¿è°ƒè¯• - äºŒç»´ç é…å¯¹
-echo ==========================================
+REM ============================================================
+REM  ADB ÎÞÏßµ÷ÊÔÅä¶Ô£¨×Ô¶¯¼ì²â»·¾³ + ×Ô¶¯²¹ÒÀÀµ£©
+REM  ·Ö½ÚËµÃ÷£º
+REM    [1] »·¾³×Ô¼ì£º¶¨Î» adb£¨PATH -> ³£¼û SDK Ä¿Â¼ -> ×Ô¶¯ÏÂÔØ£©
+REM    [2] °æ±¾/ÒÀÀµ¼ì²é£ºadb °æ±¾¡¢node/npx£¨¶þÎ¬Âë·½Ê½²ÅÐèÒª£©
+REM    [3] Åä¶Ô£º·½Ê½ 1 Åä¶ÔÂë£¨Ô­Éú adb£¬ÍÆ¼ö£©/ ·½Ê½ 2 ¶þÎ¬Âë£¨adb-qr£©
+REM ============================================================
+
+echo ============================================
+echo    ADB ÎÞÏßµ÷ÊÔ - »·¾³×Ô¼ì + Åä¶Ô
+echo ============================================
 echo.
 
-where npx >nul 2>&1
-if errorlevel 1 (
-    echo [é”™è¯¯] æœªæ‰¾åˆ° npxï¼Œè¯·å…ˆå®‰è£… Node.js: https://nodejs.org/
-    echo.
+REM ---------- [1] »·¾³×Ô¼ì£º¶¨Î» adb ----------
+set "ADB="
+where adb >nul 2>&1 && set "ADB=adb"
+if defined ADB goto :adb_found
+if exist "%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe" set "ADB=%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe"
+if defined ADB goto :adb_found
+if exist "%USERPROFILE%\AppData\Local\Android\Sdk\platform-tools\adb.exe" set "ADB=%USERPROFILE%\AppData\Local\Android\Sdk\platform-tools\adb.exe"
+if defined ADB goto :adb_found
+
+REM ---------- [2] ×Ô¶¯²¹ÒÀÀµ£ºadb ÈÔÃ»ÓÐ¾ÍÏÂÔØ platform-tools ----------
+echo [×Ô¼ì] PATH Óë³£¼ûÄ¿Â¼¶¼Ã»ÕÒµ½ adb£¬³¢ÊÔ×Ô¶¯ÏÂÔØ platform-tools ...
+set "TOOLS=%~dp0tools"
+if not exist "%TOOLS%" mkdir "%TOOLS%"
+if not exist "%TOOLS%\platform-tools\adb.exe" (
+    echo [ÏÂÔØ] ´Ó Google ¹Ù·½À­È¡ platform-tools£¨Ô¼ 50MB£©£¬ÇëÉÔºò ...
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "$ProgressPreference='SilentlyContinue'; $u='https://dl.google.com/android/repository/platform-tools-latest-windows.zip'; $z='%TOOLS%\pt.zip'; Invoke-WebRequest -Uri $u -OutFile $z; Expand-Archive -Path $z -DestinationPath '%TOOLS%' -Force; Remove-Item $z -Force"
+)
+if exist "%TOOLS%\platform-tools\adb.exe" (
+    set "ADB=%TOOLS%\platform-tools\adb.exe"
+) else (
+    echo [´íÎó] ×Ô¶¯ÏÂÔØ platform-tools Ê§°Ü¡£
+    echo        ÇëÊÖ¶¯°²×° Android SDK platform-tools£¬»ò°Ñ adb.exe ËùÔÚÄ¿Â¼¼ÓÈë PATH ºóÖØÊÔ¡£
     pause
     exit /b 1
 )
 
-where adb >nul 2>&1
-if errorlevel 1 (
-    echo [æç¤º] PATH ä¸­æœªæ‰¾åˆ° adbï¼Œnpx adb-qr ä¼šå°è¯•è‡ªåŠ¨ä¸‹è½½ platform-toolsã€‚
-    echo.
+:adb_found
+echo [×Ô¼ì] Ê¹ÓÃ adb£º%ADB%
+"%ADB%" version
+
+REM ---------- ¼ì²â node/npx£¨½ö¶þÎ¬Âë·½Ê½ÐèÒª£©----------
+set "HASNPX="
+where npx >nul 2>&1 && set "HASNPX=1"
+if defined HASNPX (echo [×Ô¼ì] ÒÑ¼ì²âµ½ npx£¬¿ÉÓÃ¶þÎ¬Âë·½Ê½¡£ ) else (echo [×Ô¼ì] Î´¼ì²âµ½ npx£¬¶þÎ¬Âë·½Ê½ÐèÏÈ×° Node.js: https://nodejs.org/ )
+echo.
+
+echo ============================================
+echo   ÇëÑ¡ÔñÅä¶Ô·½Ê½£º
+echo     [1] Åä¶ÔÂë·½Ê½£¨ÍÆ¼ö£ºÔ­Éú adb£¬ÎÞÐè¶îÍâÒÀÀµ£©
+echo     [2] ¶þÎ¬Âë·½Ê½£¨Ðè node/npx£¬×Ô¶¯À­ adb-qr£©
+echo ============================================
+set "MODE="
+set /p MODE="ÊäÈë 1 »ò 2 ºó»Ø³µ: "
+if "%MODE%"=="2" goto :qr
+if "%MODE%"=="1" goto :code
+echo [´íÎó] ÎÞÐ§Ñ¡Ôñ£¬Ö»Ö§³Ö 1 »ò 2¡£
+pause
+exit /b 1
+
+REM ---------- ·½Ê½ 2£º¶þÎ¬Âë£¨adb-qr£©----------
+:qr
+if not defined HASNPX (
+    echo [´íÎó] ¶þÎ¬Âë·½Ê½ÐèÒª node/npx£¬ÇëÏÈ°²×° Node.js: https://nodejs.org/
+    echo        »ò¸ÄÓÃ·½Ê½ 1£¨Åä¶ÔÂë£¬Ô­Éú adb£©¡£
+    pause
+    exit /b 1
 )
-
-echo æ‰‹æœºç«¯æ“ä½œ:
-echo   è®¾ç½® - å¼€å‘è€…é€‰é¡¹ - æ— çº¿è°ƒè¯• - ä½¿ç”¨äºŒç»´ç é…å¯¹è®¾å¤‡
-echo   æ‰«æä¸‹æ–¹äºŒç»´ç å³å¯å®Œæˆé…å¯¹ä¸Žè¿žæŽ¥
 echo.
-echo æç¤º:
-echo   æ‰‹æœºä¸Žç”µè„‘éœ€åœ¨åŒä¸€ WiFiï¼Œå…¬å…±ç½‘ç»œè‹¥å¼€äº† AP éš”ç¦»ä¼šå±è”½ mDNS
-echo   å»ºè®®åœ¨ Windows Terminal ä¸­è¿è¡Œï¼ŒäºŒç»´ç æ›´æ¸…æ™°æ˜“æ‰«
-echo   è‹¥é•¿æ—¶é—´å¡åœ¨ Searching ä¸”æ— ååº”ï¼ŒæŒ‰ Ctrl+C é€€å‡ºåŽé‡è¯•
+echo ÊÖ»ú¶Ë£ºÉèÖÃ - ¿ª·¢ÕßÑ¡Ïî - ÎÞÏßµ÷ÊÔ - Ê¹ÓÃ¶þÎ¬ÂëÅä¶ÔÉè±¸
+echo É¨ÃèÏÂ·½¶þÎ¬ÂëÍê³ÉÅä¶ÔÓëÁ¬½Ó£»°´ Ctrl+C ¿ÉÍË³ö¡£
 echo.
-
 npx -y adb-qr qr
-set "EXITCODE=%errorlevel%"
+goto :done
 
+REM ---------- ·½Ê½ 1£ºÅä¶ÔÂë£¨Ô­Éú adb£¬ÍÆ¼ö£©----------
+:code
 echo.
-if not "%EXITCODE%"=="0" (
-    echo [å¤±è´¥] é…å¯¹æœªå®Œæˆï¼Œé€€å‡ºç  %EXITCODE%
-    echo æŽ’æŸ¥æ–¹å‘:
-    echo   - æ‰‹æœºæ— çº¿è°ƒè¯•æ˜¯å¦å·²å¼€å¯ï¼Œæ‰«æçš„æ˜¯å¦ä¸ºæœ¬æ¬¡æ–°ç”Ÿæˆçš„äºŒç»´ç 
-    echo   - æ‰‹æœºä¸Žç”µè„‘æ˜¯å¦åœ¨åŒä¸€å±€åŸŸç½‘
-    echo   - è¯¥ç½‘ç»œæ˜¯å¦ç¦æ­¢è®¾å¤‡ä¹‹é—´äº’ç›¸è®¿é—®
-) else (
-    echo [å®Œæˆ] å¯ç”¨ adb devices -l ç¡®è®¤è®¾å¤‡å·²è¿žæŽ¥
+echo ÊÖ»ú¶Ë²Ù×÷£º
+echo   1. ÉèÖÃ - ¿ª·¢ÕßÑ¡Ïî - ÎÞÏßµ÷ÊÔ - ´ò¿ª
+echo   2. µã¡¸Ê¹ÓÃÅä¶ÔÂëÅä¶ÔÉè±¸¡¹£¬¼ÇÏÂÁ½Ñù¶«Î÷£º
+echo        - Åä¶ÔÓÃµÄ IP µØÖ·ºÍ¶Ë¿Ú£¨ÀýÈç 192.168.1.5:37xxx£©
+echo        - 6 Î»Åä¶ÔÂë
+echo   3. °´ÏÂÃæÌáÊ¾ÊäÈë¡£×¢Òâ£ºÅä¶Ô¶Ë¿ÚÓëÁ¬½Ó¶Ë¿Ú²»ÊÇÍ¬Ò»¸ö£¡
+echo      Åä¶ÔÍê³Éºó£¬»Øµ½¡¸ÎÞÏßµ÷ÊÔ¡¹Ö÷Ò³¿´ÓÃÓÚÁ¬½ÓµÄ¡¸IP µØÖ·ºÍ¶Ë¿Ú¡¹¡£
+echo.
+set "PAIRADDR="
+set /p PAIRADDR="ÇëÊäÈëÅä¶Ô IP:¶Ë¿Ú£¨Èç 192.168.1.5:37xxx£©: "
+if not defined PAIRADDR (
+    echo [´íÎó] Î´ÊäÈëÅä¶ÔµØÖ·¡£
+    pause
+    exit /b 1
 )
+echo ÕýÔÚÅä¶Ô£¬ÇëÔÚÊÖ»úÉÏÊäÈë¸ÕÏÔÊ¾µÄ 6 Î»Åä¶ÔÂë ...
+"%ADB%" pair %PAIRADDR%
+if errorlevel 1 (
+    echo [Ê§°Ü] Åä¶ÔÎ´Íê³É¡£ÇëÈ·ÈÏ£ºÎÞÏßµ÷ÊÔÒÑ¿ª¡¢IP:¶Ë¿ÚÊÇ±¾´ÎÐÂÉú³ÉµÄ¡¢ÊÖ»úÓëµçÄÔÔÚÍ¬Ò»¾ÖÓòÍø¡£
+    pause
+    exit /b 1
+)
+echo [Íê³É] Åä¶Ô³É¹¦¡£
+echo.
+echo ½ÓÏÂÀ´Á¬½Ó£º»Øµ½ÊÖ»ú¡¸ÎÞÏßµ÷ÊÔ¡¹Ö÷Ò³£¬¼ÇÏÂÓÃÓÚÁ¬½ÓµÄ¡¸IP µØÖ·ºÍ¶Ë¿Ú¡¹£¨Í¨³£ÓëÅä¶Ô¶Ë¿Ú²»Í¬£©¡£
+set "CONADDR="
+set /p CONADDR="ÇëÊäÈëÁ¬½Ó IP:¶Ë¿Ú: "
+if not defined CONADDR (
+    echo [ÌáÊ¾] Î´ÊäÈëÁ¬½ÓµØÖ·£¬¿ÉÉÔºóÊÖ¶¯Ö´ÐÐ£º "%ADB%" connect IP:¶Ë¿Ú
+    pause
+    exit /b 0
+)
+"%ADB%" connect %CONADDR%
+echo.
+echo µ±Ç°Éè±¸ÁÐ±í£º
+"%ADB%" devices -l
+echo.
+echo [Íê³É] ÈôÉÏÃæÏÔÊ¾ device£¬¼´¿É×¥±ÀÀ£Õ»£º adb logcat -d -b crash
+
+:done
 echo.
 pause

@@ -35,6 +35,7 @@ docs/debug_shots/
 keystore.properties
 *.keystore
 *.jks
+/.secrets/
 .idea/deploymentTargetSelector.xml
 release - 快捷方式.lnk
 .kotlin/
