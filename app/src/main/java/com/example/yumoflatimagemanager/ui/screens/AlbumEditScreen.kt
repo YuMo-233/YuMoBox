@@ -245,7 +245,9 @@ private fun AlbumEditCard(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "${album.count} 张",
+                            text = album.locationLabel?.let { "${album.count} 张 · $it" } ?: "${album.count} 张",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

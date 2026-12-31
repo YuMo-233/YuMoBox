@@ -46,7 +46,7 @@ fun AlbumCard(
      * `PixelArtAsyncImage`，抽帧失败时那个 uri 是视频 `content://`，Coil 解不出 → 黑屏
      * （真机反馈："视频"相册封面始终黑）。
      */
-    coverImageItem: ImageItem? = null,
+    coverImageItem: ImageItem? = album.coverItem?.takeIf { it.uri == album.coverUri },
     /** 云状态角标（阶段二）。null = 不画（纯本地未接入相册）。 */
     cloudBadge: MediaCloudBadge? = null,
     /** 云盘账号角标（阶段三）：非 null 时替换单一蓝角标，显示「服务商 + 账号」（重复副本再加「两份副本」）。 */
@@ -344,7 +344,9 @@ fun AlbumCard(
                     }
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "${album.count} 个项目",
+                        text = album.countLabel,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

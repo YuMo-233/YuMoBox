@@ -48,10 +48,16 @@ class SecureModeToggleTest {
         try {
             // 模拟系统图库仍未收录，两个方向都没有媒体库记录可查。
             AlbumPathManager.queryRunner = { _, _, _, _, _, _ -> null }
-            toggle(false)
+            assertEquals(false, DirectMediaBoundaryFixture.toggle(context, false))
+            val review = SecureModeManager.pendingReviews.value.single()
+            assertEquals(hidden, review.legacy)
+            assertFalse(public.exists())
+            assertFalse(SecureModeManager.resolvePrivateAlbumDir(context, public.name).isDirectory)
+            assertTrue(kotlinx.coroutines.runBlocking { SecureModeManager.confirmReview(context, review) })
             assertTrue(File(public, "1.jpg").exists())
             toggle(true)
-            assertFalse(public.exists())
+            assertTrue(public.isDirectory)
+            assertFalse(File(public, "1.jpg").exists())
             assertTrue(File(hidden, ".nomedia").isFile)
             assertEquals("one", File(hidden, "1.jpg").readText())
             val media = MediaContentManager(context)
@@ -61,6 +67,31 @@ class SecureModeToggleTest {
         } finally {
             AlbumPathManager.queryRunner = previous
         }
+    }
+
+    @Test fun staleOffSettingStillRequiresConfirmationForOnlyHiddenCopy() {
+        DirectMediaBoundaryFixture.grantMediaPermissions(context)
+        val hidden = storage.folder.newFolder(".旧相册")
+        val original = File(hidden.parentFile, "旧相册")
+        File(hidden, ".nomedia").createNewFile()
+        val photo = File(hidden, "one.jpg").apply { writeText("one") }
+        val child = File(hidden, "child").apply { mkdir() }
+        val nested = File(child, "two.jpg").apply { writeText("two") }
+        assertTrue(ConfigManager.writeSecurityConfig(SecurityConfig(false, listOf(original.name))))
+
+        assertEquals(false, DirectMediaBoundaryFixture.toggle(context, true))
+        val pending = SecureModeManager.pendingReviews.value.single()
+        assertEquals(hidden, pending.legacy)
+        assertFalse(original.exists())
+        assertNull(SecureLocations(context).registered(original))
+        assertFalse(SecureModeManager.resolvePrivateAlbumDir(context, original.name).exists())
+        assertTrue(kotlinx.coroutines.runBlocking { SecureModeManager.confirmReview(context, pending) })
+        assertEquals("one", photo.readText())
+        toggle(false)
+        assertEquals("one", File(original, photo.name).readText())
+        assertEquals("two", nested.readText())
+        assertFalse(File(original, child.name).exists())
+        assertTrue(File(hidden, ".nomedia").isFile)
     }
 
     @Test fun mergesBothSizesOfExistingPublicAlbumWithoutDroppingFiles() {
@@ -75,7 +106,12 @@ class SecureModeToggleTest {
             File(if (i == 0) hidden else public, "3.jpg").writeText("three")
         }
         assertTrue(ConfigManager.writeSecurityConfig(SecurityConfig(true, albums)))
-        toggle(false)
+        assertEquals(false, DirectMediaBoundaryFixture.toggle(context, false))
+        assertEquals(2, SecureModeManager.pendingReviews.value.size)
+        for (item in SecureModeManager.pendingReviews.value) {
+            assertNotNull(item.legacy)
+            assertTrue(kotlinx.coroutines.runBlocking { SecureModeManager.confirmReview(context, item) })
+        }
         for (name in albums) {
             val public = File(storage.folder.root, name)
             assertFalse(File(storage.folder.root, ".$name").exists())
@@ -87,6 +123,8 @@ class SecureModeToggleTest {
     @Test fun hidesAndRestoresOriginalFilesWithoutLosingTimestamps() {
         shadowOf(context).grantPermissions(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
         val folder = storage.folder.newFolder("旅行")
+        // 整目录快切只适用于已确认由应用独占的相册。
+        SecureModeManager.markManaged(context, folder)
         val hidden = File(folder.parentFile, ".旅行")
         val file = File(folder, "照片.jpg").apply { writeText("picture") }
         val timestamp = file.lastModified()

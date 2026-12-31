@@ -238,7 +238,7 @@ private fun AlbumSelectionItem(
                 Spacer(modifier = Modifier.height(4.dp))
                 
                 Text(
-                    text = "${album.count} 个项目",
+                    text = album.countLabel,
                     fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

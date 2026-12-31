@@ -135,15 +135,17 @@ class AllAlbumCoverTest {
     }
 
     @Test
-    fun `本地已有同名文件时隐藏同名云占位`() {
+    fun `仅同一本册内匹配本机文件的云占位暂时隐藏`() {
         // 网格同规则：本地已有真实文件，云占位不该重复出现在封面候选里
         val images = listOf(item("dup", modify = 500))
-        val cloudImages = listOf(cloud("dup", modify = 500), cloud("only_cloud", modify = 50))
+        val cloudImages = listOf(
+            cloud("dup", modify = 500).copy(albumId = "a"), cloud("only_cloud", modify = 50),
+            cloud("dup", modify = 500), cloud("dup", modify = 500).copy(albumId = "a", size = 10L)
+        )
 
         val candidates = AllAlbumCover.mergeCandidates(images, emptyList(), emptyList(), cloudImages)
 
-        // 只剩本地的那张 "dup" + 纯云图 "only_cloud"，云侧同名 "dup" 被隐藏
-        assertThat(candidates.map { it.name }).containsExactly("dup", "only_cloud").inOrder()
+        assertThat(candidates).containsExactly(images.first(), *cloudImages.drop(1).toTypedArray()).inOrder()
     }
 
     @Test

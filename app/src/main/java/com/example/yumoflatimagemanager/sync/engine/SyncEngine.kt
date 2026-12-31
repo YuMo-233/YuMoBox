@@ -154,9 +154,12 @@ object SyncEngine {
             local = local,
             remote = remote,
             baseline = stateFile.baseline,
-            conflictPreferLocal = { _, l, r -> SyncPlanner.preferLocalOnConflict(l.mtime, r.mtime) },
-            localTombs = DeleteJournal.localTombs(),
-            remoteTombs = DeleteJournal.remoteTombs()
+            // 私密标记有逐册版本。两边有变化时先下载合并，文件删除不等同于逐册确认公开。
+            conflictPreferLocal = { path, l, r ->
+                path != UploadTargets.SHARED_PRIVACY_PATH && SyncPlanner.preferLocalOnConflict(l.mtime, r.mtime)
+            },
+            localTombs = DeleteJournal.localTombs() - UploadTargets.SHARED_PRIVACY_PATH,
+            remoteTombs = DeleteJournal.remoteTombs() - UploadTargets.SHARED_PRIVACY_PATH
         )
 
         if (plan.isEmpty()) {
@@ -372,7 +375,17 @@ object SyncEngine {
         val localFile = UploadTargets.localFileFor(item.relPath)
         return when (item.action) {
             SyncAction.UPLOAD -> doUpload(token, item, localFile, baselineUpdates, updateToken, accountId)
-            SyncAction.DOWNLOAD -> doDownload(token, item, localFile, baselineUpdates, updateToken, accountId)
+            SyncAction.DOWNLOAD -> if (localFile != null && (item.relPath == UploadTargets.SHARED_PRIVACY_PATH ||
+                    item.relPath == UploadTargets.ALBUM_SETTINGS_PATH)) {
+                // 网络等待期间本机仍可更改标记，不能把下载流直接覆盖到正在发布的文件。
+                localFile.parentFile?.mkdirs()
+                val temp = File.createTempFile(".config-", ".tmp", localFile.parentFile)
+                try {
+                    doDownload(token, item, temp, baselineUpdates, updateToken, accountId)
+                } finally {
+                    temp.delete()
+                }
+            } else doDownload(token, item, localFile, baselineUpdates, updateToken, accountId)
             SyncAction.DELETE_REMOTE -> doDeleteRemote(token, item, baselineUpdates, updateToken, accountId)
             SyncAction.DELETE_LOCAL -> {
                 // 规划→执行之间文件可能已被改写（用户刚新建同名文件、标签 id 复用）。
@@ -408,13 +421,20 @@ object SyncEngine {
         if (localFile == null || !localFile.isFile) return ItemOutcome.FAILED
         // 正在写的文件跳过本轮，避免上传半截内容。用区间判断：mtime 在未来（时钟偏移/测试）
         // 时 age 为负，不落区间 → 照常处理，不会误判为"正在写"。
-        val age = System.currentTimeMillis() - localFile.lastModified()
-        if (age in 0 until RECENT_WRITE_GUARD_MS) {
+        val modified = localFile.lastModified()
+        val originalSize = localFile.length()
+        val age = System.currentTimeMillis() - modified
+        val privacy = item.relPath == UploadTargets.SHARED_PRIVACY_PATH
+        if (!privacy && age in 0 until RECENT_WRITE_GUARD_MS) {
             Log.d(TAG, "跳过正在写入的文件: ${item.relPath}")
             return ItemOutcome.SKIPPED
         }
         val bytes = try {
-            localFile.readBytes()
+            when (item.relPath) {
+                UploadTargets.SHARED_PRIVACY_PATH -> ConfigManager.privacyExportBytes() ?: return ItemOutcome.FAILED
+                UploadTargets.ALBUM_SETTINGS_PATH -> ConfigManager.albumExportBytes() ?: return ItemOutcome.FAILED
+                else -> localFile.readBytes()
+            }
         } catch (e: Exception) {
             Log.w(TAG, "读取失败 ${item.relPath}: ${e.message}")
             return ItemOutcome.FAILED
@@ -435,7 +455,7 @@ object SyncEngine {
                     // 回写 mtime：让云端时间 = 本地真实时间，冲突策略才可比
                     val id = r.value.id
                     if (id.isBlank()) return ItemOutcome.FAILED
-                    val finalItem = when (val patched = client.patchFileTime(id, modifiedMillis = localFile.lastModified())) {
+                    val finalItem = when (val patched = client.patchFileTime(id, modifiedMillis = modified)) {
                         is CloudDriveResult.Ok -> patched.value
                         is CloudDriveResult.Err -> {
                             Log.w(TAG, "上传后回写时间失败 ${item.relPath}: ${patched.error.describe()}")
@@ -443,8 +463,11 @@ object SyncEngine {
                         }
                     }
                     baselineUpdates[item.relPath] = BaselineEntry(
-                        localSize = localFile.length(),
-                        localMtime = localFile.lastModified(),
+                        // 只确认上传的快照。传输期间发生的写入留给下一轮。
+                        localSize = if (privacy && !bytes.contentEquals(ConfigManager.privacyExportBytes())) {
+                            -1L
+                        } else originalSize,
+                        localMtime = modified,
                         remoteEtag = finalItem.eTag ?: "",
                         remoteId = id
                     )
@@ -488,6 +511,27 @@ object SyncEngine {
         while (true) {
             when (val r = GraphClientManager.downloadFile(currentToken, id, sink)) {
                 is GraphResult.Ok -> {
+                    if (item.relPath == UploadTargets.SHARED_PRIVACY_PATH ||
+                        item.relPath == UploadTargets.ALBUM_SETTINGS_PATH) {
+                        val merged = when (item.relPath) {
+                            UploadTargets.ALBUM_SETTINGS_PATH -> ConfigManager.importAlbumSettings(sink, item.remoteMtime)
+                            else -> ConfigManager.mergeSharedPrivacy(sink)
+                        } ?: return ItemOutcome.FAILED
+                        if (item.relPath == UploadTargets.SHARED_PRIVACY_PATH) {
+                            com.example.yumoflatimagemanager.secure.SecureModeManager.onSharedPrivacyChanged(
+                                com.example.yumoflatimagemanager.AppApplication.appContext
+                            )
+                        }
+                        if (merged.size < 0) {
+                            return doUpload(token = currentToken, item = item,
+                                localFile = ConfigManager.getConfigFile(ConfigManager.FILE_NAME_SHARED_PRIVACY),
+                                baselineUpdates = baselineUpdates, updateToken = updateToken, accountId = accountId)
+                        }
+                        baselineUpdates[item.relPath] = BaselineEntry(
+                            merged.size, merged.mtime, item.remoteEtag.orEmpty(), id
+                        )
+                        return ItemOutcome.OK
+                    }
                     // 把本地 mtime 设为云端时间，保证两端可比
                     if (item.remoteMtime > 0) sink.setLastModified(item.remoteMtime)
                     baselineUpdates[item.relPath] = BaselineEntry(

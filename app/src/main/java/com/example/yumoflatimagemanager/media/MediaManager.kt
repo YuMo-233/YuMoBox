@@ -14,6 +14,7 @@ import com.example.yumoflatimagemanager.data.SortConfig
 import com.example.yumoflatimagemanager.data.SortDirection
 import com.example.yumoflatimagemanager.data.SortType
 import com.example.yumoflatimagemanager.R
+import com.example.yumoflatimagemanager.secure.DirectMedia
 import com.example.yumoflatimagemanager.secure.SecureModeManager
 import com.example.yumoflatimagemanager.utils.naturalCompare
 import java.io.File
@@ -37,8 +38,9 @@ object MediaManager {
             MediaStore.Images.Media.DATE_ADDED,        // 创建时间
             MediaStore.Images.Media.DATE_MODIFIED,     // 修改时间
             MediaStore.Images.Media.DATE_TAKEN,        // 拍摄时间
-            MediaStore.Images.Media.SIZE               // 文件大小
-        )
+            MediaStore.Images.Media.SIZE,
+            MediaStore.MediaColumns.DATA
+        ) + AlbumPathManager.locationColumns()
         val selection = null
         val selectionArgs = null
         val sortOrder = "${MediaStore.Images.Media.DATE_ADDED} DESC"
@@ -55,8 +57,7 @@ object MediaManager {
                 android.util.Log.d("MediaManager", "查询结果：${cursor.count}张图片")
                 val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
                 val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
-                val bucketIdColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_ID)
-                val bucketDisplayNameColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+                val directories = AlbumPathManager.MediaDirectories(context, cursor)
                 val dateAddedColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
                 val dateModifiedColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
                 val dateTakenColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN)
@@ -67,13 +68,7 @@ object MediaManager {
                     try {
                         val id = cursor.getLong(idColumn)
                         val name = cursor.getString(nameColumn)
-                        val bucketDisplayName = cursor.getString(bucketDisplayNameColumn)
-
-                        // 无归属记录（bucket 为空：文件直接放在存储根目录、不属于任何文件夹）→ 跳过
-                        if (bucketDisplayName.isNullOrBlank()) {
-                            android.util.Log.d("MediaManager", "跳过无归属记录（bucket 为空）：id=$id name=$name")
-                            continue
-                        }
+                        val albumId = directories.publicAlbumId() ?: continue
 
                         val dateAdded = cursor.getLong(dateAddedColumn) * 1000L // 转换为毫秒
                         val dateModified = cursor.getLong(dateModifiedColumn) * 1000L // 转换为毫秒
@@ -84,13 +79,12 @@ object MediaManager {
                             id.toString()
                         )
 
-                        // 使用BUCKET_DISPLAY_NAME作为albumId，这样我们就能获取实际的文件夹名称
                         images.add(
                             ImageItem(
                                 id = id.toString(),
                                 uri = uri,
                                 isVideo = false,
-                                albumId = bucketDisplayName,
+                                albumId = albumId,
                                 name = name,
                                 captureTime = if (dateTaken > 0) dateTaken else dateAdded, // 优先使用拍摄时间
                                 modifyTime = dateModified,
@@ -136,8 +130,9 @@ object MediaManager {
             MediaStore.Video.Media.SIZE,              // 文件大小
             // 时长：顺手填进 VideoDurationIndex。用同一次游标多读一列，**
             // 不额外多一次查询**——时长的其它来源（抽帧）要等解码器，首帧必是 0:00。
-            MediaStore.Video.Media.DURATION
-        )
+            MediaStore.Video.Media.DURATION,
+            MediaStore.MediaColumns.DATA
+        ) + AlbumPathManager.locationColumns()
         val selection = null
         val selectionArgs = null
         val sortOrder = "${MediaStore.Video.Media.DATE_ADDED} DESC"
@@ -152,8 +147,7 @@ object MediaManager {
             )?.use { cursor ->
                 val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
                 val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
-                val mimeTypeColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.MIME_TYPE)
-                val bucketDisplayNameColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+                val directories = AlbumPathManager.MediaDirectories(context, cursor)
                 val dateAddedColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED)
                 val dateModifiedColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_MODIFIED)
                 val dateTakenColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_TAKEN)
@@ -165,13 +159,7 @@ object MediaManager {
                     try {
                         val id = cursor.getLong(idColumn)
                         val name = cursor.getString(nameColumn)
-                        val bucketDisplayName = cursor.getString(bucketDisplayNameColumn)
-
-                        // 无归属记录（bucket 为空）→ 跳过
-                        if (bucketDisplayName.isNullOrBlank()) {
-                            android.util.Log.d("MediaManager", "跳过无归属视频记录（bucket 为空）：id=$id name=$name")
-                            continue
-                        }
+                        val albumId = directories.publicAlbumId() ?: continue
 
                         val dateAdded = cursor.getLong(dateAddedColumn) * 1000L // 转换为毫秒
                         val dateModified = cursor.getLong(dateModifiedColumn) * 1000L // 转换为毫秒
@@ -186,13 +174,12 @@ object MediaManager {
                         val durationMs = cursor.getLong(durationColumn)
                         if (durationMs > 0L) VideoDurationIndex.put(uri, durationMs)
 
-                        // 使用BUCKET_DISPLAY_NAME作为albumId，这样我们就能获取实际的文件夹名称
                         videos.add(
                             ImageItem(
                                 id = id.toString(),
                                 uri = uri,
                                 isVideo = true,
-                                albumId = bucketDisplayName,
+                                albumId = albumId,
                                 name = name,
                                 captureTime = if (dateTaken > 0) dateTaken else dateAdded, // 优先使用拍摄时间
                                 modifyTime = dateModified,
@@ -221,56 +208,38 @@ object MediaManager {
         return videos
     }
     
-    /**
-     * 从设备扫描所有包含图片的文件夹并创建相册
-     */
-    fun scanMediaFolders(context: Context, allImages: List<ImageItem>): List<Album> {
-        val folderMap = mutableMapOf<String, MutableList<ImageItem>>()
-        val albums = mutableListOf<Album>()
-        
-        // 按文件夹分组图片 - 使用更高效的分组方式
-        for (image in allImages) {
-            folderMap.getOrPut(image.albumId) { mutableListOf() }.add(image)
-        }
-        
-        // 为每个文件夹创建相册
-        for ((folderPath, images) in folderMap) {
-            // 提取文件夹名称（处理各种路径格式，包括中文路径）
-            val folderName = extractFolderName(folderPath)
+    fun scanMediaFolders(context: Context, allImages: List<ImageItem>): List<Album> =
+        LocalAlbumKey.withLocations(scanMediaFolders(context, allImages.groupBy { it.albumId }))
 
-            // 读取该相册已保存的排序配置，用于封面选取
-            val savedSortConfig = com.example.yumoflatimagemanager.data.ConfigManager.readAlbumConfig().sortConfigs[folderPath]
-                ?: com.example.yumoflatimagemanager.data.defaultSortConfigFor(folderPath)
-            // 使用 MediaCoverHelper 获取最佳封面（按排序取第一张图）
-            val (coverUri, coverBitmap) = MediaCoverHelper.getBestCoverFromMediaList(context, images, savedSortConfig)
-            
-            // 检查是否为特殊文件夹（相机、截图、录屏等）
-            val albumType = when {
-                isCameraFolder(folderName, folderPath) -> AlbumType.MAIN
-                AlbumProjection.isScreenshotFolder(folderPath) -> AlbumType.MAIN
-                AlbumProjection.isScreenRecordingFolder(folderPath) -> AlbumType.MAIN
-                else -> AlbumType.CUSTOM
-            }
-            
-            // 为特殊相册使用更明确的名称
+    /** 直接复用网格按目录分组的成员，避免为相册列表重复构建全库索引。 */
+    internal fun scanMediaFolders(context: Context, folderMap: Map<String, List<ImageItem>>): List<Album> {
+        val albums = mutableListOf<Album>()
+        val sortConfigs = ConfigManager.readAlbumConfig().sortConfigs
+        val uniqueIds = LocalAlbumKey.uniqueLegacyIds(folderMap.keys)
+        for ((folderPath, images) in folderMap) {
+            val folderName = LocalAlbumKey.displayName(folderPath)
+            val savedSortConfig = sortConfigs[folderPath]
+                ?: sortConfigs[folderName]?.takeIf { uniqueIds[folderName] == folderPath }
+                ?: com.example.yumoflatimagemanager.data.defaultSortConfigFor(folderName)
+            val cover = CoverPicker.pickFirstItem(images, savedSortConfig)
             val displayName = when {
-                albumType == AlbumType.MAIN && isCameraFolder(folderName, folderPath) -> "相机"
-                albumType == AlbumType.MAIN && AlbumProjection.isScreenshotFolder(folderPath) -> "截图"
-                albumType == AlbumType.MAIN && AlbumProjection.isScreenRecordingFolder(folderPath) -> "录屏"
-                else -> folderName
+                isCameraFolder(folderName) -> "相机"
+                AlbumProjection.isScreenshotFolder(folderName) -> "截图"
+                AlbumProjection.isScreenRecordingFolder(folderName) -> "录屏"
+                else -> null
             }
+            val albumType = if (displayName != null) AlbumType.MAIN else AlbumType.CUSTOM
             
             // 检查该相册是否为私密相册
             val isPrivate = SecureModeManager.isAlbumPrivate(context, folderPath)
             
-            // 如果有视频封面 Bitmap，需要将其转换为 URI 以便后续使用
-            // 这里我们仍然使用 coverUri，因为 coverBitmap 主要用于直接显示
             albums.add(
                 Album(
                     id = folderPath,
-                    name = displayName,
+                    name = LocalAlbumKey.title(context, folderPath, displayName ?: folderName),
                     coverImage = R.drawable.ic_launcher_foreground,
-                    coverUri = coverUri,
+                    coverUri = cover?.uri,
+                    coverItem = cover?.takeIf { it.isVideo },
                     count = images.size,
                     type = albumType,
                     sortConfig = savedSortConfig, // 使用已保存排序配置，与封面一致
@@ -470,36 +439,8 @@ object MediaManager {
     }
 
     private const val TAG = "MediaManager"
-    
-    /**
-     * 提取文件夹名称，处理各种路径格式，确保中文路径正确显示
-     */
-    private fun extractFolderName(path: String): String {
-        try {
-            // 处理不同的路径分隔符
-            val pathParts = path.split('/', '\\')
-            return pathParts.lastOrNull { it.isNotEmpty() } ?: path
-        } catch (e: Exception) {
-            // 处理可能的编码异常，确保返回有意义的名称
-            return path.takeLast(30) // 至少返回路径的最后30个字符
-        }
-    }
-    
-    /**
-     * 检查是否为相机文件夹，适配不同机型的相机路径
-     */
-    private fun isCameraFolder(folderName: String, folderPath: String): Boolean {
-        val lowercaseName = folderName.lowercase()
-        val lowercasePath = folderPath.lowercase()
-        
-        // 常见相机文件夹模式
-        return lowercaseName.contains("camera") || 
-               lowercaseName.contains("相机") ||
-               lowercasePath.contains("dcim/camera") ||
-               lowercasePath.contains("dcim\\camera") ||
-               lowercasePath.contains("camera") && lowercasePath.contains("dcim") ||
-               lowercasePath.contains("照相机")
-    }
+    private fun isCameraFolder(folderName: String): Boolean =
+        folderName.contains("camera", ignoreCase = true) || folderName.contains("相机")
     
     /**
      * 从私密文件夹加载图片（绕过 MediaStore，直接使用 File API）
@@ -516,13 +457,9 @@ object MediaManager {
             val timestampCache = com.example.yumoflatimagemanager.secure.SecureModeManager.loadAlbumTimestampsCache(folderPath)
 
             val files = folder.listFiles() ?: return images
-            val videos = setOf("mp4", "3gp", "webm", "mkv")
-            val photos = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp")
-
             files.forEach { file ->
-                val ext = file.extension.lowercase()
-                val isVideo = ext in videos
-                if (!isVideo && ext !in photos) return@forEach
+                if (!DirectMedia.isMediaName(file)) return@forEach
+                val isVideo = DirectMedia.isVideo(file)
                 // 一次读取文件类型、大小、修改时间。目录中正在移动的单个文件失效时继续扫其余文件。
                 val attrs = try {
                     java.nio.file.Files.readAttributes(file.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java,
@@ -544,7 +481,7 @@ object MediaManager {
 
                 images.add(
                     ImageItem(
-                        id = "private_${file.absoluteFile.hashCode()}",
+                        id = "private_${albumId}_${java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(file.name.toByteArray())}",
                         uri = uri,
                         isVideo = isVideo,
                         albumId = albumId,

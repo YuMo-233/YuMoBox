@@ -378,8 +378,6 @@ class DataLayerPerfProbeTest {
             scope = scope,
             selectionManager = selection,
             mediaContentManager = media,
-            findAlbumRealPath = { null },
-            onRequestSubfolderConfirm = { _, confirm, _ -> confirm() },
             onLoadAlbumData = { done.countDown() }
         )
 
@@ -395,7 +393,7 @@ class DataLayerPerfProbeTest {
             }
             every { SecureModeManager.containsMediaFiles(any()) } answers { mediaCalls.incrementAndGet(); true }
             every { SecureModeManager.containsSubFolders(any()) } answers { subCalls.incrementAndGet(); false }
-            coEvery { SecureModeManager.makeAlbumPrivate(any(), any()) } answers { privCalls.incrementAndGet(); true }
+            coEvery { SecureModeManager.setAlbumPrivate(any(), any(), true) } answers { privCalls.incrementAndGet(); true }
             every { SecureModeManager.addPrivateAlbum(any(), any()) } answers { addCalls.incrementAndGet() }
 
             val t0 = System.nanoTime()
@@ -413,7 +411,7 @@ class DataLayerPerfProbeTest {
             PerfProbe.note("secure_toggle_getAllAlbumRealPaths_calls", "" + allPathsCalls.get())
             PerfProbe.note("secure_toggle_containsMediaFiles_calls", "" + mediaCalls.get())
             PerfProbe.note("secure_toggle_containsSubFolders_calls", "" + subCalls.get())
-            PerfProbe.note("secure_toggle_makeAlbumPrivate_calls", "" + privCalls.get())
+            PerfProbe.note("secure_toggle_setAlbumPrivate_calls", "" + privCalls.get())
             PerfProbe.note("secure_toggle_addPrivateAlbum_calls", "" + addCalls.get())
             PerfProbe.note("secure_toggle_elapsed_ms", String.format(Locale.US, "%.1f", elapsed))
             PerfProbe.note(

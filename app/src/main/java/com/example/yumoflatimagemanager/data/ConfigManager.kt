@@ -2,6 +2,7 @@ package com.example.yumoflatimagemanager.data
 
 import android.util.Log
 import com.example.yumoflatimagemanager.data.cloud.CloudFoundationMigrator
+import com.example.yumoflatimagemanager.data.cloud.CloudIntentKeys
 import com.example.yumoflatimagemanager.data.cloud.CloudMigrationMarker
 import com.example.yumoflatimagemanager.data.cloud.CloudProvider
 import com.squareup.moshi.JsonAdapter
@@ -27,6 +28,7 @@ object ConfigManager {
 
     // 配置文件名
     private const val FILE_NAME_SECURITY = "security.json"
+    internal const val FILE_NAME_SHARED_PRIVACY = "cloud_album_privacy.json"
     private const val FILE_NAME_ALBUM = "album.json"
     private const val FILE_NAME_TAG = "tag.json"
     private const val FILE_NAME_WATERMARK = "watermark.json"
@@ -86,6 +88,11 @@ object ConfigManager {
          * 读取失败时返回默认值但不写盘——把"是否能覆盖磁盘"的决策留给 write。
          */
         fun read(): T = synchronized(lock) { readLocked() }
+
+        /** 身份与权限不明时禁止把临时的空值用作新配置。 */
+        fun readIfValid(): T? = synchronized(lock) {
+            readLocked().takeUnless { loadState == LoadState.FALLBACK_DUE_TO_READ_ERROR }
+        }
 
         private fun readLocked(): T {
             cache?.let { return it }
@@ -156,7 +163,9 @@ object ConfigManager {
         }
     }
 
-    private val securityUnit = ConfigUnit(FILE_NAME_SECURITY, SecurityConfig::class.java) { SecurityConfig() }
+    private val securityLock = Any()
+    @Volatile private var checkedLegacyPrivacy = false
+    private val securityUnit = ConfigUnit(FILE_NAME_SECURITY, DevicePrivacy::class.java) { DevicePrivacy() }
     private val albumUnit = ConfigUnit(FILE_NAME_ALBUM, AlbumConfig::class.java) { AlbumConfig() }
     private val tagUnit = ConfigUnit(FILE_NAME_TAG, TagConfig::class.java) { TagConfig() }
     private val watermarkUnit = ConfigUnit(FILE_NAME_WATERMARK, WatermarkConfig::class.java) { WatermarkConfig() }
@@ -273,18 +282,136 @@ object ConfigManager {
 
     // ==================== 安全模式配置 ==================== //
 
-    /**
-     * 读取安全模式配置
-     * @return 安全模式配置
-     */
-    fun readSecurityConfig(): SecurityConfig = securityUnit.read()
+    /** 读失败时调用方只能保留原有可见性，不能以缺省的空名单批准公开。 */
+    fun isSecurityConfigReadable(): Boolean = synchronized(securityLock) {
+        securityUnit.readIfValid() != null
+    }
 
-    /**
-     * 写入安全模式配置
-     * @param config 安全模式配置
-     * @return 是否写入成功
-     */
-    fun writeSecurityConfig(config: SecurityConfig): Boolean = securityUnit.write(config)
+    // 调用方会修改返回值，始终只给独立视图，不能直接修改缓存。
+    fun readSecurityConfig(): SecurityConfig {
+        upgradeLegacyCloudIds()
+        return synchronized(securityLock) { securityUnit.read().policy().view() }
+    }
+
+    /** 旧混合文件只从本机读取。仅能在一个明确账号分片中找到的目录 ID 可以升级。 */
+    private fun upgradeLegacyCloudIds(force: Boolean = false) {
+        if (checkedLegacyPrivacy && !force) return
+        val saved = securityUnit.readIfValid() ?: return
+        val legacy = saved.privateAlbumIds.filter { it.startsWith("cloud_") && !it.startsWith("cloud_v2.") }
+        if (legacy.isEmpty()) {
+            checkedLegacyPrivacy = true
+            return
+        }
+        // 在 securityLock 外读分片，避免和媒体更新的锁顺序相反。移除的账号也参与消歧。
+        val shards = peekMediaSyncStateRoot().accounts
+        val candidates = CloudAlbumBindings.all().groupBy { it.driveId }
+        val replacements = legacy.mapNotNull { id ->
+            val drive = id.removePrefix("cloud_").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val owner = shards.filterValues { it.albums[drive]?.cloudDriveId == drive }.keys.singleOrNull()
+                ?: return@mapNotNull null
+            if (owner == LEGACY_ACCOUNT_ID) return@mapNotNull null
+            val binding = candidates[drive]?.singleOrNull() ?: return@mapNotNull null
+            val key = CloudAlbumKey.parse(binding.cloudAlbumId) ?: return@mapNotNull null
+            if (owner != shardKeyFor(key.provider, key.home) &&
+                !(key.provider == CloudProvider.ONEDRIVE && owner == key.home)) return@mapNotNull null
+            id to binding.cloudAlbumId
+        }.toMap()
+        synchronized(securityLock) {
+            if (saved != securityUnit.readIfValid()) return
+            if (replacements.isNotEmpty()) {
+                val current = saved.policy()
+                val view = current.view()
+                val updated = view.copy(privateAlbumIds = view.privateAlbumIds.map { replacements[it] ?: it })
+                if (!savePrivacy(current, current.edit(updated, System.currentTimeMillis()))) return
+            }
+            checkedLegacyPrivacy = true
+        }
+    }
+
+    fun writeSecurityConfig(config: SecurityConfig): Boolean = synchronized(securityLock) {
+        val current = securityUnit.readIfValid()?.policy() ?: return false
+        val updated = current.edit(config, System.currentTimeMillis())
+        savePrivacy(current, updated)
+    }
+
+    /** 与首次绑定及远端合并串行，避免读改写期间到达的私密标记被旧名单覆盖。 */
+    fun updateSecurityConfig(change: (SecurityConfig) -> SecurityConfig): Boolean = synchronized(securityLock) {
+        val current = securityUnit.readIfValid()?.policy() ?: return false
+        val updated = current.edit(change(current.view()), System.currentTimeMillis())
+        current == updated || savePrivacy(current, updated)
+    }
+
+    internal fun readAlbumBindings(): AlbumBindingState? = synchronized(securityLock) {
+        securityUnit.readIfValid()?.bindings
+    }
+
+    internal fun updateAlbumBinding(cloudId: String, localId: String?): Boolean {
+        if (localId != null) upgradeLegacyCloudIds(force = true)
+        return synchronized(securityLock) {
+            val current = securityUnit.readIfValid()?.policy() ?: return false
+            // 旧名单在多个账号中都能命中时，不能凭首次下载把私密媒体公开。
+            val driveId = CloudAlbumKey.parse(cloudId)?.driveId ?: return false
+            if (localId != null && "cloud_$driveId" in current.local.privateAlbumIds) return false
+            val updated = current.bind(cloudId, localId, System.currentTimeMillis()) ?: return false
+            current == updated || savePrivacy(current, updated)
+        }
+    }
+
+    /** 先落本机保护，目标仍是 STAGING 时查询会拒绝写入。切主失败回滚，不发布中间状态。 */
+    internal fun transferAlbumBinding(
+        source: String, target: String, now: Long, lockedAlbumId: String, switchLanding: () -> Boolean
+    ): Boolean = synchronized(securityLock) {
+        val current = securityUnit.readIfValid()?.policy() ?: return false
+        if ((current.bindings.localIds[source] ?: source) != lockedAlbumId) return false
+        val updated = current.transfer(source, target, now) ?: return false
+        if (!securityUnit.write(updated.stored())) return false
+        if (!runCatching { switchLanding() }.getOrDefault(false)) {
+            if (!securityUnit.write(current.stored())) Log.e(TAG, "切主失败，恢复原绑定失败，需核对相册归属")
+            return false
+        }
+        if (updated.shared != current.shared) writeConfig(FILE_NAME_SHARED_PRIVACY, updated.shared)
+        true
+    }
+
+    private fun savePrivacy(current: AlbumPrivacy, next: AlbumPrivacy): Boolean {
+        if (!securityUnit.write(next.stored())) return false
+        // 本机文件为权威副本。导出失败不会撤销本地保护，下次配置同步前会重建。
+        if (next.shared != current.shared) writeConfig(FILE_NAME_SHARED_PRIVACY, next.shared)
+        return true
+    }
+
+    /** 只发布本机已确认的三元组。损坏、外来或含本机字段的副本不能直接上传。 */
+    internal fun preparePrivacyExport(): Boolean = synchronized(securityLock) {
+        val shared = securityUnit.readIfValid()?.shared ?: return false
+        if (shared.marks.isEmpty() || !shared.valid()) return false
+        val export = getConfigFile(FILE_NAME_SHARED_PRIVACY)
+        val json = moshi.adapter(SharedAlbumPrivacy::class.java).toJson(shared)
+        runCatching { export.isFile && export.readText() == json }.getOrDefault(false) ||
+            AtomicFile.writeText(export, json)
+    }
+
+    internal fun privacyExportBytes(): ByteArray? = synchronized(securityLock) {
+        val shared = securityUnit.readIfValid()?.shared ?: return null
+        if (shared.marks.isEmpty() || !shared.valid()) return null
+        moshi.adapter(SharedAlbumPrivacy::class.java).toJson(shared).toByteArray()
+    }
+
+    /** 返回合并后的本地快照。size = -1 表示两边各有更新，需要上传合并结果。 */
+    internal fun mergeSharedPrivacy(download: File): LocalFile? = synchronized(securityLock) {
+        val remote = runCatching {
+            moshi.adapter(SharedAlbumPrivacy::class.java).failOnUnknown().fromJson(download.readText())
+        }.getOrNull()?.takeIf { it.valid() } ?: return null
+        val current = securityUnit.readIfValid()?.policy() ?: return null
+        val next = current.merge(remote)
+        if (next != current && !savePrivacy(current, next)) return null
+        if (next.shared.marks.isNotEmpty() && !preparePrivacyExport()) return null
+        val file = getConfigFile(FILE_NAME_SHARED_PRIVACY)
+        LocalFile(if (next.shared != remote) -1L else file.length(), file.lastModified())
+    }
+
+    private fun SharedAlbumPrivacy.valid() = marks.all { (id, mark) ->
+        CloudAlbumKey.parse(id) != null && mark.changedAt in 1 until Long.MAX_VALUE
+    }
 
     // ==================== 相册配置 ==================== //
 
@@ -299,7 +426,45 @@ object ConfigManager {
      * @param config 相册配置
      * @return 是否写入成功
      */
-    fun writeAlbumConfig(config: AlbumConfig): Boolean = albumUnit.write(config)
+    fun writeAlbumConfig(config: AlbumConfig): Boolean = synchronized(albumUnit) { albumUnit.write(config) }
+
+    /** local_ 编码含绝对目录。仅剔除这部分本机身份，保留云端相册和其他已有设置。 */
+    private fun AlbumConfig.withDeviceSettings(device: AlbumConfig): AlbumConfig {
+        fun local(id: String) = id.startsWith("local_")
+        fun <T> merge(remote: Map<String, T>, current: Map<String, T>) =
+            (remote.filterKeys { !local(it) } + current.filterKeys { local(it) }).toMutableMap()
+        val positions = merge(gridScrollPositions, device.gridScrollPositions)
+        positions.replaceAll { key, position ->
+            if (!local(key) && position.albumId?.let(::local) == true) position.copy(albumId = null) else position
+        }
+        device.gridScrollPositions.forEach { (key, position) ->
+            if (position.albumId?.let(::local) == true) positions[key] = position
+        }
+        return copy(
+            gridColumns = merge(gridColumns, device.gridColumns),
+            sortConfigs = merge(sortConfigs, device.sortConfigs),
+            gridScrollPositions = positions,
+            groupedAlbumChildIds = (groupedAlbumChildIds.filterNot(::local) +
+                device.groupedAlbumChildIds.filter(::local)).toMutableList(),
+            tagCoverUris = merge(tagCoverUris, device.tagCoverUris)
+        )
+    }
+
+    internal fun albumExportBytes(): ByteArray? = synchronized(albumUnit) {
+        val current = readConfig(FILE_NAME_ALBUM, AlbumConfig::class.java) ?: return null
+        moshi.adapter(AlbumConfig::class.java).toJson(current.withDeviceSettings(AlbumConfig())).toByteArray()
+    }
+
+    internal fun importAlbumSettings(download: File, mtime: Long): LocalFile? = synchronized(albumUnit) {
+        val incoming = runCatching {
+            moshi.adapter(AlbumConfig::class.java).fromJson(download.readText())
+        }.getOrNull() ?: return null
+        val current = albumUnit.readIfValid() ?: return null
+        if (!albumUnit.write(incoming.withDeviceSettings(current))) return null
+        val file = getConfigFile(FILE_NAME_ALBUM)
+        if (mtime > 0) file.setLastModified(mtime)
+        LocalFile(file.length(), file.lastModified())
+    }
 
     // ==================== 标签配置 ==================== //
 
@@ -413,12 +578,12 @@ object ConfigManager {
         synchronized(mediaSyncStateLock) {
             val root = readMediaSyncStateRoot()
             if (accountId != null) {
-                val home = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.homeAccountIdOf(accountId)
-                    ?: return false
-                val provider = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.providerOf(accountId)
-                    ?: CloudProvider.ONEDRIVE
+                val account = CloudAlbumBindings.account(accountId) ?: return false
+                val home = account.providerAccountId
+                val provider = account.provider
                 val key = shardKeyFor(provider, home)
-                if (key != home) root.accounts.remove(home)
+                if (provider == CloudProvider.ONEDRIVE) root.accounts.remove(home)
+                CloudIntentKeys.scopeLocalState(state, provider, home)
                 root.accounts[key] = state
                 return writeConfig(FILE_NAME_MEDIA_SYNC_STATE, root)
             }
@@ -445,19 +610,21 @@ object ConfigManager {
 
     /** 显式按账号读分片（不认领 legacy、不改写文件）：账号无云端身份 → 空片。 */
     private fun readShard(root: MediaSyncStateRoot, accountId: String): MediaSyncStateFile {
-        val home = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.homeAccountIdOf(accountId)
-            ?: return MediaSyncStateFile()
-        val provider = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.providerOf(accountId)
-            ?: CloudProvider.ONEDRIVE
-        return root.accounts[shardKeyFor(provider, home)]
-            ?: root.accounts[home]
+        val account = CloudAlbumBindings.account(accountId) ?: return MediaSyncStateFile()
+        val home = account.providerAccountId
+        val provider = account.provider
+        val shard = root.accounts[shardKeyFor(provider, home)]
+            ?: root.accounts[home]?.takeIf { provider == CloudProvider.ONEDRIVE }
             ?: MediaSyncStateFile()
+        CloudIntentKeys.scopeLocalState(shard, provider, home)
+        return shard
     }
 
     /** 从分片 key 还原裸 accountId（新 key 去前缀，旧裸 key 原样；哨兵/空返回 null）。 */
     private fun rawAccountIdOf(key: String?): String? {
         if (key.isNullOrBlank() || key == LEGACY_ACCOUNT_ID) return null
         val sep = key.indexOf(':')
+        if (sep > 0 && key.substring(0, sep) != CloudProvider.ONEDRIVE.wire) return null
         return if (sep > 0) key.substring(sep + 1) else key
     }
 
@@ -476,19 +643,16 @@ object ConfigManager {
             val root = readMediaSyncStateRoot()
             // 显式按账号更新它那一片（后台任务/相册动作链路带 accountId，不读全局默认账号）。
             if (accountId != null) {
-                val home = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.homeAccountIdOf(accountId)
-                if (home == null) {
-                    Log.w(TAG, "updateMediaSyncState: 账号 $accountId 无云端身份，放弃写入")
-                    return false
-                }
-                val provider = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.providerOf(accountId)
-                    ?: CloudProvider.ONEDRIVE
+                val account = CloudAlbumBindings.account(accountId) ?: return false
+                val home = account.providerAccountId
+                val provider = account.provider
                 val key = shardKeyFor(provider, home)
-                if (key != home && root.accounts.containsKey(home)) {
+                if (provider == CloudProvider.ONEDRIVE && root.accounts.containsKey(home)) {
                     val old = root.accounts.remove(home)
                     if (!root.accounts.containsKey(key) && old != null) root.accounts[key] = old
                 }
                 val shard = root.accounts.getOrPut(key) { MediaSyncStateFile() }
+                CloudIntentKeys.scopeLocalState(shard, provider, home)
                 block(shard)
                 root.currentAccountId = key
                 val ok = writeConfig(FILE_NAME_MEDIA_SYNC_STATE, root)
@@ -599,9 +763,20 @@ object ConfigManager {
     fun readMediaSyncStateRootForCloudMigration(): MediaSyncStateRoot =
         synchronized(mediaSyncStateLock) { readMediaSyncStateRoot() }
 
+    /** 绑定查询只看已明确归属的分片，不认领、迁移或写入旧档。 */
+    internal fun peekMediaSyncStateRoot(): MediaSyncStateRoot = synchronized(mediaSyncStateLock) {
+        readConfig(FILE_NAME_MEDIA_SYNC_STATE, MediaSyncStateRoot::class.java) ?: MediaSyncStateRoot()
+    }
+
     /** 仅供 CloudFoundationMigrator 使用：写整份分片根。 */
     fun writeMediaSyncStateRootForCloudMigration(root: MediaSyncStateRoot): Boolean =
         synchronized(mediaSyncStateLock) { writeConfig(FILE_NAME_MEDIA_SYNC_STATE, root) }
+
+    /** 切主时在同一把锁内只变更对应分片，避免覆盖其他正在下载的相册。 */
+    internal fun moveMediaSyncCache(change: (MediaSyncStateRoot) -> Boolean): Boolean = synchronized(mediaSyncStateLock) {
+        val root = readMediaSyncStateRoot()
+        !change(root) || writeConfig(FILE_NAME_MEDIA_SYNC_STATE, root)
+    }
 
     /** 一次性旧档迁移标记（cloud_migration.json）。 */
     fun readCloudMigrationMarker(): CloudMigrationMarker =
@@ -686,7 +861,10 @@ object ConfigManager {
      * 权限变更后必须调用，否则会用旧的（可能是默认值的）内存副本写回磁盘。
      */
     fun clearCache() {
-        securityUnit.reset()
+        synchronized(securityLock) {
+            securityUnit.reset()
+            checkedLegacyPrivacy = false
+        }
         albumUnit.reset()
         tagUnit.reset()
         watermarkUnit.reset()

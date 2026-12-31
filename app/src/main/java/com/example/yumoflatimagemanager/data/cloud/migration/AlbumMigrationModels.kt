@@ -44,12 +44,16 @@ data class AlbumMigration(
     val updatedAt: Long = 0
 )
 
-/** 迁移清单里的一张图：源/目标 remoteId + 大小（VERIFYING 按 文件名+大小 校验）。 */
+/** 迁移清单保存源、目标的文件身份、版本和上传回执。 */
 data class MigrationItem(
     val name: String,
     val sizeBytes: Long,
     val sourceRemoteId: String,
-    val targetRemoteId: String? = null
+    val targetRemoteId: String? = null,
+    // 旧版会把同名同大小推断为已上传。无回执的旧记录绝不能据此切主、清源。
+    val uploadAcknowledged: Boolean = false,
+    val sourceVersion: String? = null,
+    val targetVersion: String? = null
 )
 
 /**
@@ -138,6 +142,9 @@ object MigrationManifestCodec {
                     .put("sizeBytes", item.sizeBytes)
                     .put("sourceRemoteId", item.sourceRemoteId)
                     .put("targetRemoteId", item.targetRemoteId ?: JSONObject.NULL)
+                    .put("uploadAcknowledged", item.uploadAcknowledged)
+                    .put("sourceVersion", item.sourceVersion ?: JSONObject.NULL)
+                    .put("targetVersion", item.targetVersion ?: JSONObject.NULL)
             )
         }
         json.put("items", items)
@@ -157,7 +164,10 @@ object MigrationManifestCodec {
                         name = item.optString("name"),
                         sizeBytes = item.optLong("sizeBytes"),
                         sourceRemoteId = item.optString("sourceRemoteId"),
-                        targetRemoteId = item.optStringOrNull("targetRemoteId")
+                        targetRemoteId = item.optStringOrNull("targetRemoteId"),
+                        uploadAcknowledged = item.optBoolean("uploadAcknowledged", false),
+                        sourceVersion = item.optStringOrNull("sourceVersion"),
+                        targetVersion = item.optStringOrNull("targetVersion")
                     )
                 )
             }

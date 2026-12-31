@@ -7,6 +7,8 @@ import com.example.yumoflatimagemanager.data.Album
 import com.example.yumoflatimagemanager.data.AlbumType
 import com.example.yumoflatimagemanager.data.SortConfig
 import com.example.yumoflatimagemanager.R
+import com.example.yumoflatimagemanager.media.LocalAlbumKey
+import java.io.File
 
 /**
  * 相册管理器，负责处理相册相关的状态和逻辑
@@ -28,7 +30,7 @@ interface AlbumManager {
     fun switchToAlbum(album: Album)
     
     // 创建新相册
-    fun createAlbum(name: String): Album
+    fun createAlbum(name: String, directory: File): Album
     
     // 更新相册排序配置
     fun updateAlbumSortConfig(album: Album, sortConfig: SortConfig): Album
@@ -59,16 +61,17 @@ class AlbumManagerImpl : AlbumManager {
         selectedAlbum = album
     }
     
+    private fun relabel(cards: List<Album>): List<Album> {
+        val updated = LocalAlbumKey.withLocations(cards)
+        val byId = updated.associateBy { it.id }
+        mainAlbums = mainAlbums.mapNotNull { byId[it.id] }
+        customAlbums = customAlbums.mapNotNull { byId[it.id] }
+        mergedAlbums = updated
+        return updated
+    }
+
     override fun deleteAlbum(album: Album) {
-        // 根据相册类型从相应的列表中移除
-        if (album.type == AlbumType.MAIN) {
-            mainAlbums = mainAlbums.filter { it.id != album.id }
-        } else {
-            customAlbums = customAlbums.filter { it.id != album.id }
-        }
-        
-        // 从合并后的列表中移除
-        mergedAlbums = mergedAlbums.filter { it.id != album.id }
+        relabel(mergedAlbums.filterNot { it.id == album.id })
         
         // 如果删除的是当前选中的相册，清除选中状态
         if (selectedAlbum?.id == album.id) {
@@ -76,9 +79,9 @@ class AlbumManagerImpl : AlbumManager {
         }
     }
     
-    override fun createAlbum(name: String): Album {
+    override fun createAlbum(name: String, directory: File): Album {
         val newAlbum = Album(
-            id = "custom_${System.currentTimeMillis()}",
+            id = LocalAlbumKey.idFor(directory),
             name = name,
             coverImage = R.drawable.ic_launcher_background, // 默认封面图片
             coverUri = null, // 初始没有封面
@@ -87,13 +90,8 @@ class AlbumManagerImpl : AlbumManager {
             sortConfig = SortConfig() // 设置默认排序配置
         )
         
-        // 更新自定义相册列表
-        customAlbums = customAlbums + newAlbum
-        
-        // 更新合并后的相册列表
-        mergedAlbums = mergedAlbums + newAlbum
-        
-        return newAlbum
+        customAlbums = customAlbums.filterNot { it.id == newAlbum.id } + newAlbum
+        return relabel(mergedAlbums.filterNot { it.id == newAlbum.id } + newAlbum).last()
     }
     
     override fun updateAlbumSortConfig(album: Album, sortConfig: SortConfig): Album {
@@ -123,18 +121,9 @@ class AlbumManagerImpl : AlbumManager {
             return false
         }
         
-        // 创建重命名后的相册对象
-        val renamedAlbum = album.copy(name = newName)
-        
-        // 更新自定义相册列表
-        customAlbums = customAlbums.map { if (it.id == album.id) renamedAlbum else it }
-        
-        // 更新合并后的相册列表
-        mergedAlbums = mergedAlbums.map { if (it.id == album.id) renamedAlbum else it }
-        
-        // 如果是当前选中的相册，也更新选中的相册
+        val updated = relabel(mergedAlbums.map { if (it.id == album.id) it.copy(name = newName) else it })
         if (selectedAlbum?.id == album.id) {
-            selectedAlbum = renamedAlbum
+            selectedAlbum = updated.firstOrNull { it.id == album.id } ?: album.copy(name = newName)
         }
         
         return true

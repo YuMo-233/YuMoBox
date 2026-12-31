@@ -138,6 +138,36 @@ class AliyunCloudDriveClientTest {
     }
 
     @Test
+    fun `目录游标循环不能返回缺页的全量树`() = runBlocking {
+        val mock = startServer()
+        val folder = """{"file_id":"root-albums","type":"folder"}"""
+        mock.enqueue(MockResponse().setBody(folder))
+        for (marker in listOf("a", "b", "a")) {
+            mock.enqueue(MockResponse().setBody("""{"items":[],"next_marker":"$marker"}"""))
+        }
+        val result = client(mock, FakeTokenSource()).listAlbumTree("YuMoBox")
+        assertThat((result as CloudDriveResult.Err).error).isInstanceOf(CloudDriveError.InvalidResponse::class.java)
+        assertThat(mock.requestCount).isEqualTo(4)
+    }
+
+    @Test
+    fun `相册子页缺少条目列表时中止且按目录身份翻页`() = runBlocking {
+        val mock = startServer()
+        mock.enqueue(MockResponse().setBody("""{"file_id":"root-albums","type":"folder"}"""))
+        mock.enqueue(MockResponse().setBody("""{"items":[{"file_id":"d1","type":"folder","name":"旅行"}]}"""))
+        mock.enqueue(MockResponse().setBody("""{"items":[{"file_id":"f1","type":"file","name":"a.jpg"}],"next_marker":"b"}"""))
+        mock.enqueue(MockResponse().setBody("""{"next_marker":""}"""))
+        val result = client(mock, FakeTokenSource()).listAlbumTree("YuMoBox")
+        assertThat((result as CloudDriveResult.Err).error).isInstanceOf(CloudDriveError.InvalidResponse::class.java)
+        assertThat(mock.requestCount).isEqualTo(4)
+        mock.takeRequest()
+        mock.takeRequest()
+        repeat(2) {
+            assertThat(mock.takeRequest().body.readUtf8()).contains("\"parent_file_id\":\"d1\"")
+        }
+    }
+
+    @Test
     fun getDownloadUrl_returnsDirectUrl() = runBlocking {
         val mockServer = startServer()
         mockServer.enqueue(

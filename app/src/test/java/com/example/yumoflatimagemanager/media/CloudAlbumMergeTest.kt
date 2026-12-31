@@ -21,7 +21,9 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class CloudAlbumMergeTest {
 
+    @get:org.junit.Rule val storage = com.example.yumoflatimagemanager.testutil.TempExternalStorageRule()
     private val context: Context get() = ApplicationProvider.getApplicationContext()
+    private fun localId(name: String) = LocalAlbumKey.idFor(java.io.File(storage.folder.root, name))
 
     private fun cloudImage(id: String, album: String) = ImageItem(
         id = "cloud_$id",
@@ -127,72 +129,101 @@ class CloudAlbumMergeTest {
         assertTrue(mcm.allCloudImages.none { it.remoteId == "I1" })
     }
 
-    // ==================== 云相册与隐私相册合并（审查 P0-2） ====================
+    @Test
+    fun `同批次多册占位移除后重算聚合计数和封面`() {
+        val mcm = MediaContentManager(context)
+        val first = album()
+        val second = first.copy(id = "cloud_F2", cloudDriveId = "F2")
+        val keep = cloudImage("keep", first.id)
+        val one = cloudImage("1", first.id)
+        val two = cloudImage("2", second.id)
+        mcm.setCloudContent(listOf(first, second), mapOf(first.id to listOf(one, keep), second.id to listOf(two)))
+        mcm.removeCloudImages(listOf(one, two, one))
+        assertEquals(keep.uri, mcm.cloudAlbums.single().coverUri)
+        assertEquals(1, mcm.albums.single { it.id == "all" }.count)
+        assertEquals(keep.uri, mcm.albums.single { it.id == "all" }.coverUri)
+    }
 
-    /** 造一个真实的私密目录（`.名`）让 loadPrivateContent 认它为私密相册。 */
-    private fun makePrivateDir(name: String) {
-        val base = com.example.yumoflatimagemanager.utils.StoragePathCompat
-            .getExternalStorageDirectory(context).absolutePath
-        java.io.File("$base/.$name").mkdirs()
+    private fun makePrivateDir(name: String): java.io.File {
+        val id = localId(name)
+        val dir = com.example.yumoflatimagemanager.secure.SecureModeManager.ensurePrivateAlbumDir(context, id)
+        java.io.File(dir, "a.jpg").writeBytes(byteArrayOf(1, 2, 3))
+        return dir
+    }
+
+    private fun album(local: String? = null, name: String = "私房") = Album(
+        id = "cloud_F1", name = name, coverImage = 0, count = 1, type = AlbumType.CLOUD,
+        cloudDriveId = "F1", localAlbumId = local
+    )
+
+    @Test
+    fun `同名私密相册和纯云卡各自保留图和位置`() {
+        makePrivateDir("私房")
+        val local = localId("私房")
+        val mcm = MediaContentManager(context)
+        mcm.loadPrivateContent(context, listOf(local))
+        val cloud = album()
+        mcm.setCloudContent(listOf(cloud), mapOf(cloud.id to listOf(cloudImage("I1", cloud.id))))
+        val cards = (mcm.privateAlbums + mcm.albums).filter { it.name == "私房" }
+        assertEquals(2, cards.size)
+        assertEquals(2, cards.mapNotNull { it.locationLabel }.distinct().size)
+        assertEquals(null, mcm.privateAlbums.single().cloudDriveId)
+        assertEquals("a.jpg", mcm.getImagesByAlbumId(local, SortConfig()).single().name)
+        assertEquals("I1", mcm.getImagesByAlbumId(cloud.id, SortConfig()).single().remoteId)
+        assertTrue(mcm.getImagesByAlbumId("私房", SortConfig()).isEmpty())
     }
 
     @Test
-    fun `私密相册与同名云相册合并为单卡并带上 driveId`() {
+    fun `绑定私密册在云端改名后仍为一张卡并共享封面计数和原目录`() {
         makePrivateDir("私房")
+        val local = localId("私房")
         val mcm = MediaContentManager(context)
-        mcm.loadPrivateContent(context, listOf("私房"))
-        assertTrue("私密卡应已建立", mcm.privateAlbums.any { it.name == "私房" })
-
-        // 云端有同名目录「私房」
-        mcm.setCloudContent(
-            listOf(Album(id = "cloud_F1", name = "私房", coverImage = 0, count = 1, type = AlbumType.CLOUD, cloudDriveId = "F1")),
-            mapOf("cloud_F1" to listOf(cloudImage("I1", "私房")))
-        )
-
-        // 断言：私密卡吸收云信息（带上 driveId），且**不新增**同名云卡
-        assertTrue("私密卡应带上云端 driveId", mcm.privateAlbums.first { it.name == "私房" }.cloudDriveId == "F1")
-        assertTrue("不应新增同名云卡", mcm.cloudAlbums.none { it.name == "私房" })
-        assertTrue("albums 里不应出现同名 CLOUD 卡", mcm.albums.none { it.name == "私房" && it.type == AlbumType.CLOUD })
-        // 主页最终视图（loadAlbumData 的合并口径）里「私房」只有一张卡
-        val privateNames = mcm.privateAlbums.map { it.name }.toSet()
-        val pageView = mcm.privateAlbums + mcm.albums.filterNot { it.name in privateNames }
-        assertEquals("同名私密+云应只有一张卡", 1, pageView.count { it.name == "私房" })
+        mcm.loadPrivateContent(context, listOf(local))
+        val cloud = album(local, "新名称")
+        val image = cloudImage("I1", local).copy(name = "b.jpg", modifyTime = Long.MAX_VALUE)
+        mcm.setCloudContent(listOf(cloud), mapOf(cloud.id to listOf(image)))
+        val merged = mcm.privateAlbums.single()
+        assertEquals(local, merged.id)
+        assertEquals("新名称", merged.name)
+        assertEquals("F1", merged.cloudDriveId)
+        assertEquals(2, merged.count)
+        assertEquals(image.uri, merged.coverUri)
+        assertEquals(1 to 1, mcm.badgeCountsFor(local))
+        assertTrue(mcm.cloudAlbums.isEmpty())
+        assertEquals(mcm.getImagesByAlbumId(local, SortConfig()), mcm.getImagesByAlbumId(cloud.id, SortConfig()))
     }
 
     @Test
-    fun `私密相册按裸名取到其云图`() {
+    fun `下载过渡仅在绑定目录匹配时临时隐藏相应占位`() {
         makePrivateDir("私房")
+        val local = localId("私房")
         val mcm = MediaContentManager(context)
-        mcm.loadPrivateContent(context, listOf("私房"))
-        mcm.setCloudContent(
-            listOf(Album(id = "cloud_F1", name = "私房", coverImage = 0, count = 1, type = AlbumType.CLOUD, cloudDriveId = "F1")),
-            mapOf("cloud_F1" to listOf(cloudImage("I1", "私房")))
-        )
-        // 按私密卡 id（=裸名）取图应含云图（混合态）
-        val images = mcm.getImagesByAlbumId("私房", SortConfig())
-        assertTrue(images.any { it.isCloudOnly && it.remoteId == "I1" })
+        mcm.loadPrivateContent(context, listOf(local))
+        val cloud = album(local)
+        mcm.setCloudContent(listOf(cloud), mapOf(cloud.id to listOf(
+            cloudImage("I1", local).copy(name = "a.jpg", size = 3L),
+            cloudImage("I2", local).copy(name = "b.jpg")
+        )))
+        val images = mcm.getImagesByAlbumId(local, SortConfig())
+        assertEquals(2, images.size)
+        assertTrue(!images.single { it.name == "a.jpg" }.isCloudOnly)
+        assertTrue(images.single { it.name == "b.jpg" }.isCloudOnly)
+        assertEquals(2, mcm.privateAlbums.single().count)
     }
 
     @Test
-    fun `下载中暂态去重：本地已有同名文件时不再显示同名云占位`() {
-        // 场景：私密相册某张图刚下载落盘（本地有 a.jpg），云端同名占位还在（同批 removeCloudImage 未执行）
-        makePrivateDir("私房")
-        val base = com.example.yumoflatimagemanager.utils.StoragePathCompat
-            .getExternalStorageDirectory(context).absolutePath
-        java.io.File("$base/.私房/a.jpg").writeBytes(byteArrayOf(1, 2, 3)) // 本地真文件（同名）
+    fun `跨账号同名同远端编号移除时必须指定目标册`() {
         val mcm = MediaContentManager(context)
-        mcm.loadPrivateContent(context, listOf("私房"))
-        mcm.setCloudContent(
-            listOf(Album(id = "cloud_F1", name = "私房", coverImage = 0, count = 2, type = AlbumType.CLOUD, cloudDriveId = "F1")),
-            mapOf("cloud_F1" to listOf(
-                cloudImage("I1", "私房").copy(name = "a.jpg"), // 与本地同名
-                cloudImage("I2", "私房").copy(name = "b.jpg")  // 本地没有
-            ))
-        )
-        val images = mcm.getImagesByAlbumId("私房", SortConfig())
-        // a.jpg 应只出现一次（本地项），其云占位被隐藏；b.jpg 仍以云占位出现
-        assertEquals(1, images.count { it.name == "a.jpg" })
-        assertTrue("a.jpg 应显示为本地项而非云占位", images.first { it.name == "a.jpg" }.let { !it.isCloudOnly })
-        assertTrue("b.jpg 应仍为云占位", images.any { it.name == "b.jpg" && it.isCloudOnly })
+        val first = album()
+        val second = first.copy(id = "cloud_F2")
+        mcm.setCloudContent(listOf(first, second), listOf(first, second).associate {
+            it.id to listOf(cloudImage("same", it.id))
+        })
+        mcm.removeCloudImage("same")
+        assertEquals(2, mcm.allCloudImages.size)
+        mcm.removeCloudImage("same", second.id)
+        assertEquals(first.id, mcm.allCloudImages.single().albumId)
+        assertEquals(first.id, mcm.cloudAlbums.single().id)
+        assertEquals(null, mcm.cloudAlbums.single().locationLabel)
     }
 }

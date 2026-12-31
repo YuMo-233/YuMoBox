@@ -69,6 +69,7 @@ class CloudMediaOrchestratorTest {
     private class Tracker {
         val calls = mutableListOf<String>()
         var attachAccountId: String? = null
+        var detachSuccessful = true
     }
 
     private fun album(name: String, type: AlbumType = AlbumType.CUSTOM, driveId: String? = null) =
@@ -107,7 +108,7 @@ class CloudMediaOrchestratorTest {
             cloudInventorySync = suspend { tracker.calls.add("inventory"); Unit },
             detachAlbumRunner = { a: Album ->
                 tracker.calls.add("detach:${a.name}")
-                true
+                tracker.detachSuccessful
             },
             exitSelectionAfterDetach = { tracker.calls.add("exitSelection") },
             cancelAttachRunner = { names ->
@@ -193,12 +194,24 @@ class CloudMediaOrchestratorTest {
     @Test
     fun `删除云端备份成功后必须重建云清单`() = runBlocking {
         val t = Tracker()
-        val orch = build(listOf(album("A", driveId = "d1")), t)
-        orch.deleteCloudBackup(album("A", driveId = "d1"))
-        // 立即"删除中…" + 提示
-        assertTrue("应立即置删除中", orch.deletingBackups.value.contains("A"))
-        awaitUntil { !orch.deletingBackups.value.contains("A") }
+        val first = album("A", driveId = "d1")
+        val second = first.copy(id = "second", cloudDriveId = "d2")
+        val orch = build(listOf(first, second), t)
+        orch.deleteCloudBackup(first)
+        assertTrue("仅禁用操作中的相册", orch.deletingBackups.value == setOf(first.id))
+        awaitUntil { !orch.deletingBackups.value.contains(first.id) }
         assertTrue("删除完成后必须重建云清单（否则设置页重启才消失）", t.calls.contains("inventory"))
         assertTrue("删除动作应被调用", t.calls.any { it.startsWith("deleteBackup:") })
+    }
+
+    @Test fun `取消接入未完成时保留选择供重试`() {
+        val tracker = Tracker().apply { detachSuccessful = false }
+        val item = album("A", driveId = "d1")
+        val controller = build(listOf(item), tracker)
+        controller.detachSelectedAlbumsFromCloud()
+        awaitUntil { item.id !in controller.cancellingAlbums.value }
+        assertTrue("已清除进行中状态", controller.cancellingAlbums.value.isEmpty())
+        assertTrue("需要重试的批次不能退出选择", "exitSelection" !in tracker.calls)
+        assertTrue("必须先恢复清单", "inventory" in tracker.calls)
     }
 }

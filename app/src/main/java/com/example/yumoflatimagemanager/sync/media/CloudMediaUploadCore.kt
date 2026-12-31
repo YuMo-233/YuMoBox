@@ -1,5 +1,7 @@
 package com.example.yumoflatimagemanager.sync.media
 
+import com.example.yumoflatimagemanager.data.CloudAlbumBindings
+
 import android.content.Context
 import android.util.Log
 import com.example.yumoflatimagemanager.data.ImageItem
@@ -41,32 +43,18 @@ object CloudMediaUploadCore {
             CloudDriveClients.forAccount(acct, ctx)
         }
     ): CloudDriveResult<CloudDriveItem>? {
+        val name = img.name?.takeIf(::isSafeCloudComponent) ?: return null
         val client = clientFactory(accountId, context)
-        return when {
-            img.uri.scheme == "file" -> {
-                val f = img.uri.path?.let { File(it) } ?: return null
-                if (!f.exists()) return null
-                if (f.length() <= SMALL_FILE_LIMIT) {
-                    client.uploadFile(remotePath, f.readBytes(), ifMatch = ifMatch)
-                } else {
-                    client.uploadLargeFile(remotePath, f, ifMatch)
-                }
-            }
-            else -> {
-                val bytes = runCatching {
-                    context.contentResolver.openInputStream(img.uri)?.use { it.readBytes() }
-                }.getOrNull() ?: return null
-                if (bytes.size <= SMALL_FILE_LIMIT) {
-                    client.uploadFile(remotePath, bytes, ifMatch = ifMatch)
-                } else {
-                    val tmp = File(context.cacheDir, "upload_core_${img.id}.tmp")
-                    tmp.writeBytes(bytes)
-                    try {
-                        client.uploadLargeFile(remotePath, tmp, ifMatch)
-                    } finally {
-                        tmp.delete()
-                    }
-                }
+        return CloudMediaDownloadCore.withTemporaryFile(context.cacheDir, name) { tmp ->
+            val input = if (img.uri.scheme == "file") {
+                img.uri.path?.let(::File)?.takeIf { it.isFile }?.inputStream()
+            } else context.contentResolver.openInputStream(img.uri)
+            if (input == null) return@withTemporaryFile null
+            input.use { source -> tmp.outputStream().use { source.copyTo(it) } }
+            if (tmp.length() <= SMALL_FILE_LIMIT) {
+                client.uploadFile(remotePath, tmp.readBytes(), ifMatch = ifMatch)
+            } else {
+                client.uploadLargeFile(remotePath, tmp, ifMatch)
             }
         }
     }
@@ -88,7 +76,15 @@ object CloudMediaUploadCore {
             CloudDriveClients.forAccount(acct, ctx)
         }
     ): String? {
-        val name = img.name ?: return null
+        // 已接入的相册按稳定目录 ID 创建。路径接口只保留给未绑定的旧调用方。
+        if (ifMatch == "create-only" || img.albumId.startsWith("local_")) {
+            val binding = CloudAlbumBindings.find(img.albumId) ?: return null
+            if (accountId != binding.accountId) return null
+            return BoundCloudUpload.send(
+                context, clientFactory(accountId, context), binding, img, CloudTransferGuard.snapshot()
+            )?.id
+        }
+        val name = img.name?.takeIf(::isSafeCloudComponent) ?: return null
         val remotePath = "$root/album/$albumName/$name"
         val up = putImageBytes(context, accountId, remotePath, img, ifMatch, clientFactory) ?: return null
         return when (up) {

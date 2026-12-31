@@ -13,8 +13,7 @@ import java.io.File
  * 而不是一律移除。
  *
  * 规则依据：
- * - 扫描相册的 `Album.id` 等于 `ImageItem.albumId`（MediaStore 的 BUCKET_DISPLAY_NAME）。
- * - 私密相册的 id 与 albumId 都不带 `.` 前缀，因此目标目录 basename 要先去点。
+ * - 物理相册和成员都使用原目录 ID，私密位置和显示名不参与判断。
  * - 标签虚拟相册按图片地址（路径/uri）匹配，移动会换地址，故必然离开。
  */
 object AlbumMembership {
@@ -27,14 +26,7 @@ object AlbumMembership {
         File(targetAlbumPath).name.removePrefix(".")
 
     /**
-     * 目标相册名 → 目标目录名，用于在**不查 MediaStore** 的前提下算出 [staysInAlbum] 所需的
-     * `targetFolderName`（乐观更新要立即发生，不能先等一次数据库查询）。
-     *
-     * 结果与 `folderNameOf(FileOperationManager.getAlbumPhysicalPath(context, albumName, isPrivate))`
-     * 恒等。不能用 [Album.id] 代替：新建空相册 id 是 `custom_<时间戳>`、重命名只改 name 不改 id，
-     * 只有 name 是稳定口径（见 ADR 0024）。
-     *
-     * ⚠ 若 FileOperationManager.getAlbumPhysicalPath 的系统名映射变动，此处必须同步。
+     * 仅兼容旧名称和虚拟相册。已知目标原目录时直接传目录 ID。
      */
     fun targetFolderNameOf(albumName: String): String = when (albumName) {
         "相机" -> "Camera"
@@ -43,17 +35,7 @@ object AlbumMembership {
         else -> albumName.removePrefix(".")
     }
 
-    /**
-     * 移动后该图片是否仍属于 [currentAlbum]。
-     *
-     * @param imageAlbumId 图片所属文件夹名（[ImageItem.albumId]）
-     * @param targetFolderName [folderNameOf] 的结果
-     * @param groupedChildIds 分类相册包含的子相册 id（等于文件夹名）
-     */
-    /**
-     * 该图片（按所属文件夹名）是否属于 [album]。
-     * 用于把"移动中"的旧条目补回列表时确认它确实属于当前相册，避免切换相册时串图。
-     */
+    /** 按目录 ID 核对移动中的旧条目，避免同名相册串图。 */
     fun belongsTo(
         album: Album,
         imageAlbumId: String,
@@ -68,6 +50,7 @@ object AlbumMembership {
         else -> imageAlbumId == album.id
     }
 
+    /** targetFolderName 是目标原目录 ID。旧调用者传入的普通名字只与同种旧 ID 相等。 */
     fun staysInAlbum(
         currentAlbum: Album,
         imageAlbumId: String,

@@ -174,6 +174,10 @@ android {
             all {
                 // 并行 fork 数（见上方说明）。env 进配置缓存 key：设了值会重配置一次，之后命中。
                 it.maxParallelForks = testForks
+                // Windows 的 8.3 临时目录别名不同于真实路径。让测试卷一开始就使用规范路径。
+                if (File.separatorChar == '\\') {
+                    it.systemProperty("java.io.tmpdir", file(System.getProperty("java.io.tmpdir")).canonicalPath)
+                }
                 // Robolectric 运行期按需下载 android-all 框架 jar，指向阿里云镜像（与项目仓库策略一致）
                 it.systemProperty("robolectric.dependency.repo.url", "https://maven.aliyun.com/repository/central")
                 it.systemProperty("robolectric.dependency.repo.id", "aliyun")

@@ -15,16 +15,31 @@ import kotlinx.coroutines.sync.withPermit
 private val scanPermits = Semaphore(2)
 private const val BATCH_SIZE = 200
 
-/** 重命名和移除隐藏标志必须完成后才能调用。目录枚举、逐文件检查和提交都在后台。 */
+/** 切换用明确的变更清单。完整重扫只在没有清单且公开目录仍可用时执行。 */
 internal fun CoroutineScope.schedulePublicAlbumScan(
     folder: File,
     isCurrent: () -> Boolean,
+    changed: List<String>? = null,
     submit: (Array<String>) -> Unit,
 ) = launch {
     scanPermits.withPermit {
         val marker = File(folder, ".nomedia")
         fun canScan() = isCurrent() && !folder.name.startsWith('.') && folder.isDirectory && !marker.exists()
         try {
+            if (changed != null) {
+                // 目录已改名或照片已移入隐藏位置时，原路径不存在也要通知系统。
+                for (part in changed.chunked(BATCH_SIZE)) {
+                    if (!isCurrent() || folder.name.startsWith('.') || marker.exists()) return@withPermit
+                    val paths = part.asSequence().filter { it == File(it).name }
+                        .map { File(folder, it) }.filter { file ->
+                            DirectMedia.isMediaName(file) && (Files.notExists(file.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+                                Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS))
+                        }.map { it.path }.toList()
+                    if (paths.isNotEmpty() && isCurrent()) submit(paths.toTypedArray())
+                    if (part.size == BATCH_SIZE) delay(50)
+                }
+                return@withPermit
+            }
             if (!canScan()) return@withPermit
             val batch = ArrayList<String>(BATCH_SIZE)
             Files.newDirectoryStream(folder.toPath()).use { entries ->

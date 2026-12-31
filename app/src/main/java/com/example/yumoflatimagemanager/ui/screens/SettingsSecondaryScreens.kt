@@ -129,8 +129,12 @@ fun SettingsCloudMediaScreen(viewModel: MainViewModel, modifier: Modifier = Modi
     val linkedLocal = viewModel.customAlbums.filter {
         viewModel.mediaContentManager.isCloudLinked(it) && it.type != AlbumType.CLOUD
     }
-    val albums = (cloudAlbums + linkedLocal).distinctBy { it.name }
-    val entries = albums.map { CloudMediaEntry(name = it.name, itemCount = it.count) }
+    val albums = com.example.yumoflatimagemanager.media.LocalAlbumKey.withLocations(
+        (linkedLocal + cloudAlbums).distinctBy { it.id }
+    )
+    val entries = albums.map {
+        CloudMediaEntry(name = it.name, itemCount = it.count, id = it.id, location = it.locationLabel)
+    }
 
     SettingsSubPage(
         title = SettingsEntry.CLOUD_MEDIA.title,
@@ -141,7 +145,7 @@ fun SettingsCloudMediaScreen(viewModel: MainViewModel, modifier: Modifier = Modi
             albums = entries,
             deleting = deleting,
             onDelete = { entry ->
-                albums.firstOrNull { it.name == entry.name }?.let { viewModel.deleteCloudBackup(it) }
+                albums.singleOrNull { it.id == entry.id }?.let { viewModel.deleteCloudBackup(it) }
             },
         )
     }
@@ -202,7 +206,7 @@ fun SettingsAppearanceScreen(viewModel: MainViewModel, modifier: Modifier = Modi
 // ============================ 云媒体 ============================
 
 /** 云媒体行数据：相册名 + 项目数（纯数据，便于二级页脱离 ViewModel 渲染与断言）。 */
-data class CloudMediaEntry(val name: String, val itemCount: Int)
+data class CloudMediaEntry(val name: String, val itemCount: Int, val id: String = name, val location: String? = null)
 
 /**
  * 云媒体内容区（纯输入）：全部相册内联展示，行高 72dp，行内**没有**并排的删除按钮——
@@ -255,7 +259,7 @@ internal fun CloudMediaContent(
                         }
                         CloudMediaRow(
                             entry = entry,
-                            isDeleting = entry.name in deleting,
+                            isDeleting = entry.id in deleting,
                             onDelete = { onDelete(entry) },
                         )
                     }
@@ -272,8 +276,8 @@ private fun CloudMediaRow(
     isDeleting: Boolean,
     onDelete: () -> Unit,
 ) {
-    var menuOpen by remember { mutableStateOf(false) }
-    var confirmOpen by remember { mutableStateOf(false) }
+    var menuOpen by remember(entry.id) { mutableStateOf(false) }
+    var confirmOpen by remember(entry.id) { mutableStateOf(false) }
 
     Box {
         Row(
@@ -318,7 +322,8 @@ private fun CloudMediaRow(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = if (isDeleting) "删除中…" else entry.itemCount.toString() + " 个项目",
+                    text = if (isDeleting) "正在核对并取消接入…" else
+                        listOfNotNull("${entry.itemCount} 个项目", entry.location).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -361,7 +366,7 @@ private fun CloudMediaRow(
         AlertDialog(
             onDismissRequest = { confirmOpen = false },
             title = { Text("删除云端备份") },
-            text = { Text("将删除「" + entry.name + "」的云端备份（取消接入），本地文件保留。确定？") },
+            text = { Text("将先补齐「${entry.name}」的本机副本，再逐项删除云端照片和视频。无法补齐时保留云端备份。确定取消接入吗？") },
             confirmButton = {
                 TextButton(
                     onClick = {

@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 自动双向 reconcile 的纯逻辑：上/下/冲突时间新者赢/意图层（RELEASED）。
+ * 自动双向 reconcile 的纯逻辑：上/下/冲突暂停/意图层（RELEASED）。
  * 对应 ADR 0031 的"跨设备自动同步"与"释放空间不回拉"。
  */
 class MediaSyncPlannerTest {
@@ -87,15 +87,13 @@ class MediaSyncPlannerTest {
     }
 
     @Test
-    fun `冲突本地较新则上传`() {
+    fun `本机时间较新不能授权覆盖同名云图`() {
         val plan = MediaSyncPlanner.plan(
             local = mapOf("c.jpg" to 500L),
             remote = mapOf("c.jpg" to cached("c.jpg", 400L)),
-            albumReleased = false,
-            autoDownloadCloudOnly = false
+            albumReleased = false, autoDownloadCloudOnly = false
         )
-        assertEquals(1, plan.size)
-        assertTrue(plan[0] is MediaSyncPlanner.Plan.Upload)
+        assertTrue(plan.isEmpty())
     }
 
     @Test
@@ -160,16 +158,14 @@ class MediaSyncPlannerTest {
             albumReleased = false,
             autoDownloadCloudOnly = true
         )
-        // only_local → 上传；conflict 本地新 → 上传；cloud_new → 下拉
-        assertEquals(3, plan.size)
-        assertEquals(2, plan.count { it is MediaSyncPlanner.Plan.Upload })
+        // 只有新增文件上传，冲突项保留两端。
+        assertEquals(2, plan.size)
+        assertEquals(1, plan.count { it is MediaSyncPlanner.Plan.Upload })
         assertEquals(1, plan.count { it is MediaSyncPlanner.Plan.Download })
     }
 
-    // ==================== 云端为准：外部删除本地跟随（审查 P0-5） ====================
-
     @Test
-    fun `本地有且曾上云但云端没有则删本地`() {
+    fun `即使清单刷新成功缺项也不能触发跟删或回传`() {
         val plan = MediaSyncPlanner.plan(
             local = mapOf("gone.jpg" to 100L),
             remote = emptyMap(),
@@ -178,9 +174,7 @@ class MediaSyncPlannerTest {
             localRemoteIds = mapOf("gone.jpg" to "rid_gone"),
             remoteAuthoritative = true
         )
-        assertEquals(1, plan.size)
-        assertTrue(plan[0] is MediaSyncPlanner.Plan.DeleteLocal)
-        assertEquals("rid_gone", (plan[0] as MediaSyncPlanner.Plan.DeleteLocal).remoteId)
+        assertTrue(plan.isEmpty())
     }
 
     @Test
@@ -210,5 +204,27 @@ class MediaSyncPlannerTest {
         )
         assertEquals(1, plan.size)
         assertTrue(plan[0] is MediaSyncPlanner.Plan.Upload)
+    }
+
+    @Test
+    fun `云端改名和本机改名仍是同一份时不再传输`() {
+        val plan = MediaSyncPlanner.plan(
+            local = mapOf("原名.jpg" to 10L),
+            remote = mapOf("改名.jpg" to cached("改名.jpg", 20)),
+            albumReleased = false, autoDownloadCloudOnly = true,
+            localRemoteIds = mapOf("原名.jpg" to "id_改名.jpg")
+        )
+        assertTrue(plan.isEmpty())
+    }
+
+    @Test
+    fun `单图释放不影响同册其他文件且同名歧义暂停`() {
+        val names = listOf("released.jpg", "next.jpg", "conflict.jpg")
+        val plan = MediaSyncPlanner.plan(
+            local = emptyMap(), remote = names.associateWith { cached(it, 18) },
+            albumReleased = false, autoDownloadCloudOnly = true,
+            blockedIds = setOf("id_released.jpg"), ambiguousNames = setOf("conflict.jpg")
+        )
+        assertEquals(listOf(MediaSyncPlanner.Plan.Download("next.jpg", "id_next.jpg", 18)), plan)
     }
 }

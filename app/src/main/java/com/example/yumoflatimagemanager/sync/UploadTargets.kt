@@ -39,6 +39,8 @@ internal object UploadTargets {
 
     /** config 目标的目录名（本地子目录名 = 云端子目录名）。 */
     const val CONFIG_DIR_NAME = "config"
+    const val ALBUM_SETTINGS_PATH = "$CONFIG_DIR_NAME/album.json"
+    const val SHARED_PRIVACY_PATH = "$CONFIG_DIR_NAME/${ConfigManager.FILE_NAME_SHARED_PRIVACY}"
 
     /**
      * config 目录白名单：只传真实用户设置。
@@ -48,7 +50,10 @@ internal object UploadTargets {
      *
      * 上传（[all]）与同步扫描（LocalScanner）共用此集合，保证两处范围逐字一致。
      */
-    val CONFIG_SYNC_WHITELIST: Set<String> = setOf("album.json", "tag.json", "theme.json", "security.json")
+    // 旧 security.json 含本机开关和路径，旧基线、云端同名文件也不得恢复其同步资格。
+    val CONFIG_SYNC_WHITELIST: Set<String> = setOf(
+        "album.json", "tag.json", "theme.json", ConfigManager.FILE_NAME_SHARED_PRIVACY
+    )
 
     val all: List<UploadTarget>
         get() = listOf(
@@ -99,6 +104,7 @@ internal object UploadTargets {
         val dirName = relPath.substring(0, slash)
         val fileName = relPath.substring(slash + 1)
         val target = all.firstOrNull { it.dirName == dirName } ?: return null
+        if (fileName.isBlank() || '/' in fileName || '\\' in fileName || !target.filter(File(fileName))) return null
         val dir = target.localDir() ?: return null
         return File(dir, fileName)
     }
@@ -113,8 +119,14 @@ internal object UploadTargets {
      */
     fun collectFiles(target: UploadTarget): List<File> {
         val dir = target.localDir() ?: return emptyList()
+        val includePrivacy = target.dirName == CONFIG_DIR_NAME && run {
+            ConfigManager.readSecurityConfig() // 在首次配置同步前处理可明确归属的旧目录 ID。
+            ConfigManager.preparePrivacyExport()
+        }
         if (!dir.exists()) return emptyList()
-        return dir.listFiles { f -> f.isFile && target.filter(f) }
+        return dir.listFiles { f ->
+            f.isFile && target.filter(f) && (f.name != ConfigManager.FILE_NAME_SHARED_PRIVACY || includePrivacy)
+        }
             ?.sortedBy { it.name }
             ?: emptyList()
     }

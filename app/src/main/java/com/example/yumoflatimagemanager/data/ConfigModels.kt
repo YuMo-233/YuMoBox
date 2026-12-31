@@ -16,9 +16,39 @@ import com.squareup.moshi.JsonClass
 data class SecurityConfig(
     // 是否启用安全模式
     var isSecureModeEnabled: Boolean = false,
-    // 私密相册ID列表
-    var privateAlbumIds: List<String> = emptyList()
+    // 当前设备的有效名单，已绑定的云相册用本机 ID。
+    var privateAlbumIds: List<String> = emptyList(),
+    // 其他设备已取消私密，仍需本机用户确认后才可公开。
+    var pendingPublicAlbumIds: List<String> = emptyList()
 )
+
+/** 仅本机保存。绑定以稳定的云端三元组为键，不能拿相册显示名重新匹配。 */
+@JsonClass(generateAdapter = true)
+internal data class AlbumBindingState(
+    val localIds: Map<String, String> = emptyMap(),
+    val detached: Set<String> = emptySet()
+)
+
+/** 仅此文件参与配置同步。每册独立保留取消记录，避免另一台离线设备将旧标记重新发布。 */
+@JsonClass(generateAdapter = true)
+internal data class SharedAlbumPrivacy(val marks: Map<String, PrivacyMark> = emptyMap())
+
+@JsonClass(generateAdapter = true)
+internal data class PrivacyMark(val isPrivate: Boolean, val changedAt: Long)
+
+/** 沿用旧版的两个顶层字段。共享标记和本机绑定在同一次原子写中生效。 */
+@JsonClass(generateAdapter = true)
+internal data class DevicePrivacy(
+    val isSecureModeEnabled: Boolean = false,
+    val privateAlbumIds: List<String> = emptyList(),
+    val pendingPublicAlbumIds: List<String> = emptyList(),
+    val shared: SharedAlbumPrivacy = SharedAlbumPrivacy(),
+    val bindings: AlbumBindingState = AlbumBindingState()
+) {
+    fun policy() = AlbumPrivacy(
+        SecurityConfig(isSecureModeEnabled, privateAlbumIds, pendingPublicAlbumIds), shared, bindings
+    )
+}
 
 /**
  * 横竖屏网格列数配置

@@ -2,7 +2,17 @@ package com.example.yumoflatimagemanager.sync.media
 
 import android.content.Context
 import android.util.Log
+import com.example.yumoflatimagemanager.data.CachedCloudAlbum
+import com.example.yumoflatimagemanager.data.CachedCloudImage
+import com.example.yumoflatimagemanager.data.CloudAlbumBinding
+import com.example.yumoflatimagemanager.data.CloudAlbumBindings
+import com.example.yumoflatimagemanager.data.CloudUri
+import com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting
 import com.example.yumoflatimagemanager.data.ConfigManager
+import com.example.yumoflatimagemanager.media.FileOperationManager
+import com.example.yumoflatimagemanager.secure.SecureModeManager
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.media.MediaContentManager
 import kotlinx.coroutines.Dispatchers
@@ -28,8 +38,7 @@ object CloudMediaMover {
 
     /**
      * 云端侧移动/删除的结果。
-     * @param unresolved 拿不到云端句柄（remoteId / 落点表都命中不了）、因此**没有动云端**的项数：
-     *        源云端保持原样，提示里要如实说明，绝不能算成已删。
+     * @param unresolved 无法确认源账号、目录和云端文件身份的数量，保留原件。
      */
     data class Outcome(
         val moved: Int,
@@ -40,101 +49,232 @@ object CloudMediaMover {
         val touched: Int get() = moved + deleted
     }
 
-    /**
-     * 本地搬完后，处理这批图**源相册的云端那份**。
-     *
-     * @param snapshot 移动前的原始选中项（可含纯云项；用它们定位云端 remoteId）。
-     * @param sourceAlbumNames 选中项所属的源相册名集合（按名回查云端清单兜底）。
-     * @param targetAlbumName 目标相册名（云端目录按它解析/创建）。
-     * @param targetCloudLinked 目标是否为云端相册：true=云端 move 到目标目录；false=删除源云端文件。
-     * @param gateway 云端调用缝（默认按账号路由的 CloudDrive 实现；测试注入假桩以断言调用次数/参数）。
-     */
+    /** 在下载或移动前固定来源、账号和对应的云端版本。只允许同一账号内直移。 */
+    internal data class Plan(
+        val targetId: String,
+        val target: CloudAlbumBinding?,
+        val linked: Boolean,
+        val sources: Map<Pair<String, String>, CachedCloudImage>,
+        val origin: Map<String, CloudAlbumBinding>
+    )
+
+    internal fun plan(
+        images: List<ImageItem>, targetId: String, targetDriveId: String?, linked: Boolean,
+        inventory: Map<CloudAlbumBinding, CachedCloudAlbum> = if (images.any { it.isCloudOnly || it.remoteId != null }) {
+            CloudAlbumBindings.snapshots()
+        } else emptyMap()
+    ): Plan {
+        fun find(id: String) = inventory.keys.singleOrNull { id == it.cloudAlbumId || id == it.localAlbumId }
+        val target = find(targetId)?.takeIf { targetDriveId == null || it.driveId == targetDriveId }
+        val sources = mutableMapOf<Pair<String, String>, CachedCloudImage>()
+        val origin = mutableMapOf<String, CloudAlbumBinding>()
+        val ids = images.groupBy { it.albumId }
+        for ((id, chosen) in ids) {
+            val binding = find(id) ?: continue
+            val scope = CloudMemberScope.capture(id, binding.driveId, inventory) ?: continue
+            origin[binding.cloudAlbumId] = binding
+            for (image in chosen) {
+                val rid = image.remoteId?.takeIf { it.isNotBlank() } ?: continue
+                val cached = scope.members[rid] ?: continue
+                if (image.size > 0 && cached.size > 0 && image.size != cached.size) continue
+                sources[binding.cloudAlbumId to rid] = cached.copy()
+            }
+        }
+        return Plan(targetId, target, linked || targetDriveId != null || target != null, sources, origin)
+    }
+
+    /** 同名、同路径或相同 remoteId 都不足以跨账号复用旧请求。 */
+    internal fun matchesPlan(
+        plan: Plan, source: CloudAlbumBinding, currentTarget: CloudAlbumBinding?, current: CachedCloudImage
+    ): Boolean {
+        val origin = plan.origin[source.cloudAlbumId] ?: return false
+        if (origin.accountId != source.accountId || origin.driveId != source.driveId ||
+            (origin.localAlbumId != null && origin.localAlbumId != source.localAlbumId) ||
+            plan.sources[source.cloudAlbumId to current.remoteId] != current
+        ) return false
+        if (!plan.linked) return currentTarget == null
+        val expected = plan.target ?: return false
+        return currentTarget != null && currentTarget.cloudAlbumId == expected.cloudAlbumId &&
+            currentTarget.accountId == expected.accountId && currentTarget.driveId == expected.driveId &&
+            (expected.localAlbumId == null || currentTarget.localAlbumId == expected.localAlbumId) &&
+            source.accountId == currentTarget.accountId && source.driveId != currentTarget.driveId
+    }
+
+    internal fun sameRemoteVersion(cached: CachedCloudImage, driveId: String, live: CloudDriveItem): Boolean =
+        live.isMediaFile() && live.id == cached.remoteId && live.parentId == driveId &&
+            cached.eTag.isNotBlank() && cached.eTag != "*" && cached.eTag == live.versionKey()
+
     internal suspend fun applyCloudSideAfterMove(
         context: Context,
         mediaContentManager: MediaContentManager,
         snapshot: List<ImageItem>,
-        sourceAlbumNames: Set<String>,
-        targetAlbumName: String,
-        targetCloudLinked: Boolean,
+        plan: Plan,
+        receipts: Map<String, FileOperationManager.MoveReceipt> = emptyMap(),
         gateway: CloudMoveGateway? = null
     ): Outcome = withContext(Dispatchers.IO) {
-        // 按目标相册归属账号读写同步状态与路由云端客户端（Item 377 阶段 4c）。
-        val acct = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting
-            .accountIdForAlbum(targetAlbumName, null)
-        val moveGateway = gateway ?: CloudDriveMoveGateway(acct, context)
-        val token = moveGateway.acquireToken()
-            ?: return@withContext Outcome(0, 0, snapshot.size, 0)
-        val state = ConfigManager.readMediaSyncState(acct)
-        val keyToRemote = state.downloadedLocations.entries.associate { (rid, loc) ->
-            CloudTagLinker.pathKeyOf(context, loc) to rid
-        }
-        // 云端定位**只认两级**：图自带 remoteId、落点表按磁盘路径精确命中。
-        // 曾经的第三级「按源相册云端清单里的文件名回查」已删除：remoteId 缺失时它会命中同名文件
-        // 而删/移错图（remoteByName 还是 toMap()，同名多个只留一个），违反「remoteId 缺失绝不猜着删」。
-        // 私密相册不需要特殊映射：ImageItem.albumId / CachedCloudAlbum.name 本来就是**不带点**的相册名，
-        // `.名` 只用于本地落点目录；这里全程不拼目录，故绝不会碰 `album/.名`。
-        val resolved = resolveCloudItems(snapshot, { CloudTagLinker.pathKeyOf(context, it) }, keyToRemote)
-        val unresolved = snapshot.size - resolved.size
-        if (unresolved > 0) {
-            Log.w(TAG, "移动：$unresolved 张未定位到云端对应项，不动云端（共 ${snapshot.size} 张）")
-        }
-        if (resolved.isEmpty()) {
-            Log.i(TAG, "移动：选中项在云端不存在，无需处理云端（${snapshot.size} 张）")
-            return@withContext Outcome(0, 0, 0, unresolved)
-        }
-
-        // 「移动=源消失」的唯一判据：目标纯本地 → 删源；目标云端相册 → 云端 move。
-        val disposition = cloudSourceDispositionFor(isCopy = false, targetCloudLinked = targetCloudLinked)
-        val targetFolderId = if (disposition == CloudSourceDisposition.MOVE_TO_CLOUD_TARGET) {
-            moveGateway.ensureAlbumFolder(token, targetAlbumName)
-        } else {
-            null
-        }
-        if (disposition == CloudSourceDisposition.MOVE_TO_CLOUD_TARGET && targetFolderId == null) {
-            Log.w(TAG, "无法解析/创建目标云端目录 $targetAlbumName，云端移动全失败")
-            return@withContext Outcome(0, 0, resolved.size, unresolved)
-        }
-        val taken = state.albums.values.firstOrNull { it.name == targetAlbumName }
-            ?.images?.mapNotNull { it.name }?.toMutableSet() ?: mutableSetOf()
-        // 云端原始时间（remoteId 全局唯一，跨相册取）：Graph move 会把 lastModifiedDateTime
-        // 刷成"移动时刻"，移动成功后必须按原值回写，否则修改时间失真（真机反馈）。
-        val cachedById = state.albums.values.flatMap { it.images }.associateBy { it.remoteId }
-        // 媒体活动：设置页进度条显示"移动 X/Y"（云相册间云端直移较慢时可见）。
-        val activityId = "cloud_move_${targetAlbumName}_${resolved.size}"
-        MediaActivityTracker.begin(activityId, MediaActivityTracker.Kind.MOVE, resolved.size)
-        var processed = 0
-        val exec = try {
-            executeCloudSide(
-                resolved = resolved,
-                targetAlbumName = targetAlbumName,
-                disposition = disposition,
-                targetFolderId = targetFolderId,
-                gateway = moveGateway,
-                token = token,
-                taken = taken,
-                cachedById = cachedById,
-                onItemDone = { MediaActivityTracker.progress(activityId, ++processed) }
-            )
+        val candidates = snapshot.filter { it.isCloudOnly || it.remoteId != null }
+        if (candidates.isEmpty()) return@withContext Outcome(0, 0, 0)
+        val tokens = mutableMapOf<String, Pair<CloudMoveGateway, String>>()
+        val touched = mutableSetOf<String>()
+        val taken = mutableSetOf<String>()
+        val activityId = "cloud_move_${plan.targetId}_${System.nanoTime()}"
+        MediaActivityTracker.begin(activityId, MediaActivityTracker.Kind.MOVE, candidates.size)
+        var moved = 0
+        var deleted = 0
+        var failed = 0
+        var unresolved = 0
+        try {
+            for ((index, image) in candidates.withIndex()) {
+                try {
+                    val rid = image.remoteId?.takeIf { it.isNotBlank() }
+                    val source = CloudAlbumBindings.find(image.albumId)
+                    if (rid == null || source == null || plan.sources[source.cloudAlbumId to rid] == null) {
+                        unresolved++
+                        continue
+                    }
+                    val acct = source.accountId
+                    val provider = CloudAccountRouting.providerOf(acct, context) ?: throw IOException("来源账号已变更")
+                    if (image.isCloudOnly) {
+                        val ref = CloudUri.parse(image.uri)
+                        if (ref == null || ref.accountId != acct || ref.provider != provider || ref.remoteId != rid) {
+                            unresolved++
+                            continue
+                        }
+                    }
+                    val (client, token) = tokens[acct] ?: run {
+                        val client = gateway ?: CloudDriveMoveGateway(acct, context)
+                        val token = client.acquireToken() ?: throw IOException("账号已失效")
+                        (client to token).also { tokens[acct] = it }
+                    }
+                    // 确认版本和云目录。网络请求和读取文件内容都在相册锁外进行。
+                    val generationBeforeLookup = CloudTransferGuard.snapshot()
+                    val remote = CloudDriveClients.forAccountWithToken(acct, token, context)
+                    val approved = plan.sources.getValue(source.cloudAlbumId to rid)
+                    val receipt = receipts[image.id]
+                    if (!image.isCloudOnly) {
+                        val file = receipt?.currentFile(context)
+                        if (receipt == null || file == null || receipt.sourceRemoteId != rid || receipt.sourceAlbum != source ||
+                            !CloudReplicaVersions.matches(acct, source.driveId, rid, approved.eTag, file)
+                        ) {
+                            failed++
+                            continue
+                        }
+                    }
+                    val live = (remote.itemById(rid) as? CloudDriveResult.Ok)?.value
+                    val state = ConfigManager.readMediaSyncState(acct)
+                    val cached = state.albums[source.driveId]?.images?.singleOrNull { it.remoteId == rid }
+                    val target = CloudAlbumBindings.find(plan.targetId)
+                    if (cached == null || live == null || !sameRemoteVersion(cached, source.driveId, live) ||
+                        !matchesPlan(plan, source, target, cached) ||
+                        CloudAlbumBindings.find(image.albumId) != source ||
+                        !CloudTransferGuard.isCurrent(acct, rid, generationBeforeLookup) ||
+                        CloudRemovalLedger.isDeleting(acct, source.driveId, rid) ||
+                        (image.isCloudOnly && target == null) ||
+                        (!image.isCloudOnly && (receipt == null || receipt.currentFile(context) == null ||
+                            receipt.albumId != (target?.localAlbumId ?: plan.targetId)))
+                    ) {
+                        failed++
+                        continue
+                    }
+                    val to = target?.driveId
+                    if (to != null) state.albums[to]?.images?.mapTo(taken) { it.name }
+                    val generation = CloudTransferGuard.commit(acct, rid, generationBeforeLookup) {
+                        if (CloudRemovalLedger.isDeleting(acct, source.driveId, rid)) return@commit null
+                        CloudTransferGuard.invalidate(acct, listOf(rid))
+                        CloudTransferGuard.snapshot()
+                    }
+                    if (generation == null) {
+                        failed++
+                        continue
+                    }
+                    // 请求发出后即使答复丢失也要刷新本账号的清单。
+                    touched.add(acct)
+                    val result = executeCloudSide(
+                        resolved = listOf(image to rid), targetAlbumName = plan.targetId,
+                        disposition = cloudSourceDispositionFor(isCopy = false, targetCloudLinked = plan.linked),
+                        targetFolderId = to, gateway = client, token = token, taken = taken,
+                        cachedById = mapOf(rid to cached)
+                    )
+                    if (rid !in result.doneIds) {
+                        failed++
+                        continue
+                    }
+                    // 已发出的请求可能成功。确认仍属本次动作才改本机关联，最后重新拉取清单。
+                    if (CloudAlbumBindings.find(image.albumId) != source || CloudAlbumBindings.find(plan.targetId) != target) {
+                        failed++
+                        continue
+                    }
+                    // 云端同目录改名可能刷新版本。重新读取新目录中的真实版本后才登记本机落点。
+                    val relocated = if (to != null) {
+                        val current = (remote.itemById(rid) as? CloudDriveResult.Ok)?.value
+                        if (current == null || current.id != rid || current.parentId != to ||
+                            !current.isMediaFile() || current.versionKey().isBlank()
+                        ) {
+                            failed++
+                            continue
+                        }
+                        current.versionKey()
+                    } else null
+                    val success = commitLocation(context, source, target, cached, generation,
+                        receipt, relocated, state.downloadedLocations[rid])
+                    if (success) {
+                        moved += result.moved
+                        deleted += result.deleted
+                    } else failed++
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "云端移动未完成", e)
+                    failed++
+                } finally {
+                    MediaActivityTracker.progress(activityId, index + 1)
+                }
+            }
         } finally {
             MediaActivityTracker.finish(activityId)
         }
+        for (acct in touched) runCatching { MediaCloudInventory.refresh(context, acct) }
+        if (touched.isNotEmpty()) runCatching { MediaCloudRepository(context, mediaContentManager).refresh() }
+        Outcome(moved, deleted, failed, unresolved)
+    }
 
-        val doneIds = exec.doneIds
-        if (doneIds.isNotEmpty()) {
-            // 源相册这几张已不再属于本机源：清落点记录，并摘内存占位；刷新清单/仓储重建两侧。
-            ConfigManager.updateMediaSyncState(acct) { st ->
-                doneIds.forEach { st.downloadedIds.remove(it); st.downloadedLocations.remove(it) }
-            }
-            withContext(Dispatchers.Main) { doneIds.forEach { mediaContentManager.removeCloudImage(it) } }
-            runCatching { MediaCloudInventory.refresh(context, acct) }
-            runCatching { MediaCloudRepository(context, mediaContentManager).refresh() }
+    private fun commitLocation(
+        context: Context, source: CloudAlbumBinding, target: CloudAlbumBinding?, cached: CachedCloudImage,
+        generation: Long, receipt: FileOperationManager.MoveReceipt?, movedVersion: String?, previous: String?
+    ): Boolean {
+        val rid = cached.remoteId
+        val acct = source.accountId
+        val digest = if (receipt != null && target != null) {
+            CloudReplicaVersions.digest(receipt.currentFile(context) ?: return false)
+        } else null
+        fun applyLocation(): Boolean {
+            if (CloudAlbumBindings.find(source.albumId) != source ||
+                (target != null && CloudAlbumBindings.find(target.albumId) != target)
+            ) return false
+            val file = receipt?.currentFile(context)
+            if (receipt != null && file == null) return false
+            return CloudTransferGuard.commit(acct, rid, generation) {
+                if (CloudRemovalLedger.isDeleting(acct, source.driveId, rid)) return@commit false
+                var updated = false
+                val written = ConfigManager.updateMediaSyncState(acct) { state ->
+                    val current = state.albums[source.driveId]?.images?.singleOrNull { it.remoteId == rid }
+                    if (current != cached || state.downloadedLocations[rid] != previous) return@updateMediaSyncState
+                    if (target != null && file != null) {
+                        if (digest == null || movedVersion == null ||
+                            !CloudReplicaVersions.record(acct, target.driveId, rid, movedVersion, file, digest)
+                        ) return@updateMediaSyncState
+                        state.downloadedIds.add(rid)
+                        state.downloadedLocations[rid] = CloudMediaDownloadCore.locationOf(file)
+                    } else {
+                        state.downloadedIds.remove(rid)
+                        state.downloadedLocations.remove(rid)
+                    }
+                    updated = true
+                }
+                written && updated
+            } == true
         }
-        Log.i(
-            TAG,
-            "云端侧完成：移动 ${exec.moved}，删除 ${exec.deleted}，失败 ${exec.failed}，未定位 $unresolved" +
-                "（目标 $targetAlbumName，linked=$targetCloudLinked）"
-        )
-        Outcome(exec.moved, exec.deleted, exec.failed, unresolved)
+        return if (receipt == null) applyLocation() else SecureModeManager.withAlbumLock(receipt.albumId) { applyLocation() }
     }
 
     // ── 纯函数（单测/变异测试） ─────────────────────────────────────────

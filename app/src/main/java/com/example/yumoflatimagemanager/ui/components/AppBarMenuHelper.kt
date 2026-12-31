@@ -37,23 +37,39 @@ object AppBarMenuHelper {
     internal fun SecureModeSwitch(viewModel: MainViewModel) {
         val context = LocalContext.current
         val busy by SecureModeManager.processingState.collectAsState()
+        val requested by SecureModeManager.requestedState.collectAsState()
+        val pending by SecureModeManager.pendingReviews.collectAsState()
         var enabled by remember(busy) { mutableStateOf(SecureModeManager.isSecureModeEnabled(context)) }
-        Switch(
-            checked = enabled,
-            enabled = !busy,
-            onCheckedChange = { target ->
-                AppMessageBus.showIndeterminate(if (target) "正在隐藏私密相册…" else "正在恢复相册…")
-                SecureModeManager.toggleSecureModeAsync(context, target) { success ->
-                    if (success) {
-                        enabled = target
-                        AppMessageBus.show(if (target) "已开启安全模式" else "已关闭安全模式，系统图库将在后台更新")
-                        viewModel.refreshMedia()
-                    } else {
-                        AppMessageBus.show("切换安全模式失败", kind = AppMessageBus.NoticeKind.ERROR)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (pending.isNotEmpty() && !busy) {
+                TextButton(onClick = { SecureModeManager.requestReview() }) { Text("待处理 ${pending.size}") }
+            }
+            Switch(
+                checked = requested ?: enabled,
+                onCheckedChange = { target ->
+                    enabled = target
+                    AppMessageBus.showIndeterminate(if (target) "正在隐藏私密相册…" else "正在恢复相册…")
+                    SecureModeManager.toggleFromUi(context, target) { success ->
+                        if (!SecureModeManager.isProcessing()) {
+                            enabled = SecureModeManager.isSecureModeEnabled(context)
+                            if (enabled != target) {
+                                AppMessageBus.show("安全模式未切换，请检查权限和待处理项", kind = AppMessageBus.NoticeKind.ERROR)
+                                return@toggleFromUi
+                            }
+                            val renamed = SecureModeManager.lastRenamed
+                            val suffix = if (renamed > 0) "，$renamed 个重名文件已加序号" else ""
+                            if (success) {
+                                val result = if (target) "本机文件已隐藏" else "已恢复原位置"
+                                AppMessageBus.show("$result$suffix，系统图库更新中")
+                            } else {
+                                AppMessageBus.show("还有相册待处理，未覆盖原文件", kind = AppMessageBus.NoticeKind.ERROR)
+                            }
+                            viewModel.refreshMedia()
+                        }
                     }
                 }
-            }
-        )
+            )
+        }
     }
 
     /**
@@ -425,7 +441,7 @@ object AppBarMenuHelper {
             AlertDialog(
                 onDismissRequest = { showSecureModeInfoDialog = false },
                 title = { Text("说明") },
-                text = { Text("开启安全模式后隐藏设为私密的相册，并且使其他媒体也无法搜索到其中内容") },
+                text = { Text("安全模式只隐藏所选相册这一层的照片和视频，子相册单独设置。关闭时恢复原位置，系统图库和微信更新可能稍晚。新写入的照片在自动隐藏前可能短暂可见。已接入的相册继续同步，云盘里的照片仍可见，文件没有加密。") },
                 confirmButton = {
                     TextButton(onClick = { showSecureModeInfoDialog = false }) {
                         Text("我知道了")

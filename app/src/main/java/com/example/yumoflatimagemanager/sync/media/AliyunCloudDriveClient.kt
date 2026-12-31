@@ -98,6 +98,12 @@ class AliyunCloudDriveClient(
             is CloudDriveResult.Ok -> parent.value
             is CloudDriveResult.Err -> return CloudDriveResult.Err(parent.error)
         }
+        return listPage(driveId, parentId, cursor, limit)
+    }
+
+    private suspend fun listPage(
+        driveId: String, parentId: String, cursor: String?, limit: Int
+    ): CloudDriveResult<CloudDrivePage> {
         val request = AliyunListRequest(
             driveId = driveId,
             parentFileId = parentId,
@@ -110,9 +116,15 @@ class AliyunCloudDriveClient(
         }
         val response = parseOrNull(raw, listRespAdapter)
             ?: return CloudDriveResult.Err(CloudDriveError.InvalidResponse("openFile/list 响应为空或无法解析"))
+        val items = response.items
+            ?: return CloudDriveResult.Err(CloudDriveError.InvalidResponse("openFile/list 缺少 items"))
+        if (items.any { it.fileId.isNullOrBlank() || it.name.isNullOrBlank() || it.type.isNullOrBlank() ||
+                (it.parentFileId != null && it.parentFileId != parentId) }) {
+            return CloudDriveResult.Err(CloudDriveError.InvalidResponse("openFile/list 缺少条目身份或父目录已变化"))
+        }
         return CloudDriveResult.Ok(
             CloudDrivePage(
-                items = response.items.orEmpty().map { mapFile(it) },
+                items = items.map { mapFile(it) },
                 nextCursor = response.nextMarker?.takeIf { it.isNotBlank() }
             )
         )
@@ -127,43 +139,38 @@ class AliyunCloudDriveClient(
         deltaCursor: String?
     ): CloudDriveResult<CloudDriveAlbumTree> = withContext(Dispatchers.IO) {
         val albumPath = "$rootName/album".trim('/')
-        val folders = mutableListOf<CloudDriveItem>()
-        var cursor: String? = null
-        var guard = 0
-        do {
-            val page = when (val result = listChildren(albumPath, cursor, CloudDriveClient.DEFAULT_PAGE_SIZE)) {
-                is CloudDriveResult.Ok -> result.value
-                is CloudDriveResult.Err -> return@withContext CloudDriveResult.Err(result.error)
-            }
-            folders.addAll(page.items.filter { it.isFolder && !it.deleted })
-            val next = page.nextCursor
-            // 防御错误服务端返回同一个 marker 导致死循环。
-            if (next != null && next == cursor) break
-            cursor = next
-            guard++
-        } while (cursor != null && guard < MAX_LIST_PAGES)
-
-        val items = ArrayList<CloudDriveItem>(folders.size)
-        items.addAll(folders)
-        for (folder in folders) {
-            val folderPath = "$albumPath/${folder.name}"
-            var childCursor: String? = null
-            var childGuard = 0
-            do {
-                val page = when (val result = listChildren(folderPath, childCursor, CloudDriveClient.DEFAULT_PAGE_SIZE)) {
-                    is CloudDriveResult.Ok -> result.value
-                    is CloudDriveResult.Err -> return@withContext CloudDriveResult.Err(result.error)
-                }
-                page.items.filter { !it.isFolder && !it.deleted }.forEach { file ->
-                    items.add(file.copy(parentId = file.parentId ?: folder.id))
-                }
-                val next = page.nextCursor
-                if (next != null && next == childCursor) break
-                childCursor = next
-                childGuard++
-            } while (childCursor != null && childGuard < MAX_LIST_PAGES)
+        val driveId = when (val drive = requireDriveId()) {
+            is CloudDriveResult.Ok -> drive.value
+            is CloudDriveResult.Err -> return@withContext drive
         }
-        CloudDriveResult.Ok(CloudDriveAlbumTree(items = items, deltaLink = null, scopeRootId = null))
+        val rootId = when (val root = resolveFolderId(albumPath, driveId)) {
+            is CloudDriveResult.Ok -> root.value
+            is CloudDriveResult.Err -> return@withContext root
+        }
+        // 首次定位根目录后只按目录 ID 翻页，防止改名或同名目录把下一页接到另一本相册。
+        val items = mutableListOf<CloudDriveItem>()
+        suspend fun collect(parentId: String, folders: Boolean): CloudDriveResult.Err? {
+            val markers = HashSet<String>()
+            var cursor: String? = null
+            do {
+                val page = when (val result = listPage(driveId, parentId, cursor, CloudDriveClient.DEFAULT_PAGE_SIZE)) {
+                    is CloudDriveResult.Ok -> result.value
+                    is CloudDriveResult.Err -> return result
+                }
+                page.items.filter { it.isFolder == folders && !it.deleted }.forEach {
+                    items.add(it.copy(parentId = parentId))
+                }
+                cursor = page.nextCursor ?: return null
+                if (!markers.add(cursor) || markers.size >= MAX_LIST_PAGES) {
+                    return CloudDriveResult.Err(CloudDriveError.InvalidResponse("相册清单分页游标重复或超出页数上限"))
+                }
+            } while (true)
+        }
+        collect(rootId, folders = true)?.let { return@withContext it }
+        for (folder in items.toList()) {
+            collect(folder.id, folders = false)?.let { return@withContext it }
+        }
+        CloudDriveResult.Ok(CloudDriveAlbumTree(items, scopeRootId = rootId))
     }
 
     override suspend fun downloadFile(fileId: String, sink: File): CloudDriveResult<Unit> {
@@ -256,6 +263,46 @@ class AliyunCloudDriveClient(
         return CloudDriveResult.Ok(url)
     }
 
+    override suspend fun itemById(fileId: String): CloudDriveResult<CloudDriveItem> {
+        val driveId = when (val drive = requireDriveId()) {
+            is CloudDriveResult.Ok -> drive.value
+            is CloudDriveResult.Err -> return drive
+        }
+        val request = fileIdReqAdapter.toJson(AliyunFileIdRequest(driveId, fileId))
+        return when (val result = postJson("/adrive/v1.0/openFile/get", request)) {
+            is CloudDriveResult.Err -> result
+            is CloudDriveResult.Ok -> parseOrNull(result.value, fileAdapter)?.let { CloudDriveResult.Ok(mapFile(it)) }
+                ?: CloudDriveResult.Err(CloudDriveError.InvalidResponse("无法解析文件详情"))
+        }
+    }
+
+    override suspend fun createAlbum(name: String): CloudDriveResult<String> {
+        val driveId = when (val drive = requireDriveId()) {
+            is CloudDriveResult.Ok -> drive.value
+            is CloudDriveResult.Err -> return drive
+        }
+        val parent = "${com.example.yumoflatimagemanager.utils.SyncRoot.ROOT_NAME}/album"
+        val parentId = when (val folder = resolveFolderId(parent, driveId)) {
+            is CloudDriveResult.Ok -> folder.value
+            is CloudDriveResult.Err -> return folder
+        }
+        val request = AliyunCreateRequest(
+            driveId = driveId, parentFileId = parentId, name = name, type = "folder", checkNameMode = "refuse"
+        )
+        return when (val result = postJson(PATH_CREATE, createReqAdapter.toJson(request))) {
+            is CloudDriveResult.Err -> result
+            is CloudDriveResult.Ok -> {
+                val dto = parseOrNull(result.value, fileAdapter)
+                val id = dto?.fileId
+                when {
+                    dto?.exist == true -> CloudDriveResult.Err(CloudDriveError.Conflict("云端已有同名相册"))
+                    id.isNullOrBlank() -> CloudDriveResult.Err(CloudDriveError.InvalidResponse("缺少新相册 ID"))
+                    else -> CloudDriveResult.Ok(id)
+                }
+            }
+        }
+    }
+
     override suspend fun ensureFolder(parentPath: String, name: String): CloudDriveResult<Unit> {
         val driveId = when (val drive = requireDriveId()) {
             is CloudDriveResult.Ok -> drive.value
@@ -335,8 +382,17 @@ class AliyunCloudDriveClient(
         remotePath: String,
         file: File,
         ifMatch: String?
+    ): CloudDriveResult<CloudDriveItem> = uploadChunks(remotePath, file, ifMatch, null)
+
+    override suspend fun uploadIntoFolder(
+        folderId: String, name: String, source: File
+    ): CloudDriveResult<CloudDriveItem> = uploadChunks(name, source, "create-only", folderId)
+
+    private suspend fun uploadChunks(
+        remotePath: String, file: File, ifMatch: String?, boundParent: String?
     ): CloudDriveResult<CloudDriveItem> {
         val totalSize = file.length()
+        if (totalSize <= 0L && boundParent != null) return CloudDriveResult.Err(CloudDriveError.InvalidResponse("源文件为空"))
         if (totalSize <= 0L) return uploadFile(remotePath, ByteArray(0), null, ifMatch)
         val driveId = when (val drive = requireDriveId()) {
             is CloudDriveResult.Ok -> drive.value
@@ -345,7 +401,7 @@ class AliyunCloudDriveClient(
         val parentPath = parentPathOf(remotePath)
         val name = fileNameOf(remotePath)
             ?: return CloudDriveResult.Err(CloudDriveError.InvalidResponse("远端路径缺少文件名: $remotePath"))
-        val parentId = when (val parent = resolveFolderId(parentPath, driveId)) {
+        val parentId = boundParent ?: when (val parent = resolveFolderId(parentPath, driveId)) {
             is CloudDriveResult.Ok -> parent.value
             is CloudDriveResult.Err -> return CloudDriveResult.Err(parent.error)
         }

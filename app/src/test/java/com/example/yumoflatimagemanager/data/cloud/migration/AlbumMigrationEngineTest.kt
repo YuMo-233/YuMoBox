@@ -88,6 +88,31 @@ class AlbumMigrationEngineTest {
     }
 
     @Test
+    fun `目标同名同大小但没有本次上传回执时不切主不删源`() = runBlocking {
+        val h = newHarness()
+        h.seedSourceAlbum(mapOf("a.jpg" to byteArrayOf(1)))
+        h.target.addFile("${albumPath()}/a.jpg", byteArrayOf(2))
+        assertTrue(h.engine().start("src", "dst", album) is MigrationOutcome.Failed)
+        assertTrue(h.switchRequests.isEmpty())
+        assertTrue(h.events.none { it.startsWith("delete:") })
+        assertTrue(h.source.filesIn(albumPath()).getValue("a.jpg").contentEquals(byteArrayOf(1)))
+        assertTrue(h.target.filesIn(albumPath()).getValue("a.jpg").contentEquals(byteArrayOf(2)))
+    }
+
+    @Test
+    fun `切主失败后同大小目标文件被替换重试仍不删源`() = runBlocking {
+        val h = newHarness()
+        h.seedSourceAlbum(mapOf("a.jpg" to byteArrayOf(1)))
+        h.switchSucceeds = false
+        assertTrue(h.engine().start("src", "dst", album) is MigrationOutcome.Failed)
+        h.target.addFile("${albumPath()}/a.jpg", byteArrayOf(2))
+        h.switchSucceeds = true
+        assertTrue(h.engine().recover(h.store.migrations().single().migration.id) is MigrationOutcome.Failed)
+        assertEquals(1, h.switchRequests.size)
+        assertTrue(h.events.none { it.startsWith("delete:") })
+    }
+
+    @Test
     fun `校验时目标少一张失败且源文件仍在`() = runBlocking {
         val h = newHarness()
         h.seedSourceAlbum(
@@ -146,6 +171,36 @@ class AlbumMigrationEngineTest {
         val record = h.store.migrations().single()
         assertEquals(MigrationState.FAILED, record.migration.state)
         assertEquals(MigrationState.SWITCHING, record.manifest.failedState)
+    }
+
+    @Test fun `清理重试时目标已换成同名同大小文件则保留源`() = runBlocking {
+        val h = newHarness()
+        h.seedSourceAlbum(mapOf("a.jpg" to byteArrayOf(1)))
+        h.source.failDeleteNames.add("a.jpg")
+        assertTrue(h.engine().start("src", "dst", album) is MigrationOutcome.Failed)
+        h.source.failDeleteNames.clear()
+        h.target.addFile("${albumPath()}/a.jpg", byteArrayOf(2))
+        assertTrue(h.engine().recover(h.store.migrations().single().migration.id) is MigrationOutcome.Failed)
+        assertTrue(h.events.none { it.startsWith("delete:") })
+        assertTrue(h.source.filesIn(albumPath()).getValue("a.jpg").contentEquals(byteArrayOf(1)))
+    }
+
+    @Test fun `清理请求发出时源版本变化不能删掉新内容`() = runBlocking {
+        val h = newHarness()
+        h.seedSourceAlbum(mapOf("a.jpg" to byteArrayOf(1)))
+        h.source.changeBeforeDelete = true
+        assertTrue(h.engine().start("src", "dst", album) is MigrationOutcome.Failed)
+        assertTrue(h.events.none { it.startsWith("delete:") })
+        assertTrue(h.source.filesIn(albumPath()).getValue("a.jpg").contentEquals(byteArrayOf(9)))
+        assertTrue(h.target.filesIn(albumPath()).getValue("a.jpg").contentEquals(byteArrayOf(1)))
+    }
+
+    @Test fun `迁移目录包含文档时不复制也不删源`() = runBlocking {
+        val h = newHarness()
+        h.seedSourceAlbum(mapOf("a.jpg" to byteArrayOf(1), "note.txt" to byteArrayOf(2)))
+        assertTrue(h.engine().start("src", "dst", album) is MigrationOutcome.Failed)
+        assertTrue(h.events.isEmpty())
+        assertEquals(2, h.source.filesIn(albumPath()).size)
     }
 
     @Test
@@ -394,20 +449,40 @@ class AlbumMigrationEngineTest {
             .filter { !it.isFolder && parentOf(it.path) == folderPath }
             .associate { it.name to it.bytes }
 
+        private fun info(node: Node) = CloudDriveItem(
+            id = node.id, name = node.name, isFolder = node.isFolder, sizeBytes = node.bytes.size.toLong(),
+            eTag = "${node.id}-${node.bytes.contentHashCode()}", parentId = nodes[parentOf(node.path)]?.id,
+            mimeType = if (node.name.endsWith(".jpg")) "image/jpeg" else "text/plain"
+        )
+
+        override suspend fun itemById(fileId: String): CloudDriveResult<CloudDriveItem> {
+            val node = nodes.values.singleOrNull { it.id == fileId }
+                ?: return CloudDriveResult.Err(CloudDriveError.NotFound("文件不存在"))
+            return CloudDriveResult.Ok(info(node))
+        }
+
+        override suspend fun uploadIntoFolder(folderId: String, name: String, source: File): CloudDriveResult<CloudDriveItem> {
+            val folder = nodes.values.single { it.isFolder && it.id == folderId }
+            val path = join(folder.path, name)
+            if (path in nodes) return CloudDriveResult.Err(CloudDriveError.Conflict("已有同名文件"))
+            return uploadFile(path, source.readBytes(), null, null)
+        }
+
+        var changeBeforeDelete = false
+        override suspend fun deleteVersion(fileId: String, eTag: String): CloudDriveResult<Unit> {
+            val node = nodes.values.single { it.id == fileId }
+            if (changeBeforeDelete) node.bytes[0] = 9
+            if (info(node).eTag != eTag) return CloudDriveResult.Err(CloudDriveError.Conflict("版本已变化"))
+            return delete(fileId, false)
+        }
+
         override suspend fun listChildren(
             folderPath: String,
             cursor: String?,
             limit: Int
         ): CloudDriveResult<CloudDrivePage> = CloudDriveResult.Ok(
             CloudDrivePage(
-                nodes.values.filter { parentOf(it.path) == folderPath }.map {
-                    CloudDriveItem(
-                        id = it.id,
-                        name = it.name,
-                        isFolder = it.isFolder,
-                        sizeBytes = if (it.isFolder) 0L else it.bytes.size.toLong()
-                    )
-                }
+                nodes.values.filter { parentOf(it.path) == folderPath }.map(::info)
             )
         )
 
@@ -464,9 +539,7 @@ class AlbumMigrationEngineTest {
             val stored = if (name in truncateUploadNames && bytes.isNotEmpty()) byteArrayOf(bytes[0]) else bytes
             val node = Node("n${++seq}", remotePath, name, false, stored)
             nodes[remotePath] = node
-            return CloudDriveResult.Ok(
-                CloudDriveItem(id = node.id, name = name, isFolder = false, sizeBytes = stored.size.toLong())
-            )
+            return CloudDriveResult.Ok(info(node))
         }
 
         override suspend fun uploadLargeFile(

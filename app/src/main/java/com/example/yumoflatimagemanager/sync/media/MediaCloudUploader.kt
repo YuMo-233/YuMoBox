@@ -1,9 +1,17 @@
 package com.example.yumoflatimagemanager.sync.media
 
+import com.example.yumoflatimagemanager.data.CloudAlbumBindings
+import com.example.yumoflatimagemanager.data.CloudAlbumBinding
+import com.example.yumoflatimagemanager.data.ConfigManager
+import com.example.yumoflatimagemanager.data.cloud.hashmap.CloudHashMapUploadRecorder
+import com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting
+import com.example.yumoflatimagemanager.secure.SecureModeManager
+import com.example.yumoflatimagemanager.media.LocalAlbumKey
+import java.io.File
+
 import android.content.Context
 import android.util.Log
 import com.example.yumoflatimagemanager.auth.CloudTokenSource
-import com.example.yumoflatimagemanager.auth.MsalAuthManager
 import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.sync.SyncConcurrency
@@ -24,7 +32,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * 把本地相册**接入**云端（阶段二 P2a）：建 `{ROOT}/album/<相册名>/`，把相册内图片上传，
  * 并把每张图的**拍摄时间**写入云端 `fileSystemInfo.createdDateTime`（保序——下载回本地才能复原顺序）。
  *
- * 幂等：以"云端已有同名文件（按名匹配）"判定跳过，避免重复上传；单张失败不拖垮整册。
+ * 续传需要已登记的云端 ID 和版本，同名文件不自动认领。
  */
 class MediaCloudUploader(
     private val context: Context,
@@ -88,15 +96,13 @@ class MediaCloudUploader(
         val opToken = "attach:" + fresh.keys.sorted().hashCode().toUInt().toString(16) + "@" +
             System.nanoTime().toString(16)
         // 私密相册接入 = 明文上云（用户已决策，放宽 UploadTargets 的"绝不传私密"红线），明告。
-        val hasPrivate = fresh.keys.any { name ->
-            com.example.yumoflatimagemanager.secure.SecureModeManager.getPrivateAlbumIds(context)
-                .any { name == it || name == ".$it" || it == name.removePrefix(".") }
-        }
+        val snapshot = CloudTransferGuard.snapshot()
+        val hasPrivate = fresh.keys.any { SecureModeManager.isAlbumPrivate(context, it) }
         // 即时反馈：让用户知道已开始（缺此反馈是重复点击的诱因）。私密提示**并入同一句**，
         // 不能先发"正在接入"再发"私密…"——单条提示新覆盖旧，会把"开始了"这条顶掉（用户看不到）。
-        AppMessageBus.show(
+        AppMessageBus.showIndeterminate(
             "正在接入 ${fresh.size} 个相册（共 $total 张）…" +
-                if (hasPrivate) "（注意：私密相册将明文上传到 OneDrive，云端可读）" else "",
+                if (hasPrivate) "（注意：私密相册将以明文上传，云盘客户端可见）" else "",
             opToken = opToken
         )
         // 媒体活动：设置页进度条据此显示"接入 X/Y"（按相册名逐路登记，各相册独立互不覆盖）。
@@ -104,9 +110,9 @@ class MediaCloudUploader(
             MediaActivityTracker.begin("attach_$name", MediaActivityTracker.Kind.ATTACH, fresh.getValue(name).size)
         }
         // 按相册归属账号路由（Item 377 阶段 2b）：每本相册用自己的账号取令牌/写分片，不读全局默认账号。
-        val accountByAlbum: Map<String, String?> = fresh.keys.associateWith { name ->
-            preferredAccountId
-                ?: com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.accountIdForAlbum(name)
+        val accountByAlbum: Map<String, String?> = fresh.keys.associateWith { id ->
+            preferredAccountId ?: CloudAlbumBindings.find(id)?.accountId
+                ?: CloudAccountRouting.defaultOneDriveAccountId(context)
         }
         // 先建 LAZY Job、按相册登记，再统一 start：保证 cancelAttach 一定能找到 Job（哪怕刚启动还没跑）。
         lateinit var job: kotlinx.coroutines.Job
@@ -123,185 +129,76 @@ class MediaCloudUploader(
                     name, fresh.getValue(name).size, 0, accountByAlbum[name]
                 )
             }
-            // 旧档无账号行（accountId=null）时保持默认 MSAL 账号口径；有账号行则逐相册用各自账号令牌。
-            var anyToken = false
-            for (name in fresh.keys) {
-                val acct = accountByAlbum[name]
-                val t = if (acct == null) MsalAuthManager.acquireTokenSilentSuspend()
-                        else CloudTokenSource.accessTokenOrNull(acct)
-                if (t != null) { anyToken = true; break }
-            }
-            if (!anyToken) {
-                withContext(Dispatchers.Main) {
-                    AppMessageBus.show("请先登录 Microsoft 账户")
-                }
-                return@launch
-            }
-
             val uploaded = AtomicInteger(0)
             val skipped = AtomicInteger(0)
             val failed = AtomicInteger(0)
             val patchFailed = AtomicInteger(0)
-            // (上传成功的本地图, 其云端 remoteId)：循环后统一批量登记云图槽（避免逐张 IO → ANR）
-            val linkPending = java.util.concurrent.ConcurrentLinkedQueue<Pair<ImageItem, String>>()
-            // (账号, 云端 remoteId, 本地图)：上传成功路径攒批异步入哈希表，不阻塞接入收尾（Item 404 阶段 2d）
-            val hashPending = java.util.concurrent.ConcurrentLinkedQueue<Triple<String?, String, ImageItem>>()
             // 按相册的进度（互不覆盖）：每个相册自己 done/total，UI 只读选中相册那一条。
             val processedByAlbum = ConcurrentHashMap<String, AtomicInteger>()
             val totalByAlbum = fresh.mapValues { it.value.size }
             fresh.keys.forEach { processedByAlbum[it] = AtomicInteger(0) }
             publishProgress(processedByAlbum, totalByAlbum)
 
-            for ((albumName, images) in fresh) {
+            for ((albumId, images) in fresh) {
                 currentCoroutineContext().ensureActive()
-                val accountId = accountByAlbum[albumName]
-                val token = if (accountId == null) MsalAuthManager.acquireTokenSilentSuspend()
-                            else CloudTokenSource.accessTokenOrNull(accountId)
-                if (token == null) {
-                    Log.w(TAG, "接入跳过：相册 $albumName 无可用账号令牌（accountId=$accountId）")
-                    failed.addAndGet(images.size)
-                    com.example.yumoflatimagemanager.data.ConfigManager.pauseAttach(albumName, 0, accountId)
+                val account = accountByAlbum[albumId]
+                if (account == null || CloudTokenSource.accessTokenOrNull(account) == null) {
+                    failed.addAndGet(images.size.coerceAtLeast(1))
+                    ConfigManager.pauseAttach(albumId, 0, account)
                     continue
                 }
-                val folderPath = "${SyncRoot.ROOT_NAME}/album/$albumName"
-                val client = CloudDriveClients.forAccount(accountId, context)
-                client.ensureFolder("", SyncRoot.ROOT_NAME)
-                client.ensureFolder(SyncRoot.ROOT_NAME, "album")
-                client.ensureFolder("${SyncRoot.ROOT_NAME}/album", albumName)
-                // 云端已有文件名，用于跳过。并发下改并发集合 + add 原子去重（先到者才上传，避免重复）。
-                // 用 expanded 版拿 `fileSystemInfo.createdDateTime`：已存在文件若缺拍摄时间，需按本机补写
-                // （自愈历史数据/此前 PATCH 失败的图，否则下载回来日期会退成上传时间）。
-                val existingByName = java.util.concurrent.ConcurrentHashMap<String, CloudDriveItem>()
-                val existing = when (val r = client.listChildren(folderPath)) {
-                    is CloudDriveResult.Ok -> ConcurrentHashMap.newKeySet<String>().apply {
-                        r.value.items.forEach { item ->
-                            val n = item.name
-                            if (n.isNotBlank()) {
-                                add(n)
-                                existingByName[n] = item
-                            }
-                        }
-                    }
-                    is CloudDriveResult.Err -> ConcurrentHashMap.newKeySet()
+                val client = CloudDriveClients.forAccount(account, context)
+                val binding = resolveDestination(client, account, albumId)
+                if (binding == null) {
+                    failed.addAndGet(images.size.coerceAtLeast(1))
+                    ConfigManager.pauseAttach(albumId, 0, account)
+                    continue
                 }
-                // 本相册的「时间回写」攒批：id → (拍摄时间 createdDateTime, 修改时间 lastModifiedDateTime)。
-                // 本相册上传完后一次 $batch 刷掉。
-                val capturePatch = ConcurrentHashMap<String, CloudDriveTimePatch>()
-
+                val before = failed.get()
+                val links = ConcurrentHashMap<String, String>()
+                val names = images.groupingBy { it.name }.eachCount()
                 images.forEachConcurrent(SyncConcurrency.MEDIA_UPLOAD) { img ->
                     currentCoroutineContext().ensureActive()
-                    if (img.isCloudOnly) {
-                        skipped.incrementAndGet()
-                        bumpProgress(albumName, processedByAlbum, totalByAlbum, accountId)
-                        return@forEachConcurrent
-                    }
-                    val name = img.name ?: "img_${img.id}.jpg"
-                    // 原子去重：add 成功才上传；已存在（含并发同名）则跳过。
-                    if (!existing.add(name)) {
-                        // 已存在：仅当云端**缺**对应时间字段时按本机补写（不覆写已有值，避免脏数据反向传播，
-                        // 也不覆盖别的设备对同名文件设置的时间）。
-                        val existingItem = existingByName[name]
-                        val remoteId = existingItem?.id
-                        if (existingItem != null && !remoteId.isNullOrBlank()) {
-                            val created =
-                                if (existingItem.createdMillis == null && img.captureTime > 0)
-                                    img.captureTime else null
-                            val modified =
-                                if (existingItem.modifiedMillis == null && img.modifyTime > 0)
-                                    img.modifyTime else null
-                            if (created != null || modified != null) {
-                                capturePatch[remoteId] = CloudDriveTimePatch(created, modified)
-                            }
-                        }
-                        skipped.incrementAndGet()
-                        bumpProgress(albumName, processedByAlbum, totalByAlbum, accountId)
-                        return@forEachConcurrent
-                    }
-
-                    val remotePath = "$folderPath/$name"
-                    // 传输（file/content + 4MB 分片 + 临时文件）统一走共享核心，与单张上传同源。
-                    val up = CloudMediaUploadCore.putImageBytes(
-                        context, accountId, remotePath, img, clientFactory = { _, _ -> client }
-                    )
-                    when (up) {
-                        is CloudDriveResult.Ok -> {
-                            // 时间回写**攒批**（本相册上传完后一次 $batch，内部每 20 个切成一批），
-                            // 把「每张一次 PATCH」降到「每 20 张一次」。失败由
-                            // patchFileSystemTimesBatch 内部逐条核对 status 并单条重试兜底。
-                            // 拍摄时间 → createdDateTime（保序）；修改时间 → lastModifiedDateTime（两端一致，
-                            // 否则 OneDrive 会把它填成"上传时刻"，下载回来修改时间就丢了）。
-                            val id = up.value.id
-                            if (id.isNotBlank()) {
-                                capturePatch[id] = CloudDriveTimePatch(
-                                    createdMillis = img.captureTime.takeIf { it > 0 },
-                                    modifiedMillis = img.modifyTime.takeIf { it > 0 }
-                                )
-                                // 上传成功的图登记 cloudId 槽，**延后到循环结束统一批量做**（见下方 linkPending）。
-                                // 为什么不在每张后立刻登记：它会"读全部标签 + 每个标签写盘"，50 张逐张做
-                                // 会形成 100+ 秒的密集 IO，把主线程挤爆 → ANR（真机实测：点接入后 5s 超时）。
-                                linkPending.add(img to id)
-                                hashPending.add(Triple(accountId, id, img))
-                            }
-                            uploaded.incrementAndGet()
-                        }
-                        is CloudDriveResult.Err -> {
-                            existing.remove(name) // 上传失败：从"已存在"撤掉，允许下次重试
-                            // 409 = 云端已有同名文件（并发/重试撞名），按"已存在→跳过"处理，不算失败。
-                            // （与 ensureFolder 对 409 的口径一致；旧实现把它计入 failed，误导用户以为接入失败。）
-                            if (up.error.httpCode() == 409) {
-                                Log.i(TAG, "跳过（云端已存在）$remotePath")
-                                existing.add(name)
+                    val file = File(CloudTagLinker.pathKeyOf(context, img.uri.toString()))
+                    val known = CloudReplicaVersions.remoteIdFor(account, binding.driveId, file)
+                    when {
+                        img.isCloudOnly -> skipped.incrementAndGet()
+                        img.albumId != albumId || names[img.name] != 1 -> failed.incrementAndGet()
+                        known != null -> {
+                            val item = (client.itemById(known) as? CloudDriveResult.Ok)?.value
+                            if (item != null && item.parentId == binding.driveId && !item.deleted &&
+                                CloudReplicaVersions.matches(account, binding.driveId, known, item.versionKey(), file)) {
                                 skipped.incrementAndGet()
-                            } else {
-                                Log.w(TAG, "上传失败 $remotePath: ${up.error.describe()}")
-                                failed.incrementAndGet()
+                            } else failed.incrementAndGet()
+                        }
+                        else -> {
+                            val receipt = BoundCloudUpload.send(context, client, binding, img, snapshot)
+                            if (receipt == null) failed.incrementAndGet()
+                            else {
+                                if (!receipt.timePatched) patchFailed.incrementAndGet()
+                                links[receipt.file.path] = receipt.id
+                                uploaded.incrementAndGet()
                             }
                         }
-                        null -> {
-                            existing.remove(name)
-                            failed.incrementAndGet()
-                        }
                     }
-                    bumpProgress(albumName, processedByAlbum, totalByAlbum, accountId)
+                    bumpProgress(albumId, processedByAlbum, totalByAlbum, account)
                 }
-
-
-                // 本相册图片全部传完后，一次 $batch 回写时间（内部按 20 切批、逐条核对并单条重试）。
-                if (capturePatch.isNotEmpty()) {
-                    val failedCount = when (val res = client.patchFileTimesBatch(capturePatch)) {
-                        is CloudDriveResult.Ok -> res.value.values.count { !it }
-                        is CloudDriveResult.Err -> {
-                            Log.w(TAG, "相册 $albumName 时间回写不被服务商支持/失败: ${res.error.describe()}")
-                            capturePatch.size
-                        }
+                if (CloudAlbumBindings.find(albumId) == binding) {
+                    val checked = links.filter { (path, id) ->
+                        CloudTransferGuard.isCurrent(account, id, snapshot) &&
+                            !CloudRemovalLedger.isDeleting(account, binding.driveId, id) &&
+                            CloudReplicaVersions.sameFile(account, binding.driveId, id, File(path))
                     }
-                    if (failedCount > 0) {
-                        patchFailed.addAndGet(failedCount)
-                        Log.w(TAG, "相册 $albumName 时间回写失败 $failedCount 张（保序/时间保真风险）")
+                    CloudTagLinker.linkByPathKeys(context, checked, tagRepo, account)
+                    checked.forEach { (path, id) ->
+                        CloudHashMapUploadRecorder.enqueueFileHash(context, account, id, File(path))
                     }
+                    if (before == failed.get()) ConfigManager.clearAttach(albumId, account)
+                    else ConfigManager.pauseAttach(albumId, images.size - (failed.get() - before), account)
+                } else {
+                    failed.incrementAndGet()
+                    ConfigManager.pauseAttach(albumId, 0, account)
                 }
-            }
-
-            // 批量登记 cloudId 槽：此时本机有文件、且刚拿到权威 remoteId（零哈希、零猜测）。
-            // 一次读全部标签、每个被改标签写一次盘——相比"逐张算内容哈希"（2.5s/张 → ANR）快几个数量级。
-            if (linkPending.isNotEmpty()) {
-                runCatching {
-                    val links = HashMap<String, String>(linkPending.size)
-                    for ((img, id) in linkPending) {
-                        links[CloudTagLinker.pathKeyOf(context, img.uri.toString())] = id
-                    }
-                    CloudTagLinker.linkByPathKeys(context, links, tagRepo)
-                }.onFailure { Log.w(TAG, "cloudId 批量登记失败（接入已完成，不影响上传）", it) }
-            }
-            // 上传成功的新图异步算像素哈希入同步表；不等待，不阻塞收尾/UI 回调。
-            if (hashPending.isNotEmpty()) {
-                com.example.yumoflatimagemanager.data.cloud.hashmap.CloudHashMapUploadRecorder
-                    .enqueueUploadBatch(context, hashPending.toList())
-            }
-
-            // 全部跑完：清掉 pendingAttach（该相册不再显示"继续接入"）。
-            ackdKeys.forEach { name ->
-                runCatching { com.example.yumoflatimagemanager.data.ConfigManager.clearAttach(name, accountByAlbum[name]) }
             }
 
             withContext(Dispatchers.Main) {
@@ -356,6 +253,25 @@ class MediaCloudUploader(
         job.start()
     }
 
+    /** 续传只沿用已确认的目录 ID。创建冲突时另取序号，绝不接管同名目录。 */
+    private suspend fun resolveDestination(
+        client: CloudDriveClient, account: String, albumId: String
+    ): CloudAlbumBinding? {
+        val local = LocalAlbumKey.directory(albumId) ?: return null
+        val existing = CloudAlbumBindings.find(albumId)
+        if (existing != null) {
+            if (existing.accountId != account || existing.localAlbumId != albumId) return null
+            val folder = (client.itemById(existing.driveId) as? CloudDriveResult.Ok)?.value ?: return null
+            return existing.takeIf { folder.id == it.driveId && !folder.deleted && folder.isFolder }
+        }
+        if (!isSafeCloudComponent(local.name)) return null
+        if (client.ensureFolder("", SyncRoot.ROOT_NAME) is CloudDriveResult.Err ||
+            client.ensureFolder(SyncRoot.ROOT_NAME, "album") is CloudDriveResult.Err) return null
+        val drive = createDistinctAlbum(client, local.name) ?: return null
+        if (!CloudAlbumBindings.bind(account, drive, albumId)) return null
+        return CloudAlbumBindings.find(albumId)?.takeIf { it.accountId == account && it.driveId == drive }
+    }
+
     /** 把当前各相册进度快照推给 UI（整表覆盖，天然互不干扰）。 */
     private fun publishProgress(processed: Map<String, AtomicInteger>, totals: Map<String, Int>) {
         val snapshot = processed.mapValues { (key, done) ->
@@ -397,4 +313,16 @@ class MediaCloudUploader(
     private companion object {
         const val TAG = "MediaCloudUploader"
     }
+}
+
+internal suspend fun createDistinctAlbum(client: CloudDriveClient, display: String): String? {
+    if (!isSafeCloudComponent(display)) return null
+    for (index in 0..100) {
+        val name = if (index == 0) display else "$display ($index)"
+        when (val created = client.createAlbum(name)) {
+            is CloudDriveResult.Ok -> return created.value.takeIf { it.isNotBlank() }
+            is CloudDriveResult.Err -> if (created.error.httpCode() != 409) return null
+        }
+    }
+    return null
 }

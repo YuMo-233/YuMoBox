@@ -15,5 +15,22 @@ class TestApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         AppApplication.setAppContextForTest(this)
+        if (java.io.File.separatorChar == '\\') {
+            // Windows JDK 的 fileKey 为空。用测试缓存里的硬链接比对 NTFS 文件身份，
+            // 不写入测试媒体，不以名称、时间或大小猜测身份。
+            com.example.yumoflatimagemanager.sync.media.CloudRemovalLedger.testFileKey = ::volumeKey
+        }
+    }
+
+    private val keys = mutableListOf<java.nio.file.Path>()
+
+    @Synchronized
+    private fun volumeKey(file: java.io.File): String {
+        val source = file.toPath()
+        val key = keys.firstOrNull { java.nio.file.Files.isSameFile(it, source) } ?: run {
+            val alias = cacheDir.toPath().resolve(java.util.UUID.randomUUID().toString())
+            java.nio.file.Files.createLink(alias, source).also { keys.add(it) }
+        }
+        return key.fileName.toString()
     }
 }

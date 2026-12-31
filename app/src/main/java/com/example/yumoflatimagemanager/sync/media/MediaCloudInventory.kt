@@ -2,140 +2,155 @@ package com.example.yumoflatimagemanager.sync.media
 
 import android.content.Context
 import android.util.Log
-import com.example.yumoflatimagemanager.auth.MsalAuthManager
-import com.example.yumoflatimagemanager.auth.TokenOutcome
+import com.example.yumoflatimagemanager.data.CachedCloudAlbum
+import com.example.yumoflatimagemanager.data.CloudAlbumBindings
+import com.example.yumoflatimagemanager.data.CloudAlbumKey
 import com.example.yumoflatimagemanager.data.ConfigManager
-import com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting
+import com.example.yumoflatimagemanager.data.MediaSyncStateFile
+import com.example.yumoflatimagemanager.data.cloud.CloudAccount
+import com.example.yumoflatimagemanager.data.cloud.CloudAccountStatus
 import com.example.yumoflatimagemanager.data.cloud.CloudProvider
+import com.example.yumoflatimagemanager.data.cloud.CloudStore
 import com.example.yumoflatimagemanager.data.cloud.hashmap.CloudHashMapReconcile
 import com.example.yumoflatimagemanager.data.cloud.hashmap.CloudHashMapSyncRegistry
+import com.example.yumoflatimagemanager.secure.DirectMedia
 import com.example.yumoflatimagemanager.utils.SyncRoot
+import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/**
- * 云端相册清单刷新（无 UI）：拉 `{ROOT}/album/` 目录树写入 `media_sync_state.json` 缓存。
- *
- * 供两处共用：后台 Worker（P2c 周期同步，无 ViewModel/UI）与前台 [MediaCloudRepository]。
- * 只碰缓存文件与网络，不依赖 [com.example.yumoflatimagemanager.media.MediaContentManager]。
- *
- * 读取路由（Item 377 阶段 4b）：有账号行时按账号 provider 取 [CloudDriveClient]；OneDrive 保留 delta
- * 增量，阿里云盘无 delta（capabilities.supportsDeltaSync=false）每次全量重建且不落 deltaLink。
- */
+/** 前台与 Worker 共用清单。网络期间不持有媒体状态文件锁，也不改变本机路径和下载记录。 */
 object MediaCloudInventory {
-
     private const val TAG = "MediaCloudInventory"
+    private val refreshLocks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
 
-    /** 刷新互斥：前台触发器、Worker、手动刷新串行，避免写缓存/deltaLink 相互覆盖。 */
-    private val refreshMutex = kotlinx.coroutines.sync.Mutex()
-
-    /** 旧档单账号（库里还没有账号行）沿用默认 MSAL 令牌，行为不变。 */
-    private val legacyOneDriveTokenSource = object : CloudDriveTokenSource {
-        override suspend fun accessToken(accountId: String): TokenOutcome {
-            val token = MsalAuthManager.acquireTokenSilentSuspend()
-            return if (token != null) TokenOutcome.Success(token) else TokenOutcome.NeedsReauth
+    internal fun accounts(context: Context): List<CloudAccount> =
+        CloudStore(context).use { it.accounts() }.filter {
+            it.status != CloudAccountStatus.REMOVED && it.providerAccountId.isNotBlank()
         }
 
-        override suspend fun refreshAccessToken(accountId: String, provider: CloudProvider): TokenOutcome =
-            TokenOutcome.TransientFailure("旧单账号模式不支持刷新")
-    }
-
-    /**
-     * 拉云端清单写缓存。
-     *
-     * @param accountId cloud_accounts.id；null 时优先默认 OneDrive 账号，库里无账号行才走旧 MSAL 单账号。
-     * @param clientFactory 单测可注入假客户端；默认按 provider/account 走 [CloudDriveClients]。
-     * @return 是否成功刷新（false = 未登录 / config 关闭 / 网络失败，缓存保持不变）
-     */
+    /** 只向能确定服务商和归属的分片写入。旧档等待账号迁移，不能把响应记给刷新结束时的默认账号。 */
     suspend fun refresh(
         context: Context,
         accountId: String? = null,
-        clientFactory: (CloudProvider, String) -> CloudDriveClient = { provider, id ->
-            CloudDriveClients.forProvider(provider, id)
-        }
+        clientFactory: (CloudProvider, String) -> CloudDriveClient = { provider, id -> CloudDriveClients.forProvider(provider, id) }
     ): Boolean = withContext(Dispatchers.IO) {
-        refreshMutex.withLock {
-            if (!ConfigManager.readCloudMediaSyncConfig().enabled) return@withLock false
-            val resolved = accountId ?: CloudAccountRouting.defaultOneDriveAccountId(context)
-            if (resolved == null) {
-                val legacy = OneDriveCloudDriveClient("", legacyOneDriveTokenSource)
-                return@withLock refreshViaClient(context, null, legacy)
+        try {
+            if (!ConfigManager.readCloudMediaSyncConfig().enabled) return@withContext false
+            val id = accountId ?: accounts(context).firstOrNull {
+                it.status == CloudAccountStatus.ACTIVE && it.provider == CloudProvider.ONEDRIVE
+            }?.id ?: return@withContext false
+            // 只串行化同一分片的续链。另一账号的慢请求或重试不阻塞本账号。
+            refreshLocks.computeIfAbsent(id) { Mutex() }.withLock {
+                val account = CloudAlbumBindings.account(id)?.takeIf { it.status == CloudAccountStatus.ACTIVE }
+                    ?: return@withLock false
+                val client = clientFactory(account.provider, id)
+                client.provider == account.provider && refreshViaClient(context, account, client)
             }
-            val provider = CloudAccountRouting.providerOf(resolved, context) ?: CloudProvider.ONEDRIVE
-            val client = clientFactory(provider, resolved)
-            // 状态分片仍按调用方原始口径：accountId=null 保持旧 MSAL/legacy 认领语义。
-            refreshViaClient(context, accountId, client)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Exception) {
+            Log.w(TAG, "云清单刷新失败", error)
+            false
         }
     }
 
     private suspend fun refreshViaClient(
         context: Context,
-        accountId: String?,
+        account: CloudAccount,
         client: CloudDriveClient
     ): Boolean {
-        val root = SyncRoot.ROOT_NAME
-        val supportsDelta = client.capabilities.supportsDeltaSync
+        val accountId = account.id
         val state = ConfigManager.readMediaSyncState(accountId)
-        var hadDelta = supportsDelta && !state.deltaLink.isNullOrBlank()
-        val tree = when (val r = client.listAlbumTree(root, if (supportsDelta) state.deltaLink else null)) {
-            is CloudDriveResult.Ok -> r.value
+        val supportsDelta = client.capabilities.supportsDeltaSync
+        val cursor = state.deltaLink?.takeIf { supportsDelta && it.isNotBlank() }
+        var incremental = cursor != null
+        var result = client.listAlbumTree(SyncRoot.ROOT_NAME, cursor)
+        if (incremental && result is CloudDriveResult.Err && result.error.httpCode() in listOf(404, 410)) {
+            incremental = false
+            result = client.listAlbumTree(SyncRoot.ROOT_NAME, null)
+        }
+        val tree = when (result) {
             is CloudDriveResult.Err -> {
-                if (supportsDelta && (r.error.httpCode() == 410 || r.error.httpCode() == 404)) {
-                    Log.w(TAG, "deltaLink 失效(${r.error.httpCode()})，回退全量：${r.error.describe()}")
-                    hadDelta = false
-                    when (val full = client.listAlbumTree(root, null)) {
-                        is CloudDriveResult.Ok -> full.value
-                        is CloudDriveResult.Err -> {
-                            Log.w(TAG, "回退全量仍失败: ${full.error.httpCode()} ${full.error.describe()}")
-                            return false
-                        }
-                    }
-                } else {
-                    Log.w(TAG, "拉取清单失败: ${r.error.httpCode()} ${r.error.describe()}")
-                    return false
-                }
+                Log.w(TAG, "拉取清单失败 ${result.error.httpCode()} ${result.error.describe()}")
+                return false
             }
+            is CloudDriveResult.Ok -> result.value
         }
+        if (!complete(tree, supportsDelta, incremental)) {
+            Log.w(TAG, "清单分页不全，保留上次缓存和续链")
+            return false
+        }
+        val base = if (incremental) state.albums else emptyMap()
+        val scanned = MediaCloudScanner.applyDriveDeltaDetailed(base, tree.items, tree.scopeRootId)
+        if (!ConfigManager.readCloudMediaSyncConfig().enabled) return false
+        var committed = false
+        val saved = ConfigManager.updateMediaSyncState(accountId) { current ->
+            val active = CloudAlbumBindings.account(accountId)
+            if (active?.status != CloudAccountStatus.ACTIVE || active.provider != account.provider ||
+                active.providerAccountId != account.providerAccountId || !sameListing(state, current)) {
+                return@updateMediaSyncState
+            }
+            // 归属记录损坏时不能把所有目录误认为已取消，亦不能推进续链。
+            val bindings = ConfigManager.readAlbumBindings() ?: return@updateMediaSyncState
+            val accepted = linkedMapOf<String, CachedCloudAlbum>()
+            for ((driveId, album) in scanned.albums) {
+                // 已在事务内确认账号，一次读取该批目录的取消标记，避免持锁逐册打开数据库。
+                val key = CloudAlbumKey(account.provider, account.providerAccountId, driveId)
+                if (key.id in bindings.detached) continue
+                album.images.removeAll { image ->
+                    !isMedia(image.name) || CloudRemovalLedger.wasDeleted(accountId, driveId, image.remoteId)
+                }
+                // 保留空目录的 ID 供增量中仅含新文件的下一页找到父目录；展示和接入不能只看目录存在。
+                accepted[driveId] = album
+            }
+            current.albums = accepted
+            current.deltaLink = tree.deltaLink.takeIf { supportsDelta }
+            current.lastCloudScanAt = System.currentTimeMillis()
+            // 云端改名只改缓存显示名，不产生本机目录改名请求。
+            current.pendingRenames.clear()
+            committed = true
+        }
+        if (!saved || !committed) return false
 
-        var albumsSize = 0
-        var imagesSize = 0
-        // 事务写：网络 await 期间其他写方可能已改同一份 state，锁内重读最新 state 只改清单字段。
-        ConfigManager.updateMediaSyncState(accountId) { st ->
-            val base = if (hadDelta) st.albums else LinkedHashMap()
-            val detailed = MediaCloudScanner.applyDriveDeltaDetailed(base, tree.items, tree.scopeRootId)
-            st.albums = LinkedHashMap(detailed.albums)
-            if (detailed.renamed.isNotEmpty()) st.pendingRenames.putAll(detailed.renamed)
-            // 无 delta 能力时不保留/不写入 deltaLink（marker 不是 delta 续链）。
-            st.deltaLink = if (supportsDelta) tree.deltaLink ?: st.deltaLink else null
-            st.lastCloudScanAt = System.currentTimeMillis()
-            albumsSize = st.albums.size
-            imagesSize = st.albums.values.sumOf { it.images.size }
-        }
-
-        val idToETag = HashMap<String, String>()
-        ConfigManager.readMediaSyncState(accountId).albums.values.forEach { a ->
-            a.images.forEach { idToETag[it.remoteId] = it.eTag }
-        }
-        CloudThumbIndex.update(idToETag)
+        val fresh = ConfigManager.readMediaSyncState(accountId)
+        indexThumbnails(account, fresh.albums.values)
         CloudThumbCache.trim(context)
-        Log.i(
-            TAG,
-            "云端清单刷新完成（${if (hadDelta) "增量 ${tree.items.size} 项" else "全量"}）：" +
-                "$albumsSize 个相册，共 $imagesSize 张图"
-        )
-        // Item 404 阶段 2h：清单写好之后顺手用新清单对账本地哈希映射表并清过期墓碑。
-        // fire-and-forget：失败只记日志，不影响清单刷新结果。
-        runCatching {
-            val hashAccountId = accountId ?: CloudAccountRouting.defaultOneDriveAccountId(context)
-            if (hashAccountId != null) {
-                val sync = CloudHashMapSyncRegistry.forAccount(context, hashAccountId)
-                if (sync != null) {
-                    val freshState = ConfigManager.readMediaSyncState(accountId)
-                    CloudHashMapReconcile.reconcileAndCompact(context, hashAccountId, sync, freshState)
-                }
+        try {
+            CloudHashMapSyncRegistry.forAccount(context, accountId)?.let { sync ->
+                CloudHashMapReconcile.reconcileAndCompact(context, accountId, sync, fresh)
             }
-        }.onFailure { Log.w(TAG, "对账哈希映射表失败", it) }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Exception) {
+            Log.w(TAG, "对账哈希映射表失败", error)
+        }
         return true
+    }
+
+    internal fun indexThumbnails(account: CloudAccount, albums: Collection<CachedCloudAlbum>) {
+        val tags = HashMap<String, String>()
+        for (album in albums) for (image in album.images) tags[image.remoteId] = image.eTag
+        CloudThumbIndex.update(account.provider, account.id, tags)
+    }
+
+    internal fun isMedia(name: String): Boolean =
+        name.isNotBlank() && !name.contains('/') && !name.contains('\\') && DirectMedia.isMediaName(File(name))
+
+    /** 上传或删除已更新清单时，迟到的网络快照不能覆盖它。其他本机字段由事务保留。 */
+    internal fun sameListing(before: MediaSyncStateFile, now: MediaSyncStateFile): Boolean =
+        before.deltaLink == now.deltaLink && before.lastCloudScanAt == now.lastCloudScanAt && before.albums == now.albums
+
+    internal fun complete(tree: CloudDriveAlbumTree, supportsDelta: Boolean, incremental: Boolean): Boolean {
+        // Graph 最后一页必须给出下一次增量续链。阿里云盘由适配器检查游标是否走到末尾。
+        if (supportsDelta && tree.deltaLink.isNullOrBlank()) return false
+        if (tree.items.any { it.id.isBlank() || (!it.deleted && it.name.isBlank()) }) return false
+        if (incremental) return true
+        val live = tree.items.associateBy { it.id }.values.filterNot { it.deleted }
+        val children = live.groupingBy { it.parentId }.eachCount()
+        return live.none { it.isFolder && (it.childCount ?: 0) > (children[it.id] ?: 0) }
     }
 }

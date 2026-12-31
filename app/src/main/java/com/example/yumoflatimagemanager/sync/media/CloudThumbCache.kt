@@ -2,9 +2,10 @@ package com.example.yumoflatimagemanager.sync.media
 
 import android.content.Context
 import android.util.Log
-import com.example.yumoflatimagemanager.auth.MsalAuthManager
-import com.example.yumoflatimagemanager.graph.GraphClientManager
-import com.example.yumoflatimagemanager.graph.GraphResult
+import com.example.yumoflatimagemanager.data.CloudUri
+import com.example.yumoflatimagemanager.data.cloud.CloudAccountStatus
+import com.example.yumoflatimagemanager.data.cloud.CloudRef
+import com.example.yumoflatimagemanager.data.cloud.CloudStore
 import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
@@ -13,7 +14,7 @@ import kotlinx.coroutines.withContext
 /**
  * 云端缩略图磁盘缓存（阶段二）。
  *
- * 键 = `remoteId + eTag`：内容变化 → eTag 变 → 自动失效重取，无需时间戳比对。
+ * 服务商、账号、文件、版本和缩略图尺寸共同决定缓存键。
  * 文件落在 `cacheDir/cloud_thumbnails/`（进程私有，随卸载清除；debug/release 已由
  * applicationIdSuffix 天然隔离）。按数量裁剪，避免无限增长。
  *
@@ -46,50 +47,41 @@ object CloudThumbCache {
      * 缓存键包含尺寸，旧版方形裁切图不会被当成完整预览。
      * etag 为空（尚未拿到）时退化为只用 id，仍能命中；内容变后 etag 出现会换键重取。
      */
-    fun file(ctx: Context, remoteId: String, eTag: String, size: String = SIZE_GRID): File {
+    fun file(ctx: Context, ref: CloudRef, eTag: String, size: String = SIZE_GRID): File {
         val dir = File(ctx.cacheDir, DIR_NAME)
-        return File(dir, "cloud_${md5("$remoteId|$eTag|$size")}.jpg")
+        return File(dir, "cloud_${md5("${CloudUri.format(ref)}|$eTag|$size")}.jpg")
     }
 
-    /** 已缓存的缩略图；不存在返回 null。 */
-    fun cached(ctx: Context, remoteId: String, eTag: String, size: String = SIZE_GRID): File? =
-        file(ctx, remoteId, eTag, size).takeIf { it.exists() && it.length() > 0 }
+    fun file(ctx: Context, remoteId: String, eTag: String, size: String = SIZE_GRID): File =
+        file(ctx, CloudUri.oneDriveRef(remoteId), eTag, size)
 
-    /**
-     * 确保缩略图落在本地：命中直接返回；未命中则取 token 拉一次并落盘。
-     * @param size Graph 缩略图尺寸参数。
-     * @return 本地文件；失败返回 null（调用方按"加载失败"处理，不崩）。
-     */
-    suspend fun ensure(ctx: Context, remoteId: String, eTag: String, size: String = SIZE_GRID): File? {
-        cached(ctx, remoteId, eTag, size)?.let { return it }
-        // 缩略图按 remoteId 归属账号/服务商路由（Item 377 阶段 4b）。
-        val acct = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting
-            .accountIdForRemoteId(remoteId, ctx)
-        if (acct != null) {
-            val provider = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting
-                .providerOf(acct, ctx) ?: com.example.yumoflatimagemanager.data.cloud.CloudProvider.ONEDRIVE
-            val client = CloudDriveClients.forProvider(provider, acct)
-            if (!client.capabilities.supportsThumbnail) {
-                // 能力缺口显式跳过（如阿里云盘），绝不拿原图冒充缩略图。
-                Log.i(TAG, "$provider 无缩略图能力，跳过 $remoteId")
-                return null
-            }
-            val sink = file(ctx, remoteId, eTag, size)
-            return when (val r = client.downloadThumbnail(remoteId, size, sink)) {
-                is CloudDriveResult.Ok -> afterThumbWritten(ctx, sink)
-                is CloudDriveResult.Err -> {
-                    Log.w(TAG, "缩略图获取失败 $remoteId: ${r.error.httpCode()} ${r.error.describe()}")
-                    null
-                }
-            }
-        }
-        // 旧单账号档（库里无账号行）保持 Graph 原路径。
-        val token = MsalAuthManager.acquireTokenSilentSuspend() ?: return null
-        val sink = file(ctx, remoteId, eTag, size)
-        return when (val r = GraphClientManager.downloadThumbnail(token, remoteId, size, sink)) {
-            is GraphResult.Ok -> afterThumbWritten(ctx, sink)
-            is GraphResult.Err -> {
-                Log.w(TAG, "缩略图获取失败 $remoteId: ${r.code} ${r.message}")
+    fun cached(ctx: Context, ref: CloudRef, eTag: String, size: String = SIZE_GRID): File? =
+        file(ctx, ref, eTag, size).takeIf { it.isFile && it.length() > 0 }
+
+    /** 预览与原图都沿用清单提供的账号，不凭同名 remoteId 或当前默认账号寻址。 */
+    internal fun clientFor(ctx: Context, ref: CloudRef): CloudDriveClient? {
+        val account = runCatching { CloudStore(ctx).use { it.accountById(ref.accountId) } }.getOrNull()
+            ?: return null
+        if (account.status != CloudAccountStatus.ACTIVE || account.provider != ref.provider ||
+            account.providerAccountId.isBlank()) return null
+        return CloudDriveClients.forProvider(ref.provider, ref.accountId)
+    }
+
+    internal fun originalFile(ctx: Context, ref: CloudRef): File {
+        val dir = File(ctx.cacheDir, "cloud_view").apply { mkdirs() }
+        val identity = CloudUri.format(ref) + "|" + CloudThumbIndex.eTagOf(ref)
+        return File(dir, "full_${md5(identity)}.img")
+    }
+
+    suspend fun ensure(ctx: Context, ref: CloudRef, eTag: String, size: String = SIZE_GRID): File? {
+        cached(ctx, ref, eTag, size)?.let { return it }
+        val client = clientFor(ctx, ref) ?: return null
+        if (!client.capabilities.supportsThumbnail) return null
+        val sink = file(ctx, ref, eTag, size)
+        return when (val r = client.downloadThumbnail(ref.remoteId, size, sink)) {
+            is CloudDriveResult.Ok -> afterThumbWritten(ctx, sink)
+            is CloudDriveResult.Err -> {
+                Log.w(TAG, "缩略图获取失败 ${ref.remoteId}: ${r.error.httpCode()} ${r.error.describe()}")
                 null
             }
         }

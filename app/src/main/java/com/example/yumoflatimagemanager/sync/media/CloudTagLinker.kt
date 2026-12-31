@@ -1,5 +1,10 @@
 package com.example.yumoflatimagemanager.sync.media
 
+import com.example.yumoflatimagemanager.data.CloudAlbumBindings
+import com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting
+import com.example.yumoflatimagemanager.data.cloud.CloudRef
+import java.io.File
+
 import android.content.Context
 import android.net.Uri
 import android.util.Log
@@ -61,12 +66,17 @@ object CloudTagLinker {
      * @param links 由 [pathKeyOf] 归一出的磁盘路径键 → remoteId
      * @return 被更新的身份卡数
      */
-    suspend fun linkByPathKeys(context: Context, links: Map<String, String>, tagRepo: TagRepository): Int =
+    suspend fun linkByPathKeys(
+        context: Context, links: Map<String, String>, tagRepo: TagRepository, accountId: String? = null
+    ): Int =
         withContext(Dispatchers.IO) {
+            val provider = accountId?.let { CloudAccountRouting.providerOf(it, context) ?: return@withContext 0 }
             val addressByKey = HashMap<String, String>(links.size)
             for ((key, remoteId) in links) {
                 if (key.isNotBlank() && remoteId.isNotBlank()) {
-                    addressByKey[key] = CloudUri.format(CloudUri.oneDriveRef(remoteId))
+                    val ref = if (accountId != null && provider != null) CloudRef(provider, accountId, remoteId)
+                        else CloudUri.oneDriveRef(remoteId)
+                    addressByKey[key] = CloudUri.format(ref)
                 }
             }
             if (addressByKey.isEmpty()) return@withContext 0
@@ -114,21 +124,81 @@ object CloudTagLinker {
             // 节流：补登记是罕见兜底（上传成功时已直写 cloudId），不需要每轮过滤都跑。
             val now = System.currentTimeMillis()
             if (now - lastBackfillAt < BACKFILL_MIN_INTERVAL_MS) return@withContext 0
-            val locations = ConfigManager.readMediaSyncState().downloadedLocations
-            if (locations.isEmpty()) return@withContext 0
+            val byAccount = CloudAlbumBindings.snapshots().entries.groupBy { it.key.accountId }
+            if (byAccount.isEmpty()) return@withContext 0
             lastBackfillAt = now
-            // ⚠️ 性能红线：只遍历落点表（真机实测 165 条，落点是 file:// 形态 → pathKeyOf 零查询），
-            // **绝不**对整个媒体库（真机 9934 张）逐张 pathKeyOf——那会对每张 content:// 触发一次
-            // MediaStore `_data` 查询，实测单轮 28 秒，把过滤拖成"次次卡"（ADR 0043）。
-            // 落点是否仍可用：直接看磁盘文件是否还在（File.exists，165 次 stat，零 DB 查询）。
-            val links = HashMap<String, String>()
-            for ((remoteId, localUri) in locations) {
-                val key = pathKeyOf(context, localUri)
-                if (key.isBlank()) continue
-                val stillThere = runCatching { java.io.File(key).exists() }.getOrDefault(false)
-                if (stillThere) links[key] = remoteId
+            // 只读已知落点，不能为整个媒体库逐条查询 MediaStore。
+            var count = 0
+            for ((accountId, albums) in byAccount) {
+                val owners = albums.flatMap { (binding, album) ->
+                    album.images.map { it.remoteId to binding.driveId }
+                }.toMap()
+                val links = HashMap<String, String>()
+                for ((remoteId, uri) in ConfigManager.readMediaSyncState(accountId).downloadedLocations) {
+                    val driveId = owners[remoteId] ?: continue
+                    val file = File(pathKeyOf(context, uri))
+                    if (CloudReplicaVersions.sameFile(accountId, driveId, remoteId, file)) {
+                        links[file.path] = remoteId
+                    }
+                }
+                count += linkByPathKeys(context, links, tagRepo, accountId)
             }
-            linkByPathKeys(context, links, tagRepo)
+            count
+        }
+
+    /** 只在本机相册锁内使用。每次切换建立一次索引，分批写回时复核实际副本和原地址。 */
+    internal class AlbumRelocation(private val context: Context, private val albumId: String) {
+        private val binding = CloudAlbumBindings.find(albumId)
+        private val identities = binding?.let { CloudReplicaVersions.forAlbum(it.accountId, it.driveId) }.orEmpty()
+        private val atPath = mutableMapOf<File, MutableSet<String>>()
+
+        init {
+            if (binding != null && identities.isNotEmpty()) {
+                val locations = ConfigManager.readMediaSyncState(binding.accountId).downloadedLocations
+                for (remoteId in identities.values) {
+                    val uri = locations[remoteId] ?: continue
+                    atPath.getOrPut(File(pathKeyOf(context, uri))) { mutableSetOf() }.add(remoteId)
+                }
+            }
+        }
+
+        fun relocate(from: File, to: File, moved: Map<String, String>) {
+            val owner = binding ?: return
+            if (atPath.isEmpty()) return
+            val paths = if (moved.isEmpty()) atPath.keys.toList() else moved.keys.map { File(from, it) }
+            val changes = mutableMapOf<String, Pair<File, File>>()
+            for (old in paths) {
+                val candidates = atPath[old] ?: continue
+                val file = relocatedFile(old, from, to, moved) ?: continue
+                val remoteId = identities[CloudRemovalLedger.fileIdentity(file) ?: continue] ?: continue
+                if (remoteId in candidates) changes[remoteId] = old to file
+            }
+            if (changes.isEmpty() || CloudAlbumBindings.find(albumId) != owner) return
+            val saved = ConfigManager.updateMediaSyncState(owner.accountId) { state ->
+                for ((remoteId, pair) in changes) {
+                    val (old, file) = pair
+                    val uri = state.downloadedLocations[remoteId] ?: continue
+                    if (File(pathKeyOf(context, uri)) != old) continue
+                    state.downloadedLocations[remoteId] = Uri.fromFile(file).toString()
+                    atPath[old]?.remove(remoteId)
+                    atPath.getOrPut(file) { mutableSetOf() }.add(remoteId)
+                }
+            }
+            if (!saved) throw java.io.IOException("云端副本的本机位置未保存，待重新核对")
+        }
+    }
+
+    internal fun relocatedFile(old: File, from: File, to: File, moved: Map<String, String>): File? {
+        if (old.parentFile != from) return null
+        val name = if (moved.isEmpty()) old.name else moved[old.name] ?: return null
+        if (!isSafeCloudComponent(name)) return null
+        return File(to, name)
+    }
+
+    internal fun recordLocation(accountId: String, remoteId: String, file: File): Boolean =
+        ConfigManager.updateMediaSyncState(accountId) { state ->
+            state.downloadedIds.add(remoteId)
+            state.downloadedLocations[remoteId] = Uri.fromFile(file).toString()
         }
 
     /**
@@ -146,18 +216,18 @@ object CloudTagLinker {
      * 一次 write。@param locations remoteId → 本地 uri 字符串
      * @return 实际写入条数
      */
-    suspend fun rememberDownloadLocations(locations: Map<String, String>): Int =
+    suspend fun rememberDownloadLocations(locations: Map<String, String>, accountId: String? = null): Int =
         withContext(Dispatchers.IO) {
             val valid = locations.filterKeys { it.isNotBlank() }
             if (valid.isEmpty()) return@withContext 0
             // 事务写：只改 downloadedIds/downloadedLocations，不覆盖别的写方（清单刷新/接入进度）。
-            ConfigManager.updateMediaSyncState { state ->
+            val ok = ConfigManager.updateMediaSyncState(accountId) { state ->
                 for ((remoteId, uri) in valid) {
                     state.downloadedIds.add(remoteId)
                     state.downloadedLocations[remoteId] = uri
                 }
             }
-            valid.size
+            if (ok) valid.size else 0
         }
 
     /**
@@ -168,8 +238,8 @@ object CloudTagLinker {
      * 反查不到（如文件已删）时退回原串，宁可配不上也不误配。
      */
     fun pathKeyOf(context: Context, uriString: String): String {
-        val plain = uriString.removePrefix("file://")
-        if (plain != uriString) return plain.substringBefore('?')
+        if (uriString.startsWith("/")) return uriString
+        if (uriString.startsWith("file://")) return Uri.parse(uriString).path ?: uriString
         val path = runCatching {
             MediaAddressUtils.resolveFilePath(context, Uri.parse(uriString))
         }.getOrNull()

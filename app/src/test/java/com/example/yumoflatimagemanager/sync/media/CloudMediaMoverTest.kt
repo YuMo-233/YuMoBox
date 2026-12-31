@@ -1,6 +1,10 @@
 package com.example.yumoflatimagemanager.sync.media
 
 import android.net.Uri
+import com.example.yumoflatimagemanager.data.CachedCloudAlbum
+import com.example.yumoflatimagemanager.data.CachedCloudImage
+import com.example.yumoflatimagemanager.data.CloudAlbumBinding
+import org.junit.Assert.assertFalse
 import com.example.yumoflatimagemanager.data.CloudState
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.feature.mediaops.manager.localMoveSubset
@@ -36,6 +40,57 @@ class CloudMediaMoverTest {
         cloudState = CloudState.LOCAL,
         remoteId = remoteId
     )
+
+    private val source = CloudAlbumBinding("A", "src", "cloud_A_src", "local_src")
+    private val target = CloudAlbumBinding("A", "dst", "cloud_A_dst", null)
+    private val other = CloudAlbumBinding("B", "src", "cloud_B_src", "local_other")
+    private val current = CachedCloudImage("same", "photo.jpg", 15, "v1")
+
+    private fun planFor(destination: CloudAlbumBinding? = target) = CloudMediaMover.plan(
+        listOf(cloudImage("same", current.name, source.cloudAlbumId)),
+        destination?.albumId ?: "local_only", destination?.driveId, destination != null,
+        listOfNotNull(source, other, destination).associateWith { binding ->
+            CachedCloudAlbum(binding.driveId, "旅行", images = mutableListOf(current.copy()))
+        }
+    )
+
+    @Test fun `相同文件名和远端编号仍须复核父目录和最新版本`() {
+        val live = CloudDriveItem(current.remoteId, current.name, false, parentId = source.driveId,
+            mimeType = "image/jpeg", eTag = current.eTag)
+        fun matches(item: CloudDriveItem) = CloudMediaMover.sameRemoteVersion(current, source.driveId, item)
+        assertTrue(matches(live))
+        assertFalse(matches(live.copy(eTag = "v2")))
+        assertFalse(matches(live.copy(parentId = "child")))
+        assertFalse(matches(live.copy(isFolder = true)))
+        assertFalse(matches(live.copy(deleted = true)))
+        assertFalse(matches(live.copy(mimeType = "application/pdf")))
+        assertFalse(matches(live.copy(id = "another")))
+    }
+
+    @Test fun `同名册同远端编号不能换账号换来源或换目标目录`() {
+        val plan = planFor()
+        assertTrue(CloudMediaMover.matchesPlan(plan, source, target, current))
+        assertFalse(CloudMediaMover.matchesPlan(plan, other, target, current))
+        assertFalse(CloudMediaMover.matchesPlan(plan, source.copy(accountId = "B"), target, current))
+        assertFalse(CloudMediaMover.matchesPlan(plan, source.copy(localAlbumId = "new"), target, current))
+        assertFalse(CloudMediaMover.matchesPlan(plan, source, target.copy(accountId = "B"), current))
+        assertFalse(CloudMediaMover.matchesPlan(plan, source, target.copy(driveId = "other"), current))
+        assertFalse(CloudMediaMover.matchesPlan(plan, source, null, current))
+    }
+
+    @Test fun `纯云首次绑定可继续但随后换目录或文件版本会暂停`() {
+        val bound = target.copy(localAlbumId = "local_dest")
+        assertTrue(CloudMediaMover.matchesPlan(planFor(), source, bound, current))
+        assertFalse(CloudMediaMover.matchesPlan(planFor(bound), source, bound.copy(localAlbumId = "new"), current))
+        assertFalse(CloudMediaMover.matchesPlan(planFor(), source, bound, current.copy(eTag = "v2")))
+        assertFalse(CloudMediaMover.matchesPlan(planFor(), source, bound, current.copy(remoteId = "new")))
+    }
+
+    @Test fun `本地目标在途中接入云端不能继续按未接入删源`() {
+        val plan = planFor(null)
+        assertTrue(CloudMediaMover.matchesPlan(plan, source, null, current))
+        assertFalse(CloudMediaMover.matchesPlan(plan, source, target, current))
+    }
 
     // ── resolveCloudItems ────────────────────────────────────────────
 

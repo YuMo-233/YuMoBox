@@ -351,7 +351,7 @@ fun AlbumsScreen(
         )
     }
     fun badgeFor(a: Album): com.example.yumoflatimagemanager.ui.components.MediaCloudBadge? {
-        // 是否已接入云端：用 isCloudLinked（看云端目录名集合，而非 cloudDriveId/云图列表）
+        // 已接入的目录即使全部落地、没有纯云占位，也显示其账号状态。
         val linked = a.type == AlbumType.CLOUD || viewModel.mediaContentManager.isCloudLinked(a)
         if (!linked) return null
         // 计数走 MediaContentManager 的缓存 map（媒体变化时算一次），O(1) 读取。
@@ -562,22 +562,6 @@ fun AlbumsScreen(
         }
     }
 
-    // "视频"等**可能全视频**的虚拟相册卡封面：走 MediaThumb 抽首帧（AlbumCard 非 all 分支原先
-    // 用只认图片的加载器，抽帧失败退回的视频 uri 解不出 → 黑屏）。候选集与网格
-    // getImagesByAlbumId("video") 同源（本地视频 + 私密视频），按 sortConfigs["video"] 排序取首张。
-    val videoCoverItem = remember {
-        derivedStateOf {
-            val mc = viewModel.mediaContentManager
-            val candidates = mc.allVideos + mc.allPrivateImages.filter { it.isVideo }
-            com.example.yumoflatimagemanager.media.CoverPicker.pickFirstItem(
-                candidates,
-                com.example.yumoflatimagemanager.data.ConfigManager
-                    .readAlbumConfig()
-                    .sortConfigs["video"]
-                    ?: com.example.yumoflatimagemanager.data.defaultSortConfigFor("video"),
-            )
-        }
-    }
 
     // 恢复滚动位：**必须等**数据就绪且首帧布局算完（totalItemsCount>0）再滚。
     // 旧写法在 composition 首帧就 scrollToItem，此时 Lazy 还没测量真实条目数，
@@ -881,10 +865,8 @@ fun AlbumsScreen(
                             isSelectionMode = isSelectionMode,
                             isSelected = isAlbumSelected(it),
                             allAlbumCoverImages = if (it.id == "all") allAlbumCoverImages.value else null,
-                            // "视频"卡借 MediaThumb 抽首帧，消除黑屏（详见 videoCoverItem 注释）
-                            coverImageItem = if (it.id == "video") videoCoverItem.value else null,
                             cloudBadge = badgeFor(it),
-                            cloudAccountBadge = cloudAlbumBadges[it.name],
+                            cloudAccountBadge = cloudAlbumBadges[it.id],
                             onCoverLoaded = { onCoverLoaded(it) },
                             allowNewDecode = albumInteractive,
                             decodeMode = albumScrollMode,
@@ -930,7 +912,7 @@ fun AlbumsScreen(
                             isSelectionMode = isSelectionMode,
                             isSelected = isAlbumSelected(it),
                             cloudBadge = badgeFor(it),
-                            cloudAccountBadge = cloudAlbumBadges[it.name],
+                            cloudAccountBadge = cloudAlbumBadges[it.id],
                             onCoverLoaded = { onCoverLoaded(it) },
                             allowNewDecode = albumInteractive,
                             decodeMode = albumScrollMode,

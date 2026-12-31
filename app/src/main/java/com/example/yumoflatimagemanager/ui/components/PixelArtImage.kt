@@ -315,10 +315,10 @@ private fun loadCloudLowResFromDisk(
 ): android.graphics.Bitmap? {
     if (targetSize == null || targetSize <= 0) return null
     val uri = model as? Uri ?: return null
-    val remoteId = CloudUri.remoteIdOf(uri) ?: return null
-    val eTag = com.example.yumoflatimagemanager.sync.media.CloudThumbIndex.eTagOf(remoteId)
+    val ref = CloudUri.parse(uri) ?: return null
+    val eTag = com.example.yumoflatimagemanager.sync.media.CloudThumbIndex.eTagOf(ref)
     val file = com.example.yumoflatimagemanager.sync.media.CloudThumbCache
-        .cached(context, remoteId, eTag, com.example.yumoflatimagemanager.sync.media.CloudThumbCache.SIZE_GRID)
+        .cached(context, ref, eTag, com.example.yumoflatimagemanager.sync.media.CloudThumbCache.SIZE_GRID)
         ?: return null
     return runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
 }
@@ -326,13 +326,13 @@ private fun loadCloudLowResFromDisk(
 private fun preloadCloudLowRes(context: Context, model: Any?, targetSize: Int?): Boolean {
     if (targetSize == null || targetSize <= 0) return false
     val uri = model as? Uri ?: return false
-    val remoteId = com.example.yumoflatimagemanager.data.CloudUri.remoteIdOf(uri) ?: return false
+    val ref = com.example.yumoflatimagemanager.data.CloudUri.parse(uri) ?: return false
     val key = decodedCacheKey(model, targetSize)
     if (decodedBitmapCache.get(key) != null) return true
     if (thumbBitmapCache.get(key) != null) return true
-    val eTag = com.example.yumoflatimagemanager.sync.media.CloudThumbIndex.eTagOf(remoteId)
+    val eTag = com.example.yumoflatimagemanager.sync.media.CloudThumbIndex.eTagOf(ref)
     val file = com.example.yumoflatimagemanager.sync.media.CloudThumbCache
-        .cached(context, remoteId, eTag, com.example.yumoflatimagemanager.sync.media.CloudThumbCache.SIZE_GRID)
+        .cached(context, ref, eTag, com.example.yumoflatimagemanager.sync.media.CloudThumbCache.SIZE_GRID)
         ?: return true   // 是云图但本地没有小图：交给格子走网络，本轮不预取
     val bmp = runCatching {
         BitmapFactory.decodeFile(file.absolutePath)

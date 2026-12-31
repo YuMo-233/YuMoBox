@@ -15,6 +15,7 @@ import com.example.yumoflatimagemanager.sync.media.CloudDriveError
 import com.example.yumoflatimagemanager.sync.media.CloudDriveItem
 import com.example.yumoflatimagemanager.sync.media.CloudDriveResult
 import com.example.yumoflatimagemanager.sync.media.describe
+import com.example.yumoflatimagemanager.sync.media.isMediaFile
 import com.example.yumoflatimagemanager.utils.SyncRoot
 import java.io.File
 import java.util.UUID
@@ -80,11 +81,15 @@ class AlbumMigrationEngine(
         val sourceClient = clientFor(sourceAccountId.trim())
         val sourceFolder = when (val listed = listFolder(sourceClient, "$rootName/album", includeFolders = true)) {
             is CloudDriveResult.Err -> return MigrationOutcome.Rejected("列出源云端相册目录失败：${listed.error.describe()}")
-            is CloudDriveResult.Ok -> listed.value.firstOrNull { it.isFolder && it.name == album }
+            is CloudDriveResult.Ok -> listed.value.singleOrNull { it.isFolder && it.name == album }
         }
         if (sourceFolder == null) return MigrationOutcome.Rejected("源账号上没有相册：$album")
         val sourceLanding = store.landingForAccountRemote(sourceAccountId.trim(), sourceFolder.id)
-        val albumId = sourceLanding?.albumId?.takeIf { it.isNotBlank() } ?: album
+        if (sourceLanding == null || sourceLanding.albumId.isBlank() ||
+            sourceLanding.role != LandingRole.PRIMARY.wire || sourceLanding.state != LandingState.ACTIVE.wire ||
+            sourceLanding.provider != provider.wire || sourceLanding.remoteDirId != sourceFolder.id
+        ) return MigrationOutcome.Rejected("无法确认源相册归属，保留原副本")
+        val albumId = sourceLanding.albumId
         val now = clock()
         val migration = AlbumMigration(
             id = newMigrationId(),
@@ -102,7 +107,7 @@ class AlbumMigrationEngine(
                 albumId = albumId,
                 provider = provider,
                 sourceAccountId = sourceAccountId.trim(),
-                sourceLandingId = sourceLanding?.id.orEmpty(),
+                sourceLandingId = sourceLanding.id,
                 sourceRemoteDirId = sourceFolder.id
             )
         )
@@ -123,7 +128,12 @@ class AlbumMigrationEngine(
             MigrationState.FAILED -> Unit
             else -> return MigrationOutcome.Rejected("任务当前处于 ${record.migration.state}，无需恢复")
         }
-        val resumeState = record.manifest.failedState ?: MigrationState.COPYING
+        // 切主失败后的旧校验结果已失效，重试必须再次确认两端身份与版本。
+        val resumeState = when (val stopped = record.manifest.failedState) {
+            MigrationState.SWITCHING -> MigrationState.VERIFYING
+            null -> MigrationState.COPYING
+            else -> stopped
+        }
         val resumed = record.copy(
             migration = record.migration.copy(state = resumeState, error = null, updatedAt = clock()),
             manifest = record.manifest.copy(failedState = null)
@@ -189,15 +199,22 @@ class AlbumMigrationEngine(
             is CloudDriveResult.Ok -> listed.value
         }
         if (sourceFiles.isEmpty()) return fail(record, "源相册为空或已不存在：$album")
+        if (sourceFiles.any { !it.isMediaFile() || it.parentId != record.manifest.sourceRemoteDirId ||
+                it.eTag.isNullOrBlank() || it.eTag.trim() == "*" }) {
+            return fail(record, "源目录含未确认的媒体或其他文件，保留原副本")
+        }
 
         // 目标端建目录（幂等）并拿目录 id
         val ensured = ensureAlbumFolder(target, album)
         if (ensured != null) return fail(record, ensured)
         val targetDirId = when (val parent = listFolder(target, "$rootName/album", includeFolders = true)) {
             is CloudDriveResult.Err -> return fail(record, "列出目标相册目录失败：${parent.error.describe()}")
-            is CloudDriveResult.Ok -> parent.value.firstOrNull { it.isFolder && it.name == album }?.id
+            is CloudDriveResult.Ok -> parent.value.singleOrNull { it.isFolder && it.name == album }?.id
         }
         if (targetDirId.isNullOrBlank()) return fail(record, "目标相册目录未就绪：$albumPath")
+        if (record.manifest.targetRemoteDirId?.let { it != targetDirId } == true) {
+            return fail(record, "目标相册目录已变化，保留源文件")
+        }
 
         // 目标落点：REPLICA + STAGING（源仍是 PRIMARY，部分唯一索引不允许两条 PRIMARY）
         val albumId = record.manifest.albumId.ifBlank { album }
@@ -214,21 +231,31 @@ class AlbumMigrationEngine(
                 createdAt = clock(),
                 updatedAt = clock()
             ).also { store.insertLanding(it) }
+        if (targetLanding.albumId != albumId || targetLanding.role != LandingRole.REPLICA.wire ||
+            targetLanding.state != LandingState.STAGING.wire || targetLanding.provider != record.migration.provider.wire
+        ) return fail(record, "目标相册已被占用，保留源文件")
 
-        // 目标端现有文件（崩溃后重启即便 manifest 未落盘，也能按 同名+同大小 认出已传成功的）
+        // 只接受本次任务的上传回执。即使同名同大小也不能覆盖、认领其他副本。
         val targetExisting = when (val listed = listFolder(target, albumPath)) {
             is CloudDriveResult.Ok -> listed.value.associateBy { it.name }
-            is CloudDriveResult.Err -> emptyMap()
+            is CloudDriveResult.Err -> return fail(record, "无法确认目标目录现有内容，保留源文件")
         }
-        val previous = record.manifest.items.associateBy { it.name to it.sizeBytes }
+        val previous = record.manifest.items.associateBy { it.sourceRemoteId }
         var items = sourceFiles.map { item ->
-            val known = previous[item.name to item.sizeBytes]?.targetRemoteId?.takeIf { it.isNotBlank() }
-                ?: targetExisting[item.name]?.takeIf { it.sizeBytes == item.sizeBytes }?.id?.takeIf { it.isNotBlank() }
+            val known = previous[item.id]
+            val existing = targetExisting[item.name]
+            if (existing != null || known?.targetRemoteId != null) {
+                if (known == null || !known.uploadAcknowledged || existing == null ||
+                    existing.id != known.targetRemoteId || known.sizeBytes != item.sizeBytes ||
+                    known.sourceVersion != item.eTag || known.targetVersion != null && known.targetVersion != existing.eTag
+                ) return fail(record, "无法确认迁移副本，保留源文件：${item.name}")
+                return@map known
+            }
             MigrationItem(
                 name = item.name,
                 sizeBytes = item.sizeBytes,
                 sourceRemoteId = item.id,
-                targetRemoteId = known
+                sourceVersion = item.eTag
             )
         }
         record = record.copy(
@@ -246,9 +273,8 @@ class AlbumMigrationEngine(
         for (index in items.indices) {
             val item = items[index]
             if (!item.targetRemoteId.isNullOrBlank()) continue
-            val remotePath = "$albumPath/${item.name}"
             val temp = File(workDir, "mig_${record.migration.id}_$index.tmp")
-            val copiedId: String
+            val copied: CloudDriveItem
             try {
                 workDir.mkdirs()
                 when (val downloaded = source.downloadFile(item.sourceRemoteId, temp)) {
@@ -256,21 +282,19 @@ class AlbumMigrationEngine(
                         return fail(record, "下载源文件失败：${item.name}：${downloaded.error.describe()}")
                     is CloudDriveResult.Ok -> Unit
                 }
-                val uploaded = if (temp.length() <= SMALL_FILE_LIMIT) {
-                    target.uploadFile(remotePath, temp.readBytes(), null)
-                } else {
-                    target.uploadLargeFile(remotePath, temp)
-                }
+                if (temp.length() != item.sizeBytes) return fail(record, "源文件下载不完整，保留原副本")
+                val uploaded = target.uploadIntoFolder(targetDirId, item.name, temp)
                 when (uploaded) {
                     is CloudDriveResult.Err ->
                         return fail(record, "上传到目标账号失败：${item.name}：${uploaded.error.describe()}")
-                    is CloudDriveResult.Ok -> copiedId = uploaded.value.id
+                    is CloudDriveResult.Ok -> copied = uploaded.value
                 }
             } finally {
                 runCatching { if (temp.exists()) temp.delete() }
             }
             items = items.toMutableList().also {
-                it[index] = item.copy(targetRemoteId = copiedId)
+                it[index] = item.copy(targetRemoteId = copied.id, uploadAcknowledged = copied.id.isNotBlank(),
+                    targetVersion = copied.eTag)
             }
             record = record.copy(
                 migration = record.migration.copy(
@@ -326,6 +350,21 @@ class AlbumMigrationEngine(
                 return fail(record, "校验失败：$name 大小不一致（源 $size，目标 $targetSize）")
             }
         }
+        val sources = expected.associateBy { it.id }
+        val targets = actual.associateBy { it.id }
+        val items = record.manifest.items
+        if (items.size != expected.size || items.size != actual.size ||
+            items.any { item ->
+                val original = sources[item.sourceRemoteId]
+                val copy = targets[item.targetRemoteId]
+                !item.uploadAcknowledged || original == null || copy == null ||
+                    original.sizeBytes != item.sizeBytes || copy.sizeBytes != item.sizeBytes ||
+                    original.eTag != item.sourceVersion || item.targetVersion != null && item.targetVersion != copy.eTag ||
+                    !original.isMediaFile() || !copy.isMediaFile() || item.sourceVersion.isNullOrBlank() ||
+                    item.targetVersion.isNullOrBlank() || item.targetVersion.trim() == "*" ||
+                    original.parentId != record.manifest.sourceRemoteDirId ||
+                    copy.parentId != record.manifest.targetRemoteDirId
+            }) return fail(record, "校验失败：文件身份、版本或所属目录已变化，保留源文件")
         val verified = record.copy(
             migration = record.migration.copy(
                 state = MigrationState.SWITCHING,
@@ -341,6 +380,9 @@ class AlbumMigrationEngine(
     // ---------- SWITCHING ---------- //
 
     private suspend fun switchStep(record: AlbumMigrationRecord): StepResult {
+        if (record.manifest.items.any { !it.uploadAcknowledged }) {
+            return fail(record, "缺少目标副本上传回执，无法切主，保留源文件")
+        }
         val targetLandingId = record.manifest.targetLandingId?.takeIf { it.isNotBlank() }
             ?: return fail(record, "切主失败：目标落点未建立")
         val request = AlbumSwitchRequest(
@@ -374,14 +416,47 @@ class AlbumMigrationEngine(
 
     // ---------- CLEANING（切主成功后才可能走到这里） ---------- //
 
+    private fun stillSwitched(record: AlbumMigrationRecord): Boolean {
+        val migration = record.migration
+        val manifest = record.manifest
+        val old = store.landingForAccountRemote(migration.sourceAccountId, manifest.sourceRemoteDirId) ?: return false
+        val targetId = manifest.targetRemoteDirId ?: return false
+        val active = store.landingForAccountRemote(migration.targetAccountId, targetId) ?: return false
+        return old.id == manifest.sourceLandingId && active.id == manifest.targetLandingId &&
+            old.albumId == manifest.albumId && active.albumId == manifest.albumId &&
+            old.provider == migration.provider.wire && active.provider == migration.provider.wire &&
+            old.role == LandingRole.REPLICA.wire && old.state == LandingState.PENDING_DELETE.wire &&
+            active.role == LandingRole.PRIMARY.wire && active.state == LandingState.ACTIVE.wire
+    }
+
+    private fun CloudDriveItem.matchesCopy(id: String, directory: String, version: String, size: Long): Boolean =
+        this.id == id && parentId == directory && !deleted && !isFolder && sizeBytes == size &&
+            isMediaFile() && eTag == version && version.isNotBlank() && version.trim() != "*"
+
     private suspend fun cleanStep(record: AlbumMigrationRecord): StepResult {
-        if (record.migration.state != MigrationState.CLEANING) {
+        if (record.migration.state != MigrationState.CLEANING || record.manifest.items.isEmpty() ||
+            record.manifest.items.any { !it.uploadAcknowledged || it.targetRemoteId.isNullOrBlank() }) {
             return fail(record, "切主尚未成功，禁止删除源云端文件")
         }
         val source = clientFor(record.migration.sourceAccountId)
+        val target = clientFor(record.migration.targetAccountId)
+        val targetDir = record.manifest.targetRemoteDirId ?: return fail(record, "无法确认迁移目标")
         val failures = mutableListOf<String>()
         for (item in record.manifest.items) {
-            when (val deleted = source.delete(item.sourceRemoteId, permanent = false)) {
+            val version = item.sourceVersion ?: return fail(record, "缺少源文件版本，保留原副本")
+            val remote = item.targetRemoteId ?: return fail(record, "缺少目标文件身份")
+            val copied = (target.itemById(remote) as? CloudDriveResult.Ok)?.value
+            if (copied?.matchesCopy(remote, targetDir, item.targetVersion.orEmpty(), item.sizeBytes) != true) {
+                return fail(record, "迁移目标已变化或不可用，保留源文件 ${item.name}")
+            }
+            val original = when (val current = source.itemById(item.sourceRemoteId)) {
+                is CloudDriveResult.Err -> if (current.error is CloudDriveError.NotFound) continue
+                    else return fail(record, "无法核对原文件 ${item.name}")
+                is CloudDriveResult.Ok -> current.value
+            }
+            if (!original.matchesCopy(item.sourceRemoteId, record.manifest.sourceRemoteDirId, version, item.sizeBytes) ||
+                !stillSwitched(record)) return fail(record, "原文件或账号归属已变化，保留 ${item.name}")
+            when (val deleted = source.deleteVersion(item.sourceRemoteId, version)) {
                 is CloudDriveResult.Ok -> Unit
                 is CloudDriveResult.Err -> {
                     if (deleted.error !is CloudDriveError.NotFound) {
@@ -393,6 +468,7 @@ class AlbumMigrationEngine(
         if (failures.isNotEmpty()) {
             return fail(record, "删除源云端文件失败：${failures.joinToString("；")}")
         }
+        if (!stillSwitched(record)) return fail(record, "相册归属已变化，保留原关联")
         record.manifest.sourceLandingId.takeIf { it.isNotBlank() }?.let { store.deleteLanding(it) }
         val done = record.copy(
             migration = record.migration.copy(
@@ -448,8 +524,6 @@ class AlbumMigrationEngine(
         "mig_" + UUID.randomUUID().toString().replace("-", "").take(12)
 
     companion object {
-        /** 小文件直传阈值（对齐 CloudMediaUploadCore）。 */
-        private const val SMALL_FILE_LIMIT = 4L * 1024 * 1024
         private const val PAGE_SIZE = 200
     }
 }

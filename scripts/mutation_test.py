@@ -40,6 +40,19 @@ HARNESS_REL = os.path.join("scripts", "mutation_test.py")
 # `auto` enables basic operator mutations generated from the source text.
 # ---------------------------------------------------------------------------
 TARGETS = {
+    "secure_direct_media": {
+        "source": f"{PKG}/secure/SecureLocations.kt",
+        "test_class": "*SecureLocationSafetyTest*",
+        "description": "安全模式只匹配已登记的隐藏位置和本层普通媒体文件",
+        "mutations": [
+            ("isMediaName(file) && Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS)",
+             "isMediaName(file)",
+             "只看扩展名会把以图片后缀结尾的目录整个移走"),
+            ("fun ready() = owns() && Files.isRegularFile(nomedia.toPath(), NOFOLLOW_LINKS)",
+             "fun ready() = Files.isRegularFile(nomedia.toPath(), NOFOLLOW_LINKS)",
+             "只凭隐藏标记接管同名第三方目录会误恢复他人的照片"),
+        ],
+    },
     "progress_metrics": {
         "source": f"{PKG}/ui/components/progress/ProgressMetrics.kt",
         "test_class": "*ProgressMetricsTest*",

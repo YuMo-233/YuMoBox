@@ -168,6 +168,36 @@ class OneDriveCloudDriveClient(
         }
     }
 
+    override suspend fun itemById(fileId: String): CloudDriveResult<CloudDriveItem> {
+        val token = when (val t = token()) {
+            is CloudDriveResult.Ok -> t.value
+            is CloudDriveResult.Err -> return t
+        }
+        return when (val result = GraphClientManager.getItemById(token, fileId)) {
+            is GraphResult.Err -> CloudDriveResult.Err(errorOf(result))
+            is GraphResult.Ok -> result.value?.let { CloudDriveResult.Ok(mapItem(it)) }
+                ?: CloudDriveResult.Err(CloudDriveError.NotFound("文件不可访问"))
+        }
+    }
+
+    override suspend fun createAlbum(name: String): CloudDriveResult<String> {
+        val token = when (val t = token()) {
+            is CloudDriveResult.Ok -> t.value
+            is CloudDriveResult.Err -> return t
+        }
+        val parent = "${com.example.yumoflatimagemanager.utils.SyncRoot.ROOT_NAME}/album"
+        return when (val result = GraphClientManager.createFolder(token, parent, name)) {
+            is GraphResult.Err -> CloudDriveResult.Err(errorOf(result))
+            is GraphResult.Ok -> {
+                val folder = result.value
+                val id = folder.id
+                if (folder.folder == null || folder.name != name || id.isNullOrBlank()) {
+                    CloudDriveResult.Err(CloudDriveError.InvalidResponse("新建相册身份不明确"))
+                } else CloudDriveResult.Ok(id)
+            }
+        }
+    }
+
     override suspend fun ensureFolder(parentPath: String, name: String): CloudDriveResult<Unit> {
         val token = when (val t = token()) {
             is CloudDriveResult.Ok -> t.value
@@ -195,6 +225,24 @@ class OneDriveCloudDriveClient(
         val id = GraphClientManager.ensureAlbumFolderId(token, albumName)
             ?: return CloudDriveResult.Err(CloudDriveError.Http(0, "无法解析/创建 OneDrive 云端相册目录: $albumName", true))
         return CloudDriveResult.Ok(id)
+    }
+
+    override suspend fun uploadIntoFolder(
+        folderId: String, name: String, source: File
+    ): CloudDriveResult<CloudDriveItem> {
+        val access = when (val t = token()) {
+            is CloudDriveResult.Ok -> t.value
+            is CloudDriveResult.Err -> return t
+        }
+        val result = if (source.length() <= 4L * 1024 * 1024) {
+            GraphClientManager.uploadSmallFile(access, name, source.readBytes(), "create-only", parentId = folderId)
+        } else {
+            GraphClientManager.uploadLargeFile(access, name, source, "create-only", parentId = folderId)
+        }
+        return when (result) {
+            is GraphResult.Ok -> CloudDriveResult.Ok(mapItem(result.value))
+            is GraphResult.Err -> CloudDriveResult.Err(errorOf(result))
+        }
     }
 
     override suspend fun uploadFile(
@@ -255,6 +303,31 @@ class OneDriveCloudDriveClient(
         }
     }
 
+    override suspend fun listMembers(folderId: String): CloudDriveResult<List<CloudDriveItem>> {
+        val token = when (val t = token()) {
+            is CloudDriveResult.Ok -> t.value
+            is CloudDriveResult.Err -> return t
+        }
+        return when (val r = GraphClientManager.listChildrenById(token, folderId)) {
+            is GraphResult.Ok -> CloudDriveResult.Ok(r.value.map(::mapItem))
+            is GraphResult.Err -> CloudDriveResult.Err(errorOf(r))
+        }
+    }
+
+    override suspend fun deleteVersion(fileId: String, eTag: String): CloudDriveResult<Unit> {
+        if (fileId.isBlank() || eTag.isBlank() || eTag.trim() == "*") {
+            return CloudDriveResult.Err(CloudDriveError.InvalidResponse("未确认文件身份或版本"))
+        }
+        val token = when (val t = token()) {
+            is CloudDriveResult.Ok -> t.value
+            is CloudDriveResult.Err -> return t
+        }
+        return when (val result = GraphClientManager.deleteItem(token, fileId, eTag)) {
+            is GraphResult.Ok -> CloudDriveResult.Ok(Unit)
+            is GraphResult.Err -> CloudDriveResult.Err(errorOf(result))
+        }
+    }
+
     override suspend fun delete(fileId: String, permanent: Boolean): CloudDriveResult<Unit> {
         if (permanent) {
             return CloudDriveResult.Err(
@@ -275,6 +348,14 @@ class OneDriveCloudDriveClient(
         fileId: String,
         createdMillis: Long?,
         modifiedMillis: Long?
+    ): CloudDriveResult<CloudDriveItem> = patchTime(fileId, null, createdMillis, modifiedMillis)
+
+    override suspend fun patchUploadedTime(
+        fileId: String, version: String, createdMillis: Long?, modifiedMillis: Long?
+    ): CloudDriveResult<CloudDriveItem> = patchTime(fileId, version, createdMillis, modifiedMillis)
+
+    private suspend fun patchTime(
+        fileId: String, version: String?, createdMillis: Long?, modifiedMillis: Long?
     ): CloudDriveResult<CloudDriveItem> {
         if (createdMillis == null && modifiedMillis == null) {
             return CloudDriveResult.Err(CloudDriveError.InvalidResponse("回写文件时间至少要指定一个字段"))
@@ -288,7 +369,8 @@ class OneDriveCloudDriveClient(
             token,
             fileId,
             createdDateTime = createdMillis?.let { cloudMillisToIso(it) },
-            lastModifiedDateTime = modifiedMillis?.let { cloudMillisToIso(it) }
+            lastModifiedDateTime = modifiedMillis?.let { cloudMillisToIso(it) },
+            ifMatch = version
         )) {
             is GraphResult.Ok -> CloudDriveResult.Ok(mapItem(result.value))
             is GraphResult.Err -> CloudDriveResult.Err(errorOf(result))

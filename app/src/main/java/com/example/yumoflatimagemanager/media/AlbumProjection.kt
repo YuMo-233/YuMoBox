@@ -20,7 +20,7 @@ object AlbumProjection {
      * 混成一个云端相册）。接入入口据此过滤（阶段二 P0 规格：按目录名收口）。
      */
     fun isSystemVirtualAlbum(folderPathOrName: String): Boolean {
-        val p = folderPathOrName.lowercase()
+        val p = LocalAlbumKey.displayName(folderPathOrName).lowercase()
         val isCamera = p.contains("camera") || p.contains("相机")
         return isCamera || isScreenshotFolder(folderPathOrName) || isScreenRecordingFolder(folderPathOrName)
     }
@@ -30,7 +30,7 @@ object AlbumProjection {
      * 传完整路径即可（文件夹名是其子串）。
      */
     fun isScreenshotFolder(folderPath: String): Boolean {
-        val p = folderPath.lowercase()
+        val p = LocalAlbumKey.displayName(folderPath).lowercase()
         return p.contains("截图") ||
                p.contains("screenshot") ||
                p.contains("screen_shot") ||
@@ -45,7 +45,7 @@ object AlbumProjection {
      * 传完整路径即可（文件夹名是其子串）。
      */
     fun isScreenRecordingFolder(folderPath: String): Boolean {
-        val p = folderPath.lowercase()
+        val p = LocalAlbumKey.displayName(folderPath).lowercase()
         return p.contains("录屏") ||
                p.contains("屏幕录制") ||
                p.contains("screenrecording") ||

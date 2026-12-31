@@ -3,11 +3,19 @@ package com.example.yumoflatimagemanager.feature.cloud.manager
 import android.content.Context
 import android.net.Uri
 import com.example.yumoflatimagemanager.data.Album
+import com.example.yumoflatimagemanager.data.CloudAlbumBindings
+import com.example.yumoflatimagemanager.sync.media.CloudMemberScope
+import com.example.yumoflatimagemanager.ui.components.AppMessageBus
 import com.example.yumoflatimagemanager.data.AlbumType
 import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.SortConfig
 import com.example.yumoflatimagemanager.media.MediaContentManager
+import com.example.yumoflatimagemanager.data.CloudUri
+import com.example.yumoflatimagemanager.data.cloud.CloudRef
+import com.example.yumoflatimagemanager.sync.media.CloudDriveResult
+import com.example.yumoflatimagemanager.sync.media.CloudThumbCache
+import com.example.yumoflatimagemanager.sync.media.CloudThumbIndex
 import com.example.yumoflatimagemanager.sync.media.CloudViewUriMap
 import com.example.yumoflatimagemanager.sync.media.MediaCloudActions
 import com.example.yumoflatimagemanager.sync.media.describe
@@ -64,28 +72,17 @@ class CloudMediaOrchestrator(
     private val attachRunner: (Map<String, List<ImageItem>>, String?, () -> Unit) -> Unit = { albums, accountId, onDone ->
         mediaCloudUploader.attachAlbums(albums, accountId, onDone)
     },
-    /**
-     * 接入/取消接入后同步云端清单：先刷库存，再重建内存云图表。
-     * 提成注入点后，单测可就近观察「接入完成后必须刷库存」这条不变量。
-     */
+    /** 仓库统一刷新活跃账号并重建内存云图表。 */
     private val cloudInventorySync: suspend () -> Unit = {
-        runCatching {
-            com.example.yumoflatimagemanager.sync.media.MediaCloudInventory.refresh(context)
-        }
         com.example.yumoflatimagemanager.sync.media.MediaCloudRepository(context, mediaContentManager).refresh()
     },
-    /** 取消接入：删除单个相册的云端备份目录。默认走 [MediaCloudActions.deleteCloudAlbumAwait]。 */
-    private val detachAlbumRunner: suspend (Album) -> Boolean = { album ->
-        mediaCloudActions.deleteCloudAlbumAwait(album)
-    },
+    /** 测试可注入单册处理。生产路径在等待其他任务前统一捕获所有成员。 */
+    private val detachAlbumRunner: (suspend (Album) -> Boolean)? = null,
     /** 取消在飞接入上传：默认走 [MediaCloudUploader.cancelAttach]，返回被取消的 Job 供 join。 */
     private val cancelAttachRunner: (Collection<String>) -> List<kotlinx.coroutines.Job> = { names ->
         mediaCloudUploader.cancelAttach(names)
     },
-    /** 设置页"删除云端备份"：默认走 [MediaCloudActions.deleteCloudAlbum]。测试可注入假实现。 */
-    private val deleteBackupRunner: (Album, String?, () -> Unit) -> Unit = { album, opToken, onDone ->
-        mediaCloudActions.deleteCloudAlbum(album, onDone, opToken)
-    },
+    private val deleteBackupRunner: ((Album, String?, () -> Unit) -> Unit)? = null,
     /**
      * 取消接入后清理选择态。默认与旧行为一致：清空选择并切一次选择模式。
      * 提成注入点后，单测可观察调用顺序（必须在删除之后）。
@@ -154,8 +151,14 @@ class CloudMediaOrchestrator(
     /** 从磁盘读一次未完成接入进度并推给 UI（启动/接入/取消后调用）。 */
     fun refreshCloudPendingAttach() {
         scope.launch(Dispatchers.IO) {
-            runCatching { ConfigManager.normalizeStaleAttachPhases() }
-            val pending = runCatching { ConfigManager.readPendingAttach() }.getOrDefault(emptyMap())
+            val pending = runCatching {
+                val accounts = com.example.yumoflatimagemanager.sync.media.MediaCloudInventory.accounts(context)
+                val byAlbum = accounts.flatMap { account ->
+                    ConfigManager.normalizeStaleAttachPhases(account.id)
+                    ConfigManager.readPendingAttach(account.id).entries
+                }.groupBy { it.key }
+                byAlbum.mapNotNull { (album, rows) -> rows.singleOrNull()?.let { album to it.value } }.toMap()
+            }.getOrDefault(emptyMap())
             _cloudPendingAttach.value = pending
         }
     }
@@ -179,7 +182,9 @@ class CloudMediaOrchestrator(
 
     /** 从磁盘读一次本地云意图状态并推给 UI（固定/释放/取消接入后调用）。 */
     fun refreshCloudAlbumState() {
-        _cloudAlbumStateFlow.value = ConfigManager.readMediaSyncState().localCloudState.toMap()
+        _cloudAlbumStateFlow.value = ConfigManager.peekMediaSyncStateRoot().accounts.values
+            .flatMap { it.localCloudState.entries }.filter { it.key.startsWith("cloud_v2.") }
+            .associate { it.key to it.value }
     }
 
     // ==================== 云媒体动作：释放空间 / 删除云端（P2b） ====================
@@ -203,6 +208,7 @@ class CloudMediaOrchestrator(
         val locals = mediaContentManager.getImagesByAlbumId(album.id, SortConfig()).filterNot { it.isCloudOnly }
         mediaCloudActions.releaseSpace(album, locals, opToken) {
             refreshCloudAlbumState() // 意图状态变了，让角标实时变"已释放"
+            refreshMedia()
             refreshCloudInventory()
             loadAlbumData()
         }
@@ -272,30 +278,42 @@ class CloudMediaOrchestrator(
     }
 
     /**
-     * 正在删除云端备份的相册名（可观察），设置页按钮据此显示"删除中…"并禁用。
+     * 用独立相册 ID 禁用正在操作的备份行，同名相册可独立处理。
      */
     private val _deletingBackups = MutableStateFlow<Set<String>>(emptySet())
     val deletingBackups: StateFlow<Set<String>> = _deletingBackups
 
     /** 删除云端备份（取消接入），设置页云空间面板用。 */
     fun deleteCloudBackup(album: Album) {
-        // 立即反馈：按钮"删除中…" + 提示条（否则点了确认后界面毫无变化 —— 真机反馈）。
-        _deletingBackups.value = _deletingBackups.value + album.name
-        // 操作链 token：本条「正在删除…的云端备份…」与 [MediaCloudActions] 的结果提示共享。
-        val opToken = "del-cloud:" + batchOpTokenOf(album.name)
-        notifyOp("正在删除「${album.name}」的云端备份…", opToken)
-        deleteBackupRunner(album, opToken) {
+        if (album.id in _deletingBackups.value) return
+        _deletingBackups.value = _deletingBackups.value + album.id
+        val opToken = "del-cloud:" + batchOpTokenOf(album.id)
+        AppMessageBus.showIndeterminate("正在核对「${album.name}」的本机副本…", opToken)
+        val reload: () -> Unit = {
             scope.launch(Dispatchers.IO) {
-                // **重建内存云清单**：deleteCloudAlbum 只清了磁盘状态，设置页读的是内存
-                // `cloudAlbums`/`cloudAlbumNames`，不 refresh 就会一直显示旧卡（真机 bug：重启才消失）。
-                cloudInventorySync()
+                runCatching { cloudInventorySync() }
                 withContext(Dispatchers.Main) {
-                    _deletingBackups.value = _deletingBackups.value - album.name
+                    _deletingBackups.value = _deletingBackups.value - album.id
                     refreshCloudAlbumState()
                     refreshCloudPendingAttach()
+                    refreshMedia()
                     loadAlbumData()
                 }
             }
+        }
+        if (deleteBackupRunner != null) {
+            deleteBackupRunner.invoke(album, opToken, reload)
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            val done = runCatching {
+                val target = CloudMemberScope.capture(album.id, album.cloudDriveId) ?: return@runCatching false
+                cancelAttachRunner(listOf(album.id)).joinAll()
+                mediaCloudActions.detachAwait(target)
+            }.getOrDefault(false)
+            notifyOp(if (done) "已取消接入，本机副本已保留"
+                else "取消接入未完成，请核对本机和云端副本后重试", opToken)
+            reload()
         }
     }
 
@@ -310,120 +328,64 @@ class CloudMediaOrchestrator(
     }
 
     /**
-     * 云图缩略图 uri → 原图本地文件（阻塞下载/已缓存）。供查看器放大超档时拉原图。
-     * 依赖 [com.example.yumoflatimagemanager.sync.media.CloudViewUriMap]（openCloudImage 时登记 thumbUri→remoteId）。
+     * 放大时从缩略图反查登记时的服务商、账号和文件。
      */
     fun resolveCloudOriginal(thumbUri: Uri): java.io.File? {
-        val remoteId = com.example.yumoflatimagemanager.sync.media.CloudViewUriMap.remoteIdOf(thumbUri.toString())
-            ?: return null
-        val dir = java.io.File(context.cacheDir, "cloud_view").apply { mkdirs() }
-        val sink = java.io.File(dir, "full_${remoteId.hashCode()}.img")
-        if (sink.exists() && sink.length() > 0) return sink
-        // 原图按 remoteId 归属账号/服务商路由（Item 377 阶段 4b）；无账号行时退回旧 Graph 口径。
-        val acct = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.accountIdForRemoteId(remoteId, context)
-        if (acct != null) {
-            val provider = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.providerOf(acct, context)
-                ?: com.example.yumoflatimagemanager.data.cloud.CloudProvider.ONEDRIVE
-            val client = com.example.yumoflatimagemanager.sync.media.CloudDriveClients.forProvider(provider, acct)
-            val ok = runBlocking {
-                client.downloadFileRanged(remoteId, sink) is com.example.yumoflatimagemanager.sync.media.CloudDriveResult.Ok
-            }
-            return if (ok && sink.exists()) sink else null
-        }
-        val token = runCatching { runBlocking { com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend() } }
-            .getOrNull() ?: return null
-        // 大原图（查看器放大才拉）：直链 + 按大小自动 Range 并行（>10MB 才真并行，小图单流无额外开销）。
-        return if (com.example.yumoflatimagemanager.graph.GraphClientManager
-                .downloadFileRangedBlocking(token, remoteId, sink)) sink else null
+        val ref = CloudViewUriMap.refOf(thumbUri.toString()) ?: return null
+        return runBlocking { original(ref) }
     }
 
-    /**
-     * 打开未下载的云视频：取 `@microsoft.graph.downloadUrl` 直链，回调其 uri 供 ExoPlayer 在线
-     * 边下边播（Range 请求触发分段）。直链约 1 小时过期；播放失败需重新调用取新链。
-     */
+    private fun ImageItem.cloudRef(): CloudRef? = CloudUri.parse(uri)?.takeIf { it.remoteId == remoteId }
+
+    private suspend fun original(ref: CloudRef): java.io.File? {
+        val file = CloudThumbCache.originalFile(context, ref)
+        if (file.isFile && file.length() > 0) return file
+        val client = CloudThumbCache.clientFor(context, ref) ?: return null
+        val result = client.downloadFileRanged(ref.remoteId, file)
+        return file.takeIf { result is CloudDriveResult.Ok && it.isFile && it.length() > 0 }
+    }
+
+    /** 使用当前云图自己的账号获取视频直链。 */
     fun openCloudVideo(image: ImageItem, onReady: (Uri?) -> Unit) {
         scope.launch(Dispatchers.IO) {
-            val remoteId = image.remoteId
-            val acct = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.accountIdForRemoteId(remoteId, context)
-            if (remoteId == null) {
-                withContext(Dispatchers.Main) { onReady(null) }
-                return@launch
+            val ref = image.cloudRef()
+            val url = ref?.let {
+                val result = CloudThumbCache.clientFor(context, it)?.getDownloadUrl(it.remoteId)
+                (result as? CloudDriveResult.Ok)?.value
             }
-            val url: String? = if (acct != null) {
-                val provider = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.providerOf(acct, context)
-                    ?: com.example.yumoflatimagemanager.data.cloud.CloudProvider.ONEDRIVE
-                val client = com.example.yumoflatimagemanager.sync.media.CloudDriveClients.forProvider(provider, acct)
-                when (val r = client.getDownloadUrl(remoteId)) {
-                    is com.example.yumoflatimagemanager.sync.media.CloudDriveResult.Ok -> r.value
-                    is com.example.yumoflatimagemanager.sync.media.CloudDriveResult.Err -> {
-                        android.util.Log.w("CloudMediaOrchestrator", "直链失败 ${r.error.httpCode()} ${r.error.describe()}")
-                        null
-                    }
-                }
-            } else {
-                val token = com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
-                if (token == null) null
-                else com.example.yumoflatimagemanager.graph.GraphClientManager.getDownloadUrl(token, remoteId)
-            }
-            android.util.Log.i("CloudMediaOrchestrator", "openCloudVideo remoteId=$remoteId url=${url?.take(60)}")
-            if (url != null) {
-                com.example.yumoflatimagemanager.sync.media.CloudViewUriMap.registerVideo(url)
-            }
-            withContext(Dispatchers.Main) {
-                onReady(url?.let { Uri.parse(it) })
-            }
+            if (url != null) CloudViewUriMap.registerVideo(url)
+            withContext(Dispatchers.Main) { onReady(url?.let { Uri.parse(it) }) }
         }
     }
 
-    /** 云图已缓存缩略图（网格档）的本地 uri；未缓存返回 null。供查看器相邻页填充。 */
+    private fun previewUri(file: java.io.File, ref: CloudRef): Uri =
+        Uri.fromFile(file).also { CloudViewUriMap.register(it.toString(), ref) }
+
+    /** 只读查看器相邻页需要的缩略图，不触发网络读取。 */
     fun cachedCloudThumbUri(image: ImageItem): Uri? {
-        val remoteId = image.remoteId ?: return null
-        val eTag = com.example.yumoflatimagemanager.sync.media.CloudThumbIndex.eTagOf(remoteId)
-        val f = com.example.yumoflatimagemanager.sync.media.CloudThumbCache
-            .cached(context, remoteId, eTag, com.example.yumoflatimagemanager.sync.media.CloudThumbCache.SIZE_GRID)
-            ?: return null
-        return Uri.fromFile(f).also { CloudViewUriMap.register(it.toString(), remoteId) }
+        val ref = image.cloudRef() ?: return null
+        val file = CloudThumbCache.cached(context, ref, CloudThumbIndex.eTagOf(ref)) ?: return null
+        return previewUri(file, ref)
     }
 
-    /** 先给完整预览，放大时查看器再按需取原图。调用方也可以显式请求原图回调。 */
     fun openCloudImage(
         image: ImageItem,
         onThumb: (Uri?) -> Unit,
         onFull: (Uri?) -> Unit = {},
-        /** 是否需要后台拉原图。默认 false：只有确实要"两档"的调用方（查看器）才开，避免白占带宽。 */
         wantFull: Boolean = false
     ) {
         scope.launch(Dispatchers.IO) {
-            val remoteId = image.remoteId
-            if (remoteId == null) {
+            val ref = image.cloudRef()
+            if (ref == null) {
                 withContext(Dispatchers.Main) { onThumb(null); onFull(null) }
                 return@launch
             }
-            val eTag = com.example.yumoflatimagemanager.sync.media.CloudThumbIndex.eTagOf(remoteId)
-            val cache = com.example.yumoflatimagemanager.sync.media.CloudThumbCache
-
-            val thumb = cache.ensure(context, remoteId, eTag)?.let { file ->
-                Uri.fromFile(file).also { CloudViewUriMap.register(it.toString(), remoteId) }
-            }
+            val thumb = CloudThumbCache.ensure(context, ref, CloudThumbIndex.eTagOf(ref))
+                ?.let { previewUri(it, ref) }
             withContext(Dispatchers.Main) { onThumb(thumb) }
-
             if (wantFull) {
-                val acct = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.accountIdForRemoteId(remoteId, context)
-                val dir = java.io.File(context.cacheDir, "cloud_view").apply { mkdirs() }
-                val sink = java.io.File(dir, "full_${remoteId.hashCode()}.img")
-                val ok = sink.exists() || if (acct != null) {
-                    val provider = com.example.yumoflatimagemanager.data.cloud.CloudAccountRouting.providerOf(acct, context)
-                        ?: com.example.yumoflatimagemanager.data.cloud.CloudProvider.ONEDRIVE
-                    val client = com.example.yumoflatimagemanager.sync.media.CloudDriveClients.forProvider(provider, acct)
-                    client.downloadFile(remoteId, sink) is com.example.yumoflatimagemanager.sync.media.CloudDriveResult.Ok
-                } else {
-                    val token = com.example.yumoflatimagemanager.auth.MsalAuthManager.acquireTokenSilentSuspend()
-                    token != null && com.example.yumoflatimagemanager.graph.GraphClientManager
-                        .downloadFile(token, remoteId, sink) is com.example.yumoflatimagemanager.graph.GraphResult.Ok
-                }
-                withContext(Dispatchers.Main) {
-                    onFull(if (ok && sink.exists()) Uri.fromFile(sink) else null)
-                }
+                val full = original(ref)?.let { Uri.fromFile(it) }
+                withContext(Dispatchers.Main) { onFull(full) }
             }
         }
     }
@@ -440,6 +402,7 @@ class CloudMediaOrchestrator(
         )
         scope.launch(Dispatchers.IO) {
           try {
+            val pending = mediaCloudActions.retryPendingDeletes()
             val r = runCatching {
                 com.example.yumoflatimagemanager.sync.media.MediaSyncReconciler(
                     context, mediaContentManager
@@ -451,6 +414,7 @@ class CloudMediaOrchestrator(
             withContext(Dispatchers.Main) {
                 notifyOp(
                     if (r == null) "云媒体同步失败"
+                    else if (pending > 0) "还有 $pending 项云端删除待核对，请检查文件版本或重新取消接入"
                     else if (r.first == 0 && r.second == 0) "云媒体已是最新"
                     else "云媒体同步完成：上传 ${r.first}，下载 ${r.second}",
                     if (r == null) null else opToken
@@ -496,7 +460,7 @@ class CloudMediaOrchestrator(
 
     /**
      * 取消选中相册**正在进行的接入上传**（打断上传；已上传的保留，可续传）。
-     * 与 [detachSelectedAlbumsFromCloud]（删云端目录）不同：这里不动云端已上传文件。
+     * 保留已上传文件，仍可以继续接入。
      */
     fun cancelSelectedAlbumsAttach() {
         val names = selectedAlbumsProvider()
@@ -529,10 +493,7 @@ class CloudMediaOrchestrator(
         }
     }
 
-    /**
-     * 取消选中的相册接入云端：删除其**云端备份目录**（本地文件保留 → 退回纯本地相册）。
-     * 与"删除相册"（两端都删）不同；复用 [MediaCloudActions.deleteCloudAlbumAwait]。
-     */
+    /** 先核对每本相册的成员，再停止对应的接入任务。迟到的上传不能扩大清理范围。 */
     fun detachSelectedAlbumsFromCloud() {
         val selected = selectedAlbumsProvider().filter {
             it.type != AlbumType.MAIN &&
@@ -542,23 +503,30 @@ class CloudMediaOrchestrator(
             notify("所选相册未接入云端")
             return
         }
+        val ids = selected.map { it.id }.toSet()
+        if (_cancellingAlbums.value.any { it in ids }) return
+        _cancellingAlbums.value = _cancellingAlbums.value + ids
+        val token = "detach:" + batchOpTokenOf(ids.joinToString())
+        AppMessageBus.showIndeterminate("正在核对并补齐本机副本…", token)
         scope.launch(Dispatchers.IO) {
-            // **先取消在飞接入**：否则上传器会把即将被删掉的云端目录又建回来。
-            val jobs = cancelAttachRunner(selected.map { it.id })
-            runCatching { jobs.joinAll() }
-            var ok = 0
-            for (album in selected) {
-                if (detachAlbumRunner(album)) ok++
-            }
-            // 删完刷新云端清单 + 本地列表，卡片会退回纯本地态
-            cloudInventorySync()
+            val done = runCatching {
+                val cached = if (detachAlbumRunner == null) CloudAlbumBindings.snapshots() else emptyMap()
+                val plans = selected.associateWith { CloudMemberScope.capture(it.id, it.cloudDriveId, cached) }
+                cancelAttachRunner(ids).joinAll()
+                selected.count { album ->
+                    detachAlbumRunner?.invoke(album) ?: (plans[album]?.let { mediaCloudActions.detachAwait(it) } == true)
+                }
+            }.getOrDefault(0)
+            runCatching { cloudInventorySync() }
             refreshCloudPendingAttach()
-            val done = ok
             withContext(Dispatchers.Main) {
-                notify(if (done > 0) "已删除 $done 个相册的云端备份（本地保留）" else "删除云端备份失败")
-                // 删除已完成，此刻才清理选择态（顺序固定，勿上移）
-                exitSelectionAfterDetach()
+                _cancellingAlbums.value = _cancellingAlbums.value - ids
+                val pending = selected.size - done
+                notifyOp(if (pending == 0) "已取消接入 $done 个相册，本机副本已保留"
+                    else "已取消接入 $done 个相册，另有 $pending 个未完成，请核对副本后重试", token)
+                if (pending == 0) exitSelectionAfterDetach()
                 refreshCloudAlbumState()
+                refreshMedia()
                 loadAlbumData()
             }
         }

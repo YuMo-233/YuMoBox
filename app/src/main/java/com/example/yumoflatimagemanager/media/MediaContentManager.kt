@@ -13,7 +13,8 @@ import com.example.yumoflatimagemanager.data.ImageItem
 import com.example.yumoflatimagemanager.data.SortConfig
 import com.example.yumoflatimagemanager.data.effectiveSortConfigFor
 import com.example.yumoflatimagemanager.R
-import com.example.yumoflatimagemanager.sync.media.MediaCloudScanner
+import com.example.yumoflatimagemanager.data.CloudAlbumBindings
+import com.example.yumoflatimagemanager.secure.SecureModeManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -56,45 +57,19 @@ class MediaContentManager(private val context: Context) {
     }
     val mediaUriSet: Set<String> get() = mediaUriSetState.value
 
-    /**
-     * 相册 id → (本地数, 云图数)。供首页云角标 `badgeFor` 用，替代"每卡每次重组都全库 filter+sort"。
-     *
-     * 为什么是 derivedStateOf 而非每次现算：角标只需计数、**不需要排序**；此前 `badgeFor` 每张卡
-     * 每帧都调 `getImagesByAlbumId`（内部对 allImages+allVideos 全表 filter + sortImages），相册一多
-     * 就是"相册数 × 图片数"的主线程尖峰。这里只在**媒体状态本身变化**时重算一次(≈每次扫描完成后)，
-     * 其余重组直接读缓存。计数口径与网格同源：复用 [countForAlbum]（与 getImagesByAlbumId 同一过滤逻辑，仅不排序）。
-     */
+    /** 同一份成员列表同时供角标、网格和封面使用，避免每个相册都过滤一遍全库。 */
     private val badgeCountsState = androidx.compose.runtime.derivedStateOf {
-        // 读取全部相关状态，使其变化时失效重算
-        val local = allImages
-        val localV = allVideos
-        val priv = allPrivateImages
-        val cloudByAlbum = cloudImagesByAlbum
-        val cloudByName = cloudImagesByName
-        if (local.isEmpty() && localV.isEmpty() && priv.isEmpty() && cloudByAlbum.isEmpty()) {
-            emptyMap<String, Pair<Int, Int>>()
-        } else {
-            val ids = buildSet {
-                // 虚拟聚合相册（"所有/视频/截图/录屏"）的 id 不出现在任何 item.albumId 里，
-                // 但首页如果它们已接入云端也要画角标 → 显式纳入。
-                add("all"); add("video"); add("screenshots"); add("screen_recordings")
-                local.forEach { add(it.albumId) }
-                localV.forEach { add(it.albumId) }
-                priv.forEach { add(it.albumId) }
-                cloudByAlbum.keys.forEach { add(it) }
-                cloudByName.keys.forEach { add(it) }
-            }
-            ids.associateWith { id ->
-                val items = countForAlbum(id, local, localV, priv, cloudByAlbum, cloudByName)
-                val cloudCount = items.first
-                val localCount = items.second - cloudCount
-                localCount to cloudCount
+        val ids = localMembers.keys + cloudImagesByAlbum.keys
+        if (ids.isEmpty()) emptyMap() else {
+            (ids + listOf("all", "video", "screenshots", "screen_recordings")).associateWith { id ->
+                val members = filterForAlbum(id)
+                val cloud = members.count { it.isCloudOnly }
+                (members.size - cloud) to cloud
             }
         }
     }
 
-    /** 相册 id → (本地数, 云图数)。O(1) 读缓存，供首页角标。 */
-    fun badgeCountsFor(albumId: String): Pair<Int, Int>? = badgeCountsState.value[albumId]
+    fun badgeCountsFor(albumId: String): Pair<Int, Int>? = badgeCountsState.value[logicalId(albumId)]
     
     // 私密相册列表
     var privateAlbums: List<Album> by mutableStateOf(emptyList())
@@ -105,139 +80,85 @@ class MediaContentManager(private val context: Context) {
     var cloudAlbums: List<Album> by mutableStateOf(emptyList())
         private set
 
-    // 云相册 id → 其云图列表（纯云态，未下载）。仅供相册详情页取用。
-    private var cloudImagesByAlbum: Map<String, List<ImageItem>> = emptyMap()
-
-    // 云相册名 → 其云图列表。本地有同名相册时，详情页按本地相册名也能取到云图（混合态）。
-    private var cloudImagesByName: Map<String, List<ImageItem>> = emptyMap()
-
-    // 云相册名 → 其云端 driveId。同名本地/私密卡吸收云信息时用（同一相册只出一张卡）。
-    private var cloudDriveIdByName: Map<String, String> = emptyMap()
-
-    // 云端"album/" 下存在的相册目录名集合（**与云图是否已下载无关**）。
-    // 用于 isCloudLinked：已接入但全部已下载的相册，其云图列表为空，只有这个集合能证明"它在云端"。
-    private var cloudAlbumNames: Set<String> = emptySet()
-
-    /**
-     * 全部云图（未下载，纯云态）的扁平列表。供"所有"聚合相册与标签虚拟相册并入（阶段二 T2）。
-     * **不并入 [allImages]**——那会污染 20+ 个"本地媒体"消费方（计数、扫描、封面缓存等）。
-     */
+    // 卡和成员的键都用逻辑 ID。保留 cloud → local 映射，下载完成时已打开的云卡仍能取到本机成员。
+    private var cloudCards: Map<String, Album> by mutableStateOf(emptyMap())
+    private var cloudToLocal: Map<String, String> by mutableStateOf(emptyMap())
+    private var cloudImagesByAlbum: Map<String, List<ImageItem>> by mutableStateOf(emptyMap())
     var allCloudImages: List<ImageItem> by mutableStateOf(emptyList())
         private set
 
-    /**
-     * 由 [com.example.yumoflatimagemanager.sync.media.MediaCloudRepository] 在云端清单刷新后调用。
-     *
-     * 合并规则：云端目录名与某本地相册同名时，**不新增云卡片**——本地那张卡即代表"混合态"，
-     * 其详情页按名取到本地 + 云图；否则才新增一张纯云卡片。避免"上传后再看到两张同名相册"。
-     *
-     * @param cloudAlbumList 云相册（type = CLOUD，id = "cloud_<driveId>"）
-     * @param imagesByAlbumId 相册 id（cloud_<driveId>）→ 云图列表
-     */
+    private val localMembers by androidx.compose.runtime.derivedStateOf {
+        (allImages + allVideos + allPrivateImages).groupBy { it.albumId }
+    }
+    private fun logicalId(id: String): String = cloudToLocal[id] ?: id
+
+    /** 绑定来自清单读取时的 CloudAlbumBindings 快照，云卡名永远不参与配对。 */
     fun setCloudContent(cloudAlbumList: List<Album>, imagesByAlbumId: Map<String, List<ImageItem>>) {
-        // 去重基准 = 本地相册 **∪ 私密相册**（裸名）。私密相册在独立支路（privateAlbums），
-        // 此前不纳入 → 云端同名目录照常新增云卡 → 同一相册两张卡、云图重复（审查 P0-2）。
-        val localNames = (albums.filterNot { it.type == AlbumType.CLOUD }.map { it.name } +
-            privateAlbums.map { it.name }).toSet()
-        val merged = cloudAlbumList.filterNot { it.name in localNames }
-        val byName = cloudAlbumList.associate { it.name to (imagesByAlbumId[it.id] ?: emptyList()) }
-        val driveIdByName = cloudAlbumList.mapNotNull { a -> a.cloudDriveId?.let { a.name to it } }.toMap()
-
-        cloudAlbums = merged
-        cloudImagesByAlbum = imagesByAlbumId
-        cloudImagesByName = byName
-        cloudDriveIdByName = driveIdByName
-        cloudAlbumNames = cloudAlbumList.map { it.name }.toSet()
-        allCloudImages = imagesByAlbumId.values.flatten()
-        // 云相册并入主页列表（scanAlbums 只在本地媒体变化时跑，不会带上云相册，故此处补充）。
-        // 同名本地/私密卡吸收云端 driveId：让"已接入"判定（isCloudLinked / 意图键）对合并后的
-        // 单卡仍成立（审查 P0-2/P0-3 的连带面）。
-        albums = albums.filterNot { it.type == AlbumType.CLOUD }.map { withCloudDriveId(it) } + merged
-        privateAlbums = privateAlbums.map { withCloudDriveId(it) }
-        // "所有"聚合相册的计数与封面纳入云图（阶段二 T2）；封面本地优先，无本地封面时用首张云图合成 uri
-        updateAllAlbumForCloud()
-    }
-
-    /** 若本地/私密相册与某云端目录同名，把它原本没有的 cloudDriveId 补上（身份统一）。 */
-    private fun withCloudDriveId(album: Album): Album =
-        if (album.cloudDriveId == null && album.name in cloudDriveIdByName) {
-            album.copy(cloudDriveId = cloudDriveIdByName[album.name])
-        } else album
-
-    /**
-     * 把"所有"聚合相册的 count/coverUri 更新为"本地 + 云图"。
-     * 只在 [setCloudContent] 后调用（cloud 变化触发）；本地媒体重扫时 [scanAlbums] 会重建"所有"。
-     */
-    private fun updateAllAlbumForCloud() {
-        if (allCloudImages.isEmpty()) return
-        val localCount = allImages.size + allVideos.size
-        albums = albums.map { album ->
-            if (album.id != "all") album
-            else album.copy(
-                count = localCount + allCloudImages.size,
-                coverUri = album.coverUri ?: allCloudImages.firstOrNull()?.uri
-            )
+        val candidates = cloudAlbumList.mapNotNull { card ->
+            card.localAlbumId?.takeIf { LocalAlbumKey.directory(it) != null }?.let { card.id to it }
         }
+        // 两个账号声称同一原目录时保留两个独立云卡，等待明确归属。
+        val counts = candidates.groupingBy { it.second }.eachCount()
+        cloudToLocal = candidates.filter { counts[it.second] == 1 }.toMap()
+        cloudCards = cloudAlbumList.associate { card ->
+            val id = logicalId(card.id)
+            id to card.copy(id = id, localAlbumId = cloudToLocal[card.id])
+        }
+        cloudImagesByAlbum = cloudAlbumList.associate { card ->
+            val id = logicalId(card.id)
+            id to imagesByAlbumId[card.id].orEmpty().map { if (it.albumId == id) it else it.copy(albumId = id) }
+        }
+        allCloudImages = cloudImagesByAlbum.values.flatten()
+        scanAlbums()
     }
 
-    /**
-     * 该相册是否与云端有关联（纯云相册，或本地同名相册已被接入过云端）。
-     *
-     * **判据是"云端存在同名目录"，不是"有未下载的云图"**：已接入但**全部已下载**的相册，
-     * 其云图列表为空（下载后从云清单过滤掉），若按云图列表判会被误判成"未接入"，
-     * 导致"固定到本机/释放空间"菜单与云角标都不出现（真机实测）。
-     */
     fun isCloudLinked(album: Album): Boolean =
-        album.type == AlbumType.CLOUD ||
-            album.cloudDriveId != null ||
-            album.name in cloudImagesByName.keys ||
-            // 云端目录名集合（含已全部下载的相册，此时其云图列表已空）
-            album.name in cloudAlbumNames
+        album.isCloudOnly || album.cloudDriveId != null || logicalId(album.id) in cloudCards
 
-    /** 按相册名判定是否已接入云端（供只有 albumId/name 的场景，如网格单元释放空间）。 */
-    fun isAlbumNameCloudLinked(name: String): Boolean =
-        name in cloudImagesByName.keys || name in cloudAlbumNames
+    /** 兼容已有调用者，参数是成员的 albumId，不接受显示名。 */
+    fun isAlbumNameCloudLinked(name: String): Boolean = logicalId(name) in cloudCards
 
-    /** 清空云相册（未登录/关闭同步时）。 */
-    fun clearCloudContent() {
-        cloudAlbums = emptyList()
-        cloudImagesByAlbum = emptyMap()
-        cloudImagesByName = emptyMap()
-        cloudDriveIdByName = emptyMap()
-        cloudAlbumNames = emptySet()
-        allCloudImages = emptyList()
-        albums = albums.filterNot { it.type == AlbumType.CLOUD }
+    fun clearCloudContent() = setCloudContent(emptyList(), emptyMap())
+
+    /** 旧调用者未给相册时必须全局唯一，跨账号同 remoteId 不推断归属。 */
+    fun removeCloudImage(remoteId: String, albumId: String? = null) {
+        val id = albumId ?: cloudImagesByAlbum.entries.singleOrNull { (_, items) ->
+            items.any { it.remoteId == remoteId }
+        }?.key ?: return
+        removePlaceholders(mapOf(id to setOf(remoteId)))
     }
 
-    /**
-     * 移除某张已下载的云图占位（下载完成后，本地已有真实文件，云占位不应再显示）。
-     * 同步更新对应云相册的计数。
-     */
-    fun removeCloudImage(remoteId: String) {
-        val changed = HashMap<String, List<ImageItem>>(cloudImagesByAlbum)
-        var removedFrom: String? = null
-        for ((albumId, list) in cloudImagesByAlbum) {
-            if (list.any { it.remoteId == remoteId }) {
-                changed[albumId] = list.filterNot { it.remoteId == remoteId }
-                removedFrom = albumId
-                break
+    /** 批量下载完成时只更新一次聚合成员和封面。 */
+    fun removeCloudImages(items: Collection<ImageItem>) {
+        val removed = items.groupBy { it.albumId }.mapValues { (_, rows) -> rows.mapNotNullTo(hashSetOf()) { it.remoteId } }
+        removePlaceholders(removed)
+    }
+
+    private fun removePlaceholders(removed: Map<String, Set<String>>) {
+        val changed = mutableSetOf<String>()
+        for ((id, keys) in removed) {
+            val requested = logicalId(id)
+            val source = if (requested in cloudImagesByAlbum) requested
+                else CloudAlbumBindings.find(requested)?.cloudAlbumId ?: continue
+            val items = cloudImagesByAlbum[source] ?: continue
+            val remaining = items.filterNot { it.remoteId in keys }
+            if (remaining.size == items.size) continue
+            // 首次下载刚建立绑定，老快照中仍是纯云卡。
+            val newId = if (source.startsWith("cloud_")) {
+                CloudAlbumBindings.find(source)?.localAlbumId?.takeIf { it !in cloudCards } ?: source
+            } else source
+            if (newId != source) {
+                val card = cloudCards[source] ?: continue
+                cloudToLocal = cloudToLocal + (source to newId)
+                cloudCards = cloudCards - source + (newId to card.copy(id = newId, localAlbumId = newId))
             }
+            cloudImagesByAlbum = cloudImagesByAlbum - source +
+                (newId to if (source == newId) remaining else remaining.map { it.copy(albumId = newId) })
+            changed += newId
         }
-        if (removedFrom == null) return
-        cloudImagesByAlbum = changed
-        cloudImagesByName = cloudImagesByName.mapValues { (_, list) ->
-            list.filterNot { it.remoteId == remoteId }
-        }
-        cloudAlbums = cloudAlbums.map { a ->
-            if (a.id == removedFrom) a.copy(count = changed[removedFrom]?.size ?: 0) else a
-        }
-        allCloudImages = changed.values.flatten()
-        albums = albums.filterNot { it.type == AlbumType.CLOUD } + cloudAlbums
-        // "所有"聚合相册的计数随云图减少（占位已被本地真实文件取代）
-        albums = albums.map { album ->
-            if (album.id == "all") album.copy(count = allImages.size + allVideos.size + allCloudImages.size)
-            else album
-        }
+        if (changed.isEmpty()) return
+        allCloudImages = cloudImagesByAlbum.values.flatten()
+        updateCloudCards(changed)
     }
 
     // 媒体变化监听器
@@ -340,22 +261,14 @@ class MediaContentManager(private val context: Context) {
      */
     fun removeAlbumsImmediately(albums: List<Album>) {
         if (albums.isEmpty()) return
-        val names = albums.map { it.name }.toSet()
-        val ids = albums.map { it.id }.toSet()
-        // 1) 移除这些相册的本地图片/视频（按 albumId 命中：albumId 通常是文件夹名 = 相册名）
-        allImages = allImages.filterNot { it.albumId in names || it.albumId in ids }
-        allVideos = allVideos.filterNot { it.albumId in names || it.albumId in ids }
-        allPrivateImages = allPrivateImages.filterNot { it.albumId in names || it.albumId in ids }
-        // 1b) 私密相册条目同步移除（避免删了又由 privateAlbums 加回来）
-        privateAlbums = privateAlbums.filterNot { it.name in names || it.id in ids }
-        // 2) 移除云相册条目与其云图缓存
-        cloudAlbums = cloudAlbums.filterNot { it.name in names || it.id in ids }
-        cloudImagesByAlbum = cloudImagesByAlbum.filterKeys { it !in ids }
-        cloudImagesByName = cloudImagesByName.filterKeys { it !in names }
-        cloudDriveIdByName = cloudDriveIdByName.filterKeys { it !in names }
-        cloudAlbumNames = cloudAlbumNames - names
+        val ids = albums.mapTo(mutableSetOf()) { logicalId(it.id) }
+        allImages = allImages.filterNot { it.albumId in ids }
+        allVideos = allVideos.filterNot { it.albumId in ids }
+        allPrivateImages = allPrivateImages.filterNot { it.albumId in ids }
+        cloudCards = cloudCards - ids
+        cloudToLocal = cloudToLocal.filterValues { it !in ids }
+        cloudImagesByAlbum = cloudImagesByAlbum - ids
         allCloudImages = cloudImagesByAlbum.values.flatten()
-        // 3) 基于已剔除的媒体重建相册列表（此时分组里不会再出现它们）
         scanAlbums()
     }
 
@@ -474,128 +387,101 @@ class MediaContentManager(private val context: Context) {
         loadAllMediaAsync()
     }
     
-    /**
-     * 扫描相册
-     */
+    /** 同一个目录可能同时有公开与已隐藏的本层成员，先合并成员再建唯一的卡。 */
     private fun scanAlbums() {
-        // 合并所有图片和视频
-        val allMediaItems = allImages + allVideos
-
-        // 虚拟相册封面一律走**用户生效的排序配置**（保存值 ?: 默认），与点进相册后网格取数同源——
-        // 否则用户改了排序、网格顺序变了、封面还停在旧的写死 `SortConfig()`（"封面不是第一张"）。
-        val savedSortConfigs = ConfigManager.readAlbumConfig().sortConfigs
-
-        // 扫描相册
-        val scannedAlbums = MediaManager.scanMediaFolders(context, allMediaItems)
-
-        // 创建"所有"相册 - 使用 MediaCoverHelper 获取最佳封面
-        // 计数与封面纳入云图（阶段二 T2）：本地为空时退回首张云图合成 uri，保证"所有"不空封面
-        val allSortConfig = effectiveSortConfigFor(savedSortConfigs, "all")
-        val (localCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, allMediaItems, allSortConfig)
-        val allCoverUri = localCoverUri ?: allCloudImages.firstOrNull()?.uri
-        val allAlbum = Album(
-            id = "all",
-            name = "所有",
-            coverImage = R.drawable.ic_launcher_foreground,
-            coverUri = allCoverUri,
-            count = allMediaItems.size + allCloudImages.size,
-            type = AlbumType.MAIN,
-            sortConfig = allSortConfig
-        )
-
-        // 创建"视频"相册 - 使用 MediaCoverHelper 获取最佳封面
-        val videoSortConfig = effectiveSortConfigFor(savedSortConfigs, "video")
-        val (videoCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, allVideos, videoSortConfig)
-        val videoAlbum = Album(
-            id = "video",
-            name = "视频",
-            coverImage = R.drawable.ic_launcher_foreground,
-            coverUri = videoCoverUri,
-            count = allVideos.size,
-            type = AlbumType.MAIN,
-            sortConfig = videoSortConfig
-        )
-
-        // 筛选出相机相册
-        val cameraAlbum = scannedAlbums.find { it.name == "相机" || isCameraAlbum(it.name) }
-
-        // 分离截图和录屏文件
-        val screenshotItems = allMediaItems.filter { item ->
-            AlbumProjection.isScreenshotItem(item)
+        val hidden = allPrivateImages.mapTo(hashSetOf()) { it.albumId }
+        val physical = MediaManager.scanMediaFolders(context, localMembers).map { card ->
+            val cloud = cloudCards[card.id]
+            if (cloud == null) card else mergedCard(card, cloud)
         }
-
-        val screenRecordingItems = allMediaItems.filter { item ->
-            AlbumProjection.isScreenRecordingItem(item)
+        val cloudOnly = cloudCards.values.mapNotNull { card ->
+            if (card.id in localMembers || cloudImagesByAlbum[card.id].isNullOrEmpty()) null
+            else cloudCard(card)
         }
-
-        // 创建截图相册 - 使用 MediaCoverHelper 获取最佳封面
-        val screenshotsAlbum = if (screenshotItems.isNotEmpty()) {
-            val cfg = effectiveSortConfigFor(savedSortConfigs, "screenshots")
-            val (screenshotCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, screenshotItems, cfg)
-            Album(
-                id = "screenshots",
-                name = "截图",
+        val saved = ConfigManager.readAlbumConfig().sortConfigs
+        fun systemCard(id: String, name: String, items: List<ImageItem>): Album {
+            val config = effectiveSortConfigFor(saved, id)
+            val cover = CoverPicker.pickFirstItem(items, config)
+            return Album(
+                id = id, name = name, type = AlbumType.MAIN, count = items.size, sortConfig = config,
                 coverImage = R.drawable.ic_launcher_foreground,
-                coverUri = screenshotCoverUri,
-                count = screenshotItems.size,
-                type = AlbumType.MAIN,
-                sortConfig = cfg
+                coverUri = cover?.uri,
+                coverItem = cover?.takeIf { id != "all" && it.isVideo }
             )
-        } else {
-            null
         }
+        val main = buildList {
+            add(systemCard("all", "所有", filterForAlbum("all")))
+            add(systemCard("video", "视频", filterForAlbum("video")))
+            addAll(physical.filter { it.type == AlbumType.MAIN && it.id !in hidden })
+            val screenshots = filterForAlbum("screenshots")
+            if (screenshots.isNotEmpty()) add(systemCard("screenshots", "截图", screenshots))
+            val recordings = filterForAlbum("screen_recordings")
+            if (recordings.isNotEmpty()) add(systemCard("screen_recordings", "录屏", recordings))
+        }
+        val visible = main + physical.filter { it.type != AlbumType.MAIN && it.id !in hidden } + cloudOnly
+        publish(visible, physical.filter { it.id in hidden })
+    }
 
-        // 创建录屏相册 - 使用 MediaCoverHelper 获取最佳封面
-        val screenRecordingAlbum = if (screenRecordingItems.isNotEmpty()) {
-            val cfg = effectiveSortConfigFor(savedSortConfigs, "screen_recordings")
-            val (screenRecordingCoverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, screenRecordingItems, cfg)
-            Album(
-                id = "screen_recordings",
-                name = "录屏",
-                coverImage = R.drawable.ic_launcher_foreground,
-                coverUri = screenRecordingCoverUri,
-                count = screenRecordingItems.size,
-                type = AlbumType.MAIN,
-                sortConfig = cfg
-            )
-        } else {
-            null
+    private fun publish(visible: List<Album>, hidden: List<Album>) {
+        val labeled = LocalAlbumKey.withLocations(visible + hidden)
+        albums = labeled.take(visible.size)
+        privateAlbums = labeled.drop(visible.size)
+        cloudAlbums = albums.filter { it.type == AlbumType.CLOUD }
+    }
+
+    private fun mergedCard(card: Album, cloud: Album): Album {
+        val members = filterForAlbum(card.id)
+        val cover = CoverPicker.pickFirstItem(members, card.sortConfig)
+        return card.copy(
+            name = cloud.name, count = members.size, cloudDriveId = cloud.cloudDriveId,
+            localAlbumId = card.id, coverUri = cover?.uri, coverItem = cover?.takeIf { it.isVideo || it.isCloudOnly }
+        )
+    }
+
+    private fun cloudCard(card: Album): Album {
+        val items = cloudImagesByAlbum[card.id].orEmpty()
+        val config = effectiveSortConfigFor(ConfigManager.readAlbumConfig().sortConfigs, card.id)
+        val cover = CoverPicker.pickFirstItem(items, config)
+        return card.copy(
+            count = items.size, coverUri = cover?.uri, coverItem = cover, sortConfig = config,
+            isPrivate = SecureModeManager.isAlbumPrivate(context, card.id)
+        )
+    }
+
+    /** 仅重算当前批次和“所有”，首次落地建卡时才重建列表。 */
+    private fun updateCloudCards(changed: Set<String>) {
+        val localCards = (albums + privateAlbums).filter { it.type != AlbumType.CLOUD }.mapTo(hashSetOf()) { it.id }
+        if (changed.any { it in localMembers && it !in localCards }) {
+            scanAlbums()
+            return
         }
-        
-        // 构建主要相册列表
-        val mainAlbums = mutableListOf<Album>()
-        mainAlbums.add(allAlbum)
-        mainAlbums.add(videoAlbum)
-        if (cameraAlbum != null) mainAlbums.add(cameraAlbum)
-        if (screenshotsAlbum != null) mainAlbums.add(screenshotsAlbum)
-        if (screenRecordingAlbum != null) mainAlbums.add(screenRecordingAlbum)
-        
-        // 构建自定义相册列表（排除主要相册）
-        val customAlbums = scannedAlbums.filter { album ->
-            album.type == AlbumType.CUSTOM && 
-            !mainAlbums.any { it.name == album.name || it.id == album.id }
+        fun replacement(card: Album): Album? {
+            if (card.id == "all") {
+                val members = filterForAlbum("all")
+                val cover = CoverPicker.pickFirstItem(members, card.sortConfig)
+                return card.copy(count = members.size, coverUri = cover?.uri)
+            }
+            val id = logicalId(card.id)
+            if (id !in changed) return card
+            val source = cloudCards[id] ?: return card
+            return when {
+                card.type != AlbumType.CLOUD -> mergedCard(card, source)
+                id in localMembers || cloudImagesByAlbum[id].isNullOrEmpty() -> null
+                else -> cloudCard(source)
+            }
         }
-        
-        // 更新相册列表（附带云相册——本地重扫不应把云相册挤掉）。
-        // **按名剔除与本地同名的云相册**：本地相册那张卡即代表"混合态"，详情页按名取到本地+云图。
-        // 为什么这里也要剔除：setCloudContent 只在调用那一刻判同名，若它在本地相册建好之前跑过
-        // （启动/释放后刷新与 scanAlbums 异步竞争），localNames 为空 → 云相册没合并 → 主页两张同名卡
-        // （真机实测）。在此兜底，保证无论先后顺序都只有一张。
-        val localAlbumNames = (mainAlbums + customAlbums + privateAlbums).map { it.name }.toSet()
-        albums = mainAlbums + customAlbums + cloudAlbums.filterNot { it.name in localAlbumNames }
+        publish(albums.mapNotNull(::replacement), privateAlbums.mapNotNull(::replacement))
     }
     
     /**
      * 根据多个相册ID获取合并后的图片（去重）
      */
     fun getImagesByAlbumIds(albumIds: List<String>, sortConfig: SortConfig): List<ImageItem> {
-        val allMediaItems = allImages + allVideos + allPrivateImages
-
         val result = mutableListOf<ImageItem>()
         val seenUris = mutableSetOf<String>()
 
-        for (albumId in albumIds) {
-            val items = getImagesByAlbumId(albumId, SortConfig())
+        for (albumId in resolveAlbumIds(albumIds)) {
+            val items = filterForAlbum(albumId)
             for (item in items) {
                 if (seenUris.add(item.uri.toString())) {
                     result.add(item)
@@ -615,211 +501,89 @@ class MediaContentManager(private val context: Context) {
         return MediaManager.sortImages(filteredImages, sortConfig)
     }
 
-    /**
-     * 云相册卡 id（`cloud_<driveId>`）对应的相册名，供 [filterForAlbum] 让详情页按云卡 id
-     * 取图时也匹配到归属为该相册名的本地文件（item333 方向 A：下载完成后详情页不被清空）。
-     * 只从已有映射/缓存取，不猜、不再查云端：
-     * 1) 稳定的 driveId→相册名映射（cloudDriveIdByName，下载完云占位 removeCloudImage 删除后仍存活）；
-     * 2) 兜底：当前缓存云图条目的 albumId 即相册名。
-     * 非云卡 id 返回 null。
-     */
-    private fun albumNameForCardId(cardId: String): String? {
-        val driveId = MediaCloudScanner.cloudDriveIdOf(cardId) ?: return null
-        return cloudDriveIdByName.entries.firstOrNull { it.value == driveId }?.key
-            ?: (cloudImagesByAlbum[cardId] ?: cloudImagesByName[cardId])
-                ?.firstOrNull()?.albumId
+    /** 仅限展示读取的旧键兼容。无法唯一匹配的旧名称不返回任何同名目录。 */
+    internal fun resolveAlbumIds(ids: List<String>): List<String> {
+        if (ids.isEmpty()) return emptyList()
+        val known = localMembers.keys + cloudCards.keys
+        val legacy = LocalAlbumKey.uniqueLegacyIds(known)
+        return ids.map { id ->
+            when {
+                id in known || id in cloudToLocal -> logicalId(id)
+                id in SYSTEM_IDS -> id
+                else -> legacy[id] ?: id
+            }
+        }.distinct()
     }
 
-    /**
-     * 相册过滤（**不排序**）。首页角标计数与网格取图共用同一份过滤逻辑，避免两处各写一遍导致语义分叉。
-     * 参数可显式传入，供 [badgeCountsState] 在 derivedStateOf 内以快照值计算（不重复读 state）。
-     */
-    private fun filterForAlbum(
-        albumId: String,
-        images: List<ImageItem> = allImages,
-        videos: List<ImageItem> = allVideos,
-        privateImages: List<ImageItem> = allPrivateImages,
-        cloudByAlbum: Map<String, List<ImageItem>> = cloudImagesByAlbum,
-        cloudByName: Map<String, List<ImageItem>> = cloudImagesByName,
-    ): List<ImageItem> {
-        val allMediaItems = images + videos
-        return when (albumId) {
-            // "所有"聚合相册 = 本地（图+视频+私密） + 云图（阶段二 T2）。
-            // 本地已有同名文件时隐藏同名云占位，避免下载过程中的暂态重复（同 else 分支）。
-            // 与首页拼图封面**同源**：共用 AllAlbumCover.mergeCandidates，消除"封面不含云图 /
-            // 网格含云图"的双数据源（云图封面"跳过"/空白缺陷的根因）。
-            "all" -> com.example.yumoflatimagemanager.media.AllAlbumCover.mergeCandidates(
-                images, videos, privateImages, allCloudImages
-            )
-            "video" -> videos + privateImages.filter { it.isVideo }
-            "screenshots" -> {
-                val normal = allMediaItems.filter { item ->
-                    AlbumProjection.isScreenshotItem(item)
-                }
-                val private = privateImages.filter { item ->
-                    AlbumProjection.isScreenshotItem(item)
-                }
-                normal + private
+    private fun filterForAlbum(albumId: String): List<ImageItem> = when (val id = logicalId(albumId)) {
+        "all" -> AllAlbumCover.mergeCandidates(allImages, allVideos, allPrivateImages, allCloudImages)
+        "video" -> allVideos + allPrivateImages.filter { it.isVideo }
+        "screenshots" -> {
+            val folders = localMembers.keys.filterTo(hashSetOf(), AlbumProjection::isScreenshotFolder)
+            (allImages + allPrivateImages).filter { !it.isVideo && it.albumId in folders }
+        }
+        "screen_recordings" -> {
+            val folders = localMembers.keys.filterTo(hashSetOf(), AlbumProjection::isScreenRecordingFolder)
+            (allVideos + allPrivateImages).filter {
+                it.isVideo && (it.albumId in folders || AlbumProjection.isScreenRecordingFile(it.name.orEmpty()))
             }
-            "screen_recordings" -> {
-                val normal = allMediaItems.filter { item ->
-                    AlbumProjection.isScreenRecordingItem(item)
-                }
-                val private = privateImages.filter { item ->
-                    AlbumProjection.isScreenRecordingItem(item)
-                }
-                normal + private
-            }
-            else -> {
-                // 先查常规相册，再查私密相册，最后并入云图。
-                // 云的 key 可能是 `cloud_<driveId>`（详情页按卡 id 取）或裸相册名（按名配对）；
-                // 两者都试，避免私密/本地卡吸收云图时漏取（审查 P0-2 连带）。
-                // **云卡详情页的本地项对称匹配（item333 方向 A）**：详情页按云卡 id 取图，而本地
-                // 文件 albumId 是相册名、与卡 id 永不相等。当 albumId 是云卡 id 时，额外按该云卡的
-                // 相册名匹配本地项——否则下载完成、云占位被 removeCloudImage 删除后详情页被清空，
-                // 用户误以为「下载不了」。
-                val cardAlbumName = albumNameForCardId(albumId)
-                val normalImages = allMediaItems.filter {
-                    it.albumId == albumId || (cardAlbumName != null && it.albumId == cardAlbumName)
-                }
-                val privateImagesMatched = privateImages.filter {
-                    it.albumId == albumId || (cardAlbumName != null && it.albumId == cardAlbumName)
-                }
-                val locals = normalImages + privateImagesMatched
-                // 下载中暂态去重：本地已有同名文件时，隐藏同名的云占位。否则下载落盘的图（content://）
-                // 与云占位（yumocloud://）uri 不同、distinctBy 合不掉，会在**下载过程中**同一张图重复
-                // 显示（下载完 removeCloudImage 才合并）。按文件名即时隐藏，消除这个闪态。
-                val localNames = locals.mapNotNull { it.name }.toHashSet()
-                val cloudImages = (cloudByAlbum[albumId]
-                    ?: cloudByName[albumId]
-                    ?: emptyList())
-                    .filterNot { it.name != null && it.name in localNames }
-                (locals + cloudImages).distinctBy { it.uri.toString() }
-            }
+        }
+        else -> {
+            val locals = localMembers[id].orEmpty()
+            val cloud = cloudImagesByAlbum[id].orEmpty()
+            if (cloud.isEmpty()) locals else AllAlbumCover.mergeCandidates(locals, emptyList(), emptyList(), cloud)
         }
     }
 
-    /** 计数辅助：[filterForAlbum] 的结果 + (云图数, 总数)。云角标只需这个，不排序。 */
-    private fun countForAlbum(
-        albumId: String,
-        images: List<ImageItem>,
-        videos: List<ImageItem>,
-        privateImages: List<ImageItem>,
-        cloudByAlbum: Map<String, List<ImageItem>>,
-        cloudByName: Map<String, List<ImageItem>>,
-    ): Pair<Int, Int> {
-        val items = filterForAlbum(albumId, images, videos, privateImages, cloudByAlbum, cloudByName)
-        val cloudCount = items.count { it.isCloudOnly }
-        return cloudCount to items.size
+    private companion object {
+        val SYSTEM_IDS = setOf("all", "video", "screenshots", "screen_recordings", "grouped")
     }
 
-    /**
-     * 加载私密相册内容（File API 绕过 MediaStore）
-     * 私密文件夹被重命名为 .xxx，MediaStore 不索引，需要直接扫目录
-     */
+    /** 只读已确认的位置。标记本身不触发创建目录或下载，隐藏外壳也不产生空相册。 */
     fun loadPrivateContent(context: Context, privateAlbumIds: List<String>) {
-        // ── 缓存命中：ID 相同且未被标记脏 → 跳过扫描 ──
-        val idsSet = privateAlbumIds.toSet()
-        if (!privateContentDirty && idsSet == lastLoadedPrivateIds) return
-        if (privateAlbumIds.isEmpty()) {
-            lastLoadedPrivateIds = emptySet()
-            allPrivateImages = emptyList()
-            privateAlbums = emptyList()
-            privateContentDirty = false
-            return
+        val ids = privateAlbumIds.toSet()
+        if (!privateContentDirty && ids == lastLoadedPrivateIds) return
+        val privateItems = mutableListOf<ImageItem>()
+        val visited = hashSetOf<String>()
+        for (marked in ids) {
+            val id = logicalId(marked)
+            val folder = runCatching { SecureModeManager.resolvePrivateAlbumDir(context, id) }.getOrNull() ?: continue
+            if (!folder.isDirectory || !visited.add(folder.absolutePath)) continue
+            val original = runCatching { SecureModeManager.publicAlbumDir(context, id) }.getOrNull() ?: continue
+            val owner = LocalAlbumKey.idFor(original)
+            privateItems += MediaManager.loadImagesFromPrivateFolder(context, folder.absolutePath, owner)
         }
-
-        lastLoadedPrivateIds = idsSet
-        privateContentDirty = false
-
-        val privateImages = mutableListOf<ImageItem>()
-        val albumList = mutableListOf<Album>()
-
-        val sortConfigs = com.example.yumoflatimagemanager.data.ConfigManager.readAlbumConfig().sortConfigs
-        for (albumId in idsSet) {
-            // 只使用首个目录，命中即停，避免遍历该相册所有媒体库记录。
-            val folderPath = com.example.yumoflatimagemanager.secure.SecureModeManager.lastPrivateFolder(albumId)
-                ?: AlbumPathManager.getAlbumRealPath(context, ".$albumId") ?: continue
-
-            // 扫描该目录下的所有媒体文件
-            val images = MediaManager.loadImagesFromPrivateFolder(context, folderPath, albumId)
-            privateImages.addAll(images)
-
-            // 读取该相册自己的排序配置
-            val albumSortConfig = sortConfigs[albumId]
-                ?: com.example.yumoflatimagemanager.data.defaultSortConfigFor(albumId)
-
-            // 使用 MediaCoverHelper 按排序获取封面
-            val (coverUri, _) = com.example.yumoflatimagemanager.media.MediaCoverHelper.getBestCoverFromMediaList(
-                context, images, albumSortConfig
-            )
-
-            albumList.add(
-                com.example.yumoflatimagemanager.data.Album(
-                    id = albumId,
-                    name = albumId,  // 显示时由 UI 去除 . 前缀
-                    coverImage = com.example.yumoflatimagemanager.R.drawable.ic_launcher_foreground,
-                    coverUri = coverUri,
-                    count = images.size,
-                    type = com.example.yumoflatimagemanager.data.AlbumType.CUSTOM,
-                    sortConfig = albumSortConfig,
-                    isPrivate = true,
-                    // 该私密相册若已接入云端（云端有同名目录），补上云端 driveId → 身份统一、
-                    // "已接入/固定/释放"菜单与角标对合并后的单卡仍成立（审查 P0-2/P0-3）。
-                    cloudDriveId = cloudDriveIdByName[albumId]
-                )
-            )
-        }
-
-        allPrivateImages = privateImages
-        privateAlbums = albumList
-    }
-
-    /**
-     * 刷新系统相册计数和封面，包含私密相册中的项目
-     * 在 loadPrivateContent 之后调用，确保计数准确
-     */
-    fun refreshSystemAlbumCounts() {
-        if (allPrivateImages.isEmpty()) return
-        val savedSortConfigs = ConfigManager.readAlbumConfig().sortConfigs
-        val privateVideos = allPrivateImages.filter { it.isVideo }
-        val privateScreenshots = allPrivateImages.filter {
-            AlbumProjection.isScreenshotItem(it)
-        }
-        val privateRecordings = allPrivateImages.filter {
-            AlbumProjection.isScreenRecordingItem(it)
-        }
-        albums = albums.map { album ->
-            when (album.id) {
-                "all" -> {
-                    val combined = allImages + allVideos + allPrivateImages
-                    val (coverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, combined, effectiveSortConfigFor(savedSortConfigs, "all"))
-                    album.copy(count = combined.size, coverUri = coverUri)
-                }
-                "video" -> {
-                    val combined = allVideos + privateVideos
-                    val (coverUri, _) = MediaCoverHelper.getBestCoverFromMediaList(context, combined, effectiveSortConfigFor(savedSortConfigs, "video"))
-                    album.copy(count = combined.size, coverUri = coverUri)
-                }
-                "screenshots" -> {
-                    val normalCount = album.count
-                    album.copy(count = normalCount + privateScreenshots.size)
-                }
-                "screen_recordings" -> {
-                    val normalCount = album.count
-                    album.copy(count = normalCount + privateRecordings.size)
-                }
-                else -> album
+        // 系统索引的旧路径可能晚于移动才消失。只查私密目录已读到的本层同名项，
+        // 明确不存在才去掉公开占位。两边都有、权限不够或状态未知时保留双方。
+        if (privateItems.isNotEmpty()) {
+            val names = privateItems.groupBy { it.albumId }.mapValues { (key, items) ->
+                LocalAlbumKey.directory(key) to items.mapNotNullTo(hashSetOf()) { it.name }
             }
+            fun stale(item: ImageItem): Boolean {
+                val (dir, hiddenNames) = names[item.albumId] ?: return false
+                val name = item.name ?: return false
+                if (dir == null || name !in hiddenNames || name != java.io.File(name).name) return false
+                return runCatching {
+                    java.nio.file.Files.notExists(java.io.File(dir, name).toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                }.getOrDefault(false)
+            }
+            allImages = allImages.filterNot(::stale)
+            allVideos = allVideos.filterNot(::stale)
         }
+        lastLoadedPrivateIds = ids
+        privateContentDirty = false
+        allPrivateImages = privateItems
+        scanAlbums()
     }
 
     /**
      * 媒体内容变化回调
      */
     private fun onMediaContentChanged() {
+        // 观察者也会收到外部应用写完媒体的通知。后台同化与界面重扫分开。
+        SecureModeManager.onMediaChanged(context)
         // 开关安全模式期间挂起重载，避免大量改名操作触发反复刷新
-        if (suspendReload) return
+        if (suspendReload || SecureModeManager.isProcessing()) return
         // 后台（含云端同步/批量下载大量写盘）期间不重扫：界面无人看，重扫纯属空转耗电。
         // 只记脏标记，回前台补一次（见 onAppForegroundChanged）。
         if (com.example.yumoflatimagemanager.AppForegroundState.isBackgroundConfirmed) {
@@ -845,13 +609,6 @@ class MediaContentManager(private val context: Context) {
         debounceMediaUpdate()
     }
     
-    /**
-     * 检查是否为相机相册
-     */
-    private fun isCameraAlbum(folderName: String): Boolean {
-        return folderName.lowercase().contains("camera") || 
-               folderName.lowercase().contains("相机")
-    }
     
     /**
      * 释放资源

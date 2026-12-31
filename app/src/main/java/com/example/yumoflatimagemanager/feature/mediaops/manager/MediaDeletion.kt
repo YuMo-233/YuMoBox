@@ -1,6 +1,8 @@
 package com.example.yumoflatimagemanager.feature.mediaops.manager
 
+import android.content.Context
 import com.example.yumoflatimagemanager.data.ImageItem
+import com.example.yumoflatimagemanager.media.FileOperationManager
 
 /**
  * 删除的**顺序不变量**：先给待删图片建档（标签归档），再删文件，删完才刷新。
@@ -39,9 +41,31 @@ class MediaDeletion(
         return fileDeleter(images)
     }
 
-    /** 已归档过的情况：跳过归档，只删文件。供「提前归档」的调用方复用。 */
+    internal suspend fun deleteFilesOnly(
+        context: Context, images: List<ImageItem>, snapshots: Map<String, FileOperationManager.DeleteSnapshot>
+    ): DeletionResult {
+        archive(images)
+        return deleteConfirmed(context, images, snapshots)
+    }
+
+    /** 已归档过的情况：跳过归档，只删文件。 */
     suspend fun deleteFilesArchived(images: List<ImageItem>): DeletionResult =
         fileDeleter(images)
+
+    /** 已冻结范围的调用方一律传入快照。成员缺失或身份变化时不能退回重新选择文件。 */
+    companion object {
+        internal suspend fun deleteConfirmed(
+            context: Context, images: List<ImageItem>, snapshots: Map<String, FileOperationManager.DeleteSnapshot>
+        ): DeletionResult {
+            val result = FileOperationManager.deleteFiles(context, images,
+                object : FileOperationManager.OperationProgressCallback {
+                    override fun onProgress(current: Int, total: Int, fileName: String) = Unit
+                    override fun onCompleted(result: FileOperationManager.OperationResult) = Unit
+                }, snapshots
+            )
+            return DeletionResult(result.successCount == images.size, result.message)
+        }
+    }
 }
 
 /** 删除结果（与 FileOperationManager.OperationResult 解耦，便于纯逻辑测试）。 */

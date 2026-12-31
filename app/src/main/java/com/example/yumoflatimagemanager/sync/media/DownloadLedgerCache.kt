@@ -46,22 +46,16 @@ object DownloadLedgerCache {
             val tRead = android.os.SystemClock.uptimeMillis()
             val cache = readCache(context)
             val tGroup = android.os.SystemClock.uptimeMillis()
-            // pathOf（content:// → 磁盘路径）实测 215 条 ~450ms：resolveFilePath 走 MediaStore，
-            // 与 exists 同级慢。账本 remoteId → loc 是稳定的，把"URI→路径"解析结果也持久化，
-            // 只有账本新增条目才重新解析；空串 = 解析过但失败。
+            // 只缓存昂贵的 content:// 解析，按落点 URI 本身查找。切换路径或换账号后
+            // 不能用旧账号同 remoteId 的路径判断文件是否仍在。
             val cachedPaths = cachePaths(context)
             val newPaths = HashMap<String, String>()
-            val byDir = HashMap<String, MutableList<Pair<String, String>>>() // 目录 → (remoteId, 文件名)
-            val fallback = ArrayList<Pair<String, String?>>()                  // (remoteId, 绝对路径)
+            val byDir = HashMap<String, MutableList<Pair<String, String>>>()
+            val fallback = ArrayList<Pair<String, String?>>()
             for ((remoteId, loc) in locations) {
-                val cachedPath = cachedPaths[remoteId]
-                val p = if (cachedPath != null && locations[remoteId] == loc) {
-                    cachedPath.ifEmpty { null }
-                } else {
-                    val resolved = pathOf(loc)
-                    newPaths[remoteId] = resolved.orEmpty()
-                    resolved
-                }
+                val p = if (loc.startsWith("content://")) {
+                    cachedPaths[loc] ?: pathOf(loc)?.also { if (it.startsWith("/")) newPaths[loc] = it }
+                } else pathOf(loc)
                 if (p == null || !p.startsWith("/")) {
                     fallback.add(remoteId to p)
                     continue
@@ -78,7 +72,7 @@ object DownloadLedgerCache {
 
             // 2) 每目录并行：mtime 未变用缓存，变了重新 list（FUSE 串行化，但目录数少，
             //    总耗时 = 8×1.4ms + 变化目录×45ms，冷启动场景通常全部命中缓存）
-            val newCacheEntries = HashMap<String, Pair<Long, Set<String>>>()
+            val newCacheEntries = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Set<String>>>()
             var statOnlyMs = 0L
             var listedMs = 0L
             var listedCount = 0
@@ -102,7 +96,7 @@ object DownloadLedgerCache {
                         newCacheEntries[dir] = (mtime to listed)
                         listed
                     }
-                    names
+                    byDir.getValue(dir).mapNotNull { (remoteId, name) -> remoteId.takeIf { name in names } }
                 }
             }.awaitAll()
             val union = HashSet<String>()
@@ -143,10 +137,7 @@ object DownloadLedgerCache {
 
     private const val PATHS_FILE = "ledger_path_cache.json"
 
-    /**
-     * remoteId → 磁盘路径（空串 = 解析过但失败）。key 是 remoteId，value 有效性以
-     * "loc 未变"为条件（调用方比对 `locations[remoteId] == loc`）。
-     */
+    /** 已解析的 content:// 落点到磁盘路径的缓存。 */
     private fun cachePaths(context: Context): Map<String, String> {
         val f = File(context.cacheDir, PATHS_FILE)
         if (!f.exists()) return emptyMap()

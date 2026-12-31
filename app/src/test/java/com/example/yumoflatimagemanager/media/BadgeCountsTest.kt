@@ -66,13 +66,12 @@ class BadgeCountsTest {
     fun `混合相册本地与云图计数正确`() {
         val mcm = MediaContentManager(context)
         val albumId = "cloud_F1"
-        val album = Album(id = albumId, name = "旅行", coverImage = 0, count = 0, type = AlbumType.CLOUD, cloudDriveId = "F1")
-        mcm.setCloudContent(listOf(album), mapOf(albumId to listOf(cloudImage("I1", "旅行"), cloudImage("I2", "旅行"))))
-        mcm.addImages(listOf(localImage("L1", "旅行")))
-
-        // 相册详情按本地 albumId/名取云图；此处用云相册 id 校验云卡路径。
-        // item333 方向 A 之后，云卡 id 会**对称**按相册名匹配本地项，因此本卡角标与网格一致：
-        // 1 张本地 + 2 张云图。角标与网格同源，两者必须相等（这正是本用例的不变量）。
+        val local = LocalAlbumKey.idFor(java.io.File(context.filesDir, "旅行"))
+        val album = Album(id = albumId, name = "旅行", coverImage = 0, count = 0, type = AlbumType.CLOUD,
+            cloudDriveId = "F1", localAlbumId = local)
+        mcm.setCloudContent(listOf(album), mapOf(albumId to listOf(cloudImage("I1", local), cloudImage("I2", local))))
+        mcm.addImages(listOf(localImage("L1", local)))
+        assertCountsMatch(mcm, local)
         assertCountsMatch(mcm, albumId)
         assertEquals(1 to 2, mcm.badgeCountsFor(albumId))
     }

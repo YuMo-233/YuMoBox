@@ -28,12 +28,12 @@ object AllAlbumCover {
     const val ALL_ALBUM_ID = "all"
 
     /**
-     * 合并「所有」相册的候选媒体：本地三表 + 云图，并按文件名隐藏"本地已有"的同名云占位。
+     * 合并「所有」相册的候选媒体。下载过渡期仅屏蔽同一绑定册内与本机匹配的占位。
      *
      * **封面与网格共用此函数**，保证两处候选集一致（消除"封面不含云图 / 网格含云图"的双数据源）。
      *
      * 拼接顺序固定为 图 → 视频 → 私密 → 云：RANDOM 排序的洗牌基于此顺序，换序会让既有随机封面
-     * 结果漂移。去重判据用文件名（云占位与已下载本地文件 uri 不同、仅名字相同）。
+     * 结果漂移。这个去重只影响展示，不能用于删除或释放文件。
      */
     fun mergeCandidates(
         allImages: List<ImageItem>,
@@ -42,8 +42,13 @@ object AllAlbumCover {
         allCloudImages: List<ImageItem>,
     ): List<ImageItem> {
         val locals = allImages + allVideos + allPrivateImages
-        val localNames = locals.mapNotNull { it.name }.toHashSet()
-        return locals + allCloudImages.filterNot { it.name != null && it.name in localNames }
+        if (locals.isEmpty() || allCloudImages.isEmpty()) return locals + allCloudImages
+        val localKeys = locals.mapNotNullTo(hashSetOf()) { item ->
+            item.name?.let { Triple(item.albumId, it, item.size) }
+        }
+        return locals + allCloudImages.filterNot { item ->
+            item.name?.let { Triple(item.albumId, it, item.size) in localKeys } == true
+        }
     }
 
     /**

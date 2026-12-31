@@ -46,6 +46,29 @@ class PublicAlbumScanTest {
         assertEquals(200, sent)
     }
 
+    @Test fun onlyChangedPathsIncludingMissingPhotosAreReported() = runBlocking {
+        val folder = tmp.newFolder("mixed")
+        val moved = File(folder, "moved.jpg")
+        val restored = File(folder, "restored.jpg").apply { createNewFile() }
+        File(folder, "untouched.jpg").createNewFile()
+        File(folder, "nested.jpg").mkdir()
+        val changed = listOf(moved.name, restored.name, "nested.jpg", "nested.jpg/child.jpg", "keep.pdf")
+        val paths = mutableListOf<String>()
+        schedulePublicAlbumScan(folder, { true }, changed) { paths.addAll(it) }.join()
+        assertEquals(listOf(moved.path, restored.path), paths)
+    }
+
+    @Test fun reversalCancelsQueuedExactPaths() = runBlocking {
+        val folder = tmp.newFolder("album")
+        var current = true
+        var count = 0
+        schedulePublicAlbumScan(folder, { current }, List(403) { "$it.jpg" }) { batch ->
+            count += batch.size
+            current = false
+        }.join()
+        assertEquals(200, count)
+    }
+
     @Test fun neverSubmitsHiddenMarkedOrObsoleteAlbums() = runBlocking {
         val hidden = tmp.newFolder(".private")
         val marked = tmp.newFolder("marked")

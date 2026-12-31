@@ -124,7 +124,6 @@ import com.example.yumoflatimagemanager.ui.components.AlbumDetailLayout
 import com.example.yumoflatimagemanager.ui.components.MoveCopyDialog
 import com.example.yumoflatimagemanager.ui.components.OperationProgressDialog
 import com.example.yumoflatimagemanager.ui.components.DeleteConfirmDialog
-import com.example.yumoflatimagemanager.ui.components.PrivateAlbumConfirmDialog
 import com.example.yumoflatimagemanager.ui.screens.AlbumEditScreen
 import com.example.yumoflatimagemanager.ui.screens.AlbumSelectionScreen
 import com.example.yumoflatimagemanager.startup.HomeScreenSnapshotManager
@@ -265,6 +264,7 @@ class MainActivity : AppCompatActivity() {
     
     override fun onResume() {
         super.onResume()
+        com.example.yumoflatimagemanager.secure.SecureModeManager.onForeground(this)
         // 切回前台时主动隐藏输入法，避免残留焦点把键盘带回来
         WindowCompat.getInsetsController(window, window.decorView)
             .hide(WindowInsetsCompat.Type.ime())
@@ -784,23 +784,8 @@ class MainActivity : AppCompatActivity() {
                 }
             )
             
-            // 显示私有相册确认对话框
-            if (viewModel.showPrivateAlbumConfirmDialog) {
-                com.example.yumoflatimagemanager.ui.components.PrivateAlbumConfirmDialog(
-                    albumsInfo = viewModel.privateAlbumConfirmAlbumsInfo,
-                    onConfirm = {
-                        viewModel.privateAlbumConfirmAction?.invoke()
-                        viewModel.hidePrivateAlbumConfirmDialog()
-                    },
-                    onDismiss = {
-                        // 用户关掉确认框 = 放弃本次设为私密：撤掉乐观态并从磁盘重刷（不静默留脏状态）
-                        viewModel.privateAlbumConfirmCancelAction?.invoke()
-                        viewModel.hidePrivateAlbumConfirmDialog()
-                    }
-                )
-            }
-            
-            
+            com.example.yumoflatimagemanager.secure.SecureReviewDialog { viewModel.refreshMedia() }
+
             // 分类相册编辑页面
             AnimatedVisibility(
                 visible = currentScreen is Screen.AlbumEdit,

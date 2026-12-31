@@ -10,6 +10,8 @@ import coil.fetch.FetchResult
 import coil.fetch.Fetcher
 import coil.request.Options
 import com.example.yumoflatimagemanager.data.CloudUri
+import com.example.yumoflatimagemanager.data.cloud.CloudProvider
+import com.example.yumoflatimagemanager.data.cloud.CloudRef
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -29,13 +31,9 @@ class CloudImageFetcher(
 
     override suspend fun fetch(): FetchResult? = withContext(Dispatchers.IO) {
         val ctx = options.context
-        val remoteId = CloudUri.remoteIdOf(data) ?: return@withContext null
-        val eTag = CloudThumbIndex.eTagOf(remoteId)
-        var file = CloudThumbCache.ensure(ctx, remoteId, eTag)
-        if (file == null && eTag.isNotEmpty()) {
-            // eTag 可能已过期（内容变了），退化为空 eTag 再试一次
-            file = CloudThumbCache.ensure(ctx, remoteId, "")
-        }
+        val ref = CloudUri.parse(data) ?: return@withContext null
+        val eTag = CloudThumbIndex.eTagOf(ref)
+        val file = CloudThumbCache.ensure(ctx, ref, eTag)
         if (file == null) return@withContext null
         val bmp = BitmapFactory.decodeFile(file.absolutePath) ?: return@withContext null
         DrawableResult(
@@ -52,17 +50,13 @@ class CloudImageFetcher(
     }
 }
 
-/**
- * remoteId → eTag 的进程内索引：由 [MediaCloudRepository] 在刷新云端清单时写入，
- * 供 fetcher 组缓存键。缺失时按空 eTag 处理（仍可命中/落盘）。
- */
+/** 每个账号独立替换索引。两个账号即使返回同一个文件 ID，也不能共用预览。 */
 object CloudThumbIndex {
-    @Volatile
-    private var map: Map<String, String> = emptyMap()
+    private val tags = java.util.concurrent.ConcurrentHashMap<Pair<CloudProvider, String>, Map<String, String>>()
 
-    fun update(idToETag: Map<String, String>) {
-        map = idToETag
+    fun update(provider: CloudProvider, accountId: String, idToETag: Map<String, String>) {
+        tags[provider to accountId] = idToETag
     }
 
-    fun eTagOf(remoteId: String): String = map[remoteId] ?: ""
+    fun eTagOf(ref: CloudRef): String = tags[ref.provider to ref.accountId]?.get(ref.remoteId).orEmpty()
 }

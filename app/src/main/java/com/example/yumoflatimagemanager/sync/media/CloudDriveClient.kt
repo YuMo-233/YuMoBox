@@ -241,6 +241,18 @@ interface CloudDriveClient {
     /** 确保 [parentPath] 下存在名为 [name] 的目录（已存在视为就绪，对齐现有 OneDrive 409=Ok 语义）。 */
     suspend fun ensureFolder(parentPath: String, name: String): CloudDriveResult<Unit>
 
+    /** 只向已核对的父目录 ID 新建，拒绝覆盖，与目录当前名称无关。 */
+    suspend fun uploadIntoFolder(folderId: String, name: String, source: File): CloudDriveResult<CloudDriveItem> =
+        CloudDriveResult.Err(CloudDriveError.InvalidResponse("服务商不支持按目录 ID 创建"))
+
+    /** 只接受本次创建的相册目录，冲突时不可认领已有目录。 */
+    suspend fun createAlbum(name: String): CloudDriveResult<String> =
+        CloudDriveResult.Err(CloudDriveError.InvalidResponse("服务商不支持独占创建相册"))
+
+    /** 按稳定 ID 核验版本和父目录。失败不代表远端已删除。 */
+    suspend fun itemById(fileId: String): CloudDriveResult<CloudDriveItem> =
+        CloudDriveResult.Err(CloudDriveError.InvalidResponse("服务商不支持按 ID 查询文件"))
+
     /** 上传小文件到完整远端路径 [remotePath]（文件名取路径末段）。[ifMatch] 用于让服务端拒绝覆盖已存在/已变条目。 */
     suspend fun uploadFile(
         remotePath: String,
@@ -264,6 +276,14 @@ interface CloudDriveClient {
 
     /** 删除。[permanent] = false 对齐现有 OneDrive DELETE 语义（进回收站）；true 为永久删除（能力不足的服务商显式报错）。 */
     suspend fun delete(fileId: String, permanent: Boolean = false): CloudDriveResult<Unit>
+
+    /** 仅按已绑定的目录 ID 列出本层全部成员。服务商不能保证范围时拒绝清理。 */
+    suspend fun listMembers(folderId: String): CloudDriveResult<List<CloudDriveItem>> =
+        CloudDriveResult.Err(CloudDriveError.InvalidResponse("无法按目录身份核对成员"))
+
+    /** 条件删除，服务商必须在执行删除时再次核对版本。 */
+    suspend fun deleteVersion(fileId: String, eTag: String): CloudDriveResult<Unit> =
+        CloudDriveResult.Err(CloudDriveError.InvalidResponse("云盘不支持按版本删除"))
 
     /**
      * 按相册名只查 `{ROOT}/album/<name>` 的目录 id（不创建）。
@@ -296,6 +316,12 @@ interface CloudDriveClient {
             is CloudDriveResult.Err -> found
         }
     }
+
+    /** 上传后的时间回写不能覆盖已被其他用户更新的版本。 */
+    suspend fun patchUploadedTime(
+        fileId: String, version: String, createdMillis: Long?, modifiedMillis: Long?
+    ): CloudDriveResult<CloudDriveItem> =
+        CloudDriveResult.Err(CloudDriveError.InvalidResponse("服务商不支持按版本修改时间"))
 
     /** 回写单个文件时间；不支持的服务商必须返回明确错误，不许静默成功。 */
     suspend fun patchFileTime(

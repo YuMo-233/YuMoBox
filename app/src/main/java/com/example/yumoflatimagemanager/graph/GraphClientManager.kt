@@ -21,6 +21,10 @@ import java.util.concurrent.TimeUnit
  * Graph Client Manager - 管理 Microsoft Graph API 客户端和请求
  */
 object GraphClientManager {
+    private fun uploadPath(baseUrl: String, parentId: String?, path: String): String =
+        if (parentId == null) "$baseUrl/me/drive/root:/$path:"
+        else "$baseUrl/me/drive/items/${android.net.Uri.encode(parentId)}:/${android.net.Uri.encode(path)}:"
+
     private const val TAG = "GraphClientManager"
 
     // Microsoft Graph API 端点
@@ -53,9 +57,9 @@ object GraphClientManager {
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private val OCTET_MEDIA = "application/octet-stream".toMediaType()
 
-    /** 默认列目录查询：只取同步需要的元数据（含 folder/file，供分辨目录与文件）。 */
+    /** 跨账号迁移必须核对返回项所属的实际父目录，避免同名目录替换后继续复制。 */
     private const val DEFAULT_SELECT =
-        "?\$select=name,size,eTag,lastModifiedDateTime,id,folder,file&\$top=200"
+        "?\$select=name,size,eTag,lastModifiedDateTime,id,folder,file,parentReference,deleted&\$top=200"
 
     /**
      * 云媒体列目录查询：只取同步需要的字段 + 客户端文件系统时间（保序用）。
@@ -67,7 +71,7 @@ object GraphClientManager {
         "?\$select=name,size,eTag,cTag,lastModifiedDateTime,id,file,folder,fileSystemInfo&\$top=200"
 
     /**
-     * delta 查询的字段集：比列目录多要 `parentReference`（把文件归到所属相册目录）。
+     * 增量和按目录编号查询都需要时间、父目录和删除状态。
      * 不带 `$top`——delta 由服务端控制页大小；用 `$select` 限制字段即可。
      */
     private const val DELTA_SELECT =
@@ -152,6 +156,13 @@ object GraphClientManager {
      * 201 = 新建成功；409 = 已存在（目录名固定，视为就绪）。
      */
     suspend fun ensureFolder(token: String, parentPath: String, name: String): GraphResult<Unit> =
+        when (val created = createFolder(token, parentPath, name)) {
+            is GraphResult.Ok -> GraphResult.Ok(Unit)
+            is GraphResult.Err -> if (created.code == 409) GraphResult.Ok(Unit) else created
+        }
+
+    /** 需要认领新相册时必须取得本次创建返回的目录 ID。冲突不得当作创建成功。 */
+    suspend fun createFolder(token: String, parentPath: String, name: String): GraphResult<DriveItemDto> =
         withContext(Dispatchers.IO) {
             val url = if (parentPath.isBlank()) {
                 "$GRAPH_API_ENDPOINT/me/drive/root/children"
@@ -167,8 +178,11 @@ object GraphClientManager {
             try {
                 fileHttpClient.newCall(request).execute().use { response ->
                     when {
-                        response.isSuccessful -> GraphResult.Ok(Unit)
-                        response.code == 409 -> GraphResult.Ok(Unit) // 已存在即就绪
+                        response.isSuccessful -> {
+                            val item = response.body?.string()?.let { driveItemAdapter.fromJson(it) }
+                            if (item != null) GraphResult.Ok(item)
+                            else GraphResult.Err(0, "新目录缺少响应", false)
+                        }
                         else -> GraphResult.Err(
                             response.code,
                             "建目录失败 ${response.code}: ${errorBodyText(response)}",
@@ -275,13 +289,17 @@ object GraphClientManager {
         remotePath: String,
         bytes: ByteArray,
         ifMatch: String? = null,
-        baseUrl: String = GRAPH_API_ENDPOINT
+        baseUrl: String = GRAPH_API_ENDPOINT,
+        parentId: String? = null
     ): GraphResult<DriveItemDto> = withContext(Dispatchers.IO) {
-        val url = "$baseUrl/me/drive/root:/$remotePath:/content"
+        val createOnly = ifMatch == "create-only"
+        val url = "${uploadPath(baseUrl, parentId, remotePath)}/content" +
+            if (createOnly) "?@microsoft.graph.conflictBehavior=fail" else ""
         val requestBuilder = Request.Builder()
             .url(url)
             .addHeader("Authorization", "Bearer $token")
-        if (ifMatch != null) requestBuilder.addHeader("If-Match", ifMatch)
+        if (createOnly) requestBuilder.addHeader("If-None-Match", "*")
+        else if (ifMatch != null) requestBuilder.addHeader("If-Match", ifMatch)
         val request = requestBuilder
             .put(bytes.toRequestBody(OCTET_MEDIA))
             .build()
@@ -325,8 +343,13 @@ object GraphClientManager {
      * 404 返回 `Ok(null)`（条目不存在，与网络/其他失败区分）；其他失败返回 `Err`。
      */
     suspend fun getItemByPath(token: String, remotePath: String): GraphResult<DriveItemDto?> =
+        getItem(token, "$GRAPH_API_ENDPOINT/me/drive/root:/$remotePath")
+
+    suspend fun getItemById(token: String, id: String): GraphResult<DriveItemDto?> =
+        getItem(token, "$GRAPH_API_ENDPOINT/me/drive/items/${android.net.Uri.encode(id)}")
+
+    private suspend fun getItem(token: String, url: String): GraphResult<DriveItemDto?> =
         withContext(Dispatchers.IO) {
-            val url = "$GRAPH_API_ENDPOINT/me/drive/root:/$remotePath"
             val request = Request.Builder()
                 .url(url)
                 .addHeader("Authorization", "Bearer $token")
@@ -338,19 +361,19 @@ object GraphClientManager {
                         response.code == 404 -> GraphResult.Ok<DriveItemDto?>(null)
                         !response.isSuccessful -> GraphResult.Err(
                             response.code,
-                            "按路径取条目失败 ${response.code}: ${errorBodyText(response)}",
+                            "读取条目失败 ${response.code}: ${errorBodyText(response)}",
                             isRetryable(response.code)
                         )
                         else -> {
                             val raw = response.body?.string()
                             val item = raw?.let { driveItemAdapter.fromJson(it) }
-                            if (item == null) GraphResult.Err(0, "按路径取条目响应无法解析", false)
+                            if (item == null) GraphResult.Err(0, "读取条目响应无法解析", false)
                             else GraphResult.Ok(item)
                         }
                     }
                 }
             } catch (e: Exception) {
-                GraphResult.Err(0, "按路径取条目网络异常: ${e.message}", true)
+                GraphResult.Err(0, "读取条目网络异常: ${e.message}", true)
             }
         }
 
@@ -364,13 +387,19 @@ object GraphClientManager {
     ): GraphResult<List<DriveItemDto>> =
         listChildrenInternal(token, folderPath, EXPANDED_SELECT)
 
+    /** 成员级操作只按目录 ID 读取，保留 parentReference 供归属复核。 */
+    suspend fun listChildrenById(token: String, folderId: String): GraphResult<List<DriveItemDto>> =
+        listChildrenInternal(token, folderId, DELTA_SELECT, byId = true)
+
     /** 列目录分页核心：`selectQuery` 是已拼好的 `?$select=...` 查询串。 */
     private suspend fun listChildrenInternal(
         token: String,
         folderPath: String,
-        selectQuery: String
+        selectQuery: String,
+        byId: Boolean = false
     ): GraphResult<List<DriveItemDto>> = withContext(Dispatchers.IO) {
-        val firstUrl = "$GRAPH_API_ENDPOINT/me/drive/root:/$folderPath:/children$selectQuery"
+        val parent = if (byId) "items/${android.net.Uri.encode(folderPath)}" else "root:/$folderPath:"
+        val firstUrl = "$GRAPH_API_ENDPOINT/me/drive/$parent/children$selectQuery"
         val collected = mutableListOf<DriveItemDto>()
         var nextUrl: String? = firstUrl
         try {
@@ -450,11 +479,13 @@ object GraphClientManager {
         var nextUrl: String? = deltaLink
             ?: "$GRAPH_API_ENDPOINT/me/drive/root:/$rootName/album:/delta$DELTA_SELECT"
         val collected = mutableListOf<DriveItemDto>()
+        val pages = HashSet<String>()
         var newDelta: String? = null
         try {
             while (nextUrl != null) {
                 // 逐页重试同一 pageUrl（不改 deltaLink 语义：重试的是"取这一页"，不是"重新开始 delta"）。
                 val pageUrl = nextUrl!!
+                if (!pages.add(pageUrl)) return@withContext GraphResult.Err(0, "delta 分页重复", false)
                 var retryAfter: Long? = null
                 val outcome = retrying("delta", retryAfterOf = { retryAfter }) {
                     retryAfter = null
@@ -490,7 +521,8 @@ object GraphClientManager {
                 }
                 if (outcome is GraphResult.Err) return@withContext outcome
                 val page = (outcome as GraphResult.Ok).value
-                page.value?.let { collected.addAll(it) }
+                val entries = page.value ?: return@withContext GraphResult.Err(0, "delta 分页缺少 value", false)
+                collected.addAll(entries)
                 // 有 nextLink 就继续翻页；没有则本轮结束，deltaLink 是下轮的起点
                 if (page.nextLink != null) {
                     nextUrl = page.nextLink
@@ -503,7 +535,9 @@ object GraphClientManager {
             // 就是请求的 album/ 目录自身（它的父在 album 之外）。仅首轮全量时有此特征；
             // 增量批次里若未出现则返回 null（缓存里已有正确集合，不需要它）。
             val ids = collected.mapNotNull { it.id }.toSet()
-            val scopeRoot = collected.firstOrNull { it.folder != null && it.parentReference?.id !in ids }?.id
+            val scopeRoot = if (deltaLink == null) {
+                collected.firstOrNull { it.folder != null && it.parentReference?.id !in ids }?.id
+            } else null
             GraphResult.Ok(DeltaPage(collected, newDelta, scopeRoot))
         } catch (e: Exception) {
             GraphResult.Err(0, "delta 网络异常: ${e.message}", true)
@@ -669,23 +703,28 @@ object GraphClientManager {
         remotePath: String,
         file: java.io.File,
         ifMatch: String? = null,
-        baseUrl: String = GRAPH_API_ENDPOINT
+        baseUrl: String = GRAPH_API_ENDPOINT,
+        parentId: String? = null
     ): GraphResult<DriveItemDto> = withContext(Dispatchers.IO) {
         val total = file.length()
-        if (total == 0L) return@withContext uploadSmallFile(token, remotePath, ByteArray(0), ifMatch, baseUrl = baseUrl)
+        if (total == 0L) return@withContext uploadSmallFile(token, remotePath, ByteArray(0), ifMatch, baseUrl = baseUrl, parentId = parentId)
 
         // 1) 建上传会话
-        val sessionUrl = "$baseUrl/me/drive/root:/$remotePath:/createUploadSession"
+        val sessionUrl = "${uploadPath(baseUrl, parentId, remotePath)}/createUploadSession"
         // **name 必须取自路径末段**，不能取 `file.name`：Graph 校验"路径里的 name 必须等于 body 里的 name"，
         // 否则 400 invalidRequest「Name from path does not match name from body」。真机大文件走 content:// 时
         // 先落成临时文件（upload_core_<id>.tmp），`file.name` 是 .tmp → 与路径末段（真实图名）不符 → 必 400。
         // 小文件（直传）body 不带 name，故小图从不触发（真机只有 >4MB 那张失败）。
         val remoteName = fileNameOfRemotePath(remotePath)
-        val createBody = """{"item":{"@microsoft.graph.conflictBehavior":"replace","name":"${jsonEscape(remoteName)}"}}"""
+        val conflict = if (ifMatch == "create-only") "fail" else "replace"
+        val createBody = """{"item":{"@microsoft.graph.conflictBehavior":"$conflict","name":"${jsonEscape(remoteName)}"}}"""
         val sessionRequest = Request.Builder()
             .url(sessionUrl)
             .addHeader("Authorization", "Bearer $token")
-            .apply { if (ifMatch != null) addHeader("If-Match", ifMatch) }
+            .apply {
+                if (ifMatch == "create-only") addHeader("If-None-Match", "*")
+                else if (ifMatch != null) addHeader("If-Match", ifMatch)
+            }
             .post(createBody.toRequestBody(JSON_MEDIA))
             .build()
         val uploadUrl: String = try {
@@ -996,21 +1035,20 @@ object GraphClientManager {
         }
     }
 
-    /**
-     * 删除云端条目（按 id）。404 视为已删除（幂等）。
-     */
-    suspend fun deleteItem(token: String, id: String): GraphResult<Unit> = withContext(Dispatchers.IO) {
-        val url = "$GRAPH_API_ENDPOINT/me/drive/items/$id"
+    /** 无条件删除保留旧幂等语义。条件删除不能把 404 当作成功的版本证明。 */
+    suspend fun deleteItem(token: String, id: String, ifMatch: String? = null): GraphResult<Unit> = withContext(Dispatchers.IO) {
+        val url = "$GRAPH_API_ENDPOINT/me/drive/items/${android.net.Uri.encode(id)}"
         val request = Request.Builder()
             .url(url)
             .addHeader("Authorization", "Bearer $token")
+            .apply { if (ifMatch != null) addHeader("If-Match", ifMatch) }
             .delete()
             .build()
         try {
             fileHttpClient.newCall(request).execute().use { response ->
                 when {
                     response.isSuccessful -> GraphResult.Ok(Unit)
-                    response.code == 404 -> GraphResult.Ok(Unit) // 已不存在即达成目标
+                    response.code == 404 && ifMatch == null -> GraphResult.Ok(Unit)
                     else -> GraphResult.Err(
                         response.code,
                         "删除失败 ${response.code}: ${errorBodyText(response)}",

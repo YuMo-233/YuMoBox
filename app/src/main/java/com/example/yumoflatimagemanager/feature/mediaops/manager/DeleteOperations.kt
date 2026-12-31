@@ -8,6 +8,7 @@ import com.example.yumoflatimagemanager.media.FileOperationManager
 import com.example.yumoflatimagemanager.ui.MediaOperationStateManager
 import com.example.yumoflatimagemanager.ui.SelectionManager
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -39,6 +40,7 @@ class DeleteOperations(
      * 传空实现即可退化为"只删本地"。在延迟真删提交后调用（撤销窗口内不动云端）。
      */
     private val onDeleteCloudCounterparts: suspend (List<ImageItem>) -> Unit = {},
+    private val prepareCloudDelete: (suspend (List<ImageItem>) -> (suspend () -> Unit))? = null,
     /**
      * 删除进入撤销窗口时登记"待删 id"：让窗口内的磁盘重读（AlbumLoadManager 的 pending 过滤）
      * 跳过这些行，避免整表写回把已乐观隐藏的图又塞回网格（DF-1 回闪）。窗口结束再注销。
@@ -150,6 +152,18 @@ class DeleteOperations(
         // 窗口内可撤回、此时云端与本机文件都原封不动；窗口到期才真正提交删除。
         // 这样"删除云端图片"也获得了和删除本地图片一致的撤回能力。
         val (cloudOnly, local) = splitForDelete(selectedImages)
+        // 快照和版本核对在 IO 完成。窗口内仅做只读准备，用户撤销后不执行返回的删除动作。
+        val prepared = prepareCloudDelete?.let { prepare ->
+            scope.async(Dispatchers.IO) {
+                runCatching {
+                    val selected = local.associate { image ->
+                        image.id to checkNotNull(FileOperationManager.snapshotForDeletion(context, image))
+                    }
+                    check(selected.size == local.size && selected.values.all { it.version.key != null })
+                    selected to prepare(selectedImages)
+                }
+            }
+        }
 
         // 本地图需先建档（标签归档）— 必须在文件删除前完成，且撤销窗口内不落盘。
         // 纯云图本机无文件，无归档意义，跳过。
@@ -232,17 +246,17 @@ class DeleteOperations(
                     // 归档失败已在启动处吞掉，join 不会抛。
                     archiveJob?.join()
 
-                    var localResult: DeletionResult? = null
-                    if (localBatch.isNotEmpty()) {
-                        localResult = mediaDeletion.deleteFilesArchived(localBatch)
+                    val frozen = prepared?.await()?.getOrThrow()
+                    if (frozen != null) {
+                        // 先持久化删除范围并使旧传输失效。云端未能确认时保留本机副本。
+                        frozen.second.invoke()
+                    } else {
+                        onDeleteCloudCounterparts(cloudBatch + localBatch)
                     }
-
-                    // 真删提交后（撤销窗口已过）同步删云端对应文件：删除=两端都删（审查 P0-4）。
-                    // 撤销时不会走到这里 → 云端不受影响。纯云图本机无文件，只删云端。
-                    val cloudToDelete = cloudBatch + localBatch
-                    if (cloudToDelete.isNotEmpty()) {
-                        runCatching { onDeleteCloudCounterparts(cloudToDelete) }
-                            .onFailure { /* 云端删除失败不影响本地删除结果 */ }
+                    val localResult = when {
+                        localBatch.isEmpty() -> null
+                        frozen != null -> MediaDeletion.deleteConfirmed(context, localBatch, frozen.first)
+                        else -> mediaDeletion.deleteFilesArchived(localBatch)
                     }
 
                     onRefreshMedia()

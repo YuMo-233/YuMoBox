@@ -165,6 +165,7 @@ internal class MainComponents(
         mediaDeletion = mediaDeletion,
         // 删除=两端都删（审查 P0-4）：删本地时同步删云端对应文件
         onDeleteCloudCounterparts = { images -> mediaCloudActions.deleteCloudFilesForImages(images) },
+        prepareCloudDelete = { images -> mediaCloudActions.prepareCloudDelete(images) },
         // 撤销窗口内登记/注销待删 id：让窗口内的磁盘重读跳过这些行，修删除后回闪（DF-1）
         onAddPendingOperationImageIds = { ids -> mediaActions.addPendingOperationImageIds(ids) },
         onRemovePendingOperationImageIds = { ids -> mediaActions.removePendingOperationImageIds(ids) }
@@ -227,10 +228,6 @@ internal class MainComponents(
         scope = vm.viewModelScope,
         selectionManager = vm.selectionManager,
         mediaContentManager = vm.mediaContentManager,
-        findAlbumRealPath = { albumId -> vm.getAlbumRealPath(albumId) },
-        onRequestSubfolderConfirm = { albumsInfo, onConfirm, onCancel ->
-            vm.showPrivateAlbumConfirmDialog(albumsInfo, onConfirm, onCancel)
-        },
         onLoadAlbumData = { albumLoadManager.loadAlbumData() }
     )
 
@@ -257,7 +254,7 @@ internal class MainComponents(
         onGridColumnCountChanged = { value -> vm.gridColumnCount = value },
         onAlbumsGridColumnCountChanged = { value -> vm.albumsGridColumnCount = value },
         // 删除相册时同时删云端备份（删=两端都删）；用挂起版本等待云端删除完成
-        onDeleteCloudAlbum = { album -> mediaCloudActions.deleteCloudAlbumAwait(album) },
+        onDeleteCloudAlbum = { album -> mediaCloudActions.deleteAlbumMembersAwait(album) },
         // 已接入相册改名时同步改云端目录名
         onRenameCloudAlbum = { album, newName -> mediaCloudActions.renameCloudAlbumAwait(album, newName) },
         // 相册删除：标签归档（复用图片删除同一实现）+ 删后重扫媒体

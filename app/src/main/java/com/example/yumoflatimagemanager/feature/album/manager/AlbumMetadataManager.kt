@@ -10,7 +10,17 @@ import com.example.yumoflatimagemanager.data.ConfigManager
 import com.example.yumoflatimagemanager.data.OrientationGridColumns
 import com.example.yumoflatimagemanager.data.SortConfig
 import com.example.yumoflatimagemanager.media.AlbumPathManager
-import com.example.yumoflatimagemanager.media.FileRenameManager
+import android.os.Environment
+import com.example.yumoflatimagemanager.data.CloudAlbumBindings
+import com.example.yumoflatimagemanager.data.ImageItem
+import com.example.yumoflatimagemanager.media.FileOperationManager
+import com.example.yumoflatimagemanager.media.LocalAlbumKey
+import com.example.yumoflatimagemanager.media.isAlbumLeaf
+import com.example.yumoflatimagemanager.secure.SecureModeManager
+import com.example.yumoflatimagemanager.sync.media.CloudMemberScope
+import com.example.yumoflatimagemanager.sync.media.CloudRemovalLedger
+import com.example.yumoflatimagemanager.utils.StoragePathCompat
+import java.io.File
 import com.example.yumoflatimagemanager.media.MediaContentManager
 import com.example.yumoflatimagemanager.media.MediaCoverHelper
 import com.example.yumoflatimagemanager.ui.AlbumManager
@@ -51,14 +61,13 @@ class AlbumMetadataManager(
     private val onTagCoverUrisChanged: (Map<Long, android.net.Uri?>) -> Unit,
     private val onGridColumnCountChanged: (Int) -> Unit,
     private val onAlbumsGridColumnCountChanged: (Int) -> Unit,
-    /** 相册被删除时，额外删除其云端备份（删=两端都删）。可空：无云能力时跳过。 */
-    private val onDeleteCloudAlbum: (suspend (Album) -> Unit)? = null,
-    /** 已接入相册改名时，同步改云端目录名（Graph PATCH name，非删+建）。可空：无云能力时跳过。 */
+    /** 传递确认时的成员及版本，不允许回调按名查目录。 */
+    private val onDeleteCloudAlbum: (suspend (CloudMemberScope) -> Boolean)? = null,
     /** 已接入相册改名时同步改云端目录名；返回是否成功（用于"先云端后本地"的顺序控制）。 */
     private val onRenameCloudAlbum: (suspend (Album, String) -> Boolean)? = null,
     /** 删除相册前给标签回收站建档（复用图片删除同一实现，走复活窗口）。 */
     private val onArchiveDeletedImages: (suspend (List<com.example.yumoflatimagemanager.data.ImageItem>) -> Unit)? = null,
-    /** 删除相册后重扫媒体（此时目录已删，相册卡不会复活）。 */
+    /** 删除后按剩余本层媒体刷新，保留子相册及其他文件。 */
     private val onRefreshMedia: (() -> Unit)? = null,
     /** 相册删除确认框状态（与图片删除分开）。 */
     private val mediaOpState: com.example.yumoflatimagemanager.ui.MediaOperationStateManager? = null,
@@ -75,118 +84,118 @@ class AlbumMetadataManager(
      */
     fun canDeleteSelectedAlbums(): Boolean = canDeleteAlbums(selectionManager.selectedAlbums)
 
-    /**
-     * 打开相册删除确认框（不再直接删）。文案含**相册名 + 张数 + 云端提示**。
-     */
+    private data class PendingAlbum(
+        val album: Album, val images: List<ImageItem>,
+        val files: Map<String, FileOperationManager.DeleteSnapshot>, val cloud: CloudMemberScope?
+    )
+
+    private var confirmation: List<PendingAlbum> = emptyList()
+    private var request = 0
+
+    /** 在展示确认框前封存成员，点击确认后不能再次扩展范围。 */
     fun showDeleteAlbumConfirm() {
-        val selectedAlbums = selectionManager.selectedAlbums
-        if (selectedAlbums.isEmpty()) return
-        if (!canDeleteSelectedAlbums()) {
-            AppMessageBus.show("内置相册（所有/相机/分类等）不能删除")
+        val albums = selectionManager.selectedAlbums.toList()
+        if (!canDeleteAlbums(albums)) {
+            AppMessageBus.show("仅可删除自定义相册和云相册")
             return
         }
-        val names = selectedAlbums.joinToString("、") { "「${it.name}」" }
-        val totalCount = selectedAlbums.sumOf {
-            mediaContentManager.getImagesByAlbumId(it.id, SortConfig()).count { img -> !img.isCloudOnly }
+        val seq = ++request
+        confirmation = emptyList()
+        val locals = albums.associateWith { album ->
+            mediaContentManager.getImagesByAlbumId(album.id, SortConfig()).filter {
+                !it.isCloudOnly && it.albumId == album.id
+            }
         }
-        val anyCloud = selectedAlbums.any {
-            it.cloudDriveId != null || mediaContentManager.isCloudLinked(it)
-        }
-        val sb = StringBuilder()
-        sb.append("确定删除相册 $names 及其中 $totalCount 张照片吗？\n\n")
-        // 说明：FileOperationManager 删除走 contentResolver.delete —— Android 10+ 对自有文件是**永久删除**，
-        // 不进系统回收站。文案如实告知，不承诺"可恢复"（否则骗用户）。
-        sb.append("删除后不可恢复，请确认。")
-        if (anyCloud) {
-            sb.append("\n\n该相册已接入云端，将同时删除云端备份（所有设备都不可见）。")
-        }
-        mediaOpState?.showDeleteAlbumConfirm(sb.toString())
-    }
-
-    /** 关闭相册删除确认框。 */
-    fun hideDeleteAlbumConfirm() {
-        mediaOpState?.hideDeleteAlbumConfirm()
-    }
-
-    /**
-     * 确认删除选中的相册（**真实删除**）：本地目录内照片进系统回收站 + 标签归档 + 删云端目录 + 移卡片。
-     *
-     * 旧实现只 `List.filter` 从内存移除卡片，磁盘目录从未被删 → 重扫后相册复活（真机实测）。
-     */
-    fun confirmDeleteSelectedAlbums() {
-        val selectedAlbums = selectionManager.selectedAlbums.toList()
-        mediaOpState?.hideDeleteAlbumConfirm()
-        if (selectedAlbums.isEmpty()) return
-
-        // **先取快照（必须在乐观隐藏之前）**：
-        // 1) 待删照片——隐藏后相册里就取不到了；
-        // 2) 是否已接入云端——`removeAlbumsImmediately` 会剔除云缓存，之后再判 `isCloudLinked` 会
-        //    误判 false，导致云端漏删。
-        val localsToDelete = selectedAlbums.associateWith { album ->
-            mediaContentManager.getImagesByAlbumId(album.id, SortConfig()).filterNot { it.isCloudOnly }
-        }
-        val cloudLinkedSet = selectedAlbums.filter {
-            it.cloudDriveId != null || mediaContentManager.isCloudLinked(it)
-        }.toSet()
-
-        selectionManager.clearSelection()
-        selectionManager.toggleSelectionMode()
-
-        // **乐观隐藏**：先让卡片当场消失，不等后台真删（真删要删几十个文件 + 调 Graph，数秒级）。
-        // 用户反馈"删除有阻塞感、不能立刻看到变化"就是因为它此前把全部 IO 做完才刷新。
-        // 注意：这里**不提示"已删除"**——此时还没删完，提前报"已删除"是假话；提示放到真删完成后
-        // （与图片删除 DeleteOperations 的口径一致：先隐藏、删完才 Toast）。
-        selectedAlbums.forEach { albumManager.deleteAlbum(it) }
-        mediaContentManager.removeAlbumsImmediately(selectedAlbums)
-        onLoadAlbumData()
-
-        // **后台真删**：删文件 → 归档标签 → 删云端。失败只记日志，界面已按用户意图隐藏。
+        val linked = albums.filter { it.cloudDriveId != null || mediaContentManager.isCloudLinked(it) }.toSet()
+        AppMessageBus.showIndeterminate("正在核对相册成员…")
         scope.launch(Dispatchers.IO) {
-            for (album in selectedAlbums) {
-                try {
-                    val locals = localsToDelete[album] ?: emptyList()
-                    // a) 标签归档 + b) 本地文件永久删除：顺序由 MediaDeletion 固化（归档必须早于删文件）。
-                    //    走 deleteFilesOnly（不刷新）——多个相册要删完后统一刷新，见下方末尾。
-                    if (locals.isNotEmpty()) {
-                        mediaDeletion?.deleteFilesOnly(locals)
-                            ?: run {
-                                onArchiveDeletedImages?.invoke(locals)
-                                com.example.yumoflatimagemanager.media.FileOperationManager.deleteFiles(
-                                    context = context,
-                                    images = locals,
-                                    callback = object : com.example.yumoflatimagemanager.media.FileOperationManager.OperationProgressCallback {
-                                        override fun onProgress(current: Int, total: Int, fileName: String) {}
-                                        override fun onCompleted(result: com.example.yumoflatimagemanager.media.FileOperationManager.OperationResult) {}
-                                    }
-                                )
-                            }
+            val pending = runCatching {
+                val bindings = CloudAlbumBindings.snapshots()
+                albums.map { album ->
+                    val cloud = CloudMemberScope.capture(album.id, album.cloudDriveId, bindings)
+                    check(cloud != null || (album !in linked && CloudAlbumBindings.find(album.id) == null &&
+                        LocalAlbumKey.directory(album.id) != null))
+                    val images = locals.getValue(album)
+                    val files = images.associate { image ->
+                        val file = checkNotNull(FileOperationManager.snapshotForDeletion(context, image))
+                        check(file.version.key != null && CloudMemberScope.mediaName(file.file.name))
+                        image.id to file
                     }
-                    // c) 云端：用**隐藏前的快照**判断是否已接入（隐藏后 isCloudLinked 会误判 false）
-                    if (album in cloudLinkedSet) {
-                        onDeleteCloudAlbum?.invoke(album)
-                    }
-                    // d) 清理已空的相册目录（内容删完但目录壳还在，否则下次会看到空相册）。
-                    // 用 getAlbumPhysicalPath 而非 getAlbumRealPath：后者查 MediaStore，照片删完后记录已没、
-                    // 返回 null 就删不掉目录（真机实测的坑）。
-                    if (album.type == AlbumType.CUSTOM) {
-                        runCatching {
-                            val path = com.example.yumoflatimagemanager.media.FileOperationManager
-                                .getAlbumPhysicalPath(context, album.name, album.isPrivate)
-                            val dir = java.io.File(path)
-                            if (dir.isDirectory && dir.list()?.isEmpty() == true) dir.delete()
-                        }
-                    }
-                } catch (e: Exception) {
-                    android.util.Log.w("AlbumMetadataManager", "删除相册失败：${album.name}", e)
+                    check(files.size == images.size)
+                    PendingAlbum(album, images, files, cloud)
                 }
-            }
-            // 真删完成后：重扫校准（此时目录/文件确已删，卡片不会复活）+ **此刻才提示**"已删除"
+            }.getOrNull()
             withContext(Dispatchers.Main) {
-                AppMessageBus.show("已删除 ${selectedAlbums.size} 个相册")
-                onRefreshMedia?.invoke()
+                if (request != seq) return@withContext
+                if (pending == null || selectionManager.selectedAlbums.map { it.id } != albums.map { it.id }) {
+                    AppMessageBus.show("相册成员或归属有变化，请刷新后重试")
+                    return@withContext
+                }
+                confirmation = pending
+                val names = albums.joinToString("、") { listOfNotNull("「${it.name}」", it.locationLabel).joinToString(" · ") }
+                val localCount = pending.sumOf { it.images.size }
+                val remoteCount = pending.sumOf { it.cloud?.members?.size ?: 0 }
+                AppMessageBus.dismiss()
+                mediaOpState?.showDeleteAlbumConfirm(
+                    "确定删除相册 $names 吗？本机 $localCount 项，云端 $remoteCount 项。" +
+                        "只删除本层已确认的照片和视频，保留子相册和其他文件。删除后不可恢复。"
+                )
             }
-            android.util.Log.i("AlbumMetadataManager", "删除相册：${selectedAlbums.size} 个（后台已删本地文件+云端）")
         }
+    }
+
+    fun hideDeleteAlbumConfirm() {
+        request++
+        confirmation = emptyList()
+        mediaOpState?.hideDeleteAlbumConfirm()
+    }
+
+    fun confirmDeleteSelectedAlbums() {
+        val pending = confirmation
+        hideDeleteAlbumConfirm()
+        if (pending.isEmpty() || pending.map { it.album.id } != selectionManager.selectedAlbums.map { it.id }) {
+            AppMessageBus.show("删除范围已变化，请重新确认")
+            return
+        }
+        selectionManager.exitSelectionMode()
+        AppMessageBus.showIndeterminate("正在删除已确认的相册成员…")
+        scope.launch(Dispatchers.IO) {
+            val finished = mutableListOf<Album>()
+            var localPending = 0
+            var cloudPending = 0
+            for (entry in pending) {
+                val cloud = entry.cloud
+                val ready = runCatching {
+                    if (cloud == null) CloudAlbumBindings.find(entry.album.id) == null
+                    else cloud.markDeleting(entry.files.values.map {
+                        check(com.example.yumoflatimagemanager.media.LocalFileVersion.read(it.file) == it.version)
+                        checkNotNull(CloudRemovalLedger.fileIdentity(it.file))
+                    }.toSet())
+                }.getOrDefault(false)
+                val localDone = ready && runCatching { removeLocal(entry) }.getOrDefault(false)
+                val cloudDone = cloud == null || (ready && runCatching {
+                    onDeleteCloudAlbum?.invoke(cloud) == true
+                }.getOrDefault(false))
+                if (!localDone) localPending++
+                if (!cloudDone) cloudPending++
+                if (localDone && cloudDone) finished.add(entry.album)
+            }
+            withContext(Dispatchers.Main) {
+                finished.forEach { albumManager.deleteAlbum(it) }
+                onRefreshMedia?.invoke()
+                onLoadAlbumData()
+                AppMessageBus.show(if (localPending == 0 && cloudPending == 0) "已删除 ${finished.size} 个相册的已确认成员"
+                    else "本机 $localPending 个相册、云端 $cloudPending 个相册未完成，请刷新后重试")
+            }
+        }
+    }
+
+    private suspend fun removeLocal(entry: PendingAlbum): Boolean {
+        if (entry.images.isEmpty()) return true
+        mediaDeletion?.let { return it.deleteFilesOnly(context, entry.images, entry.files).success }
+        onArchiveDeletedImages?.invoke(entry.images)
+        return com.example.yumoflatimagemanager.feature.mediaops.manager.MediaDeletion
+            .deleteConfirmed(context, entry.images, entry.files).success
     }
 
     /** 兼容旧入口：直接打开确认框（不删）。 */
@@ -196,7 +205,26 @@ class AlbumMetadataManager(
      * 创建新相册
      */
     fun createNewAlbum(name: String) {
-        albumManager.createAlbum(name)
+        if (!isAlbumLeaf(name) || name != name.trim()) {
+            AppMessageBus.show("请输入有效的相册名称")
+            return
+        }
+        if (!ensurePermissionForFileOps()) return
+        val pictures = StoragePathCompat.getPublicDirectory(context, Environment.DIRECTORY_PICTURES)
+        val dir = File(pictures, name)
+        val created = runCatching {
+            check(pictures.isDirectory || pictures.mkdirs())
+            val id = LocalAlbumKey.idFor(dir)
+            check(!SecureModeManager.needsLocationReview(id))
+            check(!SecureModeManager.isAlbumPrivate(context, id) && !SecureModeManager.isTransitioning(id))
+            check(dir.mkdir())
+            SecureModeManager.markManaged(context, dir)
+        }.isSuccess
+        if (!created) {
+            AppMessageBus.show("目标目录已存在或无法创建，请换个名称后重试")
+            return
+        }
+        albumManager.createAlbum(name, dir)
         uiStateManager.hideCreateAlbumDialog()
     }
 
@@ -242,79 +270,28 @@ class AlbumMetadataManager(
     fun getAlbumDisplayNameFromPath(path: String?): String =
         AlbumPathManager.getAlbumDisplayNameFromPath(path)
 
-    /**
-     * 重命名相册（先改 UI，再改文件系统；失败则回滚名称）
-     * @return 应用层是否已改名成功（文件系统改名异步进行）
-     */
+    /** 改显示名时保留本机目录、子相册路径和原有绑定。 */
     fun renameAlbum(album: Album, newName: String): Boolean {
-        if (album.type != AlbumType.CUSTOM) {
-            return false
-        }
-
-        if (!ensurePermissionForFileOps()) {
-            return false
-        }
-
-        // 获取相册的实际文件系统路径
-        val albumPath = getAlbumRealPath(album.id)
-
-        // 如果无法获取相册路径，无法执行实际重命名
-        if (albumPath == null) {
-            return false
-        }
-
-        // 保存原始相册名称，用于可能的恢复操作
-        val originalName = album.name
-        val originalId = album.id
-        val cloudLinked = album.cloudDriveId != null || mediaContentManager.isCloudLinked(album)
-
-        // 在后台线程执行：**先云端后本地**（审查 P0-10）。
-        // 顺序理由：若先改本地目录、云端 PATCH 又失败，则本地已新名、云端仍旧名 → 下轮 reconcile
-        // 按旧名过滤本地全落空 → 重复下载/断链。先改云端，失败则本地完全不动，两端天然一致。
+        if (album.type !in setOf(AlbumType.CUSTOM, AlbumType.CLOUD) || !isAlbumLeaf(newName)) return false
+        val linked = album.cloudDriveId != null || mediaContentManager.isCloudLinked(album)
+        if (!linked && LocalAlbumKey.directory(album.id) == null) return false
+        AppMessageBus.showIndeterminate("正在更新相册名称…")
         scope.launch {
-            // 1) 已接入云端：先 PATCH 云端目录名，失败则中止（本地不动）
-            if (cloudLinked) {
-                val cloudOk = try {
-                    onRenameCloudAlbum?.invoke(album, newName) ?: true
-                } catch (e: Exception) {
-                    Log.w("AlbumMetadataManager", "云端改名异常：${e.message}")
-                    false
+            val ok = runCatching {
+                if (linked) onRenameCloudAlbum?.invoke(album, newName) == true
+                else {
+                    LocalAlbumKey.setDisplayName(context, album.id, newName)
+                    mediaContentManager.rescanAlbums()
+                    true
                 }
-                if (!cloudOk) {
-                    withContext(Dispatchers.Main) {
-                        AppMessageBus.show("云端改名失败，已取消（本地未改动）")
-                        onLoadAlbumData()
-                    }
-                    return@launch
-                }
+            }.getOrDefault(false)
+            if (ok) {
+                albumManager.renameAlbum(album, newName)
+                selectionManager.exitSelectionMode()
             }
-            // 2) 云端成功（或未接入云端）：改本地目录
-            try {
-                val fileSystemRenamed = FileRenameManager.renameFolder(context, albumPath, newName)
-                if (!fileSystemRenamed) {
-                    withContext(Dispatchers.Main) {
-                        AppMessageBus.show("本地改名失败")
-                        onLoadAlbumData()
-                    }
-                    return@launch
-                }
-                // 本地目录改成功 → 更新 UI 名称
-                withContext(Dispatchers.Main) {
-                    albumManager.renameAlbum(album, newName)
-                    selectionManager.clearSelection()
-                    selectionManager.toggleSelectionMode()
-                    mediaContentManager.loadAllMediaAsync()
-                }
-            } catch (e: Exception) {
-                Log.w("AlbumMetadataManager", "本地改名异常：${e.message}")
-                withContext(Dispatchers.Main) {
-                    AppMessageBus.show("本地改名失败：${e.message}")
-                    onLoadAlbumData()
-                }
-            }
+            AppMessageBus.show(if (ok) "已更新相册名称" else "相册改名失败，请稍后重试")
+            onLoadAlbumData()
         }
-
-        // UI 层立即反馈"已受理"（真正的名称在后台两段都成功后更新）
         return true
     }
 
@@ -336,7 +313,7 @@ class AlbumMetadataManager(
      * 读取分类相册的子相册ID列表
      */
     fun getGroupedAlbumChildIds(): List<String> =
-        ConfigManager.readAlbumConfig().groupedAlbumChildIds.toList()
+        mediaContentManager.resolveAlbumIds(ConfigManager.readAlbumConfig().groupedAlbumChildIds)
 
     // ==================== 排序配置与封面 ====================
 
@@ -378,12 +355,7 @@ class AlbumMetadataManager(
                         }
                         album.type == AlbumType.GROUPED -> {
                             val config = ConfigManager.readAlbumConfig()
-                            val childIds = config.groupedAlbumChildIds
-                            val childAlbums = mediaContentManager.albums.filter { it.id in childIds }
-                            val allChildMedia = mutableListOf<com.example.yumoflatimagemanager.data.ImageItem>()
-                            for (child in childAlbums) {
-                                allChildMedia.addAll(mediaContentManager.getImagesByAlbumId(child.id, sortConfig))
-                            }
+                            val allChildMedia = mediaContentManager.getImagesByAlbumIds(config.groupedAlbumChildIds, sortConfig)
                             MediaCoverHelper.getBestCoverFromMediaList(
                                 context, allChildMedia, sortConfig
                             ).first

@@ -194,16 +194,6 @@ class MainViewModel private constructor(
     val showDeleteAlbumConfirmDialog get() = mediaOpState.showDeleteAlbumConfirmDialog
     val deleteAlbumConfirmMessage get() = mediaOpState.deleteAlbumConfirmMessage
 
-    // 私有相册确认对话框
-    var showPrivateAlbumConfirmDialog by mutableStateOf(false)
-        private set
-    private var _privateAlbumConfirmAlbumsInfo by mutableStateOf<List<com.example.yumoflatimagemanager.ui.components.AlbumSubFoldersInfo>>(emptyList())
-    val privateAlbumConfirmAlbumsInfo: List<com.example.yumoflatimagemanager.ui.components.AlbumSubFoldersInfo> get() = _privateAlbumConfirmAlbumsInfo
-    private var _privateAlbumConfirmAction by mutableStateOf<(() -> Unit)?>(null)
-    val privateAlbumConfirmAction: (() -> Unit)? get() = _privateAlbumConfirmAction
-    private var _privateAlbumConfirmCancelAction by mutableStateOf<(() -> Unit)?>(null)
-    val privateAlbumConfirmCancelAction: (() -> Unit)? get() = _privateAlbumConfirmCancelAction
-
     // ==================== 水印委托对象 + 水印 UI 状态转发 ====================
     // 说明：水印的具体方法在文件末尾「水印方法」段，此处只是转发
     private val watermarkOps get() = components.watermarkOps
@@ -517,29 +507,6 @@ class MainViewModel private constructor(
     fun undoDeletePhotos(): Boolean = deleteOps.undoDelete()
     fun deleteSelectedImages() = deleteOps.deleteSelectedImages()
 
-    /**
-     * 显示私有相册确认对话框
-     */
-    internal fun showPrivateAlbumConfirmDialog(
-        albumsInfo: List<com.example.yumoflatimagemanager.ui.components.AlbumSubFoldersInfo>,
-        onConfirm: () -> Unit,
-        onCancel: () -> Unit
-    ) {
-        _privateAlbumConfirmAlbumsInfo = albumsInfo
-        _privateAlbumConfirmAction = onConfirm
-        _privateAlbumConfirmCancelAction = onCancel
-        showPrivateAlbumConfirmDialog = true
-    }
-
-    /**
-     * 隐藏私有相册确认对话框
-     */
-    fun hidePrivateAlbumConfirmDialog() {
-        showPrivateAlbumConfirmDialog = false
-        _privateAlbumConfirmAction = null
-        _privateAlbumConfirmCancelAction = null
-    }
-    
     // ==================== 相册元数据与配置（委托到 albumMetaManager，见 ADR 0022 ⑤3a） ====================
 
     private val albumMetaManager get() = components.albumMetaManager
@@ -791,14 +758,19 @@ class MainViewModel private constructor(
         if (members.isEmpty()) return
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                runCatching {
-                    for ((albumName, list) in members.groupBy { it.albumName }) {
-                        components.mediaCloudActions.deleteCloudCounterparts(
-                            albumName = albumName,
-                            names = list.map { it.name }.toSet(),
-                            remoteIds = list.map { it.remoteId }.toSet(),
-                        )
+                val bindings = com.example.yumoflatimagemanager.data.CloudAlbumBindings.all()
+                    .associateBy { it.accountId to it.driveId }
+                for ((location, list) in members.groupBy { it.accountId to it.albumId }) {
+                    val binding = bindings[location]
+                    if (binding == null || list.any { it.remoteId.isBlank() }) {
+                        AppMessageBus.show("无法确认这组照片的云端位置，已跳过")
+                        continue
                     }
+                    components.mediaCloudActions.deleteCloudCounterparts(
+                        albumName = binding.cloudAlbumId,
+                        names = list.map { it.name }.toSet(),
+                        remoteIds = list.map { it.remoteId }.toSet(),
+                    )
                 }
             }
             refreshCloudAlbumBadges()
@@ -878,7 +850,7 @@ class MainViewModel private constructor(
         }
     }
 
-    /** 主页相册 → 云盘角标（相册名 → 服务商 + 账号 + 是否去重确认的重复副本）。 */
+    /** 以相册身份关联角标，同名目录独立显示。 */
     fun refreshCloudAlbumBadges() {
         viewModelScope.launch {
             val scanned = com.example.yumoflatimagemanager.data.cloud.dedup.DuplicateScan.scan(context)
@@ -892,22 +864,20 @@ class MainViewModel private constructor(
                     val store = com.example.yumoflatimagemanager.data.cloud.CloudStore(context)
                     try {
                         val accounts = store.accounts().associateBy { it.id }
-                        val albumNames = store.logicalAlbums().associate { it.id to it.name }
+                        val bindings = com.example.yumoflatimagemanager.data.CloudAlbumBindings.all()
+                            .associateBy { it.accountId to it.driveId }
                         val confirmed = scanned.filter { it.confidence == com.example.yumoflatimagemanager.data.cloud.dedup.DuplicateConfidence.CONFIRMED }
                         val map = HashMap<String, com.example.yumoflatimagemanager.ui.components.CloudAlbumBadge>()
                         for (landing in store.landings()) {
                             val account = accounts[landing.accountId] ?: continue
                             val ui = com.example.yumoflatimagemanager.ui.cloud.cloudAccountUi(account)
-                            val name = albumNames[landing.albumId]?.takeIf { it.isNotBlank() } ?: landing.remoteName
-                            if (name.isBlank()) continue
+                            val binding = bindings[landing.accountId to landing.remoteDirId] ?: continue
                             val duplicateCount = confirmed.count { group ->
                                 group.members.any { member ->
-                                    member.accountId == landing.accountId &&
-                                        (member.albumId == landing.albumId ||
-                                            (landing.remoteName.isNotBlank() && member.albumName == landing.remoteName))
+                                    member.accountId == landing.accountId && member.albumId == binding.driveId
                                 }
                             }
-                            map[name] = com.example.yumoflatimagemanager.ui.components.CloudAlbumBadge(
+                            map[binding.albumId] = com.example.yumoflatimagemanager.ui.components.CloudAlbumBadge(
                                 providerLabel = ui.providerLabel,
                                 accountLabel = ui.displayName,
                                 duplicateCopies = duplicateCount > 0,
