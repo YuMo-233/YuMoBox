@@ -2,6 +2,8 @@
 
 **Status: accepted**
 
+> [ADR 0062](0062-secure-mode-cloud-coordination.md) 对释放和整册删除增加成员校验，收窄删除云端目录的范围。下文记录原有行为，新规则尚待实现。
+
 ## 背景
 
 1 万张图 / 2GB+ 的真实环境下，云媒体同步有两个缺口：

@@ -2,6 +2,8 @@
 
 **Status: accepted（P0-P3 全部实现并端到端验证，含单模拟器双用户跨端验证）**
 
+> [ADR 0062](0062-secure-mode-cloud-coordination.md) 补充私密标记的跨设备范围、传输中切换安全模式和核对云端副本的目标规则，尚待实现。
+
 ## 背景
 
 ADR 0026-0030 把「配置类文件」（tags、tag_groups、tags_recycle、watermarks、config）做成了与 OneDrive
